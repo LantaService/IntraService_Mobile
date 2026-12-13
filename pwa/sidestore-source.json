@@ -26,7 +26,7 @@
           "date": "2026-12-13",
           "localizedDescription": "IntraService Mobile 2.10.0: 8 ключевых полей заявки из Интры (Клиент, Срок, Адрес, Модель, Серийный номер, Что сделать, Контактное лицо и Телефон), нижняя кнопка Починил вместо чекбокса, Комментарий под фотоотчётом, АВР ниже Тест-листа и ЛК с ранним OCR, удалена История, стилизованные иконки статусов с подсказками по нажатию.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.0/IntraService-Mobile-iOS-2.10.0.ipa",
-          "size": 3099153,
+          "size": 3111183,
           "minOSVersion": "16.0"
         },
         {
