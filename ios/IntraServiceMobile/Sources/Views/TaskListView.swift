@@ -106,6 +106,24 @@ struct TaskListView: View {
 
             Spacer()
 
+            if user?.isAdminRole == true {
+                Button {
+                    Task {
+                        try? await repository.switchAdminWorkspaceMode(toEngineer: false)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "map.fill").font(.caption2)
+                        Text("Менеджер").font(.caption2.bold())
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.22))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+
             Text("GPS")
                 .font(.caption2.bold())
                 .foregroundColor(.white)

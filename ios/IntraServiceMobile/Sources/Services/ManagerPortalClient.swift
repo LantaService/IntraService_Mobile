@@ -1,0 +1,446 @@
+import Foundation
+import UIKit
+
+enum ManagerPortalHelper {
+    static func normalizePortalBaseUrl(_ raw: String) -> String {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasSuffix("/") {
+            clean.removeLast()
+        }
+        if clean.isEmpty { return "" }
+        let lower = clean.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return clean
+        }
+        return "https://\(clean)"
+    }
+
+    static func shortSurnameLabel(fio: String?, login: String?) -> String {
+        let clean = (fio ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            let fallback = (login ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return String((fallback.isEmpty ? "Инженер" : fallback).prefix(14))
+        }
+        let parts = clean.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if parts.count >= 2, let firstChar = parts[1].first {
+            return "\(parts[0]) \(String(firstChar).uppercased())."
+        }
+        return String(parts[0].prefix(16))
+    }
+}
+
+struct ManagerEngineerTicket: Codable, Identifiable, Equatable {
+    let id: Int
+    let name: String
+    let statusName: String
+    let bucket: String
+    let deadlineText: String
+    let isOverdue: Bool
+    let address: String
+
+    init(
+        id: Int = 0,
+        name: String = "",
+        statusName: String = "",
+        bucket: String = "",
+        deadlineText: String = "",
+        isOverdue: Bool = false,
+        address: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.statusName = statusName
+        self.bucket = bucket
+        self.deadlineText = deadlineText
+        self.isOverdue = isOverdue
+        self.address = address
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        statusName = try c.decodeIfPresent(String.self, forKey: .statusName) ?? ""
+        bucket = try c.decodeIfPresent(String.self, forKey: .bucket) ?? ""
+        deadlineText = try c.decodeIfPresent(String.self, forKey: .deadlineText) ?? ""
+        isOverdue = try c.decodeIfPresent(Bool.self, forKey: .isOverdue) ?? false
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+    }
+}
+
+struct ManagerLiveEngineer: Codable, Identifiable, Equatable {
+    var id: String { login }
+    let login: String
+    let fio: String
+    let platform: String
+    let appVersion: String
+    let online: Bool
+    let lastSeenMs: Int64
+    let lastGeoText: String
+    let lastLat: Double?
+    let lastLon: Double?
+    let lastAccuracy: Double?
+    let lastAddress: String
+    let inWorkCount: Int
+    let overdueCount: Int
+    let completedCount: Int
+    let tickets: [ManagerEngineerTicket]
+
+    enum CodingKeys: String, CodingKey {
+        case login, fio, platform, appVersion, online, lastSeenMs, lastGeoText
+        case lastLat, lastLon, lastAccuracy, lastAddress
+        case inWorkCount, overdueCount, completedCount, tickets
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? ""
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        lastSeenMs = try c.decodeIfPresent(Int64.self, forKey: .lastSeenMs) ?? 0
+        lastGeoText = try c.decodeIfPresent(String.self, forKey: .lastGeoText) ?? ""
+        lastLat = try c.decodeIfPresent(Double.self, forKey: .lastLat)
+        lastLon = try c.decodeIfPresent(Double.self, forKey: .lastLon)
+        lastAccuracy = try c.decodeIfPresent(Double.self, forKey: .lastAccuracy)
+        lastAddress = try c.decodeIfPresent(String.self, forKey: .lastAddress) ?? ""
+        inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount) ?? 0
+        overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        tickets = try c.decodeIfPresent([ManagerEngineerTicket].self, forKey: .tickets) ?? []
+    }
+}
+
+struct ManagerGeoPoint: Codable, Identifiable, Equatable {
+    let id: Int64
+    let login: String
+    let fio: String
+    let lat: Double
+    let lon: Double
+    let accuracy: Double?
+    let address: String
+    let eventType: String
+    let ticketId: Int?
+    let createdText: String
+    let createdAtMs: Int64
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        lat = try c.decodeIfPresent(Double.self, forKey: .lat) ?? 0
+        lon = try c.decodeIfPresent(Double.self, forKey: .lon) ?? 0
+        accuracy = try c.decodeIfPresent(Double.self, forKey: .accuracy)
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+        eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
+        ticketId = try c.decodeIfPresent(Int.self, forKey: .ticketId)
+        createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
+        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? 0
+    }
+}
+
+struct AdminDiagnosticLog: Codable, Identifiable, Equatable {
+    let id: Int64
+    let createdAtMs: Int64
+    let createdText: String
+    let login: String
+    let fio: String
+    let level: String
+    let eventType: String
+    let platform: String
+    let appVersion: String
+    let message: String
+    let detailsJson: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
+        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? 0
+        createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        level = try c.decodeIfPresent(String.self, forKey: .level) ?? "info"
+        eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? ""
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        detailsJson = try c.decodeIfPresent(String.self, forKey: .detailsJson) ?? "{}"
+    }
+}
+
+struct PortalAppAuthResult {
+    let role: String
+    let authMode: String
+    let token: String?
+    let username: String
+    let displayName: String
+    let canSwitchToEngineer: Bool
+    let hasIntraSession: Bool
+    let intraUserId: Int
+}
+
+enum ManagerPortalError: LocalizedError {
+    case authRejected(Int, String)
+    case unauthorized
+    case forbidden(String)
+    case server(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .authRejected(_, let msg): return msg
+        case .unauthorized: return "Сессия менеджера истекла. Войдите повторно."
+        case .forbidden(let msg): return msg
+        case .server(let msg): return msg
+        }
+    }
+}
+
+final class ManagerPortalClient {
+    private let session: URLSession
+
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 12
+        cfg.timeoutIntervalForResource = 20
+        self.session = URLSession(configuration: cfg)
+    }
+
+    func checkConfig(baseUrl: String) async throws -> String {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/app-config") else {
+            throw ManagerPortalError.server("Некорректный адрес сервера VPS")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else {
+            throw ManagerPortalError.server("Сервер ответил HTTP \(code)")
+        }
+        if let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           dict["ok"] as? Bool == true {
+            return (dict["version"] as? String) ?? "ok"
+        }
+        throw ManagerPortalError.server("Некорректный ответ сервера")
+    }
+
+    func appAuth(baseUrl: String, login: String, password: String) async throws -> PortalAppAuthResult {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/app-auth") else {
+            throw ManagerPortalError.server("Не указан адрес сервера VPS")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "login": login.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": password
+        ])
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if code == 401 || code == 403 {
+            let msg = (dict["error"] as? String) ?? "Неверный логин или пароль"
+            throw ManagerPortalError.authRejected(code, msg)
+        }
+        guard (200...299).contains(code) else {
+            let msg = (dict["error"] as? String) ?? "Ошибка сервера (HTTP \(code))"
+            throw ManagerPortalError.server(msg)
+        }
+        let userDict = dict["user"] as? [String: Any]
+        let role = (dict["role"] as? String) ?? (userDict?["role"] as? String) ?? "engineer"
+        let authMode = (dict["authMode"] as? String) ?? "intraservice"
+        let token = (dict["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let username = ((userDict?["username"] as? String) ?? login).trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = ((userDict?["displayName"] as? String) ?? username).trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSwitch = (userDict?["canSwitchToEngineer"] as? Bool) ?? (role == "admin")
+        let hasIntra = (userDict?["hasIntraSession"] as? Bool) ?? (authMode == "intraservice")
+        let intraUserId = (dict["intraUserId"] as? Int) ?? 0
+        return PortalAppAuthResult(
+            role: role,
+            authMode: authMode,
+            token: (token?.isEmpty == false) ? token : nil,
+            username: username,
+            displayName: displayName,
+            canSwitchToEngineer: canSwitch,
+            hasIntraSession: hasIntra,
+            intraUserId: intraUserId
+        )
+    }
+
+    private struct LiveResp: Decodable { let engineers: [ManagerLiveEngineer]? }
+    private struct GeoHistResp: Decodable { let items: [ManagerGeoPoint]? }
+    private struct LogsResp: Decodable { let items: [AdminDiagnosticLog]? }
+
+    func fetchLive(baseUrl: String, token: String) async throws -> [ManagerLiveEngineer] {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard let url = URL(string: "\(base)/api/manager/live") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(LiveResp.self, from: data)
+        return decoded.engineers ?? []
+    }
+
+    func fetchGeoHistory(baseUrl: String, token: String, login: String = "", date: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard var comps = URLComponents(string: "\(base)/api/manager/geo-history") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: String(limit))]
+        if !login.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(URLQueryItem(name: "login", value: login.trimmingCharacters(in: .whitespaces)))
+        }
+        if !date.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(URLQueryItem(name: "date", value: date.trimmingCharacters(in: .whitespaces)))
+        }
+        comps.queryItems = query
+        guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(GeoHistResp.self, from: data)
+        return decoded.items ?? []
+    }
+
+    func fetchAdminLogs(baseUrl: String, token: String, login: String = "", search: String = "", level: String = "", date: String = "", limit: Int = 500) async throws -> [AdminDiagnosticLog] {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard var comps = URLComponents(string: "\(base)/api/admin/logs") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: String(limit))]
+        if !login.isEmpty { query.append(URLQueryItem(name: "login", value: login)) }
+        if !search.isEmpty { query.append(URLQueryItem(name: "search", value: search)) }
+        if !level.isEmpty { query.append(URLQueryItem(name: "level", value: level)) }
+        if !date.isEmpty { query.append(URLQueryItem(name: "date", value: date)) }
+        comps.queryItems = query
+        guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(LogsResp.self, from: data)
+        return decoded.items ?? []
+    }
+
+    func downloadAdminLogsCsvToTempFile(baseUrl: String, token: String, login: String = "", search: String = "", level: String = "", date: String = "") async throws -> URL {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard var comps = URLComponents(string: "\(base)/api/admin/logs.csv") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: "500")]
+        if !login.isEmpty { query.append(URLQueryItem(name: "login", value: login)) }
+        if !search.isEmpty { query.append(URLQueryItem(name: "search", value: search)) }
+        if !level.isEmpty { query.append(URLQueryItem(name: "level", value: level)) }
+        if !date.isEmpty { query.append(URLQueryItem(name: "date", value: date)) }
+        comps.queryItems = query
+        guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent("intraservice-logs.csv")
+        try data.write(to: fileUrl, options: .atomic)
+        return fileUrl
+    }
+
+    // Silent fire-and-forget telemetry for engineers
+    func sendTelemetryLog(baseUrl: String, telemetryKey: String, eventType: String, level: String = "info", login: String, fio: String, message: String) async {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/telemetry/log") else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let payload: [String: Any] = [
+            "eventType": String(eventType.prefix(64)),
+            "level": String(level.prefix(24)),
+            "login": String(login.prefix(120)),
+            "fio": String(fio.prefix(160)),
+            "platform": "ios",
+            "appVersion": IntraConfig.appVersion,
+            "clientTime": IntraDomainLogic.formatLocalDateTime(),
+            "timestampMs": nowMs,
+            "userAgent": "iOS \(UIDevice.current.systemVersion) (\(UIDevice.current.model))",
+            "message": String(message.prefix(1000))
+        ]
+        await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
+    }
+
+    func sendTelemetryGeo(baseUrl: String, telemetryKey: String, login: String, fio: String, lat: Double, lon: Double, accuracy: Double?, address: String, eventType: String = "GEO", ticketId: Int? = nil) async {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, !login.isEmpty, let url = URL(string: "\(base)/api/telemetry/geo") else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        var payload: [String: Any] = [
+            "login": String(login.prefix(120)),
+            "fio": String(fio.prefix(160)),
+            "lat": lat,
+            "lon": lon,
+            "address": String(address.prefix(260)),
+            "eventType": String(eventType.prefix(64)),
+            "platform": "ios",
+            "appVersion": IntraConfig.appVersion,
+            "clientTime": IntraDomainLogic.formatLocalDateTime(),
+            "timestampMs": nowMs
+        ]
+        if let acc = accuracy, acc.isFinite { payload["accuracy"] = acc }
+        if let tid = ticketId, tid > 0 { payload["ticketId"] = tid }
+        await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
+    }
+
+    func sendTicketsSnapshot(baseUrl: String, telemetryKey: String, login: String, fio: String, buckets: [TicketTab: [TicketItem]]) async {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, !login.isEmpty, let url = URL(string: "\(base)/api/telemetry/tickets") else { return }
+        var ticketDicts: [[String: Any]] = []
+        let pairs: [(TicketTab, String)] = [(.inWork, "IN_WORK"), (.requiresDocument, "REQUIRES_DOCUMENT"), (.completed, "COMPLETED")]
+        for (tab, key) in pairs {
+            for t in (buckets[tab] ?? []).prefix(50) {
+                ticketDicts.append([
+                    "id": t.id,
+                    "name": String(t.name.prefix(180)),
+                    "statusName": String(t.statusName.prefix(80)),
+                    "bucket": key,
+                    "deadlineText": String(t.deadlineText.prefix(40)),
+                    "isOverdue": t.isOverdue,
+                    "address": ""
+                ])
+            }
+        }
+        let payload: [String: Any] = [
+            "login": String(login.prefix(120)),
+            "fio": String(fio.prefix(160)),
+            "platform": "ios",
+            "appVersion": IntraConfig.appVersion,
+            "tickets": ticketDicts
+        ]
+        await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
+    }
+
+    private func postTelemetry(url: URL, telemetryKey: String, payload: [String: Any]) async {
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        if !telemetryKey.isEmpty {
+            req.setValue(telemetryKey, forHTTPHeaderField: "X-Telemetry-Key")
+        }
+        req.httpBody = body
+        _ = try? await session.data(for: req)
+    }
+
+    private func validatePortalResponse(data: Data, resp: URLResponse) throws {
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw ManagerPortalError.unauthorized }
+        if code == 403 {
+            let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            throw ManagerPortalError.forbidden((dict["error"] as? String) ?? "Доступ запрещён")
+        }
+        guard (200...299).contains(code) else {
+            let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            throw ManagerPortalError.server((dict["error"] as? String) ?? "HTTP \(code)")
+        }
+    }
+}

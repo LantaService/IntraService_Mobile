@@ -3,8 +3,19 @@ import {
   AUTO_REFRESH_INTERVAL_MS,
   PHOTO_DOC_TYPES,
   REPAIRED_STATUS_NAME,
-  SERVER_HOST_DISPLAY
+  SERVER_HOST_DISPLAY,
+  bootstrapPortalUrlFromQuery,
+  resolvePortalBaseUrl,
+  resolveTelemetryKey,
+  savePortalBaseUrl,
+  saveTelemetryKey
 } from './constants.js';
+import {
+  ManagerApiClient,
+  ManagerPortalController,
+  isAdminRole,
+  shouldOpenManagerPortal
+} from './manager-portal.js';
 import {
   DeadlineUrgencyDetector,
   PhotoDocumentTypeLock,
@@ -85,9 +96,11 @@ function emptyBucketsFromCache() {
 }
 
 const repo = new IntraRepository();
+let versionTapCount = 0;
+let versionTapTimer = null;
 
 const state = {
-  screen: repo.session ? 'LIST' : 'LOGIN',
+  screen: repo.session ? (shouldOpenManagerPortal(repo.session) ? 'MANAGER_PORTAL' : 'LIST') : 'LOGIN',
   locationStatus: 'PROMPT',
   forcedLogoutMessage: null,
   notificationPermission: getNotifPermState(),
@@ -407,13 +420,54 @@ async function refreshOutboxState() {
   state.outboxByTaskId = new Map(list.map((e) => [e.taskId, e]));
 }
 
+async function switchAdminToEngineerMode() {
+  if (!isAdminRole(repo.session)) return;
+  try {
+    if (state.locationStatus !== 'READY') {
+      await requestGeoOnLogin();
+    }
+    const updated = await repo.ensureIntraSessionForAdmin();
+    repo.updateWorkspaceMode('engineer');
+    state.screen = 'LIST';
+    state.buckets = emptyBucketsFromCache();
+    state.tickets = state.buckets[state.selectedTab] || [];
+    render();
+    loadTickets(false);
+    showToast(`Режим инженера (${updated.displayName})`, 'success');
+  } catch (err) {
+    repo.updateWorkspaceMode('manager');
+    state.screen = 'MANAGER_PORTAL';
+    managerPortal.activate(repo.session);
+    render();
+    showToast(err?.message || 'Не удалось перейти в режим инженера', 'error');
+  }
+}
+
+const managerPortal = new ManagerPortalController({
+  onRequestRender: () => {
+    if (state.screen === 'MANAGER_PORTAL') render();
+  },
+  onLogout: () => {
+    state.modal = { kind: 'LOGOUT_CONFIRM' };
+    renderModal();
+  },
+  onUnauthorized: () => {
+    repo.logoutImmediate();
+    state.screen = 'LOGIN';
+    state.forcedLogoutMessage = 'Сессия менеджера истекла. Войдите повторно.';
+    render();
+  },
+  onSwitchToEngineer: switchAdminToEngineerMode,
+  onToast: (msg, isError = false) => showToast(msg, isError ? 'error' : 'success')
+});
+
 async function verifyLocationGate() {
   const perm = await checkLocationPermissionState();
   if (perm === 'granted') {
     state.locationStatus = 'READY';
   } else if (perm === 'denied') {
     state.locationStatus = 'DENIED';
-    if (repo.session) {
+    if (repo.session && !shouldOpenManagerPortal(repo.session)) {
       repo.logoutImmediate();
       state.screen = 'LOGIN';
       state.forcedLogoutMessage = 'Доступ к геолокации отключён. Вход заблокирован до включения геолокации.';
@@ -470,18 +524,77 @@ async function requestGeoOnLogin() {
 async function handleLoginSubmit(ev) {
   ev?.preventDefault();
   if (state.loginLoading) return;
-  if (state.locationStatus !== 'READY') {
+  const cleanLogin = String(state.loginInput || '').trim();
+  const cleanPass = String(state.passwordInput || '');
+  if (!cleanLogin || !cleanPass) {
+    state.loginError = 'Укажите логин или E-mail и пароль';
+    render();
+    return;
+  }
+
+  const portalBaseUrl = resolvePortalBaseUrl();
+  if (!portalBaseUrl && state.locationStatus !== 'READY') {
     await requestGeoOnLogin();
     if (state.locationStatus !== 'READY') return;
   }
+
   state.loginLoading = true;
   state.loginError = null;
   state.loginVpnHint = false;
   state.loginDiagnostic = null;
   state.forcedLogoutMessage = null;
   render();
+
   try {
-    const session = await repo.login(state.loginInput, state.passwordInput, state.rememberMe);
+    if (portalBaseUrl) {
+      let portalAuth = null;
+      try {
+        portalAuth = await ManagerApiClient.appAuth(portalBaseUrl, cleanLogin, cleanPass);
+      } catch (portalErr) {
+        if (portalErr?.isAuthRejected) {
+          throw portalErr;
+        }
+        // VPS temporarily unreachable -> fall through to direct engineer login
+      }
+
+      if (portalAuth && (portalAuth.role === 'manager' || portalAuth.role === 'admin') && portalAuth.token) {
+        const u = portalAuth.user || {};
+        const portalSession = repo.setPortalSession({
+          login: u.username || cleanLogin,
+          password: cleanPass,
+          displayName: u.displayName || u.username || cleanLogin,
+          role: portalAuth.role,
+          portalToken: portalAuth.token,
+          portalBaseUrl,
+          canSwitchToEngineer: Boolean(u.canSwitchToEngineer || portalAuth.role === 'admin'),
+          hasIntraSession: Boolean(u.hasIntraSession || portalAuth.authMode === 'intraservice'),
+          userId: Number(portalAuth.intraUserId || 0) || 0,
+          rememberMe: state.rememberMe
+        });
+        state.loginLoading = false;
+        state.screen = 'MANAGER_PORTAL';
+        TelemetryClient.logEvent({
+          eventType: 'MANAGER_LOGIN_SUCCESS',
+          login: portalSession.login,
+          fio: portalSession.displayName,
+          message: `Вход в Отдел менеджера (${portalSession.role})`
+        });
+        render();
+        managerPortal.activate(portalSession);
+        return;
+      }
+    }
+
+    // Engineer path requires GPS enabled
+    if (state.locationStatus !== 'READY') {
+      state.loginLoading = false;
+      await requestGeoOnLogin();
+      if (state.locationStatus !== 'READY') return;
+      state.loginLoading = true;
+      render();
+    }
+
+    const session = await repo.login(cleanLogin, cleanPass, state.rememberMe);
     state.screen = 'LIST';
     state.loginLoading = false;
     state.buckets = emptyBucketsFromCache();
@@ -515,7 +628,7 @@ async function handleLoginSubmit(ev) {
     TelemetryClient.logEvent({
       eventType: 'LOGIN_ERROR',
       level: 'error',
-      login: state.loginInput,
+      login: cleanLogin,
       message: state.loginError,
       details: { diagnostic: state.loginDiagnostic, status: err.status || 0 }
     });
@@ -1453,7 +1566,9 @@ function updateSaveBtnReadiness() {
 
 function renderLogin() {
   const showInstallHint = !isStandaloneMode() && isIosDevice();
+  const hasPortalServer = Boolean(resolvePortalBaseUrl());
   const geoBlocked = state.locationStatus !== 'READY';
+  const disableLoginBtn = state.loginLoading || (geoBlocked && !hasPortalServer);
   const bannerTitle = state.locationStatus === 'DENIED'
     ? 'Геолокация в браузере запрещена'
     : 'Требуется доступ к геолокации';
@@ -1519,7 +1634,9 @@ function renderLogin() {
                 <span style="color:var(--amber);">${svgIcon('locationOff', 18)}</span>
                 <strong>${esc(bannerTitle)}</strong>
               </div>
-              <span style="color:var(--text-secondary);">Авторизация заблокирована до подтверждения геолокации. Предоставьте доступ к местоположению, чтобы войти в приложение.</span>
+              <span style="color:var(--text-secondary);">${hasPortalServer
+                ? 'Для выездных инженеров требуется геолокация. Менеджеры могут войти без включения GPS.'
+                : 'Авторизация заблокирована до подтверждения геолокации. Предоставьте доступ к местоположению, чтобы войти в приложение.'}</span>
               <button type="button" class="btn btn-outline-amber btn-sm btn-full" id="grant-geo-btn">
                 ${svgIcon('myLocation', 16)} ${esc(bannerBtn)}
               </button>
@@ -1553,7 +1670,7 @@ function renderLogin() {
           ` : ''}
 
           <button type="submit" class="btn btn-primary btn-lg btn-full" id="login-submit-btn"
-            ${(geoBlocked || state.loginLoading) ? 'disabled' : ''}>
+            ${disableLoginBtn ? 'disabled' : ''}>
             ${state.loginLoading ? `${svgIcon('refresh', 18, 'spin-ico')} Подключение...` : 'Войти'}
           </button>
         </form>
@@ -1567,7 +1684,7 @@ function renderLogin() {
 
         <div class="footer-pills">
           <span class="pill-frosted">${svgIcon('https', 14)} ${esc(SERVER_HOST_DISPLAY)}</span>
-          <span class="pill-frosted">Версия ${esc(APP_VERSION)}</span>
+          <span class="pill-frosted" id="login-version-pill" style="cursor:pointer;">Версия ${esc(APP_VERSION)}</span>
         </div>
       </div>
     </div>
@@ -1828,6 +1945,11 @@ function renderList() {
           </div>
         </div>
         <div class="header-actions">
+          ${isAdminRole(user) ? `
+            <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
+              ${svgIcon('map', 15)} <span>Менеджер</span>
+            </button>
+          ` : ''}
           <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить">
             ${svgIcon('refresh', 20)}
           </button>
@@ -2498,9 +2620,79 @@ function renderModal() {
     modalRoot.querySelector('#confirm-logout-btn').onclick = () => {
       state.modal = null;
       renderModal();
+      managerPortal.destroy();
       repo.logoutImmediate();
       state.screen = 'LOGIN';
       render();
+    };
+    return;
+  }
+
+  if (m.kind === 'VPS_CONFIG') {
+    const curUrl = resolvePortalBaseUrl();
+    const curKey = resolveTelemetryKey();
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Сервер Отдела менеджера (VPS)</strong>
+            <button type="button" id="close-vps-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);">
+            Укажите адрес вашего VPS (например, <code>https://app.lantaservice.com</code>), чтобы включить Отдел менеджера, карту GPS и скрытые логи.
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Адрес сервера (URL)</label>
+            <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://app.lantaservice.com" value="${esc(curUrl)}">
+            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Ключ телеметрии X-Telemetry-Key (необязательно)</label>
+            <input id="vps-key-input" type="text" class="mgr-input" placeholder="Оставьте пустым, если не задан" value="${esc(curKey)}">
+          </div>
+          <div id="vps-status-msg" style="font-size:12px;color:var(--text-secondary);"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline-neutral" id="clear-vps-btn">Сбросить</button>
+            <button type="button" class="btn btn-primary" id="save-vps-btn">Проверить и сохранить</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-vps-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#clear-vps-btn').onclick = () => {
+      savePortalBaseUrl('');
+      saveTelemetryKey('');
+      state.modal = null;
+      renderModal();
+      render();
+      showToast('Адрес сервера VPS сброшен');
+    };
+    modalRoot.querySelector('#save-vps-btn').onclick = async () => {
+      const urlVal = modalRoot.querySelector('#vps-url-input').value.trim();
+      const keyVal = modalRoot.querySelector('#vps-key-input').value.trim();
+      const statusEl = modalRoot.querySelector('#vps-status-msg');
+      if (!urlVal) {
+        savePortalBaseUrl('');
+        saveTelemetryKey('');
+        state.modal = null;
+        renderModal();
+        render();
+        return;
+      }
+      statusEl.textContent = 'Проверка подключения к серверу...';
+      statusEl.style.color = 'var(--text-secondary)';
+      try {
+        await ManagerApiClient.checkConfig(urlVal);
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        state.modal = null;
+        renderModal();
+        render();
+        showToast('Сервер VPS подключён и сохранён', 'success');
+      } catch (err) {
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        statusEl.textContent = `Адрес сохранён, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
+        statusEl.style.color = 'var(--amber)';
+        render();
+      }
     };
     return;
   }
@@ -3019,11 +3211,34 @@ function bindEvents() {
     document.getElementById('grant-geo-btn')?.addEventListener('click', requestGeoOnLogin);
     document.getElementById('copy-vpn-host-login')?.addEventListener('click', copyDomainToClipboard);
     document.getElementById('copy-diag-login')?.addEventListener('click', () => copyDiagnosticToClipboard(state.loginDiagnostic));
+    document.getElementById('login-version-pill')?.addEventListener('click', () => {
+      versionTapCount += 1;
+      if (versionTapTimer) clearTimeout(versionTapTimer);
+      if (versionTapCount >= 5) {
+        versionTapCount = 0;
+        state.modal = { kind: 'VPS_CONFIG' };
+        renderModal();
+      } else {
+        versionTapTimer = setTimeout(() => { versionTapCount = 0; }, 3000);
+      }
+    });
     form?.addEventListener('submit', handleLoginSubmit);
     return;
   }
 
+  if (state.screen === 'MANAGER_PORTAL') {
+    managerPortal.bindEvents();
+    return;
+  }
+
   if (state.screen === 'LIST') {
+    document.getElementById('switch-to-mgr-btn')?.addEventListener('click', () => {
+      if (!isAdminRole(repo.session)) return;
+      repo.updateWorkspaceMode('manager');
+      state.screen = 'MANAGER_PORTAL';
+      render();
+      managerPortal.activate(repo.session);
+    });
     const searchEl = document.getElementById('search-input');
     searchEl?.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
@@ -3334,6 +3549,8 @@ function bindEvents() {
 function render() {
   if (state.screen === 'LOGIN') {
     appRoot.innerHTML = renderLogin();
+  } else if (state.screen === 'MANAGER_PORTAL') {
+    appRoot.innerHTML = managerPortal.renderHtml();
   } else if (state.screen === 'LIST') {
     appRoot.innerHTML = renderList();
   } else {
@@ -3343,6 +3560,7 @@ function render() {
 }
 
 async function bootstrap() {
+  bootstrapPortalUrlFromQuery();
   if ('serviceWorker' in navigator) {
     let reloadingForSw = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -3424,7 +3642,11 @@ async function bootstrap() {
     }
   });
 
-  if (repo.session && state.locationStatus === 'READY') {
+  if (repo.session && shouldOpenManagerPortal(repo.session)) {
+    state.screen = 'MANAGER_PORTAL';
+    render();
+    managerPortal.activate(repo.session);
+  } else if (repo.session && state.locationStatus === 'READY') {
     if (openTaskParam > 0) {
       openTicketDetail(openTaskParam);
     } else {

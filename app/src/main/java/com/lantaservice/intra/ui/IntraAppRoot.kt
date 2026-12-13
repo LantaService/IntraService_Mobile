@@ -52,6 +52,7 @@ import com.lantaservice.intra.ui.location.LocationGateScreen
 import com.lantaservice.intra.ui.login.LoginScreen
 import com.lantaservice.intra.ui.login.LoginViewModel
 import com.lantaservice.intra.ui.tasks.TaskListScreen
+import com.lantaservice.intra.ui.manager.ManagerPortalScreen
 import com.lantaservice.intra.ui.tasks.TaskListViewModel
 import com.lantaservice.intra.util.LocationAccessStatus
 import com.lantaservice.intra.util.LocationPermissionHelper
@@ -62,6 +63,7 @@ private enum class RootGate {
     CHECKING,
     UNAUTHENTICATED,
     LOCATION_REQUIRED,
+    MANAGER_PORTAL,
     READY
 }
 
@@ -93,7 +95,8 @@ fun IntraAppRoot(
     )
 
     LaunchedEffect(authState, locationStatus) {
-        if (authState is AuthState.Authenticated && locationStatus != LocationAccessStatus.READY) {
+        val currentSession = (authState as? AuthState.Authenticated)?.session
+        if (currentSession != null && !currentSession.shouldOpenManagerPortal && locationStatus != LocationAccessStatus.READY) {
             val reason = when (locationStatus) {
                 LocationAccessStatus.SERVICE_DISABLED ->
                     "Сеанс завершён: геолокация на телефоне отключена. Включите геолокацию на устройстве и выполните вход повторно."
@@ -140,11 +143,15 @@ fun IntraAppRoot(
         }
     }
 
-    val gate = when (authState) {
+    val gate = when (val st = authState) {
         is AuthState.Checking -> RootGate.CHECKING
         is AuthState.Unauthenticated -> RootGate.UNAUTHENTICATED
         is AuthState.Authenticated -> {
-            if (locationStatus == LocationAccessStatus.READY) RootGate.READY else RootGate.UNAUTHENTICATED
+            when {
+                st.session.shouldOpenManagerPortal -> RootGate.MANAGER_PORTAL
+                locationStatus == LocationAccessStatus.READY -> RootGate.READY
+                else -> RootGate.UNAUTHENTICATED
+            }
         }
     }
 
@@ -212,6 +219,41 @@ fun IntraAppRoot(
                     )
                 }
 
+                RootGate.MANAGER_PORTAL -> {
+                    val session = (authState as AuthState.Authenticated).session
+                    ManagerPortalScreen(
+                        session = session,
+                        repository = repository,
+                        onSwitchToEngineerMode = {
+                            if (locationStatus != LocationAccessStatus.READY) {
+                                Toast.makeText(
+                                    rootContext,
+                                    "Для перехода в режим инженера включите геолокацию",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                if (locationStatus == LocationAccessStatus.SERVICE_DISABLED) {
+                                    onOpenLocationSettings()
+                                } else {
+                                    onRequestLocationAgain()
+                                }
+                            } else {
+                                scope.launch {
+                                    repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
+                                        Toast.makeText(
+                                            rootContext,
+                                            err.message ?: "Не удалось перейти в режим инженера",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        },
+                        onLogout = {
+                            repository.clearInMemorySession()
+                        }
+                    )
+                }
+
                 RootGate.READY -> {
                     val session = (authState as AuthState.Authenticated).session
                     val context = LocalContext.current
@@ -264,6 +306,12 @@ fun IntraAppRoot(
                                 },
                                 onOpenTicket = { taskId ->
                                     navController.navigate("task/$taskId")
+                                },
+                                canSwitchToManager = session.isAdminRole,
+                                onSwitchToManager = {
+                                    scope.launch {
+                                        repository.switchAdminWorkspaceMode(toEngineer = false)
+                                    }
                                 },
                                 onExitApp = onExitApp
                             )

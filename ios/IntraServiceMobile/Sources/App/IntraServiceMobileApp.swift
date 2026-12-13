@@ -30,7 +30,9 @@ struct IntraServiceMobileApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if repository.currentSession != nil && locationService.accessStatus == .ready {
+                if let session = repository.currentSession, session.shouldOpenManagerPortal {
+                    ManagerPortalView(repository: repository, locationService: locationService)
+                } else if repository.currentSession != nil && locationService.accessStatus == .ready {
                     TaskListView(repository: repository, locationService: locationService)
                 } else {
                     LoginView(repository: repository, locationService: locationService)
@@ -40,7 +42,9 @@ struct IntraServiceMobileApp: App {
                 await notificationManager.requestAuthorizationOnFirstLaunch()
             }
             .onChange(of: locationService.accessStatus) { status in
-                if status != .ready && status != .notDetermined && repository.currentSession != nil {
+                if status != .ready && status != .notDetermined,
+                   let session = repository.currentSession,
+                   !session.shouldOpenManagerPortal {
                     repository.forceLogout(reason: "Геолокация отключена - работа заблокирована до включения GPS.")
                 }
             }

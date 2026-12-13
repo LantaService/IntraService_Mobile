@@ -117,6 +117,32 @@ class SecureSessionStorage(context: Context) {
             .commit()
     }
 
+    @Synchronized
+    fun loadPortalBaseUrl(): String {
+        return prefs.getString(KEY_PORTAL_BASE_URL, "").orEmpty().trim()
+    }
+
+    @Synchronized
+    fun savePortalBaseUrl(url: String) {
+        val clean = url.trim()
+        prefs.edit().apply {
+            if (clean.isEmpty()) remove(KEY_PORTAL_BASE_URL) else putString(KEY_PORTAL_BASE_URL, clean)
+        }.commit()
+    }
+
+    @Synchronized
+    fun loadTelemetryKey(): String {
+        return prefs.getString(KEY_TELEMETRY_KEY, "").orEmpty().trim()
+    }
+
+    @Synchronized
+    fun saveTelemetryKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().apply {
+            if (clean.isEmpty()) remove(KEY_TELEMETRY_KEY) else putString(KEY_TELEMETRY_KEY, clean)
+        }.commit()
+    }
+
     private fun encryptWithKeyRecovery(plainText: String): String {
         return runCatching { encrypt(plainText) }.getOrElse {
             runCatching {
@@ -177,5 +203,7 @@ class SecureSessionStorage(context: Context) {
         const val PREFS_NAME = "intra_secure_session"
         const val KEY_PAYLOAD = "encrypted_creds"
         const val KEY_REMEMBER_ME = "remember_me_enabled"
+        const val KEY_PORTAL_BASE_URL = "portal_base_url"
+        const val KEY_TELEMETRY_KEY = "portal_telemetry_key"
     }
 }

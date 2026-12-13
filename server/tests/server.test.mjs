@@ -177,6 +177,96 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
   }
 });
 
+test('POST /api/app-auth supports IntraService-backed managers/admins, standalone VPS accounts, Bearer RBAC, and engineers', async () => {
+  const app = await startTestServer({
+    adminIntraLogins: ['a.admin'],
+    managers: [
+      { username: 'mgr1', password: 'ManagerPassword!1', displayName: 'Менеджер Иван' },
+      { username: 'k.vorobeva', displayName: 'Воробьева Ксения' }
+    ],
+    verifyIntraCredentials: async (login, password) => {
+      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+        return { ok: true, status: 200, userId: 77, login: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' };
+      }
+      if (login === 'a.admin' && password === 'AdminIntra!1') {
+        return { ok: true, status: 200, userId: 1, login: 'a.admin', displayName: 'Главный Администратор' };
+      }
+      return { ok: false, status: 401, error: 'Неверный логин или пароль IntraService' };
+    }
+  });
+  try {
+    // 1. Health / app-config
+    const cfgResp = await fetch(`${app.baseUrl}/api/app-config`);
+    assert.equal(cfgResp.status, 200);
+    const cfg = await cfgResp.json();
+    assert.equal(cfg.portalEnabled, true);
+    assert.equal(cfg.supportsUnifiedAuth, true);
+
+    // 2. IntraService-backed manager (no local VPS password stored)
+    const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva', password: 'IntraPass!1' })
+    });
+    assert.equal(mgrAuth.status, 200);
+    const mgrData = await mgrAuth.json();
+    assert.equal(mgrData.role, 'manager');
+    assert.equal(mgrData.authMode, 'intraservice');
+    assert.equal(mgrData.user.canSwitchToEngineer, false);
+    assert.ok(mgrData.token);
+
+    // Bearer works for /api/manager/live, strictly 403 on /api/admin/logs
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/live`, { headers: { Authorization: `Bearer ${mgrData.token}` } })).status, 200);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs`, { headers: { Authorization: `Bearer ${mgrData.token}` } })).status, 403);
+
+    // Wrong password for IntraService manager -> 401
+    const badMgr = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva', password: 'WrongPassword' })
+    });
+    assert.equal(badMgr.status, 401);
+
+    // 3. IntraService-backed admin -> canSwitchToEngineer=true + Bearer access to /api/admin/logs
+    const admAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'a.admin', password: 'AdminIntra!1' })
+    });
+    assert.equal(admAuth.status, 200);
+    const admData = await admAuth.json();
+    assert.equal(admData.role, 'admin');
+    assert.equal(admData.user.canSwitchToEngineer, true);
+    assert.equal(admData.user.hasIntraSession, true);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs`, { headers: { Authorization: `Bearer ${admData.token}` } })).status, 200);
+
+    // 4. Standalone VPS manager account
+    const vpsMgr = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'mgr1', password: 'ManagerPassword!1' })
+    });
+    assert.equal(vpsMgr.status, 200);
+    const vpsMgrData = await vpsMgr.json();
+    assert.equal(vpsMgrData.role, 'manager');
+    assert.equal(vpsMgrData.authMode, 'vps');
+    assert.ok(vpsMgrData.token);
+
+    // 5. Regular engineer -> role='engineer', token=null
+    const engAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'm.petukhov', password: 'SomePassword' })
+    });
+    assert.equal(engAuth.status, 200);
+    const engData = await engAuth.json();
+    assert.equal(engData.role, 'engineer');
+    assert.equal(engData.token, null);
+  } finally {
+    await app.close();
+  }
+});
+
 test('all server backend and portal JS files pass node --check syntax validation', () => {
   const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = [

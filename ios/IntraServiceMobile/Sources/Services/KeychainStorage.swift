@@ -5,6 +5,8 @@ enum KeychainStorage {
     private static let service = "com.lantaservice.intra.auth"
     private static let credsKey = "remembered_credentials"
     private static let sessionKey = "active_session"
+    private static let portalUrlKey = "portal_base_url"
+    private static let telemetryKeyKey = "portal_telemetry_key"
 
     struct RememberedCreds: Codable {
         let login: String
@@ -35,6 +37,23 @@ enum KeychainStorage {
             kSecAttrAccount as String: sessionKey
         ]
         SecItemDelete(query as CFDictionary)
+    }
+
+    static func savePortalBaseUrl(_ url: String) {
+        let clean = ManagerPortalHelper.normalizePortalBaseUrl(url)
+        UserDefaults.standard.set(clean, forKey: portalUrlKey)
+    }
+
+    static func loadPortalBaseUrl() -> String {
+        ManagerPortalHelper.normalizePortalBaseUrl(UserDefaults.standard.string(forKey: portalUrlKey) ?? "")
+    }
+
+    static func saveTelemetryKey(_ key: String) {
+        UserDefaults.standard.set(key.trimmingCharacters(in: .whitespacesAndNewlines), forKey: telemetryKeyKey)
+    }
+
+    static func loadTelemetryKey() -> String {
+        (UserDefaults.standard.string(forKey: telemetryKeyKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func saveCodable<T: Encodable>(_ value: T, account: String) {

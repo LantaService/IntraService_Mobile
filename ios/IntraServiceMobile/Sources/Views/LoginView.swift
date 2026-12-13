@@ -12,6 +12,12 @@ struct LoginView: View {
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
     @State private var showVpnHint: Bool = false
+    @State private var portalBaseUrl: String = ""
+    @State private var telemetryKey: String = ""
+    @State private var versionTapCount: Int = 0
+    @State private var lastVersionTapTime: Date = .distantPast
+    @State private var showVpsSheet: Bool = false
+    @State private var vpsStatusMsg: String?
 
     var body: some View {
         ScrollView {
@@ -107,7 +113,9 @@ struct LoginView: View {
                                  ? "Геолокация на телефоне отключена"
                                  : "Требуется доступ к геолокации")
                                 .font(.subheadline.weight(.bold))
-                            Text("Авторизация заблокирована до включения геолокации.")
+                            Text(portalBaseUrl.isEmpty
+                                 ? "Авторизация заблокирована до включения геолокации."
+                                 : "Для выездных инженеров нужна геолокация. Менеджеры могут войти без GPS.")
                                 .font(.caption)
                             Button {
                                 if locationService.accessStatus == .notDetermined {
@@ -171,21 +179,95 @@ struct LoginView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(IntraColors.brandPrimary)
-                    .disabled(locationService.accessStatus != .ready || isLoading)
+                    .disabled((locationService.accessStatus != .ready && portalBaseUrl.isEmpty) || isLoading)
                 }
                 .intraCard(cornerRadius: 24)
 
                 HStack(spacing: 8) {
                     IntraPill(text: IntraConfig.serverDisplayHost, fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
                     IntraPill(text: "Версия \(IntraConfig.appVersion)", fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
+                        .onTapGesture {
+                            let now = Date()
+                            if now.timeIntervalSince(lastVersionTapTime) <= 3 {
+                                versionTapCount += 1
+                            } else {
+                                versionTapCount = 1
+                            }
+                            lastVersionTapTime = now
+                            if versionTapCount >= 5 {
+                                versionTapCount = 0
+                                vpsStatusMsg = nil
+                                showVpsSheet = true
+                            }
+                        }
                 }
             }
             .padding(16)
         }
         .background(IntraColors.backgroundIce.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showVpsSheet) {
+            NavigationStack {
+                Form {
+                    Section("Сервер Отдела менеджера (VPS)") {
+                        TextField("https://app.lantaservice.com", text: $portalBaseUrl)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        TextField("Ключ X-Telemetry-Key (необязательно)", text: $telemetryKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if let vpsStatusMsg {
+                            Text(vpsStatusMsg)
+                                .font(.caption)
+                                .foregroundColor(IntraColors.brandPrimary)
+                        }
+                    }
+                    Section {
+                        Button("Проверить и сохранить") {
+                            vpsStatusMsg = "Проверка подключения..."
+                            repository.savePortalConfig(baseUrl: portalBaseUrl, telemetryKey: telemetryKey)
+                            portalBaseUrl = repository.getPortalBaseUrl()
+                            telemetryKey = repository.getTelemetryKey()
+                            if portalBaseUrl.isEmpty {
+                                showVpsSheet = false
+                                return
+                            }
+                            Task {
+                                do {
+                                    _ = try await repository.checkPortalConfig(baseUrl: portalBaseUrl)
+                                    await MainActor.run {
+                                        vpsStatusMsg = "Сервер VPS подключён и сохранён"
+                                        showVpsSheet = false
+                                    }
+                                } catch {
+                                    await MainActor.run {
+                                        vpsStatusMsg = "Адрес сохранён, но сервер пока недоступен: \(error.localizedDescription)"
+                                    }
+                                }
+                            }
+                        }
+                        Button("Сбросить", role: .destructive) {
+                            portalBaseUrl = ""
+                            telemetryKey = ""
+                            repository.savePortalConfig(baseUrl: "", telemetryKey: "")
+                            showVpsSheet = false
+                        }
+                    }
+                }
+                .navigationTitle("Подключение к VPS")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Закрыть") { showVpsSheet = false }
+                    }
+                }
+            }
+        }
         .onAppear {
             locationService.refreshAccessStatus()
+            portalBaseUrl = repository.getPortalBaseUrl()
+            telemetryKey = repository.getTelemetryKey()
             if let creds = KeychainStorage.loadRememberedCreds(), creds.rememberMe {
                 login = creds.login
                 password = creds.password
@@ -198,9 +280,15 @@ struct LoginView: View {
         isLoading = true
         errorMessage = nil
         showVpnHint = false
+        let gpsReady = locationService.accessStatus == .ready
         Task {
             do {
-                _ = try await repository.login(rawLogin: login, password: password, rememberMe: rememberMe)
+                _ = try await repository.login(
+                    rawLogin: login,
+                    password: password,
+                    rememberMe: rememberMe,
+                    isGpsReady: gpsReady
+                )
                 await MainActor.run { isLoading = false }
             } catch {
                 await MainActor.run {

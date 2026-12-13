@@ -233,8 +233,25 @@ data class UserSession(
     val email: String?,
     val phone: String?,
     val position: String?,
-    val roleType: Int?
-)
+    val roleType: Int?,
+    val role: String = ManagerPortalHelper.ROLE_ENGINEER,
+    val portalToken: String? = null,
+    val portalBaseUrl: String? = null,
+    val canSwitchToEngineer: Boolean = false,
+    val hasIntraSession: Boolean = true,
+    val workspaceMode: String = ManagerPortalHelper.MODE_ENGINEER
+) {
+    val isManagerRole: Boolean
+        get() = role.equals(ManagerPortalHelper.ROLE_MANAGER, ignoreCase = true) ||
+            role.equals(ManagerPortalHelper.ROLE_ADMIN, ignoreCase = true)
+
+    val isAdminRole: Boolean
+        get() = role.equals(ManagerPortalHelper.ROLE_ADMIN, ignoreCase = true)
+
+    val shouldOpenManagerPortal: Boolean
+        get() = role.equals(ManagerPortalHelper.ROLE_MANAGER, ignoreCase = true) ||
+            (isAdminRole && !workspaceMode.equals(ManagerPortalHelper.MODE_ENGINEER, ignoreCase = true))
+}
 
 @Immutable
 @Serializable

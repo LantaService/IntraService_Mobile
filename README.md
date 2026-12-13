@@ -4,7 +4,7 @@
 
 Построено на современном стеке (**Kotlin + Jetpack Compose + Material 3 + CameraX + ML Kit**) с акцентом на минимальный вес APK, плавные анимации, защищённое хранение учётных данных и надёжную работу на мобильных и Wi-Fi сетях.
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.10.2`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.11.0`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
 - **Веб-версия PWA для iPhone (бесплатно, без слета каждые 7 дней)**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 
 ---
@@ -26,14 +26,20 @@
 ### 2. Нативное iOS-приложение `.ipa` (SwiftUI + Apple Vision + облачная сборка macOS-15)
 Исходники на **SwiftUI / VisionKit / Apple Vision** находятся в каталоге [`ios/`](ios/) и автоматически компилируются на облачном Mac (`macos-15`) через workflow [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml):
 - **Бесплатная установка без Mac (SideStore / AltStore / Sideloadly)**:
-  - Скачайте `IntraService-Mobile-iOS-2.10.2.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
+  - Скачайте `IntraService-Mobile-iOS-2.11.0.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
   - При установке с бесплатным Apple ID переподпись выполняется раз в 7 дней прямо на iPhone по Wi-Fi через SideStore.
 - **Корпоративная подпись Ad Hoc / TestFlight ($99/год Apple Developer)**:
   - Добавьте секреты репозитория `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` и запустите workflow `Build IntraService Mobile iOS (.ipa)` с параметром `signing_mode = adhoc` или `appstore`.
 
 ---
 
-## Возможности (версия 2.10.2)
+## Возможности (версия 2.11.0)
+
+- **Встроенный «Отдел менеджера» в том же приложении + единая авторизация по ролям и телеметрия со всех платформ (`2.11.0`, Android, iOS, PWA, Server)**:
+  - **Единый экран входа**: менеджеры и администратор входят через привычный экран авторизации (поддерживается как обычный корпоративный логин IntraService со списком ролей на VPS, так и отдельные учётки менеджеров на VPS). Для роли менеджера и администратора блокировка входа без GPS снята.
+  - **Изоляция интерфейсов по ролям**: инженеры видят только привычный список заявок и фотоотчёты; менеджеры вместо заявок и статусов сразу попадают в **«Отдел менеджера»** (вкладки **«Карта»** и **«История GPS»**); Администратор дополнительно видит скрытую вкладку **«Логи»** (с экспортом CSV для Excel) и скрытый переключатель `Инженер` / `Менеджер` в шапке.
+  - **Живая карта в стиле Яндекс GO (локальный Leaflet `1.9.4` без CDN)**: переключение **Яндекс Карты (`EPSG:3395`) / OpenStreetMap (`EPSG:3857`)**, маркеры-пилюли инженеров, автообновление каждые 15 с, выдвижная шторка с карточками и просмотром текущих заявок инженера, а также история GPS-маршрутов с ползунком времени и датами `dd.MM.yyyy HH:mm`.
+  - **Фоновая телеметрия Android + iOS + PWA** и скрытая настройка адреса VPS (5 быстрых нажатий по плашке `Версия 2.11.0` на экране входа, либо параметр `?vps=https://...` для PWA).
 
 - **Мгновенное открытие заявок (`0 мс`), скрытая геолокация и условная иконка «Товары» (`2.10.2`, Android, iOS, PWA)**:
   - Глубокая оптимизация загрузки карточки заявки: устранена задержка 3-5 секунд за счёт дискового кэша полных заявок и схемы полей `TaskType`, пропуска тяжёлого `include=tasktype` (201+ полей) при уже закэшированной схеме (~85-90% экономии трафика), исправления повторного запроса `api/tasktype`, дедупликации параллельных запросов, фонового предзагрузчика топ-10 заявок сразу после загрузки списка и кэширования OCR серверных вложений.

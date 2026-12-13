@@ -314,7 +314,13 @@ export class IntraRepository {
           email: user.Email || null,
           phone: user.MobilePhone || user.Phone || null,
           position: user.Position || null,
-          roleType: user.RoleType ?? null
+          roleType: user.RoleType ?? null,
+          role: 'engineer',
+          portalToken: null,
+          portalBaseUrl: null,
+          canSwitchToEngineer: false,
+          hasIntraSession: true,
+          workspaceMode: 'engineer'
         };
         this.session = session;
         StorageService.saveSession(session);
@@ -328,6 +334,73 @@ export class IntraRepository {
       }
     }
     throw new IntraApiError('Неверный логин или пароль', { status: lastStatus || 401 });
+  }
+
+  setPortalSession({
+    login,
+    password = '',
+    displayName = '',
+    role = 'manager',
+    portalToken = '',
+    portalBaseUrl = '',
+    canSwitchToEngineer = false,
+    hasIntraSession = false,
+    userId = 0,
+    rememberMe = true
+  }) {
+    const cleanLogin = String(login || '').trim();
+    const session = {
+      userId: Number(userId || 0) || 0,
+      login: cleanLogin,
+      password: String(password || ''),
+      displayName: String(displayName || cleanLogin).trim(),
+      email: null,
+      phone: null,
+      position: role === 'admin' ? 'Администратор' : 'Менеджер',
+      roleType: null,
+      role,
+      portalToken: String(portalToken || ''),
+      portalBaseUrl: String(portalBaseUrl || ''),
+      canSwitchToEngineer: Boolean(canSwitchToEngineer),
+      hasIntraSession: Boolean(hasIntraSession),
+      workspaceMode: 'manager'
+    };
+    this.session = session;
+    StorageService.saveSession(session);
+    StorageService.saveRememberedCredentials(cleanLogin, password, rememberMe);
+    return session;
+  }
+
+  updateWorkspaceMode(mode) {
+    if (!this.session) return null;
+    this.session = { ...this.session, workspaceMode: mode === 'engineer' ? 'engineer' : 'manager' };
+    StorageService.saveSession(this.session);
+    return this.session;
+  }
+
+  async ensureIntraSessionForAdmin() {
+    if (!this.session) throw new IntraApiError('Требуется авторизация');
+    if (this.session.userId > 0 && this.session.password) {
+      return this.session;
+    }
+    if (!this.session.login || !this.session.password) {
+      throw new IntraApiError('Для режима инженера требуется вход по корпоративному логину IntraService');
+    }
+    const prevPortal = {
+      role: this.session.role,
+      portalToken: this.session.portalToken,
+      portalBaseUrl: this.session.portalBaseUrl,
+      canSwitchToEngineer: this.session.canSwitchToEngineer
+    };
+    const intra = await this.login(this.session.login, this.session.password, true);
+    this.session = {
+      ...intra,
+      ...prevPortal,
+      hasIntraSession: true,
+      workspaceMode: 'engineer'
+    };
+    StorageService.saveSession(this.session);
+    return this.session;
   }
 
   logoutImmediate() {

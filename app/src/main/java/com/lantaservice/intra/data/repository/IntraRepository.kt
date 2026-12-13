@@ -10,9 +10,11 @@ import com.lantaservice.intra.data.geo.ReverseGeocoderService
 import com.lantaservice.intra.data.model.CurrentUserDto
 import com.lantaservice.intra.data.model.IntraCustomFieldsLogic
 import com.lantaservice.intra.data.model.IntraErrorDto
+import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.PendingPhoto
 import com.lantaservice.intra.data.model.PhotoDocumentType
 import com.lantaservice.intra.data.model.PhotoDocumentTypeLock
+import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.TaskAttachment
 import com.lantaservice.intra.data.model.TaskFormDto
 import com.lantaservice.intra.data.model.TaskPriorityDto
@@ -32,6 +34,7 @@ import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.model.extractFileTokensFromRaw
 import com.lantaservice.intra.data.network.IntraApiService
 import com.lantaservice.intra.data.network.IntraConnectionManager
+import com.lantaservice.intra.data.network.ManagerPortalClient
 import com.lantaservice.intra.data.network.SessionCredentialsProvider
 import com.lantaservice.intra.data.network.VpnBlockedConnectionException
 import com.lantaservice.intra.data.storage.OutboxSyncNotice
@@ -167,6 +170,8 @@ class IntraRepository(
         val latestSnapshot: MutableStateFlow<TicketBucketsSnapshot?>,
         val completion: Deferred<Result<TicketBucketsSnapshot>>
     )
+
+    val portalClient: ManagerPortalClient = ManagerPortalClient(json)
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val perfPrefs by lazy {
@@ -427,10 +432,64 @@ class IntraRepository(
         _outboxEntries.value = PendingOutboxLogic.filterForUser(outboxStorage.loadAll(), userId)
     }
 
+    fun getPortalBaseUrl(): String = ManagerPortalHelper.normalizePortalBaseUrl(sessionStorage.loadPortalBaseUrl())
+
+    fun getTelemetryKey(): String = sessionStorage.loadTelemetryKey()
+
+    fun savePortalConfig(baseUrl: String, telemetryKey: String) {
+        sessionStorage.savePortalBaseUrl(ManagerPortalHelper.normalizePortalBaseUrl(baseUrl))
+        sessionStorage.saveTelemetryKey(telemetryKey.trim())
+    }
+
+    suspend fun checkPortalConfig(baseUrl: String): Result<String> {
+        return portalClient.checkConfig(baseUrl)
+    }
+
+    suspend fun switchAdminWorkspaceMode(toEngineer: Boolean): Result<UserSession> = withContext(Dispatchers.IO) {
+        val cur = credentialsProvider.currentSession()
+            ?: (_authState.value as? AuthState.Authenticated)?.session
+            ?: return@withContext Result.failure(IllegalStateException("Требуется авторизация"))
+        if (!cur.isAdminRole) {
+            return@withContext Result.failure(IllegalStateException("Доступно только администратору"))
+        }
+        if (!toEngineer) {
+            val updated = cur.copy(workspaceMode = ManagerPortalHelper.MODE_MANAGER)
+            credentialsProvider.setSession(updated)
+            _authState.value = AuthState.Authenticated(updated)
+            return@withContext Result.success(updated)
+        }
+        if (cur.userId > 0 && cur.hasIntraSession) {
+            val updated = cur.copy(workspaceMode = ManagerPortalHelper.MODE_ENGINEER)
+            credentialsProvider.setSession(updated)
+            warmCachesFromDisk(updated.userId)
+            refreshOutboxFlowForUser(updated.userId)
+            startPrefetchBuckets(updated.userId)
+            _authState.value = AuthState.Authenticated(updated)
+            return@withContext Result.success(updated)
+        }
+        if (cur.login.isBlank() || cur.password.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("Для режима инженера требуется вход по корпоративному логину IntraService")
+            )
+        }
+        loginIntraOnly(
+            cleanInput = cur.login,
+            password = cur.password,
+            rememberMe = true,
+            portalRoleOverride = cur.role,
+            portalTokenOverride = cur.portalToken,
+            portalBaseUrlOverride = cur.portalBaseUrl,
+            canSwitchToEngineerOverride = true,
+            workspaceModeOverride = ManagerPortalHelper.MODE_ENGINEER
+        )
+    }
+
     suspend fun login(
         login: String,
         password: String,
-        rememberMe: Boolean
+        rememberMe: Boolean,
+        isGpsReady: Boolean = true,
+        gpsRequiredMessage: String = "Для входа инженера требуется включённая геолокация."
     ): Result<UserSession> = withContext(Dispatchers.IO) {
         try {
             _forcedLogoutNotice.value = null
@@ -439,6 +498,90 @@ class IntraRepository(
                 return@withContext Result.failure(IllegalArgumentException("Введите логин или E-mail и пароль"))
             }
 
+            val portalUrl = getPortalBaseUrl()
+            if (portalUrl.isNotEmpty()) {
+                val portalAuth = try {
+                    portalClient.appAuth(portalUrl, cleanInput, password)
+                } catch (rejected: PortalAuthRejectedException) {
+                    return@withContext Result.failure(IllegalStateException(rejected.message ?: "Неверный логин или пароль"))
+                } catch (_: Throwable) {
+                    null
+                }
+
+                if (portalAuth != null &&
+                    (portalAuth.role == ManagerPortalHelper.ROLE_MANAGER || portalAuth.role == ManagerPortalHelper.ROLE_ADMIN) &&
+                    !portalAuth.token.isNullOrBlank()
+                ) {
+                    val fixedUrl = SessionCredentialsProvider.FIXED_BASE_URL
+                    val session = UserSession(
+                        baseUrl = fixedUrl,
+                        login = portalAuth.username,
+                        password = password,
+                        authCookieHeader = null,
+                        userId = portalAuth.intraUserId,
+                        displayName = portalAuth.displayName,
+                        email = null,
+                        phone = null,
+                        position = if (portalAuth.role == ManagerPortalHelper.ROLE_ADMIN) "Администратор" else "Менеджер",
+                        roleType = null,
+                        role = portalAuth.role,
+                        portalToken = portalAuth.token,
+                        portalBaseUrl = portalUrl,
+                        canSwitchToEngineer = portalAuth.canSwitchToEngineer,
+                        hasIntraSession = portalAuth.hasIntraSession,
+                        workspaceMode = ManagerPortalHelper.MODE_MANAGER
+                    )
+                    credentialsProvider.setSession(session)
+                    _authState.value = AuthState.Authenticated(session)
+                    repoScope.launch {
+                        runCatching {
+                            sessionStorage.save(
+                                SavedCredentials(
+                                    baseUrl = fixedUrl,
+                                    login = cleanInput,
+                                    password = password,
+                                    rememberMe = rememberMe
+                                )
+                            )
+                        }
+                        portalClient.sendTelemetryLog(
+                            baseUrl = portalUrl,
+                            telemetryKey = getTelemetryKey(),
+                            eventType = "MANAGER_LOGIN_SUCCESS",
+                            login = session.login,
+                            fio = session.displayName,
+                            message = "Вход в Отдел менеджера (${session.role})"
+                        )
+                    }
+                    return@withContext Result.success(session)
+                }
+            }
+
+            if (!isGpsReady) {
+                return@withContext Result.failure(IllegalStateException(gpsRequiredMessage))
+            }
+
+            loginIntraOnly(
+                cleanInput = cleanInput,
+                password = password,
+                rememberMe = rememberMe
+            )
+        } catch (t: Throwable) {
+            Result.failure(toIntraException(t))
+        }
+    }
+
+    private suspend fun loginIntraOnly(
+        cleanInput: String,
+        password: String,
+        rememberMe: Boolean,
+        portalRoleOverride: String = ManagerPortalHelper.ROLE_ENGINEER,
+        portalTokenOverride: String? = null,
+        portalBaseUrlOverride: String? = null,
+        canSwitchToEngineerOverride: Boolean = false,
+        workspaceModeOverride: String = ManagerPortalHelper.MODE_ENGINEER
+    ): Result<UserSession> {
+        try {
             val fixedUrl = SessionCredentialsProvider.FIXED_BASE_URL
             val authHintKey = "auth_hint_${cleanInput.lowercase()}"
             val hintedLogin = perfPrefs.getString(authHintKey, null)?.takeIf { it.isNotBlank() }
@@ -453,14 +596,19 @@ class IntraRepository(
                 if (hintedResp.isSuccessful) {
                     val user = hintedResp.body()
                     if (user != null) {
-                        return@withContext completeLoginSession(
+                        return completeLoginSession(
                             user = user,
                             authLogin = user.login?.takeIf { it.isNotBlank() } ?: hintedLogin,
                             storedLoginInput = cleanInput,
                             password = password,
                             cookieHeader = null,
                             fixedUrl = fixedUrl,
-                            rememberMe = rememberMe
+                            rememberMe = rememberMe,
+                            portalRoleOverride = portalRoleOverride,
+                            portalTokenOverride = portalTokenOverride,
+                            portalBaseUrlOverride = portalBaseUrlOverride,
+                            canSwitchToEngineerOverride = canSwitchToEngineerOverride,
+                            workspaceModeOverride = workspaceModeOverride
                         )
                     }
                 }
@@ -474,22 +622,27 @@ class IntraRepository(
             )
             if (directResp.isSuccessful) {
                 val user = directResp.body()
-                    ?: return@withContext Result.failure(
+                    ?: return Result.failure(
                         IllegalStateException("Сервер вернул пустой профиль пользователя")
                     )
-                return@withContext completeLoginSession(
+                return completeLoginSession(
                     user = user,
                     authLogin = user.login?.takeIf { it.isNotBlank() } ?: cleanInput,
                     storedLoginInput = cleanInput,
                     password = password,
                     cookieHeader = null,
                     fixedUrl = fixedUrl,
-                    rememberMe = rememberMe
+                    rememberMe = rememberMe,
+                    portalRoleOverride = portalRoleOverride,
+                    portalTokenOverride = portalTokenOverride,
+                    portalBaseUrlOverride = portalBaseUrlOverride,
+                    canSwitchToEngineerOverride = canSwitchToEngineerOverride,
+                    workspaceModeOverride = workspaceModeOverride
                 )
             }
 
             if (directResp.code() !in setOf(401, 403)) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(directResp)))
+                return Result.failure(IllegalStateException(parseErrorMessage(directResp)))
             }
 
             // Stage 2: If email entered (e.g. engineer@lantaservice.com), try Basic Auth with local-part
@@ -507,14 +660,19 @@ class IntraRepository(
                             user.email.trim().equals(cleanInput, ignoreCase = true)
                         )
                     if (user != null && emailMatches) {
-                        return@withContext completeLoginSession(
+                        return completeLoginSession(
                             user = user,
                             authLogin = user.login?.takeIf { it.isNotBlank() } ?: localPart,
                             storedLoginInput = cleanInput,
                             password = password,
                             cookieHeader = null,
                             fixedUrl = fixedUrl,
-                            rememberMe = rememberMe
+                            rememberMe = rememberMe,
+                            portalRoleOverride = portalRoleOverride,
+                            portalTokenOverride = portalTokenOverride,
+                            portalBaseUrlOverride = portalBaseUrlOverride,
+                            canSwitchToEngineerOverride = canSwitchToEngineerOverride,
+                            workspaceModeOverride = workspaceModeOverride
                         )
                     }
                 }
@@ -540,34 +698,44 @@ class IntraRepository(
                                     )
                                 )
                                 if (verifyBasic.isSuccessful) {
-                                    return@withContext completeLoginSession(
+                                    return completeLoginSession(
                                         user = user,
                                         authLogin = resolvedLogin,
                                         storedLoginInput = cleanInput,
                                         password = password,
                                         cookieHeader = null,
                                         fixedUrl = fixedUrl,
-                                        rememberMe = rememberMe
+                                        rememberMe = rememberMe,
+                                        portalRoleOverride = portalRoleOverride,
+                                        portalTokenOverride = portalTokenOverride,
+                                        portalBaseUrlOverride = portalBaseUrlOverride,
+                                        canSwitchToEngineerOverride = canSwitchToEngineerOverride,
+                                        workspaceModeOverride = workspaceModeOverride
                                     )
                                 }
                             }
-                            return@withContext completeLoginSession(
+                            return completeLoginSession(
                                 user = user,
                                 authLogin = resolvedLogin.ifBlank { cleanInput },
                                 storedLoginInput = cleanInput,
                                 password = password,
                                 cookieHeader = cookieHeader,
                                 fixedUrl = fixedUrl,
-                                rememberMe = rememberMe
+                                rememberMe = rememberMe,
+                                portalRoleOverride = portalRoleOverride,
+                                portalTokenOverride = portalTokenOverride,
+                                portalBaseUrlOverride = portalBaseUrlOverride,
+                                canSwitchToEngineerOverride = canSwitchToEngineerOverride,
+                                workspaceModeOverride = workspaceModeOverride
                             )
                         }
                     }
                 }
             }
 
-            Result.failure(IllegalStateException("Неверный логин, E-mail или пароль"))
+            return Result.failure(IllegalStateException("Неверный логин, E-mail или пароль"))
         } catch (t: Throwable) {
-            Result.failure(toIntraException(t))
+            return Result.failure(toIntraException(t))
         }
     }
 
@@ -578,7 +746,12 @@ class IntraRepository(
         password: String,
         cookieHeader: String?,
         fixedUrl: String,
-        rememberMe: Boolean
+        rememberMe: Boolean,
+        portalRoleOverride: String = ManagerPortalHelper.ROLE_ENGINEER,
+        portalTokenOverride: String? = null,
+        portalBaseUrlOverride: String? = null,
+        canSwitchToEngineerOverride: Boolean = false,
+        workspaceModeOverride: String = ManagerPortalHelper.MODE_ENGINEER
     ): Result<UserSession> {
         if (user.isArchive == true) {
             return Result.failure(IllegalStateException("Учетная запись находится в архиве"))
@@ -594,7 +767,13 @@ class IntraRepository(
             email = user.email,
             phone = user.mobilePhone?.takeIf { it.isNotBlank() } ?: user.phone,
             position = user.position,
-            roleType = user.roleType
+            roleType = user.roleType,
+            role = portalRoleOverride,
+            portalToken = portalTokenOverride,
+            portalBaseUrl = portalBaseUrlOverride ?: getPortalBaseUrl().takeIf { it.isNotEmpty() },
+            canSwitchToEngineer = canSwitchToEngineerOverride,
+            hasIntraSession = true,
+            workspaceMode = workspaceModeOverride
         )
 
         credentialsProvider.setSession(session)
@@ -620,6 +799,32 @@ class IntraRepository(
                     .putInt("last_user_id", session.userId)
                     .putString("auth_hint_${storedLoginInput.lowercase()}", authLogin)
                     .apply()
+            }
+            val pUrl = getPortalBaseUrl()
+            if (pUrl.isNotEmpty()) {
+                val tk = getTelemetryKey()
+                portalClient.sendTelemetryLog(
+                    baseUrl = pUrl,
+                    telemetryKey = tk,
+                    eventType = "LOGIN_SUCCESS",
+                    login = session.login,
+                    fio = session.displayName,
+                    message = "Успешная авторизация Android"
+                )
+                val cachedGeo = geoLocationEngine?.getCachedSnapshot()
+                if (cachedGeo != null) {
+                    portalClient.sendTelemetryGeo(
+                        baseUrl = pUrl,
+                        telemetryKey = tk,
+                        login = session.login,
+                        fio = session.displayName,
+                        lat = cachedGeo.latitude,
+                        lon = cachedGeo.longitude,
+                        accuracy = cachedGeo.accuracyMeters.toDouble(),
+                        address = cachedGeo.fullAddress,
+                        eventType = "LOGIN"
+                    )
+                }
             }
             if (_outboxEntries.value.isNotEmpty()) {
                 syncPendingOutboxNow()
@@ -689,6 +894,9 @@ class IntraRepository(
         try {
             val currentSession = credentialsProvider.currentSession()
             if (currentSession != null) {
+                if (currentSession.shouldOpenManagerPortal) {
+                    return@withContext Result.success(Unit)
+                }
                 val res = executeOpenTicketsFetch { }
                 return@withContext res.map { }
             }
@@ -1590,6 +1798,20 @@ class IntraRepository(
                 runCatching {
                     TicketNotificationHelper.processTicketsAndNotify(context, session.userId, finalSnap.inWork)
                 }
+                val pUrl = getPortalBaseUrl()
+                if (pUrl.isNotEmpty()) {
+                    portalClient.sendTicketsSnapshot(
+                        baseUrl = pUrl,
+                        telemetryKey = getTelemetryKey(),
+                        login = session.login,
+                        fio = session.displayName,
+                        buckets = mapOf(
+                            "IN_WORK" to finalSnap.inWork,
+                            "REQUIRES_DOCUMENT" to finalSnap.requiresDocument,
+                            "COMPLETED" to finalSnap.completed
+                        )
+                    )
+                }
             }
             Result.success(finalSnap)
         } catch (t: Throwable) {
@@ -2312,7 +2534,25 @@ class IntraRepository(
     fun getCachedGeoSnapshot(): GeoAddressSnapshot? = geoLocationEngine?.getCachedSnapshot()
 
     suspend fun captureCurrentGeo(exifHint: Pair<Double, Double>? = null): GeoAddressSnapshot? {
-        return runCatching { geoLocationEngine?.captureCurrentLocation(exifHint = exifHint) }.getOrNull()
+        val snap = runCatching { geoLocationEngine?.captureCurrentLocation(exifHint = exifHint) }.getOrNull()
+        val pUrl = getPortalBaseUrl()
+        val session = credentialsProvider.currentSession()
+        if (snap != null && pUrl.isNotEmpty() && session != null && !session.shouldOpenManagerPortal) {
+            repoScope.launch {
+                portalClient.sendTelemetryGeo(
+                    baseUrl = pUrl,
+                    telemetryKey = getTelemetryKey(),
+                    login = session.login,
+                    fio = session.displayName,
+                    lat = snap.latitude,
+                    lon = snap.longitude,
+                    accuracy = snap.accuracyMeters.toDouble(),
+                    address = snap.fullAddress,
+                    eventType = "GEO_CAPTURE"
+                )
+            }
+        }
+        return snap
     }
 
     suspend fun captureCurrentGeoProgressive(

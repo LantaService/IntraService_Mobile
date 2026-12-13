@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'intra_portal_sid';
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export const MOBILE_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function timingSafeStrEqual(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8');
@@ -24,10 +25,25 @@ export function verifyPassword(plainInput, storedPassword) {
   return timingSafeStrEqual(input, expected);
 }
 
+function parseLoginList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean);
+  }
+  return String(raw || '')
+    .split(/[,;\s]+/)
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export function buildAuthConfig(overrides = {}) {
   const secret = String(overrides.sessionSecret || process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
   const adminUsername = String(overrides.adminUsername || process.env.ADMIN_USERNAME || 'admin').trim();
   const adminPassword = String(overrides.adminPassword || process.env.ADMIN_PASSWORD || '').trim();
+  const adminDisplayName = String(overrides.adminDisplayName || process.env.ADMIN_DISPLAY_NAME || 'Администратор').trim();
+  const adminIntraLogins = parseLoginList(overrides.adminIntraLogins ?? process.env.ADMIN_INTRA_LOGINS ?? '');
+  const intraUpstreamUrl = String(overrides.intraUpstreamUrl || process.env.INTRA_UPSTREAM_URL || 'https://intra.lantaservice.com')
+    .trim()
+    .replace(/\/+$/, '');
 
   let managers = Array.isArray(overrides.managers) ? overrides.managers : null;
   if (!managers) {
@@ -43,7 +59,47 @@ export function buildAuthConfig(overrides = {}) {
       managers = [];
     }
   }
-  return { secret, adminUsername, adminPassword, managers };
+  return {
+    secret,
+    adminUsername,
+    adminPassword,
+    adminDisplayName,
+    adminIntraLogins,
+    intraUpstreamUrl,
+    managers
+  };
+}
+
+export function findConfiguredRoleEntry(login, authCfg) {
+  const clean = String(login || '').trim();
+  const lower = clean.toLowerCase();
+  if (!lower) return null;
+
+  if (lower === String(authCfg.adminUsername || '').trim().toLowerCase() || (authCfg.adminIntraLogins || []).includes(lower)) {
+    return {
+      username: clean,
+      displayName: authCfg.adminDisplayName || 'Администратор',
+      role: 'admin',
+      hasLocalPassword: Boolean(authCfg.adminPassword) && lower === String(authCfg.adminUsername || '').trim().toLowerCase(),
+      canSwitchToEngineer: true
+    };
+  }
+
+  for (const m of authCfg.managers || []) {
+    if (!m) continue;
+    const uname = String(m.username || '').trim();
+    const intraLogin = String(m.intraLogin || '').trim();
+    if ((uname && uname.toLowerCase() === lower) || (intraLogin && intraLogin.toLowerCase() === lower)) {
+      return {
+        username: uname || intraLogin,
+        displayName: String(m.displayName || uname || intraLogin).trim(),
+        role: 'manager',
+        hasLocalPassword: Boolean(m.password),
+        canSwitchToEngineer: false
+      };
+    }
+  }
+  return null;
 }
 
 export function authenticatePortalUser(username, password, authCfg) {
@@ -53,19 +109,32 @@ export function authenticatePortalUser(username, password, authCfg) {
 
   if (authCfg.adminPassword && timingSafeStrEqual(cleanUser.toLowerCase(), authCfg.adminUsername.toLowerCase())) {
     if (verifyPassword(cleanPass, authCfg.adminPassword)) {
-      return { username: authCfg.adminUsername, displayName: 'Администратор', role: 'admin' };
+      return {
+        username: authCfg.adminUsername,
+        displayName: authCfg.adminDisplayName || 'Администратор',
+        role: 'admin',
+        canSwitchToEngineer: true,
+        hasIntraSession: false
+      };
     }
     return null;
   }
 
   for (const m of authCfg.managers || []) {
-    if (!m || !m.username || !m.password) continue;
-    if (timingSafeStrEqual(cleanUser.toLowerCase(), String(m.username).trim().toLowerCase())) {
+    if (!m || !m.password) continue;
+    const candidates = [m.username, m.intraLogin]
+      .map((x) => String(x || '').trim())
+      .filter(Boolean);
+    const matched = candidates.some((c) => timingSafeStrEqual(cleanUser.toLowerCase(), c.toLowerCase()));
+    if (matched) {
       if (verifyPassword(cleanPass, m.password)) {
+        const canonical = String(m.username || m.intraLogin || cleanUser).trim();
         return {
-          username: String(m.username).trim(),
-          displayName: String(m.displayName || m.username).trim(),
-          role: 'manager'
+          username: canonical,
+          displayName: String(m.displayName || canonical).trim(),
+          role: 'manager',
+          canSwitchToEngineer: false,
+          hasIntraSession: false
         };
       }
       return null;
@@ -74,12 +143,58 @@ export function authenticatePortalUser(username, password, authCfg) {
   return null;
 }
 
-export function signSessionCookie(user, secret) {
+export async function verifyIntraServiceCredentials(login, password, upstreamUrl = 'https://intra.lantaservice.com') {
+  const cleanLogin = String(login || '').trim();
+  const cleanPass = String(password || '');
+  if (!cleanLogin || !cleanPass) {
+    return { ok: false, status: 400, error: 'Не указаны логин или пароль' };
+  }
+  const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
+  const basic = Buffer.from(`${cleanLogin}:${cleanPass}`, 'utf8').toString('base64');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const resp = await fetch(`${base}/api/user?getcurrentuserinfo=true`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        Accept: 'application/json'
+      },
+      signal: controller.signal
+    });
+    if (resp.status === 401 || resp.status === 403) {
+      return { ok: false, status: resp.status, error: 'Неверный логин или пароль IntraService' };
+    }
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
+    }
+    const data = await resp.json().catch(() => ({}));
+    const userObj = (Array.isArray(data?.Users) && data.Users[0]) || data?.User || data || {};
+    const displayName = String(userObj.Name || userObj.FullName || userObj.DisplayName || '').trim();
+    const resolvedLogin = String(userObj.Login || userObj.Email || cleanLogin).trim();
+    const userId = Number(userObj.Id || 0) || 0;
+    return {
+      ok: true,
+      status: 200,
+      userId,
+      login: resolvedLogin || cleanLogin,
+      displayName: displayName || resolvedLogin || cleanLogin
+    };
+  } catch (err) {
+    return { ok: false, status: 502, error: err?.name === 'AbortError' ? 'TIMEOUT' : (err?.message || 'NETWORK_ERROR') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {
   const payloadObj = {
     u: user.username,
     d: user.displayName,
     r: user.role,
-    exp: Date.now() + SESSION_TTL_MS
+    i: Boolean(user.hasIntraSession),
+    c: user.role === 'admin',
+    exp: Date.now() + ttlMs
   };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
@@ -97,10 +212,22 @@ export function verifySessionCookie(token, secret) {
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     if (!parsed || !parsed.u || !parsed.r || Number(parsed.exp) < Date.now()) return null;
-    return { username: parsed.u, displayName: parsed.d || parsed.u, role: parsed.r };
+    return {
+      username: parsed.u,
+      displayName: parsed.d || parsed.u,
+      role: parsed.r,
+      hasIntraSession: Boolean(parsed.i),
+      canSwitchToEngineer: parsed.r === 'admin'
+    };
   } catch {
     return null;
   }
+}
+
+export function extractBearerToken(headerValue) {
+  const raw = String(headerValue || '').trim();
+  if (!raw.toLowerCase().startsWith('bearer ')) return '';
+  return raw.slice(7).trim();
 }
 
 export function parseCookies(headerValue) {

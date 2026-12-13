@@ -1,11 +1,112 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = '';
-export const APP_VERSION = '2.10.2';
-export const APP_BUILD = 41;
+export const APP_VERSION = '2.11.0';
+export const APP_BUILD = 42;
+
+const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';
+const LS_TELEMETRY_KEY = 'intra_pwa_telemetry_key';
+
+export function normalizePortalBaseUrl(rawUrl) {
+  const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `https://${clean}`;
+}
+
+export function bootstrapPortalUrlFromQuery() {
+  if (typeof window === 'undefined' || !window.location) return;
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const vps = params.get('vps');
+    const tk = params.get('tk');
+    let changed = false;
+    if (vps != null) {
+      const normalized = normalizePortalBaseUrl(vps);
+      savePortalBaseUrl(normalized);
+      params.delete('vps');
+      changed = true;
+    }
+    if (tk != null) {
+      saveTelemetryKey(String(tk).trim());
+      params.delete('tk');
+      changed = true;
+    }
+    if (changed && window.history?.replaceState) {
+      const qs = params.toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  } catch {
+    // Ignore storage/history errors
+  }
+}
+
+export function savePortalBaseUrl(rawUrl) {
+  const normalized = normalizePortalBaseUrl(rawUrl);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (normalized) {
+        localStorage.setItem(LS_PORTAL_BASE_URL, normalized);
+      } else {
+        localStorage.removeItem(LS_PORTAL_BASE_URL);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return normalized;
+}
+
+export function saveTelemetryKey(key) {
+  const clean = String(key || '').trim();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (clean) {
+        localStorage.setItem(LS_TELEMETRY_KEY, clean);
+      } else {
+        localStorage.removeItem(LS_TELEMETRY_KEY);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return clean;
+}
+
+export function resolveTelemetryKey() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return String(localStorage.getItem(LS_TELEMETRY_KEY) || '').trim();
+    }
+  } catch {
+    // Ignore
+  }
+  return '';
+}
+
+export function resolvePortalBaseUrl() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = normalizePortalBaseUrl(localStorage.getItem(LS_PORTAL_BASE_URL));
+      if (saved) return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  const configured = normalizePortalBaseUrl(SERVER_GATEWAY_BASE_URL);
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && window.location) {
+    const host = String(window.location.hostname || '').toLowerCase();
+    if (host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.github.io')) {
+      return String(window.location.origin || '').replace(/\/+$/, '');
+    }
+  }
+  return '';
+}
 
 export function resolveIntraBaseUrl() {
-  const configured = String(SERVER_GATEWAY_BASE_URL || '').trim().replace(/\/+$/, '');
+  const configured = normalizePortalBaseUrl(SERVER_GATEWAY_BASE_URL);
   if (configured) return `${configured}/intra-api`;
   if (typeof window !== 'undefined' && window.location) {
     const host = String(window.location.hostname || '').toLowerCase();
@@ -17,15 +118,7 @@ export function resolveIntraBaseUrl() {
 }
 
 export function resolveTelemetryBaseUrl() {
-  const configured = String(SERVER_GATEWAY_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  if (typeof window !== 'undefined' && window.location) {
-    const host = String(window.location.hostname || '').toLowerCase();
-    if (host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.github.io')) {
-      return window.location.origin;
-    }
-  }
-  return '';
+  return resolvePortalBaseUrl();
 }
 
 export const ALLOWED_LIST_STATUS_NAMES = [

@@ -253,9 +253,11 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.10.2'));
-  assert.ok(swJs.includes("'intra-pwa-2.10.2"));
+  assert.ok(indexHtml.includes('?v=2.11.0'));
+  assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
+  assert.ok(swJs.includes("'intra-pwa-2.11.0"));
   assert.ok(swJs.includes('./js/telemetry.js'));
+  assert.ok(swJs.includes('./js/manager-portal.js'));
   assert.ok(swJs.includes("cache: 'no-cache'"));
   assert.ok(swJs.includes('notificationclick'));
 });
@@ -931,6 +933,40 @@ test('2.10.2 detail cache skips heavy tasktype on cached schema and deduplicates
   assert.equal(taskCallsAfter.length, 2);
   assert.equal(taskCallsAfter[1].includes('tasktype'), false);
   assert.equal(ttCallsAfter.length, 1);
+});
+
+test('2.11.0 in-app Manager Portal role routing, portal URL normalization, and surname pills', async () => {
+  const {
+    isAdminRole,
+    isManagerRole,
+    shouldOpenManagerPortal,
+    shortSurnameLabel
+  } = await import('../js/manager-portal.js');
+  const { normalizePortalBaseUrl } = await import('../js/constants.js');
+
+  assert.equal(normalizePortalBaseUrl('app.lantaservice.com/'), 'https://app.lantaservice.com');
+  assert.equal(normalizePortalBaseUrl('http://127.0.0.1:8080///'), 'http://127.0.0.1:8080');
+  assert.equal(normalizePortalBaseUrl(''), '');
+
+  const eng = { role: 'engineer', workspaceMode: 'engineer' };
+  const mgr = { role: 'manager', workspaceMode: 'manager' };
+  const admDefault = { role: 'admin', workspaceMode: 'manager' };
+  const admSwitched = { role: 'admin', workspaceMode: 'engineer' };
+
+  assert.equal(isManagerRole(eng), false);
+  assert.equal(shouldOpenManagerPortal(eng), false);
+
+  assert.equal(isManagerRole(mgr), true);
+  assert.equal(isAdminRole(mgr), false);
+  assert.equal(shouldOpenManagerPortal(mgr), true);
+
+  assert.equal(isManagerRole(admDefault), true);
+  assert.equal(isAdminRole(admDefault), true);
+  assert.equal(shouldOpenManagerPortal(admDefault), true);
+  assert.equal(shouldOpenManagerPortal(admSwitched), false);
+
+  assert.equal(shortSurnameLabel('Петухов Максим Андреевич', 'm.petukhov'), 'Петухов М.');
+  assert.equal(shortSurnameLabel('', 'm.petukhov'), 'm.petukhov');
 });
 
 test('all PWA JS modules and service worker pass node --check syntax validation', () => {

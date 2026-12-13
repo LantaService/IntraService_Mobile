@@ -16,6 +16,7 @@ final class IntraRepository: ObservableObject {
     @Published var forcedLogoutNotice: String?
 
     let api = IntraApiClient()
+    let portalClient = ManagerPortalClient()
     private var statusesById: [Int: TaskStatusDto] = [:]
     private var hasFullStatusCatalog = false
     private var detailCache: [Int: TicketDetail] = [:]
@@ -44,7 +45,7 @@ final class IntraRepository: ObservableObject {
             self.taskTypeFieldsCache[k] = v
             self.taskTypeFetchedKeys.insert(k)
         }
-        if let uid = savedSession?.userId {
+        if let uid = savedSession?.userId, uid > 0, savedSession?.shouldOpenManagerPortal != true {
             let merged = mergedCachedTickets(userId: uid)
             self.tickets = merged
             self.bucketTickets = Self.hydratedCachedBuckets(userId: uid, fallbackTickets: merged)
@@ -121,28 +122,258 @@ final class IntraRepository: ObservableObject {
         return IntraDomainLogic.mergeActiveWithAppCompletedRepaired(activeTickets: base, appCompletedRepaired: completed30)
     }
 
-    func login(rawLogin: String, password: String, rememberMe: Bool) async throws -> UserSession {
-        let session = try await api.login(rawLogin: rawLogin, password: password)
+    func getPortalBaseUrl() -> String {
+        KeychainStorage.loadPortalBaseUrl()
+    }
+
+    func getTelemetryKey() -> String {
+        KeychainStorage.loadTelemetryKey()
+    }
+
+    func savePortalConfig(baseUrl: String, telemetryKey: String) {
+        KeychainStorage.savePortalBaseUrl(baseUrl)
+        KeychainStorage.saveTelemetryKey(telemetryKey)
+    }
+
+    func checkPortalConfig(baseUrl: String) async throws -> String {
+        try await portalClient.checkConfig(baseUrl: baseUrl)
+    }
+
+    func reportEngineerGeoIfConfigured(_ snap: GeoAddressSnapshot?, eventType: String = "GEO_CAPTURE", ticketId: Int? = nil) {
+        guard let snap,
+              let session = currentSession,
+              !session.shouldOpenManagerPortal else { return }
+        let pUrl = getPortalBaseUrl()
+        guard !pUrl.isEmpty else { return }
+        let tk = getTelemetryKey()
+        let login = session.login
+        let fio = session.displayName
+        Task { [portalClient] in
+            await portalClient.sendTelemetryGeo(
+                baseUrl: pUrl,
+                telemetryKey: tk,
+                login: login,
+                fio: fio,
+                lat: snap.latitude,
+                lon: snap.longitude,
+                accuracy: snap.accuracyMeters,
+                address: snap.fullAddress,
+                eventType: eventType,
+                ticketId: ticketId
+            )
+        }
+    }
+
+    func switchAdminWorkspaceMode(toEngineer: Bool) async throws {
+        guard let cur = currentSession else {
+            throw IntraApiError.unauthorized("Требуется авторизация")
+        }
+        guard cur.isAdminRole else {
+            throw IntraApiError.invalidPayload("Доступно только администратору")
+        }
+        if !toEngineer {
+            let updated = UserSession(
+                baseUrl: cur.baseUrl,
+                login: cur.login,
+                password: cur.password,
+                authCookieHeader: cur.authCookieHeader,
+                userId: cur.userId,
+                displayName: cur.displayName,
+                email: cur.email,
+                phone: cur.phone,
+                position: cur.position,
+                roleType: cur.roleType,
+                role: cur.role,
+                portalToken: cur.portalToken,
+                portalBaseUrl: cur.portalBaseUrl,
+                canSwitchToEngineer: true,
+                hasIntraSession: cur.hasIntraSession,
+                workspaceMode: "manager"
+            )
+            currentSession = updated
+            api.currentCredentials = updated
+            KeychainStorage.saveSession(updated)
+            return
+        }
+        if cur.userId > 0 && cur.hasIntraSession {
+            let updated = UserSession(
+                baseUrl: cur.baseUrl,
+                login: cur.login,
+                password: cur.password,
+                authCookieHeader: cur.authCookieHeader,
+                userId: cur.userId,
+                displayName: cur.displayName,
+                email: cur.email,
+                phone: cur.phone,
+                position: cur.position,
+                roleType: cur.roleType,
+                role: cur.role,
+                portalToken: cur.portalToken,
+                portalBaseUrl: cur.portalBaseUrl,
+                canSwitchToEngineer: true,
+                hasIntraSession: true,
+                workspaceMode: "engineer"
+            )
+            currentSession = updated
+            api.currentCredentials = updated
+            KeychainStorage.saveSession(updated)
+            hydrateEngineerCaches(userId: updated.userId)
+            startPrefetchBuckets()
+            return
+        }
+        guard !cur.login.isEmpty && !cur.password.isEmpty else {
+            throw IntraApiError.invalidPayload("Для режима инженера требуется вход по корпоративному логину IntraService")
+        }
+        let intra = try await api.login(rawLogin: cur.login, password: cur.password)
+        let mergedSession = UserSession(
+            baseUrl: intra.baseUrl,
+            login: intra.login,
+            password: intra.password,
+            authCookieHeader: intra.authCookieHeader,
+            userId: intra.userId,
+            displayName: intra.displayName,
+            email: intra.email,
+            phone: intra.phone,
+            position: intra.position,
+            roleType: intra.roleType,
+            role: cur.role,
+            portalToken: cur.portalToken,
+            portalBaseUrl: cur.portalBaseUrl,
+            canSwitchToEngineer: true,
+            hasIntraSession: true,
+            workspaceMode: "engineer"
+        )
+        currentSession = mergedSession
+        api.currentCredentials = mergedSession
+        KeychainStorage.saveSession(mergedSession)
+        hydrateEngineerCaches(userId: mergedSession.userId)
+        startPrefetchBuckets()
+    }
+
+    private func hydrateEngineerCaches(userId: Int) {
+        let merged = mergedCachedTickets(userId: userId)
+        tickets = merged
+        bucketTickets = Self.hydratedCachedBuckets(userId: userId, fallbackTickets: merged)
+        filteredListTickets = merged
+        filterCache = [.all: merged]
+        selectedFilter = .all
+        outboxEntries = OfflineStore.shared.loadOutbox(userId: userId)
+        for d in OfflineStore.shared.loadDetailCache(userId: userId) {
+            detailCache[d.id] = d
+        }
+    }
+
+    func login(rawLogin: String, password: String, rememberMe: Bool, isGpsReady: Bool = true) async throws -> UserSession {
+        let cleanLogin = rawLogin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanLogin.isEmpty, !password.isEmpty else {
+            throw IntraApiError.invalidPayload("Укажите логин или E-mail и пароль")
+        }
+        let portalUrl = getPortalBaseUrl()
+        if !portalUrl.isEmpty {
+            let portalAuth: PortalAppAuthResult?
+            do {
+                portalAuth = try await portalClient.appAuth(baseUrl: portalUrl, login: cleanLogin, password: password)
+            } catch let rejected as ManagerPortalError {
+                if case .authRejected = rejected {
+                    throw rejected
+                }
+                portalAuth = nil
+            } catch {
+                portalAuth = nil
+            }
+
+            if let pa = portalAuth,
+               (pa.role == "manager" || pa.role == "admin"),
+               let tok = pa.token, !tok.isEmpty {
+                let portalSession = UserSession(
+                    baseUrl: IntraConfig.fixedBaseURL,
+                    login: pa.username,
+                    password: password,
+                    authCookieHeader: nil,
+                    userId: pa.intraUserId,
+                    displayName: pa.displayName,
+                    email: nil,
+                    phone: nil,
+                    position: pa.role == "admin" ? "Администратор" : "Менеджер",
+                    roleType: nil,
+                    role: pa.role,
+                    portalToken: tok,
+                    portalBaseUrl: portalUrl,
+                    canSwitchToEngineer: pa.canSwitchToEngineer,
+                    hasIntraSession: pa.hasIntraSession,
+                    workspaceMode: "manager"
+                )
+                api.currentCredentials = portalSession
+                currentSession = portalSession
+                forcedLogoutNotice = nil
+                KeychainStorage.saveSession(portalSession)
+                if rememberMe {
+                    KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
+                } else {
+                    KeychainStorage.saveRememberedCreds(.init(login: "", password: "", rememberMe: false))
+                }
+                let tk = getTelemetryKey()
+                Task { [portalClient] in
+                    await portalClient.sendTelemetryLog(
+                        baseUrl: portalUrl,
+                        telemetryKey: tk,
+                        eventType: "MANAGER_LOGIN_SUCCESS",
+                        login: portalSession.login,
+                        fio: portalSession.displayName,
+                        message: "Вход в Отдел менеджера (\(portalSession.role))"
+                    )
+                }
+                return portalSession
+            }
+        }
+
+        if !isGpsReady {
+            throw IntraApiError.invalidPayload("Для входа инженера требуется включённая геолокация.")
+        }
+
+        let baseSession = try await api.login(rawLogin: cleanLogin, password: password)
+        let session = UserSession(
+            baseUrl: baseSession.baseUrl,
+            login: baseSession.login,
+            password: baseSession.password,
+            authCookieHeader: baseSession.authCookieHeader,
+            userId: baseSession.userId,
+            displayName: baseSession.displayName,
+            email: baseSession.email,
+            phone: baseSession.phone,
+            position: baseSession.position,
+            roleType: baseSession.roleType,
+            role: "engineer",
+            portalToken: nil,
+            portalBaseUrl: portalUrl.isEmpty ? nil : portalUrl,
+            canSwitchToEngineer: false,
+            hasIntraSession: true,
+            workspaceMode: "engineer"
+        )
         api.currentCredentials = session
         currentSession = session
         forcedLogoutNotice = nil
         KeychainStorage.saveSession(session)
         if rememberMe {
-            KeychainStorage.saveRememberedCreds(.init(login: rawLogin.trimmingCharacters(in: .whitespaces), password: password, rememberMe: true))
+            KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
         } else {
             KeychainStorage.saveRememberedCreds(.init(login: "", password: "", rememberMe: false))
         }
-        let merged = mergedCachedTickets(userId: session.userId)
-        tickets = merged
-        bucketTickets = Self.hydratedCachedBuckets(userId: session.userId, fallbackTickets: merged)
-        filteredListTickets = merged
-        filterCache = [.all: merged]
-        selectedFilter = .all
-        outboxEntries = OfflineStore.shared.loadOutbox(userId: session.userId)
-        for d in OfflineStore.shared.loadDetailCache(userId: session.userId) {
-            detailCache[d.id] = d
-        }
+        hydrateEngineerCaches(userId: session.userId)
         startPrefetchBuckets()
+        if !portalUrl.isEmpty {
+            let tk = getTelemetryKey()
+            Task { [portalClient] in
+                await portalClient.sendTelemetryLog(
+                    baseUrl: portalUrl,
+                    telemetryKey: tk,
+                    eventType: "LOGIN_SUCCESS",
+                    login: session.login,
+                    fio: session.displayName,
+                    message: "Успешная авторизация iOS"
+                )
+            }
+        }
         return session
     }
 
@@ -643,6 +874,21 @@ final class IntraRepository: ObservableObject {
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
         refreshOutboxState()
         prefetchTopTicketDetails(userId: session.userId, buckets: finalBuckets)
+        let pUrl = getPortalBaseUrl()
+        if !pUrl.isEmpty && !session.shouldOpenManagerPortal {
+            let tk = getTelemetryKey()
+            let loginVal = session.login
+            let fioVal = session.displayName
+            Task { [portalClient] in
+                await portalClient.sendTicketsSnapshot(
+                    baseUrl: pUrl,
+                    telemetryKey: tk,
+                    login: loginVal,
+                    fio: fioVal,
+                    buckets: finalBuckets
+                )
+            }
+        }
         await NotificationManager.shared.processTicketsAndSchedule(userId: session.userId, tickets: finalInWork)
     }
 
@@ -917,7 +1163,7 @@ final class IntraRepository: ObservableObject {
     }
 
     func refreshForBackgroundAppRefresh() async -> Bool {
-        guard currentSession != nil else { return false }
+        guard let session = currentSession, !session.shouldOpenManagerPortal else { return false }
         do {
             try await loadAllTicketBuckets()
             return true

@@ -1511,7 +1511,9 @@ struct TaskDetailView: View {
         isLoading = (detail == nil)
         loadError = nil
         Task {
-            geoSnapshot = await locationService.captureFreshSnapshot()
+            let snap = await locationService.captureFreshSnapshot()
+            geoSnapshot = snap
+            repository.reportEngineerGeoIfConfigured(snap, eventType: "DETAIL_OPEN", ticketId: taskId)
         }
         do {
             let loaded = try await repository.loadTicketDetailFast(taskId: taskId, forceRefresh: forceRefresh)

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <link rel="stylesheet" href="./leaflet.css">
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #DCE8F5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .mgr-pill-wrap, .mgr-pin-wrap { background: transparent; border: none; }
+    .mgr-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 8px; border-radius: 999px;
+      background: #fff; border: 2px solid #1A6FB5;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
+      font-size: 11px; font-weight: 700; color: #0F172A; white-space: nowrap;
+    }
+    .mgr-pill.offline { border-color: #94A3B8; opacity: 0.92; }
+    .mgr-pill.selected { background: #1A6FB5; color: #fff; transform: scale(1.06); }
+    .mgr-dot { width: 8px; height: 8px; border-radius: 999px; background: #16A34A; flex-shrink: 0; }
+    .mgr-pill.offline .mgr-dot { background: #94A3B8; }
+    .mgr-cnt { padding: 1px 6px; border-radius: 999px; background: #E0F2FE; color: #0369A1; font-size: 10px; }
+    .mgr-cnt.overdue { background: #DC2626; color: #fff; }
+    .mgr-pill.selected .mgr-cnt { background: rgba(255, 255, 255, 0.25); color: #fff; }
+    .mgr-pin {
+      width: 22px; height: 22px; border-radius: 999px;
+      background: #1A6FB5; color: #fff; border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
+      font-size: 10px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .mgr-pin.active { width: 30px; height: 30px; background: #DC2626; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="./leaflet.js"></script>
+  <script>
+    (function () {
+      var map = null;
+      var layerGroup = null;
+      var currentStyle = null;
+
+      function esc(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function shortLabel(fio, login) {
+        var clean = String(fio || '').trim();
+        if (!clean) return String(login || 'Инженер').slice(0, 14);
+        var parts = clean.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) return parts[0] + ' ' + parts[1].charAt(0).toUpperCase() + '.';
+        return parts[0].slice(0, 16);
+      }
+
+      function notifySelectEngineer(login) {
+        try {
+          if (window.AndroidMapBridge && window.AndroidMapBridge.onEngineerSelected) {
+            window.AndroidMapBridge.onEngineerSelected(String(login || ''));
+          }
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mapBridge) {
+            window.webkit.messageHandlers.mapBridge.postMessage({ type: 'selectEngineer', login: String(login || '') });
+          }
+        } catch (e) {}
+      }
+
+      function notifySelectPoint(idx) {
+        try {
+          if (window.AndroidMapBridge && window.AndroidMapBridge.onHistoryPointSelected) {
+            window.AndroidMapBridge.onHistoryPointSelected(Number(idx));
+          }
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mapBridge) {
+            window.webkit.messageHandlers.mapBridge.postMessage({ type: 'selectPoint', index: Number(idx) });
+          }
+        } catch (e) {}
+      }
+
+      function ensureMap(styleKey) {
+        var style = styleKey === 'osm' ? 'osm' : 'yandex';
+        if (map && currentStyle !== style) {
+          try { map.remove(); } catch (e) {}
+          map = null;
+          layerGroup = null;
+        }
+        if (!map) {
+          var isYandex = style === 'yandex';
+          map = L.map('map', {
+            crs: isYandex ? L.CRS.EPSG3395 : L.CRS.EPSG3857,
+            zoomControl: false,
+            attributionControl: false
+          }).setView([55.7558, 37.6173], 10);
+          var url = isYandex
+            ? 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU'
+            : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+          L.tileLayer(url, { maxZoom: 19 }).addTo(map);
+          layerGroup = L.layerGroup().addTo(map);
+          currentStyle = style;
+        }
+        setTimeout(function () { try { map && map.invalidateSize(); } catch (e) {} }, 40);
+      }
+
+      window.renderLiveMap = function (engineers, selectedLogin, mapStyle) {
+        ensureMap(mapStyle);
+        layerGroup.clearLayers();
+        var list = Array.isArray(engineers) ? engineers : [];
+        var bounds = [];
+        var selObj = null;
+        for (var i = 0; i < list.length; i++) {
+          var e = list[i];
+          var lat = Number(e.lastLat);
+          var lon = Number(e.lastLon);
+          if (!isFinite(lat) || !isFinite(lon)) continue;
+          bounds.push([lat, lon]);
+          var isSel = selectedLogin && e.login === selectedLogin;
+          if (isSel) selObj = { lat: lat, lon: lon };
+          var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
+            + '<span class="mgr-dot"></span>'
+            + '<span>' + esc(shortLabel(e.fio, e.login)) + '</span>'
+            + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
+            + '</div>';
+          var icon = L.divIcon({ className: 'mgr-pill-wrap', html: html, iconSize: [140, 32], iconAnchor: [70, 16] });
+          (function (loginVal) {
+            var m = L.marker([lat, lon], { icon: icon, zIndexOffset: isSel ? 900 : 100 });
+            m.on('click', function () { notifySelectEngineer(loginVal); });
+            m.addTo(layerGroup);
+          })(e.login);
+        }
+        if (selObj) {
+          map.setView([selObj.lat, selObj.lon], Math.max(14, map.getZoom()), { animate: true });
+        } else if (bounds.length === 1) {
+          map.setView(bounds[0], 14);
+        } else if (bounds.length > 1) {
+          map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+        }
+      };
+
+      window.renderHistoryMap = function (points, activeIdx, mapStyle) {
+        ensureMap(mapStyle);
+        layerGroup.clearLayers();
+        var raw = Array.isArray(points) ? points : [];
+        var coords = [];
+        var valid = [];
+        for (var i = 0; i < raw.length; i++) {
+          var p = raw[i];
+          var lat = Number(p.lat);
+          var lon = Number(p.lon);
+          if (!isFinite(lat) || !isFinite(lon)) continue;
+          coords.push([lat, lon]);
+          valid.push({ lat: lat, lon: lon, idx: i });
+        }
+        if (coords.length > 1) {
+          L.polyline(coords, { color: '#1A6FB5', weight: 4, opacity: 0.85 }).addTo(layerGroup);
+        }
+        var target = null;
+        for (var j = 0; j < valid.length; j++) {
+          var pt = valid[j];
+          var isCur = j === activeIdx;
+          if (isCur) target = pt;
+          var icon = L.divIcon({
+            className: 'mgr-pin-wrap',
+            html: '<div class="mgr-pin ' + (isCur ? 'active' : '') + '">' + (j + 1) + '</div>',
+            iconSize: isCur ? [30, 30] : [22, 22],
+            iconAnchor: isCur ? [15, 15] : [11, 11]
+          });
+          (function (pos) {
+            var m = L.marker([pt.lat, pt.lon], { icon: icon, zIndexOffset: isCur ? 1000 : pos });
+            m.on('click', function () { notifySelectPoint(pos); });
+            m.addTo(layerGroup);
+          })(j);
+        }
+        if (target) {
+          map.setView([target.lat, target.lon], Math.max(14, map.getZoom()), { animate: true });
+        } else if (coords.length === 1) {
+          map.setView(coords[0], 14);
+        } else if (coords.length > 1) {
+          map.fitBounds(coords, { padding: [32, 32], maxZoom: 15 });
+        }
+      };
+
+      ensureMap('yandex');
+    })();
+  </script>
+</body>
+</html>

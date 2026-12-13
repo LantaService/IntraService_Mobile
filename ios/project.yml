@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "2.10.2"
-    CURRENT_PROJECT_VERSION: "41"
+    MARKETING_VERSION: "2.11.0"
+    CURRENT_PROJECT_VERSION: "42"
     SWIFT_VERSION: "5.9"
     SWIFT_STRICT_CONCURRENCY: minimal
     TARGETED_DEVICE_FAMILY: "1"
@@ -23,6 +23,9 @@ targets:
     sources:
       - path: IntraServiceMobile/Sources
       - path: IntraServiceMobile/Resources/Assets.xcassets
+      - path: IntraServiceMobile/Resources/manager_map
+        buildPhase: resources
+        type: folder
     info:
       path: IntraServiceMobile/Info.plist
     settings:

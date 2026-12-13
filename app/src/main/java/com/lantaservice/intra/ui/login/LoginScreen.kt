@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -370,7 +373,9 @@ fun LoginScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (isServiceDisabled) {
+                                    text = if (state.portalBaseUrl.isNotBlank()) {
+                                        "Для выездных инженеров требуется включённая геолокация. Менеджеры могут войти без GPS."
+                                    } else if (isServiceDisabled) {
                                         "Авторизация заблокирована до включения геолокации на устройстве. Включите местоположение в настройках телефона или в шторке быстрых настроек."
                                     } else {
                                         "Авторизация заблокирована до подтверждения геолокации. Предоставьте доступ к местоположению, чтобы войти в приложение."
@@ -488,7 +493,7 @@ fun LoginScreen(
                             focusManager.clearFocus()
                             viewModel.submit(locationStatus)
                         },
-                        enabled = !state.isLoading && locationStatus == LocationAccessStatus.READY,
+                        enabled = !state.isLoading && (locationStatus == LocationAccessStatus.READY || state.portalBaseUrl.isNotBlank()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -545,9 +550,93 @@ fun LoginScreen(
                     }
                 }
 
+                var versionTapCount by remember { mutableStateOf(0) }
+                var lastTapMs by remember { mutableStateOf(0L) }
+                var showVpsDialog by remember { mutableStateOf(false) }
+                var draftVpsUrl by remember(state.portalBaseUrl) { mutableStateOf(state.portalBaseUrl) }
+                var draftTelemetryKey by remember(state.telemetryKey) { mutableStateOf(state.telemetryKey) }
+                var vpsStatusNote by remember { mutableStateOf<String?>(null) }
+
+                if (showVpsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showVpsDialog = false },
+                        title = { Text("Сервер Отдела менеджера (VPS)") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Укажите адрес вашего VPS (например, https://app.lantaservice.com) для Отдела менеджера, карты GPS и скрытых логов.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IntraColors.TextSecondary
+                                )
+                                OutlinedTextField(
+                                    value = draftVpsUrl,
+                                    onValueChange = { draftVpsUrl = it },
+                                    singleLine = true,
+                                    label = { Text("Адрес сервера (URL)") },
+                                    placeholder = { Text("https://app.lantaservice.com") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = draftTelemetryKey,
+                                    onValueChange = { draftTelemetryKey = it },
+                                    singleLine = true,
+                                    label = { Text("Ключ X-Telemetry-Key (опционально)") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (!vpsStatusNote.isNullOrBlank()) {
+                                    Text(
+                                        text = vpsStatusNote.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = IntraColors.BrandPrimary
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                vpsStatusNote = "Проверка подключения..."
+                                viewModel.savePortalConfig(draftVpsUrl, draftTelemetryKey) { ok, msg ->
+                                    vpsStatusNote = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    if (ok) showVpsDialog = false
+                                }
+                            }) {
+                                Text("Проверить и сохранить")
+                            }
+                        },
+                        dismissButton = {
+                            Row {
+                                TextButton(onClick = {
+                                    draftVpsUrl = ""
+                                    draftTelemetryKey = ""
+                                    viewModel.savePortalConfig("", "") { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        showVpsDialog = false
+                                    }
+                                }) {
+                                    Text("Сбросить")
+                                }
+                                TextButton(onClick = { showVpsDialog = false }) {
+                                    Text("Закрыть")
+                                }
+                            }
+                        }
+                    )
+                }
+
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.16f)
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.clickable {
+                        val now = System.currentTimeMillis()
+                        versionTapCount = if (now - lastTapMs <= 3000L) versionTapCount + 1 else 1
+                        lastTapMs = now
+                        if (versionTapCount >= 5) {
+                            versionTapCount = 0
+                            vpsStatusNote = null
+                            showVpsDialog = true
+                        }
+                    }
                 ) {
                     Text(
                         text = "Версия ${BuildConfig.VERSION_NAME}",

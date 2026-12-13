@@ -1,4 +1,4 @@
-import { APP_VERSION, resolveTelemetryBaseUrl } from './constants.js';
+import { APP_VERSION, resolveTelemetryBaseUrl, resolveTelemetryKey } from './constants.js';
 
 const SECRET_KEY_RE = /(pass|auth|token|cookie|secret)/i;
 
@@ -41,9 +41,12 @@ class TelemetryClientImpl {
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl || typeof fetch !== 'function') return false;
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      const tk = resolveTelemetryKey();
+      if (tk) headers['X-Telemetry-Key'] = tk;
       const resp = await fetch(`${baseUrl}${endpointPath}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload),
         keepalive: true
       });

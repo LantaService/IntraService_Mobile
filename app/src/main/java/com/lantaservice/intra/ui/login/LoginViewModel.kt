@@ -22,7 +22,9 @@ data class LoginUiState(
     val rememberMe: Boolean = true,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val showVpnSettingsHint: Boolean = false
+    val showVpnSettingsHint: Boolean = false,
+    val portalBaseUrl: String = "",
+    val telemetryKey: String = ""
 )
 
 class LoginViewModel(
@@ -41,7 +43,9 @@ class LoginViewModel(
                 serverHost = repository.serverDisplayHost(),
                 login = saved?.login.orEmpty(),
                 password = saved?.password.orEmpty(),
-                rememberMe = saved?.rememberMe ?: true
+                rememberMe = saved?.rememberMe ?: true,
+                portalBaseUrl = repository.getPortalBaseUrl(),
+                telemetryKey = repository.getTelemetryKey()
             )
         }
     )
@@ -108,15 +112,40 @@ class LoginViewModel(
         }
     }
 
+    fun savePortalConfig(baseUrl: String, telemetryKey: String, onResult: (Boolean, String) -> Unit) {
+        val cleanUrl = baseUrl.trim()
+        val cleanKey = telemetryKey.trim()
+        repository.savePortalConfig(cleanUrl, cleanKey)
+        _uiState.update {
+            it.copy(
+                portalBaseUrl = repository.getPortalBaseUrl(),
+                telemetryKey = repository.getTelemetryKey()
+            )
+        }
+        if (cleanUrl.isEmpty()) {
+            onResult(true, "Адрес сервера VPS сброшен")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.checkPortalConfig(cleanUrl)
+            res.onSuccess {
+                onResult(true, "Сервер VPS подключён и сохранён")
+            }.onFailure { err ->
+                onResult(false, "Адрес сохранён, но сервер пока недоступен: ${err.message ?: "ошибка сети"}")
+            }
+        }
+    }
+
     fun submit(locationStatus: LocationAccessStatus = LocationAccessStatus.READY) {
         val state = _uiState.value
         if (state.isLoading) return
-        if (locationStatus != LocationAccessStatus.READY) {
-            val blockMsg = when (locationStatus) {
-                LocationAccessStatus.SERVICE_DISABLED -> LOCATION_SERVICE_DISABLED_ERROR
-                LocationAccessStatus.PERMISSION_DENIED -> LOCATION_REQUIRED_ERROR
-                LocationAccessStatus.READY -> ""
-            }
+        val hasPortalServer = state.portalBaseUrl.isNotBlank()
+        val blockMsg = when (locationStatus) {
+            LocationAccessStatus.SERVICE_DISABLED -> LOCATION_SERVICE_DISABLED_ERROR
+            LocationAccessStatus.PERMISSION_DENIED -> LOCATION_REQUIRED_ERROR
+            LocationAccessStatus.READY -> ""
+        }
+        if (!hasPortalServer && locationStatus != LocationAccessStatus.READY) {
             _uiState.update {
                 it.copy(
                     errorMessage = blockMsg,
@@ -141,7 +170,9 @@ class LoginViewModel(
             val result = repository.login(
                 login = cleanLogin,
                 password = state.password,
-                rememberMe = state.rememberMe
+                rememberMe = state.rememberMe,
+                isGpsReady = locationStatus == LocationAccessStatus.READY,
+                gpsRequiredMessage = blockMsg.ifBlank { LOCATION_REQUIRED_ERROR }
             )
             result.onSuccess {
                 val (nextLogin, nextPassword) = resolvePostLoginFields(

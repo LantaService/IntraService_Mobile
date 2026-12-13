@@ -3,7 +3,7 @@ import Foundation
 enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.10.2"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.11.0"
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
         "направлен си",
@@ -238,6 +238,84 @@ struct UserSession: Codable, Equatable {
     let phone: String?
     let position: String?
     let roleType: Int?
+    let role: String
+    let portalToken: String?
+    let portalBaseUrl: String?
+    let canSwitchToEngineer: Bool
+    let hasIntraSession: Bool
+    let workspaceMode: String
+
+    init(
+        baseUrl: String,
+        login: String,
+        password: String,
+        authCookieHeader: String?,
+        userId: Int,
+        displayName: String,
+        email: String?,
+        phone: String?,
+        position: String?,
+        roleType: Int?,
+        role: String = "engineer",
+        portalToken: String? = nil,
+        portalBaseUrl: String? = nil,
+        canSwitchToEngineer: Bool = false,
+        hasIntraSession: Bool = true,
+        workspaceMode: String = "engineer"
+    ) {
+        self.baseUrl = baseUrl
+        self.login = login
+        self.password = password
+        self.authCookieHeader = authCookieHeader
+        self.userId = userId
+        self.displayName = displayName
+        self.email = email
+        self.phone = phone
+        self.position = position
+        self.roleType = roleType
+        self.role = role
+        self.portalToken = portalToken
+        self.portalBaseUrl = portalBaseUrl
+        self.canSwitchToEngineer = canSwitchToEngineer
+        self.hasIntraSession = hasIntraSession
+        self.workspaceMode = workspaceMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.baseUrl = try c.decode(String.self, forKey: .baseUrl)
+        self.login = try c.decode(String.self, forKey: .login)
+        self.password = try c.decode(String.self, forKey: .password)
+        self.authCookieHeader = try c.decodeIfPresent(String.self, forKey: .authCookieHeader)
+        self.userId = try c.decode(Int.self, forKey: .userId)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.email = try c.decodeIfPresent(String.self, forKey: .email)
+        self.phone = try c.decodeIfPresent(String.self, forKey: .phone)
+        self.position = try c.decodeIfPresent(String.self, forKey: .position)
+        self.roleType = try c.decodeIfPresent(Int.self, forKey: .roleType)
+        self.role = try c.decodeIfPresent(String.self, forKey: .role) ?? "engineer"
+        self.portalToken = try c.decodeIfPresent(String.self, forKey: .portalToken)
+        self.portalBaseUrl = try c.decodeIfPresent(String.self, forKey: .portalBaseUrl)
+        self.canSwitchToEngineer = try c.decodeIfPresent(Bool.self, forKey: .canSwitchToEngineer) ?? false
+        self.hasIntraSession = try c.decodeIfPresent(Bool.self, forKey: .hasIntraSession) ?? true
+        self.workspaceMode = try c.decodeIfPresent(String.self, forKey: .workspaceMode) ?? "engineer"
+    }
+
+    var isManagerRole: Bool {
+        let r = role.lowercased()
+        return r == "manager" || r == "admin"
+    }
+
+    var isAdminRole: Bool {
+        role.lowercased() == "admin"
+    }
+
+    var shouldOpenManagerPortal: Bool {
+        let r = role.lowercased()
+        if r == "manager" { return true }
+        if r == "admin" { return workspaceMode.lowercased() != "engineer" }
+        return false
+    }
 }
 
 enum PhotoDocumentType: String, Codable, CaseIterable, Identifiable {
