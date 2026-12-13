@@ -1050,10 +1050,11 @@ final class IntraRepository: ObservableObject {
             cachedItem?.creatorPhone
         ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first(where: { !$0.isEmpty }) ?? ""
         let assetsRaw = (taskDict["Assets"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let expectedSerial = EquipmentScanParser.extractExpectedSerial(
-            title: [assetsRaw, t.Name ?? ""].filter { !$0.isEmpty }.joined(separator: " "),
-            description: plainDesc
-        ) ?? ""
+        let expectedSerialLines = [assetsRaw, t.Name ?? "", plainDesc]
+            .flatMap { $0.components(separatedBy: .newlines) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let expectedSerial = EquipmentScanParser.extractLabeledSerialFromOcrLines(expectedSerialLines)?.serialNumber ?? ""
         let fallbackWhatToDo = (plainDesc.isEmpty || plainDesc == "Описание не указано") ? "" : plainDesc
 
         let customMeta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
