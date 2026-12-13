@@ -413,8 +413,11 @@ final class IntraApiClient {
         return try decoder.decode(TaskListResponseDto.self, from: data)
     }
 
-    func fetchTaskDetailRaw(taskId: Int) async throws -> (form: TaskFormDto, rawJson: [String: Any], rootJson: [String: Any]) {
-        let req = try buildRequest(path: "api/task/\(taskId)?include=status,priority,service,usertaskrights,tasktype,user")
+    func fetchTaskDetailRaw(taskId: Int, includeTaskType: Bool = true) async throws -> (form: TaskFormDto, rawJson: [String: Any], rootJson: [String: Any]) {
+        let include = includeTaskType
+            ? "status,priority,service,usertaskrights,tasktype,user"
+            : "status,priority,service,usertaskrights,user"
+        let req = try buildRequest(path: "api/task/\(taskId)?include=\(include)")
         let (data, http) = try await perform(req)
         guard (200..<300).contains(http.statusCode) else {
             throw IntraApiError.http(http.statusCode, "Ошибка загрузки заявки #\(taskId) (HTTP \(http.statusCode))")

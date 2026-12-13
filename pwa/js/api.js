@@ -73,9 +73,14 @@ export class IntraRepository {
     this.statusesById = new Map();
     this.hasFullStatusCatalog = false;
     this.detailCache = new Map();
+    this.detailFreshAtMs = new Map();
+    this.inFlightDetailFetches = new Map();
     this.taskTypeFieldsCache = new Map();
+    this.taskTypeFetchedKeys = new Set();
+    this._activeDetailPrefetch = null;
     this._activeBucketsPrefetch = null;
     this._bgStatusRefreshStarted = false;
+    this._hydratePersistentDetailCaches();
     this._mergeStatuses(StorageService.loadStatusCatalog(), { persist: false });
     const hintedRepaired = StorageService.loadRepairedStatusHint();
     if (hintedRepaired) {
@@ -84,6 +89,24 @@ export class IntraRepository {
     this.isSyncingOutbox = false;
     this.onUnauthorized = null;
     this.onOutboxSynced = null;
+  }
+
+  _hydratePersistentDetailCaches() {
+    const savedTt = StorageService.loadTaskTypeFieldsCache();
+    for (const [k, v] of Object.entries(savedTt)) {
+      if (Array.isArray(v) && v.length > 0) {
+        this.taskTypeFieldsCache.set(k, v);
+        this.taskTypeFetchedKeys.add(k);
+      }
+    }
+    if (this.session?.userId) {
+      const savedDetails = StorageService.loadDetailCache(this.session.userId);
+      for (const d of savedDetails) {
+        if (d && d.id != null && !this.detailCache.has(Number(d.id))) {
+          this.detailCache.set(Number(d.id), d);
+        }
+      }
+    }
   }
 
   _allStatusesList() {
@@ -296,6 +319,7 @@ export class IntraRepository {
         this.session = session;
         StorageService.saveSession(session);
         StorageService.saveRememberedCredentials(cleanLogin, password, rememberMe);
+        this._hydratePersistentDetailCaches();
         this.startPrefetchBuckets();
         return session;
       }
@@ -309,6 +333,10 @@ export class IntraRepository {
   logoutImmediate() {
     this.session = null;
     this._activeBucketsPrefetch = null;
+    this._activeDetailPrefetch = null;
+    this.detailCache.clear();
+    this.detailFreshAtMs.clear();
+    this.inFlightDetailFetches.clear();
     StorageService.clearSession();
   }
 
@@ -544,6 +572,8 @@ export class IntraRepository {
         serviceName: String(t.ServiceName || '').trim(),
         categories: String(t.Categories || '').trim(),
         typeName: String(t.TypeName || '').trim(),
+        typeId: t.TypeId ?? t.TaskTypeId ?? null,
+        serviceId: t.ServiceId ?? null,
         creatorName: String(t.Creator || '').trim(),
         creatorPhone: t.CreatorMobilePhone || t.CreatorPhone || null,
         executors: String(t.Executors || '').trim(),
@@ -936,6 +966,7 @@ export class IntraRepository {
     if (typeof onProgress === 'function') {
       try { onProgress(wave1Buckets, { isPartial: true }); } catch {}
     }
+    this.prefetchTopTicketDetails(wave1Buckets);
 
     // Wave 2: 2 background archive queries (last 30 days)
     const [doneRejArch, obsArch] = await Promise.all([
@@ -971,7 +1002,49 @@ export class IntraRepository {
     if (typeof onProgress === 'function') {
       try { onProgress(finalBuckets, { isPartial: false }); } catch {}
     }
+    this.prefetchTopTicketDetails(finalBuckets);
     return finalBuckets;
+  }
+
+  prefetchTopTicketDetails(buckets) {
+    if (!this.session?.userId || !buckets || this._activeDetailPrefetch) return;
+    const now = Date.now();
+    const userId = this.session.userId;
+    const candidates = [
+      ...(buckets.IN_WORK || []),
+      ...(buckets.REQUIRES_DOCUMENT || []),
+      ...(buckets.COMPLETED || []),
+      ...(buckets.OBSERVER || []),
+      ...(buckets.CLOSED || [])
+    ];
+    const orderedIds = [];
+    const seen = new Set();
+    for (const item of candidates) {
+      const tid = Number(item?.id);
+      if (!Number.isFinite(tid) || seen.has(tid)) continue;
+      seen.add(tid);
+      const freshAt = this.detailFreshAtMs.get(tid) || 0;
+      if (now - freshAt > 120000) {
+        orderedIds.push(tid);
+        if (orderedIds.length >= 10) break;
+      }
+    }
+    if (orderedIds.length === 0) return;
+
+    this._activeDetailPrefetch = (async () => {
+      try {
+        // Fetch first ticket alone to populate taskTypeFieldsCache for lightweight subsequent calls
+        if (this.session?.userId !== userId) return;
+        await this.loadTicketDetailFast(orderedIds[0], { forceRefresh: false }).catch(() => {});
+        for (let i = 1; i < orderedIds.length; i += 2) {
+          if (this.session?.userId !== userId) return;
+          const batch = orderedIds.slice(i, i + 2);
+          await Promise.all(batch.map((tid) => this.loadTicketDetailFast(tid, { forceRefresh: false }).catch(() => {})));
+        }
+      } finally {
+        this._activeDetailPrefetch = null;
+      }
+    })();
   }
 
   async resolveRepairedHistoryForTickets(items) {
@@ -1030,8 +1103,12 @@ export class IntraRepository {
   }
 
   getCachedDetailPreview(taskId) {
-    if (this.detailCache.has(taskId)) {
-      return this.detailCache.get(taskId);
+    const numId = Number(taskId);
+    if (this.detailCache.size === 0 && this.session?.userId) {
+      this._hydratePersistentDetailCaches();
+    }
+    if (this.detailCache.has(numId)) {
+      return this.detailCache.get(numId);
     }
     let item = this.getCachedTickets().find((t) => Number(t.id) === Number(taskId));
     if (!item && this.lastBuckets) {
@@ -1088,9 +1165,44 @@ export class IntraRepository {
     };
   }
 
-  async loadTicketDetailFast(taskId) {
+  async loadTicketDetailFast(taskId, { forceRefresh = false } = {}) {
     if (!this.session) throw new IntraApiError('Требуется авторизация', { status: 401 });
-    const detailResp = await this._request(`api/task/${taskId}?include=status,priority,service,usertaskrights,tasktype,user`);
+    const numId = Number(taskId);
+    if (!forceRefresh) {
+      const freshAt = this.detailFreshAtMs.get(numId) || 0;
+      const existing = this.detailCache.get(numId);
+      if (existing && (Date.now() - freshAt) < 15000) {
+        return existing;
+      }
+    }
+    if (this.inFlightDetailFetches.has(numId)) {
+      return this.inFlightDetailFetches.get(numId);
+    }
+    const promise = this._loadTicketDetailFastInternal(numId).finally(() => {
+      if (this.inFlightDetailFetches.get(numId) === promise) {
+        this.inFlightDetailFetches.delete(numId);
+      }
+    });
+    this.inFlightDetailFetches.set(numId, promise);
+    return promise;
+  }
+
+  async _loadTicketDetailFastInternal(taskId) {
+    if (!this.session) throw new IntraApiError('Требуется авторизация', { status: 401 });
+    if (this.taskTypeFieldsCache.size === 0) {
+      this._hydratePersistentDetailCaches();
+    }
+    const cachedListItem = this._findCachedTicketItem(taskId);
+    const prevKnown = this.detailCache.get(taskId);
+    const knownSvcId = prevKnown?.serviceId ?? cachedListItem?.serviceId ?? null;
+    const knownTypeId = prevKnown?.typeId ?? cachedListItem?.typeId ?? null;
+    const knownTtKey = knownSvcId != null && knownTypeId != null ? `${knownSvcId}:${knownTypeId}` : null;
+    const hasCachedTaskType = Boolean(knownTtKey && (this.taskTypeFieldsCache.get(knownTtKey)?.length || 0) > 0);
+    const includeParam = hasCachedTaskType
+      ? 'status,priority,service,usertaskrights,user'
+      : 'status,priority,service,usertaskrights,tasktype,user';
+
+    const detailResp = await this._request(`api/task/${taskId}?include=${includeParam}`);
     if (!detailResp.ok) {
       throw new IntraApiError(`Ошибка загрузки заявки #${taskId} (HTTP ${detailResp.status})`, { status: detailResp.status });
     }
@@ -1111,7 +1223,11 @@ export class IntraRepository {
     }
 
     if (!findBestRepairedTarget(this._allStatusesList())) {
-      await this._discoverRepairedStatus();
+      if (!StorageService.loadRepairedStatusHint()) {
+        await this._discoverRepairedStatus();
+      } else {
+        this._discoverRepairedStatus().catch(() => {});
+      }
     }
 
     const statusById = this.statusesById;
@@ -1182,23 +1298,33 @@ export class IntraRepository {
     const resolvedServiceName = String(taskObj.ServiceName || '').trim();
     const resolvedTypeId = taskObj.TypeId ?? taskObj.TaskTypeId ?? rawDetail?.TaskType?.Id ?? rawDetail?.TaskTypes?.[0]?.Id ?? null;
     const resolvedServiceId = taskObj.ServiceId ?? null;
+    const ttKey = resolvedTypeId != null && resolvedServiceId != null ? `${resolvedServiceId}:${resolvedTypeId}` : null;
 
     let fieldDefs = parseTaskTypeFields(rawDetail, resolvedTypeId);
-    if (needsTaskTypeOptionsFetch(fieldDefs) && resolvedTypeId != null && resolvedServiceId != null) {
-      const ttKey = `${resolvedServiceId}:${resolvedTypeId}`;
-      let fetchedDefs = this.taskTypeFieldsCache.get(ttKey) || [];
-      if (needsTaskTypeOptionsFetch(fetchedDefs)) {
-        try {
-          const ttResp = await this._request(`api/tasktype/${resolvedTypeId}?serviceid=${resolvedServiceId}`);
-          if (ttResp.ok) {
-            fetchedDefs = parseTaskTypeFields(await ttResp.json(), resolvedTypeId);
-            if (fetchedDefs.length > 0) this.taskTypeFieldsCache.set(ttKey, fetchedDefs);
+    if (fieldDefs.length === 0 && ttKey) {
+      fieldDefs = this.taskTypeFieldsCache.get(ttKey) || [];
+    }
+    if (fieldDefs.length > 0 && ttKey && !this.taskTypeFieldsCache.has(ttKey)) {
+      this.taskTypeFieldsCache.set(ttKey, fieldDefs);
+      StorageService.saveTaskTypeFieldsCache(this.taskTypeFieldsCache);
+    }
+    if (ttKey && resolvedTypeId != null && resolvedServiceId != null &&
+        !this.taskTypeFetchedKeys.has(ttKey) &&
+        needsTaskTypeOptionsFetch(fieldDefs)) {
+      this.taskTypeFetchedKeys.add(ttKey);
+      try {
+        const ttResp = await this._request(`api/tasktype/${resolvedTypeId}?serviceid=${resolvedServiceId}`);
+        if (ttResp.ok) {
+          const fetchedDefs = parseTaskTypeFields(await ttResp.json(), resolvedTypeId);
+          if (fetchedDefs.length > 0) {
+            fieldDefs = mergeTaskTypeFields(fieldDefs, fetchedDefs);
+            this.taskTypeFieldsCache.set(ttKey, fieldDefs);
+            StorageService.saveTaskTypeFieldsCache(this.taskTypeFieldsCache);
           }
-        } catch {
-          // Optional fallback
         }
+      } catch {
+        // Optional fallback
       }
-      fieldDefs = mergeTaskTypeFields(fieldDefs, fetchedDefs);
     }
     const fieldValues = extractCustomFieldValues(rawDetail);
     const displayOverrides = extractCustomFieldDisplayOverrides(rawDetail);
@@ -1278,7 +1404,23 @@ export class IntraRepository {
       availableTransitions
     };
     this.detailCache.set(taskId, detail);
+    this.detailFreshAtMs.set(taskId, Date.now());
+    StorageService.saveDetailCache(this.session.userId, this.detailCache, this.detailFreshAtMs);
     return detail;
+  }
+
+  _findCachedTicketItem(taskId) {
+    const numId = Number(taskId);
+    const listHit = this.getCachedTickets().find((t) => Number(t.id) === numId);
+    if (listHit) return listHit;
+    if (this.lastBuckets) {
+      for (const arr of Object.values(this.lastBuckets)) {
+        if (!Array.isArray(arr)) continue;
+        const found = arr.find((t) => Number(t.id) === numId);
+        if (found) return found;
+      }
+    }
+    return null;
   }
 
   async loadTicketHistory(taskId) {
@@ -1371,6 +1513,8 @@ export class IntraRepository {
         { status: putResp.status }
       );
     }
+    this.detailCache.delete(Number(taskId));
+    this.detailFreshAtMs.delete(Number(taskId));
   }
 
   async fetchAttachmentBlob(fileId) {
@@ -1474,7 +1618,7 @@ export class IntraRepository {
       return Boolean(detail.isCurrentlyRepaired);
     };
 
-    const initialDetail = await this.loadTicketDetailFast(taskId).catch(() => null);
+    const initialDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
     if (isAtTarget(initialDetail)) return;
 
     const statusObj = this.statusesById.get(targetStatusId);
@@ -1485,7 +1629,7 @@ export class IntraRepository {
     });
     await this._sendTaskPutStage(taskId, 'проверка смены статуса', statusOnlyBody).catch(() => null);
 
-    let currentDetail = await this.loadTicketDetailFast(taskId).catch(() => initialDetail);
+    let currentDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => initialDetail);
     if (isAtTarget(currentDetail)) return;
 
     let transitions = currentDetail?.availableTransitions || [];
@@ -1500,7 +1644,7 @@ export class IntraRepository {
       try {
         await this.transitionTicketStatus(taskId, step.Id);
         await this._sendTaskPutStage(taskId, `смена статуса после ${step.Name || step.Id}`, statusOnlyBody).catch(() => null);
-        currentDetail = await this.loadTicketDetailFast(taskId).catch(() => currentDetail);
+        currentDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => currentDetail);
         if (isAtTarget(currentDetail)) return;
         curStatusId = currentDetail?.statusId ?? step.Id;
         transitions = currentDetail?.availableTransitions || [];
@@ -1514,7 +1658,7 @@ export class IntraRepository {
         .filter((t) => Number(t.id) !== Number(taskId));
       StorageService.saveAppCompletedRepaired(this.session.userId, cleaned);
     }
-    const finalDetail = await this.loadTicketDetailFast(taskId).catch(() => currentDetail);
+    const finalDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => currentDetail);
     if (isAtTarget(finalDetail)) return;
     const availNames = (finalDetail?.availableTransitions || []).map((t) => t.Name).filter(Boolean).join(', ');
     throw new IntraApiError(
@@ -1625,7 +1769,7 @@ export class IntraRepository {
         let curStatusId = currentStatusId;
         let transitions = Array.isArray(availableTransitions) ? availableTransitions : [];
         if (transitions.length === 0) {
-          const freshDetail = await this.loadTicketDetailFast(taskId).catch(() => null);
+          const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
           transitions = freshDetail?.availableTransitions || [];
           if (curStatusId == null) curStatusId = freshDetail?.statusId ?? null;
         }
@@ -1661,7 +1805,7 @@ export class IntraRepository {
               }
               if (!retryableHttp.has(lastAttempt.status) || hop === 1) break;
               curStatusId = step.Id;
-              const freshDetail = await this.loadTicketDetailFast(taskId).catch(() => null);
+              const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
               transitions = freshDetail?.availableTransitions || [];
             } catch {
               break;
@@ -1799,6 +1943,8 @@ export class IntraRepository {
         extraCustomFieldsCommentLines
       });
       await StorageService.removeOutboxEntry(this.session.userId, detail.id);
+      this.detailCache.delete(Number(detail.id));
+      this.detailFreshAtMs.delete(Number(detail.id));
       const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId);
       return {
         movedToRepairedTab: moved,
@@ -1845,6 +1991,8 @@ export class IntraRepository {
           blob: p.blob
         }))
       });
+      this.detailCache.delete(Number(detail.id));
+      this.detailFreshAtMs.delete(Number(detail.id));
       const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId);
       return {
         movedToRepairedTab: moved,

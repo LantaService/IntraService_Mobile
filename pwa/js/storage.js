@@ -13,6 +13,8 @@ const LS_KEYS = {
   AVR_CROP_ROI_TEMPLATE: 'intra_pwa_avr_crop_roi_template',
   STATUS_CATALOG: 'intra_pwa_status_catalog',
   REPAIRED_STATUS_HINT: 'intra_pwa_repaired_status_hint',
+  DETAIL_CACHE_PREFIX: 'intra_pwa_details_user_',
+  TASKTYPE_FIELDS_CACHE: 'intra_pwa_tasktype_fields_v1',
   NOTIF_SEEN_PREFIX: 'intra_pwa_notif_seen_user_',
   NOTIF_DEADLINE_PREFIX: 'intra_pwa_notif_deadline_user_'
 };
@@ -223,6 +225,39 @@ export const StorageService = {
 
   loadGeoCache() {
     return readJson(LS_KEYS.GEO_CACHE, {});
+  },
+
+  loadTaskTypeFieldsCache() {
+    const obj = readJson(LS_KEYS.TASKTYPE_FIELDS_CACHE, {});
+    return obj && typeof obj === 'object' ? obj : {};
+  },
+
+  saveTaskTypeFieldsCache(map) {
+    if (!map) return;
+    const entries = map instanceof Map ? Array.from(map.entries()) : Object.entries(map);
+    const trimmed = Object.fromEntries(entries.slice(-20));
+    writeJson(LS_KEYS.TASKTYPE_FIELDS_CACHE, trimmed);
+  },
+
+  loadDetailCache(userId) {
+    if (!userId) return [];
+    const arr = readJson(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`, []);
+    return Array.isArray(arr) ? arr : [];
+  },
+
+  saveDetailCache(userId, map, freshAtMap = null) {
+    if (!userId || !map) return;
+    const values = map instanceof Map ? Array.from(map.values()) : Object.values(map);
+    const sorted = values
+      .filter((d) => d && d.id != null)
+      .sort((a, b) => {
+        const ta = freshAtMap?.get?.(a.id) || 0;
+        const tb = freshAtMap?.get?.(b.id) || 0;
+        return tb - ta;
+      })
+      .slice(0, 30)
+      .map((d) => ({ ...d, history: [] }));
+    writeJson(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`, sorted);
   },
 
   putGeoCache(coordKey, addressData) {

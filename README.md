@@ -4,7 +4,7 @@
 
 Построено на современном стеке (**Kotlin + Jetpack Compose + Material 3 + CameraX + ML Kit**) с акцентом на минимальный вес APK, плавные анимации, защищённое хранение учётных данных и надёжную работу на мобильных и Wi-Fi сетях.
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.10.1`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.10.2`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
 - **Веб-версия PWA для iPhone (бесплатно, без слета каждые 7 дней)**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 
 ---
@@ -26,14 +26,19 @@
 ### 2. Нативное iOS-приложение `.ipa` (SwiftUI + Apple Vision + облачная сборка macOS-15)
 Исходники на **SwiftUI / VisionKit / Apple Vision** находятся в каталоге [`ios/`](ios/) и автоматически компилируются на облачном Mac (`macos-15`) через workflow [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml):
 - **Бесплатная установка без Mac (SideStore / AltStore / Sideloadly)**:
-  - Скачайте `IntraService-Mobile-iOS-2.10.1.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
+  - Скачайте `IntraService-Mobile-iOS-2.10.2.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
   - При установке с бесплатным Apple ID переподпись выполняется раз в 7 дней прямо на iPhone по Wi-Fi через SideStore.
 - **Корпоративная подпись Ad Hoc / TestFlight ($99/год Apple Developer)**:
   - Добавьте секреты репозитория `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` и запустите workflow `Build IntraService Mobile iOS (.ipa)` с параметром `signing_mode = adhoc` или `appstore`.
 
 ---
 
-## Возможности (версия 2.10.1)
+## Возможности (версия 2.10.2)
+
+- **Мгновенное открытие заявок (`0 мс`), скрытая геолокация и условная иконка «Товары» (`2.10.2`, Android, iOS, PWA)**:
+  - Глубокая оптимизация загрузки карточки заявки: устранена задержка 3-5 секунд за счёт дискового кэша полных заявок и схемы полей `TaskType`, пропуска тяжёлого `include=tasktype` (201+ полей) при уже закэшированной схеме (~85-90% экономии трафика), исправления повторного запроса `api/tasktype`, дедупликации параллельных запросов, фонового предзагрузчика топ-10 заявок сразу после загрузки списка и кэширования OCR серверных вложений.
+  - Блок «Геолокация на объекте» скрыт из интерфейса карточки заявки, при этом сбор координат, адреса и их автоматическая запись в заявку и телеметрию продолжают работать в фоне без изменений.
+  - Нижняя иконка статуса «Товары» отображается только в том случае, если в добавленных строках товаров остались незаполненные обязательные поля (`Парт-номер`, `УТ`, `Количество`), и автоматически исчезает после заполнения.
 
 - **Исправление чтения полей заявки, авто-OCR серверных вложений и компактная панель «Починил» (`2.10.1`, Android, iOS, PWA)**:
   - Расширен парсер полей IntraService: добавлен `include=...,user`, поддержка XML-атрибутов `<field ...>`, `CDATA`, массивов `FieldValues`/`TaskTypes`, дозагрузка справочников `api/tasktype` и резервные значения из стандартных полей заявки (`Users`, `Company`, `Assets`, `Description`, `Creator`).

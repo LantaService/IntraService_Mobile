@@ -526,7 +526,7 @@ fun TaskDetailScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
                         onClick = {
-                            viewModel.loadDetail()
+                            viewModel.loadDetail(forceRefresh = true)
                             viewModel.refreshGeolocation()
                         },
                         colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White)
@@ -589,7 +589,7 @@ fun TaskDetailScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
-                            onClick = viewModel::loadDetail,
+                            onClick = { viewModel.loadDetail(forceRefresh = true) },
                             colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
                         ) {
                             Text("Повторить")
@@ -756,19 +756,6 @@ fun TaskDetailScreen(
                                     onCommentChange = viewModel::onCommentChange
                                 )
                             }
-                        }
-
-                        item {
-                            GeolocationCard(
-                                snapshot = state.geoSnapshot,
-                                isLoading = state.isLoadingGeo,
-                                expanded = state.isGeoExpanded,
-                                onToggleExpand = viewModel::toggleGeoExpanded,
-                                onRefreshGeo = { viewModel.refreshGeolocation() },
-                                onCopyText = { label, text, msg ->
-                                    copyToClipboard(context, label, text, msg)
-                                }
-                            )
                         }
 
                         item {
@@ -3266,6 +3253,12 @@ private fun SaveStickyBottomBar(
     val readiness = state.saveReadiness
     var activeTooltip by remember { mutableStateOf<StatusCheckIconKind?>(null) }
 
+    LaunchedEffect(readiness.hasIncompletePartRows) {
+        if (!readiness.hasIncompletePartRows && activeTooltip == StatusCheckIconKind.PARTS) {
+            activeTooltip = null
+        }
+    }
+
     val avrTone = if (readiness.hasAvr) StatusIconTone.GREEN else StatusIconTone.GRAY
     val testTone = when {
         readiness.hasTestList -> StatusIconTone.GREEN
@@ -3444,15 +3437,17 @@ private fun SaveStickyBottomBar(
                             activeTooltip = if (activeTooltip == StatusCheckIconKind.COUNTER) null else StatusCheckIconKind.COUNTER
                         }
                     )
-                    StatusCheckIconBadge(
-                        icon = Icons.Rounded.Inventory2,
-                        contentDescription = "Товары",
-                        tone = partsTone,
-                        selected = activeTooltip == StatusCheckIconKind.PARTS,
-                        onClick = {
-                            activeTooltip = if (activeTooltip == StatusCheckIconKind.PARTS) null else StatusCheckIconKind.PARTS
-                        }
-                    )
+                    if (readiness.hasIncompletePartRows) {
+                        StatusCheckIconBadge(
+                            icon = Icons.Rounded.Inventory2,
+                            contentDescription = "Товары",
+                            tone = partsTone,
+                            selected = activeTooltip == StatusCheckIconKind.PARTS,
+                            onClick = {
+                                activeTooltip = if (activeTooltip == StatusCheckIconKind.PARTS) null else StatusCheckIconKind.PARTS
+                            }
+                        )
+                    }
                 }
             }
 

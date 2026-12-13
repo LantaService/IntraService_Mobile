@@ -114,6 +114,26 @@ final class OfflineStore {
         read(TaskStatusDto.self, from: baseDir.appendingPathComponent("repaired_status_hint.json"))
     }
 
+    // MARK: - TaskType Fields & Ticket Detail Disk Caches
+
+    func saveTaskTypeFieldsCache(_ map: [String: [TaskTypeFieldDef]]) {
+        let trimmed = Dictionary(uniqueKeysWithValues: Array(map.prefix(25)))
+        writeAtomic(trimmed, to: baseDir.appendingPathComponent("cache_tasktype_fields.json"))
+    }
+
+    func loadTaskTypeFieldsCache() -> [String: [TaskTypeFieldDef]] {
+        read([String: [TaskTypeFieldDef]].self, from: baseDir.appendingPathComponent("cache_tasktype_fields.json")) ?? [:]
+    }
+
+    func saveDetailCache(userId: Int, details: [TicketDetail]) {
+        let trimmed = Array(details.prefix(40))
+        writeAtomic(trimmed, to: baseDir.appendingPathComponent("cache_details_\(userId).json"))
+    }
+
+    func loadDetailCache(userId: Int) -> [TicketDetail] {
+        read([TicketDetail].self, from: baseDir.appendingPathComponent("cache_details_\(userId).json")) ?? []
+    }
+
     // MARK: - Geo Caches
 
     func saveLastGoodGeo(_ geo: GeoAddressSnapshot) {

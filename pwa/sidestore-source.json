@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.10.2",
+          "buildVersion": "41",
+          "date": "2026-12-13",
+          "localizedDescription": "IntraService Mobile 2.10.2: глубокая оптимизация скорости (мгновенное открытие карточки заявки за 0 мс из дискового кэша и фонового предзагрузчика топ-10 заявок, пропуск тяжёлого include=tasktype на ~85-90% трафика, устранение повторного api/tasktype и кэш OCR серверных вложений), скрыт UI-блок «Геолокация на объекте» с сохранением координат и адреса в заявку, а нижняя иконка «Товары» показывается только при незаполненных полях в строках товаров.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.2/IntraService-Mobile-iOS-2.10.2.ipa",
+          "size": 3139282,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.10.1",
           "buildVersion": "40",
           "date": "2026-12-13",

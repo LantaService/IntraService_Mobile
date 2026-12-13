@@ -237,6 +237,7 @@ data class UserSession(
 )
 
 @Immutable
+@Serializable
 data class TaskAttachment(
     val id: String,
     val name: String,
@@ -280,7 +281,9 @@ data class TicketItem(
     val isClosed: Boolean = false,
     val isRejected: Boolean = false,
     val hasAvrAttached: Boolean = false,
-    val isObserverTicket: Boolean = false
+    val isObserverTicket: Boolean = false,
+    val typeId: Int? = null,
+    val serviceId: Int? = null
 )
 
 @Immutable
@@ -296,6 +299,7 @@ data class TicketBucketsSnapshot(
 )
 
 @Immutable
+@Serializable
 data class TicketLifetimeEvent(
     val dateText: String,
     val editorName: String,
@@ -309,6 +313,7 @@ data class TicketLifetimeEvent(
 )
 
 @Immutable
+@Serializable
 data class TicketDetail(
     val id: Int,
     val name: String,
@@ -395,7 +400,6 @@ fun extractFileTokens(element: JsonElement): String {
             }.joinToString(",")
         }
         is JsonPrimitive -> element.content.trim()
-        else -> ""
     }
 }
 

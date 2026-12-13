@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class TaskDetailUiState(
@@ -142,32 +143,35 @@ class TaskDetailViewModel(
     private val initialOutbox = repository.getOutboxEntry(taskId)
     private val initialQueuedPhotos = initialOutbox?.let(::outboxEntryToPendingPhotos).orEmpty()
 
-    private val _uiState = MutableStateFlow(
-        TaskDetailUiState(
-            taskId = taskId,
-            isLoading = initialDetail == null,
-            detail = initialDetail,
-            markAsRepaired = initialOutbox?.newStatusId != null,
-            commentText = initialOutbox?.comment.orEmpty(),
-            pendingPhotos = initialQueuedPhotos,
-            queuedOutbox = initialOutbox,
-            geoSnapshot = initialOutbox?.geoSnapshot ?: repository.getCachedGeoSnapshot(),
-            counterValue = initialOutbox?.counterValue.orEmpty(),
-            colorCounterValue = initialOutbox?.colorCounterValue.orEmpty(),
-            showColorCounter = !initialOutbox?.colorCounterValue.isNullOrBlank(),
-            counterAutoDetected = false,
-            equipmentScan = initialOutbox?.equipmentScan,
-            noAccess = initialOutbox?.noAccess ?: false
-        )
-    )
-    val uiState: StateFlow<TaskDetailUiState> = _uiState.asStateFlow()
-
     private var photoCounter = initialQueuedPhotos.size
     private var counterEditedByUser = !initialOutbox?.counterValue.isNullOrBlank()
     private var colorCounterEditedByUser = !initialOutbox?.colorCounterValue.isNullOrBlank()
     private var serialEditedByUser = initialOutbox?.equipmentScan != null
     private var scannedServerAttachmentsKey: String? = null
     private var isServerOcrRunning = false
+
+    private val _uiState = MutableStateFlow(
+        run {
+            val base = TaskDetailUiState(
+                taskId = taskId,
+                isLoading = initialDetail == null,
+                detail = initialDetail,
+                markAsRepaired = initialOutbox?.newStatusId != null,
+                commentText = initialOutbox?.comment.orEmpty(),
+                pendingPhotos = initialQueuedPhotos,
+                queuedOutbox = initialOutbox,
+                geoSnapshot = initialOutbox?.geoSnapshot ?: repository.getCachedGeoSnapshot(),
+                counterValue = initialOutbox?.counterValue.orEmpty(),
+                colorCounterValue = initialOutbox?.colorCounterValue.orEmpty(),
+                showColorCounter = !initialOutbox?.colorCounterValue.isNullOrBlank(),
+                counterAutoDetected = false,
+                equipmentScan = initialOutbox?.equipmentScan,
+                noAccess = initialOutbox?.noAccess ?: false
+            )
+            if (initialDetail != null) applyCustomFieldsToState(base, initialDetail) else base
+        }
+    )
+    val uiState: StateFlow<TaskDetailUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -238,10 +242,10 @@ class TaskDetailViewModel(
         }
     }
 
-    fun loadDetail() {
+    fun loadDetail(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.detail == null, loadError = null) }
-            val fastRes = repository.loadTicketDetailFast(taskId)
+            val fastRes = repository.loadTicketDetailFast(taskId, forceRefresh = forceRefresh)
             fastRes.onSuccess { detail ->
                 _uiState.update { cur ->
                     applyCustomFieldsToState(
@@ -484,12 +488,41 @@ class TaskDetailViewModel(
         val sig = "${detail.id}|${orderedDocs.joinToString(",") { it.second.id }}"
         if (scannedServerAttachmentsKey == sig || isServerOcrRunning) return
         scannedServerAttachmentsKey = sig
+
+        serverOcrCache[sig]?.let { cached ->
+            val cachedCrop = serverCropPhotoCache[sig]
+            _uiState.update { st ->
+                val nextSerial = if (!cached.second.isNullOrBlank() && st.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser) {
+                    EquipmentScanParser.buildManualResult(
+                        modelName = "",
+                        serialNumber = cached.second!!,
+                        inventoryNumber = "",
+                        ticketText = st.detail?.serialSearchText().orEmpty(),
+                        rawSource = "Документ с сервера (OCR)"
+                    ) ?: st.equipmentScan
+                } else {
+                    st.equipmentScan
+                }
+                val didFillCounter = !cached.first.isNullOrBlank() && st.counterValue.isBlank() && !counterEditedByUser
+                st.copy(
+                    counterValue = if (didFillCounter) cached.first!! else st.counterValue,
+                    counterAutoDetected = if (didFillCounter) true else st.counterAutoDetected,
+                    counterFromServerField = if (didFillCounter) false else st.counterFromServerField,
+                    equipmentScan = nextSerial,
+                    serverOcrPhoto = cachedCrop?.takeIf { it.file.exists() } ?: st.serverOcrPhoto
+                )
+            }
+            return
+        }
+
         isServerOcrRunning = true
 
         viewModelScope.launch {
             _uiState.update { it.copy(isRecognizingCounter = true) }
             try {
                 var firstCropCandidate: PendingPhoto? = null
+                var bestCounter: String? = null
+                var bestSerial: String? = null
                 for ((docType, att) in orderedDocs) {
                     val cur = _uiState.value
                     val stillNeedCounter = cur.counterValue.isBlank() && !counterEditedByUser
@@ -519,12 +552,8 @@ class TaskDetailViewModel(
                         null
                     }
                     val detectedSerial = docResult.serialNumber?.takeIf { it.isNotBlank() }
-                    runCatching {
-                        android.util.Log.d(
-                            "IntraOcr",
-                            "serverDoc task=${detail.id} type=${docType.name} file=${att.name} counter=${docResult.counter.value}/${docResult.counter.confidence} serial=$detectedSerial"
-                        )
-                    }
+                    if (bestCounter == null && recognizedDigits != null) bestCounter = recognizedDigits
+                    if (bestSerial == null && detectedSerial != null) bestSerial = detectedSerial
 
                     _uiState.update { st ->
                         val nextSerial = if (detectedSerial != null && st.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser) {
@@ -555,11 +584,14 @@ class TaskDetailViewModel(
                         )
                     }
                 }
-                // If server attachments yielded a crop photo but no OCR hit yet, still keep it available for "Область"
                 if (firstCropCandidate != null) {
+                    serverCropPhotoCache[sig] = firstCropCandidate
                     _uiState.update { st ->
                         st.copy(serverOcrPhoto = st.serverOcrPhoto ?: firstCropCandidate)
                     }
+                }
+                if (bestCounter != null || bestSerial != null) {
+                    serverOcrCache[sig] = bestCounter to bestSerial
                 }
             } finally {
                 isServerOcrRunning = false
@@ -1238,6 +1270,11 @@ class TaskDetailViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return TaskDetailViewModel(taskId, repository) as T
         }
+    }
+
+    companion object {
+        private val serverOcrCache = ConcurrentHashMap<String, Pair<String?, String?>>()
+        private val serverCropPhotoCache = ConcurrentHashMap<String, PendingPhoto>()
     }
 }
 

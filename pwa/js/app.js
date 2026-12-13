@@ -343,6 +343,7 @@ function showToast(text, kind = 'info') {
 }
 
 const serverImageThumbCache = new Map();
+const serverOcrResultCache = new Map();
 
 function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
   const clean = normalizePrinterSerial(rawSerial || '');
@@ -675,6 +676,10 @@ async function openTicketDetail(taskId) {
   state.activeStatusTooltip = null;
 
   const queued = state.outboxByTaskId.get(taskId);
+  if (cachedPreview) {
+    hydrateServerImageThumbs(cachedPreview.attachments || []);
+    syncCustomFieldsStateFromDetail(cachedPreview);
+  }
   if (queued) {
     state.commentText = queued.userComment || '';
     state.counterValue = queued.counterValue || '';
@@ -706,14 +711,14 @@ async function openTicketDetail(taskId) {
   await reloadDetailPreservingEdits();
 }
 
-async function reloadDetailPreservingEdits() {
+async function reloadDetailPreservingEdits({ forceRefresh = false } = {}) {
   const taskId = state.currentTaskId;
   if (!taskId) return;
   state.detailLoading = state.detail == null;
   render();
 
   try {
-    const detail = await repo.loadTicketDetailFast(taskId);
+    const detail = await repo.loadTicketDetailFast(taskId, { forceRefresh });
     if (state.currentTaskId !== taskId) return;
     state.detail = detail;
     if (!state.detail.canSetRepaired) state.markAsRepaired = false;
@@ -779,9 +784,30 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
   const sig = `${detail.id}|${orderedDocs.map((x) => x.att.id).join(',')}`;
   if (state.serverOcrSignature === sig || state.serverOcrRunning) return;
   state.serverOcrSignature = sig;
+
+  if (serverOcrResultCache.has(sig)) {
+    const cached = serverOcrResultCache.get(sig);
+    if (cached?.counter && !state.counterValue && !state.counterEditedByUser) {
+      state.counterValue = cached.counter;
+      state.counterSourceLabel = cached.counterSource || 'AUTO';
+    }
+    if (cached?.serial && !state.serialNumber && !state.serialEditedByUser) {
+      updateSerialWithTicketCheck(cached.serial, cached.serialSource || 'AUTO_AVR');
+    }
+    if (cached?.cropTarget && !state.serverOcrCropTarget) {
+      state.serverOcrCropTarget = cached.cropTarget;
+    }
+    render();
+    return;
+  }
+
   state.serverOcrRunning = true;
   render();
 
+  let bestCounter = '';
+  let bestCounterSource = '';
+  let bestSerial = '';
+  let bestSerialSource = '';
   try {
     for (const { docType, att } of orderedDocs) {
       if (state.currentTaskId !== detail.id) break;
@@ -814,10 +840,24 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
       if (res?.counter?.value && !state.counterValue && !state.counterEditedByUser) {
         state.counterValue = TaskSaveValidator.normalizeCounterDigits(res.counter.value);
         state.counterSourceLabel = sourceCode;
+        bestCounter = state.counterValue;
+        bestCounterSource = sourceCode;
       }
       if (res?.serial?.serialNumber && !state.serialNumber && !state.serialEditedByUser) {
-        updateSerialWithTicketCheck(res.serial.serialNumber, sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode);
+        const sSrc = sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode;
+        updateSerialWithTicketCheck(res.serial.serialNumber, sSrc);
+        bestSerial = state.serialNumber;
+        bestSerialSource = sSrc;
       }
+    }
+    if (bestCounter || bestSerial || state.serverOcrCropTarget) {
+      serverOcrResultCache.set(sig, {
+        counter: bestCounter,
+        counterSource: bestCounterSource,
+        serial: bestSerial,
+        serialSource: bestSerialSource,
+        cropTarget: state.serverOcrCropTarget
+      });
     }
   } finally {
     if (state.currentTaskId === detail.id) {
@@ -835,7 +875,7 @@ async function performIntermediateTransition(statusId, statusName) {
   try {
     await repo.transitionTicketStatus(state.detail.id, statusId);
     showToast(`Статус обновлён: ${statusName}`, 'success');
-    await reloadDetailPreservingEdits();
+    await reloadDetailPreservingEdits({ forceRefresh: true });
   } catch (err) {
     showToast(err.message || `Не удалось перевести в «${statusName}»`, 'error');
   } finally {
@@ -1384,18 +1424,27 @@ function updateSaveBtnReadiness() {
     hasIncompletePartRows: incompParts
   });
   saveBtn.disabled = !readiness.isReadyToSave || state.isSaving;
-  const partsBadge = document.querySelector('[data-status-badge="PARTS"]');
-  if (partsBadge) {
-    const tone = incompParts ? 'error' : (completePartsCount > 0 ? 'green' : 'gray');
-    partsBadge.classList.remove('tone-gray', 'tone-green', 'tone-blue', 'tone-error');
-    partsBadge.classList.add(`tone-${tone}`);
-    let dot = partsBadge.querySelector('.status-icon-dot');
-    if (tone === 'gray' && dot) {
-      dot.remove();
-    } else if (tone !== 'gray' && !dot) {
-      dot = document.createElement('span');
-      dot.className = 'status-icon-dot';
-      partsBadge.appendChild(dot);
+  const iconRow = document.querySelector('.status-icon-row');
+  let partsBadge = document.querySelector('[data-status-badge="PARTS"]');
+  if (incompParts) {
+    if (!partsBadge && iconRow) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `status-icon-btn tone-error ${state.activeStatusTooltip === 'PARTS' ? 'selected' : ''}`;
+      btn.dataset.statusBadge = 'PARTS';
+      btn.setAttribute('aria-label', 'Товары');
+      btn.innerHTML = `${svgIcon('inventory', 17)}<span class="status-icon-dot"></span>`;
+      btn.addEventListener('click', () => {
+        state.activeStatusTooltip = state.activeStatusTooltip === 'PARTS' ? null : 'PARTS';
+        render();
+      });
+      iconRow.appendChild(btn);
+    }
+  } else {
+    if (partsBadge) partsBadge.remove();
+    if (state.activeStatusTooltip === 'PARTS') {
+      state.activeStatusTooltip = null;
+      document.getElementById('status-tooltip-box')?.remove();
     }
   }
 }
@@ -2372,65 +2421,6 @@ function renderDetailBody(d, queued) {
           </div>
         </section>
       ` : ''}
-
-      <!-- 6. GeolocationCard (collapsed by default) -->
-      <section class="card">
-        <div class="collapse-header">
-          <button type="button" id="toggle-geo-btn" style="flex:1;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;min-width:0;">
-            <span class="card-title-row">
-              <span class="section-ico" style="color:${geo?.jammerSuspected ? 'var(--amber)' : 'var(--brand-primary)'};">${svgIcon('location', 20)}</span>
-              <span class="card-title">Геолокация на объекте</span>
-            </span>
-            <span style="display:inline-flex;align-items:center;gap:6px;">
-              ${state.geoLoading
-                ? `<span class="pill pill-sky" style="font-size:11px;padding:2px 8px;">Поиск...</span>`
-                : geo
-                  ? `<span class="pill pill-emerald" style="font-size:11px;padding:2px 8px;">Определено</span>`
-                  : `<span class="pill pill-neutral" style="font-size:11px;padding:2px 8px;">Не определено</span>`}
-              <span class="collapse-chevron">${svgIcon(state.isGeoExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
-            </span>
-          </button>
-          <button type="button" class="btn btn-soft btn-sm" style="min-height:34px;padding:4px 8px;" id="refresh-geo-btn" title="Обновить геолокацию">
-            ${svgIcon('refresh', 17, state.geoLoading ? 'spin-ico' : '')}
-          </button>
-        </div>
-
-        ${state.isGeoExpanded ? `
-          <div class="card-collapse-body">
-            ${state.geoError ? `<div class="banner banner-error">${esc(state.geoError)}</div>` : ''}
-            ${geo?.warningNote ? `<div class="banner banner-warn">${esc(geo.warningNote)}</div>` : ''}
-            ${geo ? `
-              <div class="banner banner-sky">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                  <div>
-                    <strong>${esc(geo.placeName || 'Адрес объекта')}</strong>
-                    <div style="margin-top:2px;">${esc(geo.fullAddress || 'Адрес не определён (координаты сохранены)')}</div>
-                  </div>
-                  ${geo.fullAddress ? `
-                    <button type="button" class="btn btn-outline btn-sm" style="min-height:30px;padding:3px 9px;font-size:11px;" id="copy-geo-addr-btn">
-                      ${svgIcon('copy', 13)} Копировать
-                    </button>
-                  ` : ''}
-                </div>
-              </div>
-              <div class="geo-tiles">
-                <div class="geo-tile">
-                  <div class="geo-tile-k">Высота / дом</div>
-                  <div class="geo-tile-v">${esc([geo.houseNumber, geo.entrance ? `подъезд ${geo.entrance}` : ''].filter(Boolean).join(', ') || 'Уточняется')}</div>
-                </div>
-                <div class="geo-tile">
-                  <div class="geo-tile-k">Точность</div>
-                  <div class="geo-tile-v">±${Math.round(geo.accuracyMeters || 0)} м - ${esc(accuracyQualityLabel(geo.accuracyMeters))}</div>
-                </div>
-                <div class="geo-tile full">
-                  <div class="geo-tile-k">Источник и время</div>
-                  <div class="geo-tile-v">${esc(geo.sourceLabel)}${geo.geocoderProvider ? ` (${esc(geo.geocoderProvider)})` : ''} - ${esc(geo.capturedAtText)}</div>
-                </div>
-              </div>
-            ` : '<div style="font-size:13px;color:var(--text-secondary);">Геолокация ещё не получена</div>'}
-          </div>
-        ` : ''}
-      </section>
     </main>
 
     <!-- Stylized Status Check Icons + Починил Sticky Bar -->
@@ -2461,10 +2451,12 @@ function renderDetailBody(d, queued) {
               ${svgIcon('speed', 17)}
               ${counterTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
             </button>
-            <button type="button" class="status-icon-btn tone-${partsTone} ${state.activeStatusTooltip === 'PARTS' ? 'selected' : ''}" data-status-badge="PARTS" aria-label="Товары">
-              ${svgIcon('inventory', 17)}
-              ${partsTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
-            </button>
+            ${incompParts ? `
+              <button type="button" class="status-icon-btn tone-error ${state.activeStatusTooltip === 'PARTS' ? 'selected' : ''}" data-status-badge="PARTS" aria-label="Товары">
+                ${svgIcon('inventory', 17)}
+                <span class="status-icon-dot"></span>
+              </button>
+            ` : ''}
           </div>
         ` : ''}
         <button type="button" id="save-ticket-btn" class="btn btn-compact-cta btn-full ${ctaBtnClass}"
@@ -3076,8 +3068,8 @@ function bindEvents() {
       state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
       render();
     });
-    document.getElementById('detail-refresh-btn')?.addEventListener('click', () => reloadDetailPreservingEdits());
-    document.getElementById('detail-retry-btn')?.addEventListener('click', () => reloadDetailPreservingEdits());
+    document.getElementById('detail-refresh-btn')?.addEventListener('click', () => reloadDetailPreservingEdits({ forceRefresh: true }));
+    document.getElementById('detail-retry-btn')?.addEventListener('click', () => reloadDetailPreservingEdits({ forceRefresh: true }));
 
     document.getElementById('toggle-info-btn')?.addEventListener('click', () => {
       state.isInfoExpanded = !state.isInfoExpanded;

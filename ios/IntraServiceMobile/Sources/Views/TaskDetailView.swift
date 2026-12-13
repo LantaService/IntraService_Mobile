@@ -11,6 +11,16 @@ struct TaskDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    private struct CachedServerOcrResult {
+        let counter: String
+        let counterSource: String
+        let serial: String
+        let roi: NormalizedCounterRect?
+        let cropImage: UIImage?
+    }
+
+    @MainActor private static var serverOcrCache: [String: CachedServerOcrResult] = [:]
+
     @State private var detail: TicketDetail?
     @State private var isLoading = true
     @State private var loadError: String?
@@ -124,7 +134,7 @@ struct TaskDetailView: View {
                 } else if let loadError {
                     VStack(spacing: 12) {
                         Text(loadError).foregroundColor(IntraColors.errorRed)
-                        Button("Повторить") { Task { await loadDetailAsync() } }
+                        Button("Повторить") { Task { await loadDetailAsync(forceRefresh: true) } }
                             .buttonStyle(.borderedProminent)
                     }
                     .padding(24)
@@ -311,7 +321,7 @@ struct TaskDetailView: View {
             }
             Spacer()
             Button {
-                Task { await loadDetailAsync() }
+                Task { await loadDetailAsync(forceRefresh: true) }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.body.weight(.semibold))
@@ -340,7 +350,7 @@ struct TaskDetailView: View {
                             Button("Отправить сейчас") {
                                 Task {
                                     await repository.syncPendingOutboxNow()
-                                    await loadDetailAsync()
+                                    await loadDetailAsync(forceRefresh: true)
                                 }
                             }
                             .buttonStyle(.borderedProminent)
@@ -370,7 +380,6 @@ struct TaskDetailView: View {
                 if d.canComment {
                     commentCard(d)
                 }
-                geolocationCard()
             }
             .padding(14)
             .padding(.bottom, 130)
@@ -788,7 +797,7 @@ struct TaskDetailView: View {
                     }
                     .buttonStyle(.bordered)
 
-                    Text("Чтобы записать товары и склад, нажмите «Сохранить» внизу карточки заявки.")
+                    Text("Чтобы записать товары и склад, нажмите «Починил» внизу карточки заявки.")
                         .font(.caption2)
                         .foregroundColor(IntraColors.textSecondary)
                 }
@@ -1306,7 +1315,6 @@ struct TaskDetailView: View {
     private func bottomStickyBar(_ d: TicketDetail) -> some View {
         let skipTestListAndCounter = isSkipTestListAndCounter(d)
         let hasIncompleteParts = partItems.contains(where: \.isIncompleteRow)
-        let completePartsCount = partItems.filter(\.isCompleteRow).count
         let readiness = TaskSaveValidator.evaluate(
             pendingPhotos: pendingPhotos,
             existingAttachments: d.attachments,
@@ -1320,7 +1328,6 @@ struct TaskDetailView: View {
         let avrTone: StatusIconTone = readiness.hasAvr ? .green : .gray
         let testTone: StatusIconTone = readiness.hasTestList ? .green : (readiness.skipTestListAndCounter ? .blue : .gray)
         let counterTone: StatusIconTone = readiness.hasValidCounter ? .green : (readiness.skipTestListAndCounter ? .blue : .gray)
-        let partsTone: StatusIconTone = hasIncompleteParts ? .error : (completePartsCount > 0 ? .green : .gray)
 
         let tooltipInfo: (title: String, desc: String, tone: StatusIconTone)? = {
             switch activeStatusTooltip {
@@ -1346,10 +1353,8 @@ struct TaskDetailView: View {
                 }
                 return ("Счётчик", desc, counterTone)
             case .parts:
-                let desc = hasIncompleteParts
-                    ? "Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)"
-                    : (completePartsCount > 0 ? "Добавлено позиций: \(completePartsCount)" : "Не добавлены (поле необязательно)")
-                return ("Товары (необязательно)", desc, partsTone)
+                guard hasIncompleteParts else { return nil }
+                return ("Товары", "Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)", .error)
             case nil:
                 return nil
             }
@@ -1416,7 +1421,9 @@ struct TaskDetailView: View {
                     statusCheckIconButton(systemName: "doc.text.fill", tone: avrTone, kind: .avr)
                     statusCheckIconButton(systemName: "checklist", tone: testTone, kind: .testList)
                     statusCheckIconButton(systemName: "gauge.medium", tone: counterTone, kind: .counter)
-                    statusCheckIconButton(systemName: "shippingbox.fill", tone: partsTone, kind: .parts)
+                    if hasIncompleteParts {
+                        statusCheckIconButton(systemName: "shippingbox.fill", tone: .error, kind: .parts)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -1493,9 +1500,13 @@ struct TaskDetailView: View {
 
     // MARK: - Actions
 
-    private func loadDetailAsync() async {
+    private func loadDetailAsync(forceRefresh: Bool = false) async {
         if detail == nil, let preview = repository.getCachedDetailPreview(taskId: taskId) {
             detail = preview
+            applyLoadedCustomFields(preview)
+            if !preview.attachments.isEmpty {
+                runServerAttachmentsOcrIfNeeded(for: preview)
+            }
         }
         isLoading = (detail == nil)
         loadError = nil
@@ -1503,7 +1514,7 @@ struct TaskDetailView: View {
             geoSnapshot = await locationService.captureFreshSnapshot()
         }
         do {
-            let loaded = try await repository.loadTicketDetailFast(taskId: taskId)
+            let loaded = try await repository.loadTicketDetailFast(taskId: taskId, forceRefresh: forceRefresh)
             detail = loaded
             applyLoadedCustomFields(loaded)
             if let queued = repository.outboxEntries.first(where: { $0.taskId == taskId }),
@@ -1755,11 +1766,31 @@ struct TaskDetailView: View {
         guard !orderedDocs.isEmpty else { return }
 
         let sig = "\(loaded.id)|\(orderedDocs.map { $0.1.id }.joined(separator: ","))"
+        if let cached = Self.serverOcrCache[sig] {
+            serverOcrSignature = sig
+            if !cached.counter.isEmpty && counterValue.isEmpty && !counterEditedByUser {
+                counterValue = cached.counter
+                counterSourceLabel = cached.counterSource
+                if detectedCounterRoi == nil { detectedCounterRoi = cached.roi }
+            }
+            if !cached.serial.isEmpty && serialNumber.isEmpty && !serialEditedByUser {
+                serialNumber = cached.serial
+            }
+            if serverOcrCropImage == nil, let crop = cached.cropImage {
+                serverOcrCropImage = crop
+            }
+            return
+        }
         guard serverOcrSignature != sig && !isServerOcrRunning else { return }
         serverOcrSignature = sig
         isServerOcrRunning = true
 
         Task {
+            var foundCounter = ""
+            var foundCounterSource = ""
+            var foundSerial = ""
+            var foundRoi: NormalizedCounterRect? = nil
+            var foundCrop: UIImage? = nil
             defer {
                 Task { @MainActor in
                     isServerOcrRunning = false
@@ -1774,6 +1805,9 @@ struct TaskDetailView: View {
                 guard let data = try? await repository.api.downloadTaskFile(fileId: att.id),
                       let img = UIImage(data: data) else { continue }
 
+                if foundCrop == nil || dt == .avr {
+                    foundCrop = img
+                }
                 await MainActor.run {
                     if serverOcrCropImage == nil || dt == .avr {
                         serverOcrCropImage = img
@@ -1788,6 +1822,14 @@ struct TaskDetailView: View {
                     case .avr: return "AUTO"
                     }
                 }()
+                if let val = res.counter.value, foundCounter.isEmpty {
+                    foundCounter = TaskSaveValidator.normalizeCounterDigits(val)
+                    foundCounterSource = srcLabel
+                    foundRoi = res.roi
+                }
+                if let sn = res.serial?.serialNumber, foundSerial.isEmpty {
+                    foundSerial = sn
+                }
                 await MainActor.run {
                     if let val = res.counter.value, counterValue.isEmpty && !counterEditedByUser {
                         counterValue = TaskSaveValidator.normalizeCounterDigits(val)
@@ -1797,6 +1839,21 @@ struct TaskDetailView: View {
                     if let sn = res.serial?.serialNumber, serialNumber.isEmpty && !serialEditedByUser {
                         serialNumber = sn
                     }
+                }
+            }
+            if !foundCounter.isEmpty || !foundSerial.isEmpty || foundCrop != nil {
+                let cachedEntry = CachedServerOcrResult(
+                    counter: foundCounter,
+                    counterSource: foundCounterSource,
+                    serial: foundSerial,
+                    roi: foundRoi,
+                    cropImage: foundCrop
+                )
+                await MainActor.run {
+                    if Self.serverOcrCache.count >= 30, let firstKey = Self.serverOcrCache.keys.first {
+                        Self.serverOcrCache.removeValue(forKey: firstKey)
+                    }
+                    Self.serverOcrCache[sig] = cachedEntry
                 }
             }
         }
@@ -1833,7 +1890,7 @@ struct TaskDetailView: View {
         Task {
             do {
                 try await repository.transitionTicketStatus(taskId: taskId, targetStatusId: target.id)
-                await loadDetailAsync()
+                await loadDetailAsync(forceRefresh: true)
                 await MainActor.run { isTransitioningStatus = false }
             } catch {
                 await MainActor.run {

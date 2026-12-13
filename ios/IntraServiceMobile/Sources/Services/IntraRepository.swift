@@ -19,8 +19,12 @@ final class IntraRepository: ObservableObject {
     private var statusesById: [Int: TaskStatusDto] = [:]
     private var hasFullStatusCatalog = false
     private var detailCache: [Int: TicketDetail] = [:]
+    private var detailFreshAtMs: [Int: Int64] = [:]
+    private var inFlightDetailTasks: [Int: Task<TicketDetail, Error>] = [:]
     private var filterCache: [TicketFilter: [TicketItem]] = [:]
     private var taskTypeFieldsCache: [String: [TaskTypeFieldDef]] = [:]
+    private var taskTypeFetchedKeys: Set<String> = []
+    private var activeDetailPrefetchTask: Task<Void, Never>?
     private var activeBucketsTask: Task<Void, Error>?
     private var bgCatalogRefreshStarted = false
     private let pathMonitor = NWPathMonitor()
@@ -35,6 +39,11 @@ final class IntraRepository: ObservableObject {
         if let hint = OfflineStore.shared.loadRepairedStatusHint() {
             mergeStatuses([hint], persist: false)
         }
+        let savedTt = OfflineStore.shared.loadTaskTypeFieldsCache()
+        for (k, v) in savedTt where !v.isEmpty {
+            self.taskTypeFieldsCache[k] = v
+            self.taskTypeFetchedKeys.insert(k)
+        }
         if let uid = savedSession?.userId {
             let merged = mergedCachedTickets(userId: uid)
             self.tickets = merged
@@ -42,6 +51,9 @@ final class IntraRepository: ObservableObject {
             self.filteredListTickets = merged
             self.filterCache[.all] = merged
             self.outboxEntries = OfflineStore.shared.loadOutbox(userId: uid)
+            for d in OfflineStore.shared.loadDetailCache(userId: uid) {
+                self.detailCache[d.id] = d
+            }
         }
         self.api.onUnauthorized = { [weak self] in
             self?.forceLogout(reason: "Сессия истекла (401). Войдите повторно.")
@@ -127,6 +139,9 @@ final class IntraRepository: ObservableObject {
         filterCache = [.all: merged]
         selectedFilter = .all
         outboxEntries = OfflineStore.shared.loadOutbox(userId: session.userId)
+        for d in OfflineStore.shared.loadDetailCache(userId: session.userId) {
+            detailCache[d.id] = d
+        }
         startPrefetchBuckets()
         return session
     }
@@ -134,6 +149,10 @@ final class IntraRepository: ObservableObject {
     func logoutImmediate() {
         activeBucketsTask?.cancel()
         activeBucketsTask = nil
+        activeDetailPrefetchTask?.cancel()
+        activeDetailPrefetchTask = nil
+        for (_, t) in inFlightDetailTasks { t.cancel() }
+        inFlightDetailTasks = [:]
         bgCatalogRefreshStarted = false
         currentSession = nil
         api.currentCredentials = nil
@@ -142,7 +161,10 @@ final class IntraRepository: ObservableObject {
         bucketTickets = [:]
         filteredListTickets = []
         filterCache = [:]
+        detailCache = [:]
+        detailFreshAtMs = [:]
         taskTypeFieldsCache = [:]
+        taskTypeFetchedKeys = []
         selectedFilter = .all
         outboxEntries = []
     }
@@ -348,7 +370,9 @@ final class IntraRepository: ObservableObject {
             isClosed: isClosed,
             isRejected: isRejected,
             hasAvrAttached: hasAvr,
-            isObserverTicket: isObserver
+            isObserverTicket: isObserver,
+            typeId: t.TypeId ?? t.TaskTypeId,
+            serviceId: t.ServiceId
         )
     }
 
@@ -590,6 +614,7 @@ final class IntraRepository: ObservableObject {
         tickets = wave1Merged
         filterCache[.all] = wave1Merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
+        prefetchTopTicketDetails(userId: session.userId, buckets: wave1Buckets)
 
         // Wave 2: 2 background archive queries (last 30 days)
         async let doneRejArchReq: [TaskSummaryDto] = doneRejIds.isEmpty
@@ -617,7 +642,49 @@ final class IntraRepository: ObservableObject {
         filterCache[.all] = merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
         refreshOutboxState()
+        prefetchTopTicketDetails(userId: session.userId, buckets: finalBuckets)
         await NotificationManager.shared.processTicketsAndSchedule(userId: session.userId, tickets: finalInWork)
+    }
+
+    func prefetchTopTicketDetails(userId: Int, buckets: [TicketTab: [TicketItem]]) {
+        guard activeDetailPrefetchTask == nil else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let candidates = (buckets[.inWork] ?? []) +
+            (buckets[.requiresDocument] ?? []) +
+            (buckets[.completed] ?? []) +
+            (buckets[.observer] ?? []) +
+            (buckets[.closed] ?? [])
+        var orderedIds: [Int] = []
+        var seen = Set<Int>()
+        for item in candidates {
+            guard seen.insert(item.id).inserted else { continue }
+            let freshAt = detailFreshAtMs[item.id] ?? 0
+            if nowMs - freshAt > 120_000 {
+                orderedIds.append(item.id)
+                if orderedIds.count >= 10 { break }
+            }
+        }
+        guard !orderedIds.isEmpty else { return }
+        activeDetailPrefetchTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.activeDetailPrefetchTask = nil }
+            if self.currentSession?.userId != userId { return }
+            _ = try? await self.loadTicketDetailFast(taskId: orderedIds[0], forceRefresh: false)
+            var idx = 1
+            while idx < orderedIds.count {
+                if Task.isCancelled || self.currentSession?.userId != userId { return }
+                let end = min(idx + 2, orderedIds.count)
+                let slice = Array(orderedIds[idx..<end])
+                await withTaskGroup(of: Void.self) { group in
+                    for tid in slice {
+                        group.addTask { @MainActor [weak self] in
+                            _ = try? await self?.loadTicketDetailFast(taskId: tid, forceRefresh: false)
+                        }
+                    }
+                }
+                idx = end
+            }
+        }
     }
 
     func loadOpenTickets() async throws {
@@ -911,11 +978,40 @@ final class IntraRepository: ObservableObject {
         )
     }
 
-    func loadTicketDetailFast(taskId: Int) async throws -> TicketDetail {
+    func loadTicketDetailFast(taskId: Int, forceRefresh: Bool = false) async throws -> TicketDetail {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if !forceRefresh,
+           let existing = detailCache[taskId],
+           let freshAt = detailFreshAtMs[taskId],
+           (nowMs - freshAt) < 15_000 {
+            return existing
+        }
+        if let running = inFlightDetailTasks[taskId] {
+            return try await running.value
+        }
+        let task = Task<TicketDetail, Error> { [weak self] in
+            guard let self else { throw IntraApiError.unauthorized("Сессия завершена") }
+            return try await self.loadTicketDetailFastInternal(taskId: taskId)
+        }
+        inFlightDetailTasks[taskId] = task
+        defer { inFlightDetailTasks.removeValue(forKey: taskId) }
+        return try await task.value
+    }
+
+    private func loadTicketDetailFastInternal(taskId: Int) async throws -> TicketDetail {
         guard let session = currentSession else {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
-        let (form, rawJson, rootJson) = try await api.fetchTaskDetailRaw(taskId: taskId)
+        let bucketItem = bucketTickets.values.joined().first { $0.id == taskId }
+            ?? filteredListTickets.first { $0.id == taskId }
+            ?? tickets.first { $0.id == taskId }
+        let knownPrev = detailCache[taskId]
+        let knownTypeId = knownPrev?.typeId ?? bucketItem?.typeId
+        let knownSvcId = knownPrev?.serviceId ?? bucketItem?.serviceId
+        let knownCacheKey = knownTypeId.map { "\($0):\(knownSvcId ?? 0)" }
+        let hasCachedTaskType = knownCacheKey.flatMap { taskTypeFieldsCache[$0] }.map { !$0.isEmpty } ?? false
+
+        let (form, rawJson, rootJson) = try await api.fetchTaskDetailRaw(taskId: taskId, includeTaskType: !hasCachedTaskType)
         let t = form.Task ?? TaskSummaryDto(
             Id: taskId, Name: "Заявка #\(taskId)", Description: nil, StatusId: nil, StatusName: nil,
             StatusIsFinal: nil, PriorityId: nil, PriorityName: nil, ServiceId: nil, ServiceName: nil,
@@ -934,7 +1030,11 @@ final class IntraRepository: ObservableObject {
             mergeStatuses(harvested, persist: false)
         }
         if findCatalogRepairedStatus(allStatusesList()) == nil {
-            _ = await discoverRepairedStatus(userId: session.userId)
+            if OfflineStore.shared.loadRepairedStatusHint() == nil {
+                _ = await discoverRepairedStatus(userId: session.userId)
+            } else {
+                Task { [weak self] in _ = await self?.discoverRepairedStatus(userId: session.userId) }
+            }
         }
 
         let allStatuses = allStatusesList()
@@ -1001,23 +1101,28 @@ final class IntraRepository: ObservableObject {
         let ttFromArr = (rootJson["TaskTypes"] as? [[String: Any]])?.first?["Id"] as? Int
         let resolvedTypeId = t.TypeId ?? t.TaskTypeId ?? ttFromRoot ?? ttFromArr
         let resolvedServiceId = t.ServiceId
+        let ttCacheKey = resolvedTypeId.map { "\($0):\(resolvedServiceId ?? 0)" }
         var parsedFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson, preferredTypeId: resolvedTypeId)
-        if IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(parsedFields),
-           let typeId = resolvedTypeId {
-            let cacheKey = "\(typeId):\(resolvedServiceId ?? 0)"
-            var fetchedDefs: [TaskTypeFieldDef] = []
-            if let cachedDefs = taskTypeFieldsCache[cacheKey], !IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(cachedDefs) {
-                fetchedDefs = cachedDefs
-            } else if let ttRoot = await api.fetchTaskTypeRaw(typeId: typeId, serviceId: resolvedServiceId ?? 0) {
+        if parsedFields.isEmpty, let key = ttCacheKey, let cachedDefs = taskTypeFieldsCache[key] {
+            parsedFields = cachedDefs
+        }
+        if !parsedFields.isEmpty, let key = ttCacheKey, taskTypeFieldsCache[key] == nil {
+            taskTypeFieldsCache[key] = parsedFields
+            OfflineStore.shared.saveTaskTypeFieldsCache(taskTypeFieldsCache)
+        }
+        if let typeId = resolvedTypeId,
+           let key = ttCacheKey,
+           !taskTypeFetchedKeys.contains(key),
+           IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(parsedFields) {
+            taskTypeFetchedKeys.insert(key)
+            if let ttRoot = await api.fetchTaskTypeRaw(typeId: typeId, serviceId: resolvedServiceId ?? 0) {
                 let ttFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: ttRoot, preferredTypeId: typeId)
                 if !ttFields.isEmpty {
-                    taskTypeFieldsCache[cacheKey] = ttFields
-                    fetchedDefs = ttFields
+                    parsedFields = IntraCustomFieldsLogic.mergeTaskTypeFields(primary: parsedFields, secondary: ttFields)
+                    taskTypeFieldsCache[key] = parsedFields
+                    OfflineStore.shared.saveTaskTypeFieldsCache(taskTypeFieldsCache)
                 }
             }
-            parsedFields = IntraCustomFieldsLogic.mergeTaskTypeFields(primary: parsedFields, secondary: fetchedDefs)
-        } else if let typeId = resolvedTypeId, !parsedFields.isEmpty {
-            taskTypeFieldsCache["\(typeId):\(resolvedServiceId ?? 0)"] = parsedFields
         }
         let fieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
         let displayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
@@ -1113,6 +1218,25 @@ final class IntraRepository: ObservableObject {
             availableTransitions: availableTransitions
         )
         detailCache[taskId] = detail
+        detailFreshAtMs[taskId] = Int64(Date().timeIntervalSince1970 * 1000)
+        let sortedForDisk = detailCache.values
+            .sorted { (detailFreshAtMs[$0.id] ?? 0) > (detailFreshAtMs[$1.id] ?? 0) }
+            .prefix(40)
+            .map { d -> TicketDetail in
+                TicketDetail(
+                    id: d.id, name: d.name, description: d.description, statusId: d.statusId, statusName: d.statusName,
+                    priorityName: d.priorityName, serviceName: d.serviceName, categories: d.categories, typeName: d.typeName,
+                    isCartridgeCategory: d.isCartridgeCategory, typeId: d.typeId, serviceId: d.serviceId,
+                    customFieldsMeta: d.customFieldsMeta, creatorName: d.creatorName, creatorPhone: d.creatorPhone,
+                    executors: d.executors, createdText: d.createdText, changedText: d.changedText, deadlineText: d.deadlineText,
+                    isOverdue: d.isOverdue, isCurrentlyRepaired: d.isCurrentlyRepaired, hasHadRepairedStatus: d.hasHadRepairedStatus,
+                    canSetRepaired: d.canSetRepaired, repairedStatusId: d.repairedStatusId, repairedStatusName: d.repairedStatusName,
+                    isCommentRequiredForRepaired: d.isCommentRequiredForRepaired, repairedUnavailableReason: d.repairedUnavailableReason,
+                    canAttachFiles: d.canAttachFiles, canComment: d.canComment, attachments: d.attachments, history: [],
+                    addressText: d.addressText, availableTransitions: d.availableTransitions
+                )
+            }
+        OfflineStore.shared.saveDetailCache(userId: session.userId, details: Array(sortedForDisk))
         return detail
     }
 
@@ -1209,6 +1333,8 @@ final class IntraRepository: ObservableObject {
             ? cleanComment
             : (needComment ? "Перевод статуса инженером" : nil)
         try await api.updateTask(taskId: taskId, statusId: targetStatusId, fileTokens: nil, comment: effectiveComment)
+        detailCache.removeValue(forKey: taskId)
+        detailFreshAtMs.removeValue(forKey: taskId)
     }
 
     private func mergeFallbackLinesIntoComment(_ base: String?, extraLines: [String]) -> String? {
@@ -1249,7 +1375,7 @@ final class IntraRepository: ObservableObject {
             return detail.isCurrentlyRepaired
         }
 
-        guard let initialDetail = try? await loadTicketDetailFast(taskId: taskId) else { return }
+        guard let initialDetail = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true) else { return }
         if isAtTarget(initialDetail) { return }
 
         let statusComment = statusesById[targetStatusId]?.IsCommentRequired == true
@@ -1262,7 +1388,7 @@ final class IntraRepository: ObservableObject {
             comment: statusComment,
             stageLabel: "проверка смены статуса"
         )
-        var currentDetail = (try? await loadTicketDetailFast(taskId: taskId)) ?? initialDetail
+        var currentDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? initialDetail
         if isAtTarget(currentDetail) { return }
 
         var curId = currentDetail.statusId
@@ -1286,7 +1412,7 @@ final class IntraRepository: ObservableObject {
                     comment: statusComment,
                     stageLabel: "смена статуса после \(step.name)"
                 )
-                currentDetail = (try? await loadTicketDetailFast(taskId: taskId)) ?? currentDetail
+                currentDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? currentDetail
                 if isAtTarget(currentDetail) { return }
                 curId = currentDetail.statusId
                 transitions = currentDetail.availableTransitions
@@ -1299,7 +1425,7 @@ final class IntraRepository: ObservableObject {
             let cleaned = OfflineStore.shared.loadAppCompletedRepaired(userId: userId).filter { $0.id != taskId }
             OfflineStore.shared.saveAppCompletedRepaired(userId: userId, tickets: cleaned)
         }
-        let finalDetail = (try? await loadTicketDetailFast(taskId: taskId)) ?? currentDetail
+        let finalDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? currentDetail
         if isAtTarget(finalDetail) { return }
         let avail = finalDetail.availableTransitions.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ")
         throw IntraApiError.invalidPayload(
@@ -1377,7 +1503,7 @@ final class IntraRepository: ObservableObject {
                 var curStatusId = currentStatusId
                 var transitions = availableTransitions
                 if transitions.isEmpty {
-                    let fresh = try? await loadTicketDetailFast(taskId: taskId)
+                    let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)
                     transitions = fresh?.availableTransitions ?? []
                     if curStatusId == nil { curStatusId = fresh?.statusId }
                 }
@@ -1434,7 +1560,7 @@ final class IntraRepository: ObservableObject {
                         }
                         if hop == 1 { break }
                         curStatusId = step.id
-                        let fresh = try? await loadTicketDetailFast(taskId: taskId)
+                        let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)
                         transitions = fresh?.availableTransitions ?? []
                     }
                 }
@@ -1540,6 +1666,9 @@ final class IntraRepository: ObservableObject {
                 extraCustomFieldsCommentLines: extraCustomFieldsCommentLines
             )
             OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: detail.id)
+            detailCache.removeValue(forKey: detail.id)
+            detailFreshAtMs.removeValue(forKey: detail.id)
+            OfflineStore.shared.saveDetailCache(userId: session.userId, details: Array(detailCache.values))
             let moved = recordCompletedLocallyIfRepaired(detail: detail, newStatusId: newStatusId, userId: session.userId)
             tickets = mergedCachedTickets(userId: session.userId)
             refreshOutboxState()

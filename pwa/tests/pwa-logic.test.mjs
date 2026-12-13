@@ -253,8 +253,8 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.10.1'));
-  assert.ok(swJs.includes("'intra-pwa-2.10.1"));
+  assert.ok(indexHtml.includes('?v=2.10.2'));
+  assert.ok(swJs.includes("'intra-pwa-2.10.2"));
   assert.ok(swJs.includes('./js/telemetry.js'));
   assert.ok(swJs.includes("cache: 'no-cache'"));
   assert.ok(swJs.includes('notificationclick'));
@@ -872,6 +872,65 @@ test('2.10.1 flexible XML attributes, CDATA, FieldValues array, TaskTypes plural
   assert.equal(meta.contactPhone, '+79001112233');
   assert.equal(meta.initialBwCounter, '2920');
   assert.equal(meta.initialColorCounter, '145');
+});
+
+test('2.10.2 detail cache skips heavy tasktype on cached schema and deduplicates concurrent loads', async () => {
+  const { IntraRepository } = await import('../js/api.js');
+  const repo = new IntraRepository();
+  repo.session = { userId: 7, login: 'eng', password: 'pw', displayName: 'Инженер Тест' };
+  const calls = [];
+  repo._request = async (path) => {
+    calls.push(path);
+    await new Promise((r) => setTimeout(r, 20));
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          Task: {
+            Id: 9001,
+            Name: 'Тест ускорения',
+            ServiceId: 88,
+            TypeId: 1039,
+            StatusId: 1,
+            StatusName: 'В работе',
+            Field302: 'Москва, ул. Тверская, 1'
+          },
+          Statuses: [{ Id: 1, Name: 'В работе' }, { Id: 17, Name: 'Починил' }],
+          TaskType: path.includes('tasktype')
+            ? {
+                Id: 1039,
+                TaskTypeFields: [
+                  { Id: 302, Name: 'Полный адрес', FieldTypeId: 1 },
+                  { Id: 999, Name: 'Пустой комбо', FieldTypeId: 5, TaskTypeComboBoxes: [] }
+                ]
+              }
+            : undefined
+        };
+      }
+    };
+  };
+
+  // Concurrent calls to same task deduplicate into a single api/task request (+ at most 1 api/tasktype call)
+  const [d1, d2] = await Promise.all([
+    repo.loadTicketDetailFast(9001),
+    repo.loadTicketDetailFast(9001)
+  ]);
+  assert.equal(d1.customFieldsMeta.fullAddress, 'Москва, ул. Тверская, 1');
+  assert.equal(d2.id, 9001);
+  const taskCallsFirst = calls.filter((c) => c.startsWith('api/task/9001'));
+  const ttCallsFirst = calls.filter((c) => c.startsWith('api/tasktype/'));
+  assert.equal(taskCallsFirst.length, 1);
+  assert.equal(ttCallsFirst.length, 1);
+
+  // Forced refresh on already-cached schema skips heavy `tasktype` include AND never refetches api/tasktype
+  const d3 = await repo.loadTicketDetailFast(9001, { forceRefresh: true });
+  assert.equal(d3.customFieldsMeta.fullAddress, 'Москва, ул. Тверская, 1');
+  const taskCallsAfter = calls.filter((c) => c.startsWith('api/task/9001'));
+  const ttCallsAfter = calls.filter((c) => c.startsWith('api/tasktype/'));
+  assert.equal(taskCallsAfter.length, 2);
+  assert.equal(taskCallsAfter[1].includes('tasktype'), false);
+  assert.equal(ttCallsAfter.length, 1);
 });
 
 test('all PWA JS modules and service worker pass node --check syntax validation', () => {

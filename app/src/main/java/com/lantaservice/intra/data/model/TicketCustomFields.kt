@@ -59,6 +59,7 @@ data class TicketPartItemRow(
 }
 
 @Immutable
+@Serializable
 data class TicketCustomFieldsMeta(
     val typeId: Int? = null,
     val serviceId: Int? = null,

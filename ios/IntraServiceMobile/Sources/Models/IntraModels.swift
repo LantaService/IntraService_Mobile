@@ -3,7 +3,7 @@ import Foundation
 enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.10.1"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.10.2"
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
         "направлен си",
@@ -379,6 +379,8 @@ struct TicketItem: Identifiable, Codable, Equatable {
     let isRejected: Bool
     let hasAvrAttached: Bool
     let isObserverTicket: Bool
+    let typeId: Int?
+    let serviceId: Int?
 
     init(
         id: Int,
@@ -407,7 +409,9 @@ struct TicketItem: Identifiable, Codable, Equatable {
         isClosed: Bool = false,
         isRejected: Bool = false,
         hasAvrAttached: Bool = false,
-        isObserverTicket: Bool = false
+        isObserverTicket: Bool = false,
+        typeId: Int? = nil,
+        serviceId: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -436,6 +440,8 @@ struct TicketItem: Identifiable, Codable, Equatable {
         self.isRejected = isRejected
         self.hasAvrAttached = hasAvrAttached
         self.isObserverTicket = isObserverTicket
+        self.typeId = typeId
+        self.serviceId = serviceId
     }
 
     init(from decoder: Decoder) throws {
@@ -467,10 +473,12 @@ struct TicketItem: Identifiable, Codable, Equatable {
         isRejected = try c.decodeIfPresent(Bool.self, forKey: .isRejected) ?? false
         hasAvrAttached = try c.decodeIfPresent(Bool.self, forKey: .hasAvrAttached) ?? false
         isObserverTicket = try c.decodeIfPresent(Bool.self, forKey: .isObserverTicket) ?? false
+        typeId = try c.decodeIfPresent(Int.self, forKey: .typeId)
+        serviceId = try c.decodeIfPresent(Int.self, forKey: .serviceId)
     }
 }
 
-struct TicketLifetimeEvent: Identifiable, Equatable {
+struct TicketLifetimeEvent: Identifiable, Codable, Equatable {
     let id = UUID()
     let dateText: String
     let editorName: String
@@ -479,9 +487,13 @@ struct TicketLifetimeEvent: Identifiable, Equatable {
     let comment: String
     let addedFiles: [String]
     let removedFiles: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case dateText, editorName, statusId, statusName, comment, addedFiles, removedFiles
+    }
 }
 
-struct AvailableStatusTransition: Identifiable, Equatable, Hashable {
+struct AvailableStatusTransition: Identifiable, Codable, Equatable, Hashable {
     let id: Int
     let name: String
 }
@@ -563,7 +575,7 @@ struct TicketPartItemRow: Codable, Equatable, Identifiable {
     }
 }
 
-struct TicketCustomFieldsMeta: Equatable {
+struct TicketCustomFieldsMeta: Codable, Equatable {
     let typeId: Int?
     let serviceId: Int?
     let typeName: String
@@ -674,7 +686,7 @@ struct CustomFieldsPayloadResult: Equatable {
     }
 }
 
-struct TicketDetail: Identifiable, Equatable {
+struct TicketDetail: Identifiable, Codable, Equatable {
     let id: Int
     let name: String
     let description: String

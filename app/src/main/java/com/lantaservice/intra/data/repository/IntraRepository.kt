@@ -192,7 +192,12 @@ class IntraRepository(
     private val appCompletedRepairedTickets = ConcurrentHashMap<Int, TicketItem>()
     private val ticketItemCache = ConcurrentHashMap<Int, TicketItem>()
     private val detailCache = ConcurrentHashMap<Int, TicketDetail>()
+    private val detailFreshAtMs = ConcurrentHashMap<Int, Long>()
+    private val inFlightDetailFetches = ConcurrentHashMap<Int, Deferred<Result<TicketDetail>>>()
     private val taskTypeFieldsCache = ConcurrentHashMap<String, List<TaskTypeFieldDef>>()
+    private val taskTypeFetchedKeys = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var activeDetailPrefetchJob: kotlinx.coroutines.Job? = null
 
     fun prewarmDiskCachesAsync() {
         repoScope.launch {
@@ -239,11 +244,16 @@ class IntraRepository(
         activePrefetchJob = null
         activeBucketsPrefetchJob?.completion?.cancel()
         activeBucketsPrefetchJob = null
+        activeDetailPrefetchJob?.cancel()
+        activeDetailPrefetchJob = null
+        inFlightDetailFetches.values.forEach { it.cancel() }
+        inFlightDetailFetches.clear()
         cachedBucketsByUser.clear()
         statusesById.clear()
         prioritiesById.clear()
         servicesById.clear()
         taskTypeFieldsCache.clear()
+        taskTypeFetchedKeys.clear()
         statusesLastLoadedAtMs = 0L
         hasFullStatusCatalog = false
         prewarmedUserId = -1
@@ -252,6 +262,7 @@ class IntraRepository(
         appCompletedRepairedTickets.clear()
         ticketItemCache.clear()
         detailCache.clear()
+        detailFreshAtMs.clear()
         _outboxEntries.value = emptyList()
     }
 
@@ -626,7 +637,22 @@ class IntraRepository(
             repairedHistoryCache.clear()
             appCompletedRepairedTickets.clear()
             ticketItemCache.clear()
+            detailCache.clear()
+            detailFreshAtMs.clear()
             prewarmedUserId = userId
+        }
+        if (taskTypeFieldsCache.isEmpty()) {
+            loadTaskTypeFieldsDiskCache().forEach { (k, v) ->
+                if (v.isNotEmpty()) {
+                    taskTypeFieldsCache[k] = v
+                    taskTypeFetchedKeys.add(k)
+                }
+            }
+        }
+        if (detailCache.isEmpty()) {
+            loadDetailDiskCache(userId).forEach { d ->
+                detailCache.putIfAbsent(d.id, d)
+            }
         }
         if (repairedHistoryCache.isEmpty()) {
             loadRepairedHistoryDiskCache(userId).forEach { (k, v) -> repairedHistoryCache[k] = v }
@@ -1499,7 +1525,10 @@ class IntraRepository(
             // Emit Wave 1 immediately (all active + live completed/observer/rejected)
             val prevCached = cachedBucketsByUser[session.userId]
             val wave1Snap = assembleBuckets(doneRejLiveTasks, obsLiveTasks, prevCached, isPartial = true)
+            (wave1Snap.inWork + wave1Snap.completed + wave1Snap.requiresDocument + wave1Snap.observer + wave1Snap.closed + wave1Snap.rejected)
+                .forEach { ticketItemCache[it.id] = it }
             onProgress(wave1Snap)
+            prefetchTopTicketDetailsAsync(session.userId, wave1Snap)
 
             // Wave 2: 2 background archive queries (last 30 days)
             val (doneRejArchTasks, obsArchTasks) = coroutineScope {
@@ -1556,6 +1585,7 @@ class IntraRepository(
             saveTicketListCache(session.userId, finalSnap.inWork + finalSnap.completed)
 
             onProgress(finalSnap)
+            prefetchTopTicketDetailsAsync(session.userId, finalSnap)
             repoScope.launch {
                 runCatching {
                     TicketNotificationHelper.processTicketsAndNotify(context, session.userId, finalSnap.inWork)
@@ -1711,7 +1741,9 @@ class IntraRepository(
                 isClosed = isClosedResolved,
                 isRejected = isRejected,
                 hasAvrAttached = hasAvr,
-                isObserverTicket = isObserverFlag
+                isObserverTicket = isObserverFlag,
+                typeId = task.typeId ?: task.taskTypeId,
+                serviceId = task.serviceId
             )
         }
         return if (mergeAppCompleted) {
@@ -1722,18 +1754,105 @@ class IntraRepository(
     }
 
     /**
-     * Loads ticket detail cleanly without blocking on slow TaskLifetime queries,
-     * so Исполнители, status rights, and attachments appear immediately (~200ms).
+     * Prefetches full details for the top visible tickets right after list load so opening any
+     * ticket displays all 8 info fields, attachments, counter, parts, and warehouse in 0 ms.
      */
-    suspend fun loadTicketDetailFast(taskId: Int): Result<TicketDetail> = withContext(Dispatchers.IO) {
+    fun prefetchTopTicketDetailsAsync(userId: Int, snapshot: TicketBucketsSnapshot) {
+        val now = System.currentTimeMillis()
+        val orderedIds = LinkedHashSet<Int>()
+        (snapshot.inWork + snapshot.requiresDocument + snapshot.completed + snapshot.observer + snapshot.closed)
+            .forEach { item ->
+                if (orderedIds.size < 10) {
+                    val freshAt = detailFreshAtMs[item.id] ?: 0L
+                    if (now - freshAt > 120_000L) {
+                        orderedIds.add(item.id)
+                    }
+                }
+            }
+        if (orderedIds.isEmpty()) return
+        if (activeDetailPrefetchJob?.isActive == true) return
+
+        activeDetailPrefetchJob = repoScope.launch {
+            runCatching {
+                val idsList = orderedIds.toList()
+                // Warm the first ticket alone to populate taskTypeFieldsCache for subsequent lightweight fetches
+                if (idsList.isNotEmpty() && credentialsProvider.currentSession()?.userId == userId) {
+                    runCatching { loadTicketDetailFast(idsList.first(), forceRefresh = false) }
+                }
+                // Fetch remaining tickets in low-concurrency pairs (2 at a time)
+                idsList.drop(1).chunked(2).forEach { batch ->
+                    if (credentialsProvider.currentSession()?.userId != userId) return@launch
+                    coroutineScope {
+                        batch.map { tid ->
+                            async { runCatching { loadTicketDetailFast(tid, forceRefresh = false) } }
+                        }.awaitAll()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads ticket detail cleanly without blocking on slow TaskLifetime queries,
+     * deduplicating concurrent requests and skipping heavy `tasktype` payload when already cached.
+     */
+    suspend fun loadTicketDetailFast(
+        taskId: Int,
+        forceRefresh: Boolean = false
+    ): Result<TicketDetail> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val freshAt = detailFreshAtMs[taskId] ?: 0L
+            val existing = detailCache[taskId]
+            if (existing != null && (now - freshAt) < 15_000L) {
+                return@withContext Result.success(existing)
+            }
+        }
+        val existingInFlight = inFlightDetailFetches[taskId]
+        if (existingInFlight != null && existingInFlight.isActive) {
+            return@withContext existingInFlight.await()
+        }
+        val created = repoScope.async {
+            loadTicketDetailFastInternal(taskId)
+        }
+        inFlightDetailFetches[taskId] = created
+        try {
+            created.await()
+        } finally {
+            inFlightDetailFetches.remove(taskId, created)
+        }
+    }
+
+    private suspend fun loadTicketDetailFastInternal(taskId: Int): Result<TicketDetail> = withContext(Dispatchers.IO) {
         try {
             val session = requireAuthenticatedSession()
             if (statusesById.isEmpty()) {
                 loadDiskStatusCatalog().forEach { statusesById[it.id] = it }
                 seedPersistedRepairedHintIntoCatalog()
             }
+            if (taskTypeFieldsCache.isEmpty()) {
+                loadTaskTypeFieldsDiskCache().forEach { (k, v) ->
+                    if (v.isNotEmpty()) {
+                        taskTypeFieldsCache[k] = v
+                        taskTypeFetchedKeys.add(k)
+                    }
+                }
+            }
 
-            val detailResp = api.getTaskDetail(taskId)
+            val knownItem = ticketItemCache[taskId]
+            val knownPrev = detailCache[taskId]
+            val knownSvcId = knownPrev?.serviceId ?: knownItem?.serviceId
+            val knownTypeId = knownPrev?.typeId ?: knownItem?.typeId
+            val knownTtKey = if (knownSvcId != null && knownTypeId != null) "$knownSvcId:$knownTypeId" else null
+            val hasCachedTaskType = knownTtKey != null && !taskTypeFieldsCache[knownTtKey].isNullOrEmpty()
+
+            // Skip heavy `tasktype` (201+ fields + combo boxes) when schema is already cached!
+            val includeParam = if (hasCachedTaskType) {
+                "status,priority,service,usertaskrights,user"
+            } else {
+                "status,priority,service,usertaskrights,tasktype,user"
+            }
+            val detailResp = api.getTaskDetail(taskId, include = includeParam)
             if (!detailResp.isSuccessful) {
                 throw IllegalStateException(parseErrorMessage(detailResp))
             }
@@ -1756,9 +1875,13 @@ class IntraRepository(
             form.services.forEach { servicesById[it.id] = it.name }
             persistRepairedHintIfPresent(statusesById.values)
 
-            // Ensure "Починил" is discovered via /api/taskstatus, ?IsFixed=true, or historical executor tasks
+            // Do not block detail load with sequential status discovery if we already have a hint
             if (findCatalogRepairedStatus(statusesById.values) == null) {
-                runCatching { ensureRepairedStatusDiscovered(session.userId) }
+                if (loadPersistedRepairedHint() == null) {
+                    runCatching { ensureRepairedStatusDiscovered(session.userId) }
+                } else {
+                    repoScope.launch { runCatching { ensureRepairedStatusDiscovered(session.userId) } }
+                }
             }
 
             val allStatuses = statusesById.values.toList()
@@ -1866,28 +1989,33 @@ class IntraRepository(
                         ?: ttFirst?.intField("Id")
                 }
             val resolvedServiceId = task.serviceId
+            val ttKey = if (resolvedTypeId != null && resolvedServiceId != null) "$resolvedServiceId:$resolvedTypeId" else null
             var resolvedFieldDefs = IntraCustomFieldsLogic.parseTaskTypeFields(rawJson, resolvedTypeId)
-            if (IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(resolvedFieldDefs) &&
+            if (resolvedFieldDefs.isEmpty() && ttKey != null) {
+                resolvedFieldDefs = taskTypeFieldsCache[ttKey].orEmpty()
+            }
+            if (resolvedFieldDefs.isNotEmpty() && ttKey != null && !taskTypeFieldsCache.containsKey(ttKey)) {
+                taskTypeFieldsCache[ttKey] = resolvedFieldDefs
+                saveTaskTypeFieldsDiskCache()
+            }
+            if (ttKey != null &&
                 resolvedTypeId != null &&
-                resolvedServiceId != null
+                resolvedServiceId != null &&
+                !taskTypeFetchedKeys.contains(ttKey) &&
+                IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(resolvedFieldDefs)
             ) {
-                val ttKey = "$resolvedServiceId:$resolvedTypeId"
-                val cachedDefs = taskTypeFieldsCache[ttKey]
-                val fetchedDefs = if (cachedDefs != null && !IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(cachedDefs)) {
-                    cachedDefs
-                } else {
-                    val freshDefs = runCatching {
-                        val ttResp = api.getTaskType(taskTypeId = resolvedTypeId, serviceId = resolvedServiceId)
-                        if (ttResp.isSuccessful) {
-                            ttResp.body()?.let { IntraCustomFieldsLogic.parseTaskTypeFields(it, resolvedTypeId) }.orEmpty()
-                        } else emptyList()
-                    }.getOrDefault(emptyList())
-                    if (freshDefs.isNotEmpty()) {
-                        taskTypeFieldsCache[ttKey] = freshDefs
-                    }
-                    freshDefs
+                taskTypeFetchedKeys.add(ttKey)
+                val freshDefs = runCatching {
+                    val ttResp = api.getTaskType(taskTypeId = resolvedTypeId, serviceId = resolvedServiceId)
+                    if (ttResp.isSuccessful) {
+                        ttResp.body()?.let { IntraCustomFieldsLogic.parseTaskTypeFields(it, resolvedTypeId) }.orEmpty()
+                    } else emptyList()
+                }.getOrDefault(emptyList())
+                if (freshDefs.isNotEmpty()) {
+                    resolvedFieldDefs = IntraCustomFieldsLogic.mergeTaskTypeFields(resolvedFieldDefs, freshDefs)
+                    taskTypeFieldsCache[ttKey] = resolvedFieldDefs
+                    saveTaskTypeFieldsDiskCache()
                 }
-                resolvedFieldDefs = IntraCustomFieldsLogic.mergeTaskTypeFields(resolvedFieldDefs, fetchedDefs)
             }
             val customFieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rawJson)
             val customFieldDisplayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rawJson)
@@ -1987,10 +2115,14 @@ class IntraRepository(
                 customFieldsMeta = customFieldsMeta
             )
             detailCache[task.id] = detail
+            detailFreshAtMs[task.id] = System.currentTimeMillis()
+            saveDetailDiskCache(session.userId)
             ticketItemCache[task.id]?.let { existingItem ->
                 ticketItemCache[task.id] = existingItem.copy(
                     executors = resolvedExecutors,
-                    creatorPhone = resolvedCreatorPhone ?: existingItem.creatorPhone
+                    creatorPhone = resolvedCreatorPhone ?: existingItem.creatorPhone,
+                    typeId = resolvedTypeId ?: existingItem.typeId,
+                    serviceId = resolvedServiceId ?: existingItem.serviceId
                 )
             }
             appCompletedRepairedTickets[task.id]?.let { existingCompleted ->
@@ -2169,6 +2301,8 @@ class IntraRepository(
                 throw IntraHttpException(putResp.code(), parseErrorMessage(putResp))
             }
             putResp.body()?.close()
+            detailCache.remove(taskId)
+            detailFreshAtMs.remove(taskId)
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(toIntraException(t))
@@ -2279,6 +2413,7 @@ class IntraRepository(
             cancelOutboxEntry(taskId)
             ImageCompressor.cleanupTemporaryUploadFiles(context, pendingPhotos)
             val cachedDetailBeforeClear = detailCache.remove(taskId)
+            detailFreshAtMs.remove(taskId)
 
             val statusChangedToRepaired = markLocalRepairedIfNeeded(
                 userId = session.userId,
@@ -2443,6 +2578,7 @@ class IntraRepository(
                         outboxStorage.deleteTaskPhotos(entry.taskId)
                         refreshOutboxFlowForUser(session.userId)
                         val cachedDetailBeforeClear = detailCache.remove(entry.taskId)
+                        detailFreshAtMs.remove(entry.taskId)
 
                         val movedToRepaired = markLocalRepairedIfNeeded(
                             userId = session.userId,
@@ -3039,6 +3175,55 @@ class IntraRepository(
             runCatching {
                 val file = File(context.filesDir, "cache_tickets_$userId.json")
                 val encoded = json.encodeToString(ListSerializer(TicketItem.serializer()), items)
+                file.writeText(encoded, Charsets.UTF_8)
+            }
+        }
+    }
+
+    private fun loadTaskTypeFieldsDiskCache(): Map<String, List<TaskTypeFieldDef>> {
+        val file = File(context.filesDir, "cache_tasktype_fields.json")
+        if (!file.exists()) return emptyMap()
+        return runCatching {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), ListSerializer(TaskTypeFieldDef.serializer())),
+                file.readText(Charsets.UTF_8)
+            )
+        }.getOrElse { emptyMap() }
+    }
+
+    private fun saveTaskTypeFieldsDiskCache() {
+        val snapshot = taskTypeFieldsCache.entries
+            .take(30)
+            .associate { it.key to it.value }
+        repoScope.launch {
+            runCatching {
+                val file = File(context.filesDir, "cache_tasktype_fields.json")
+                val encoded = json.encodeToString(
+                    MapSerializer(String.serializer(), ListSerializer(TaskTypeFieldDef.serializer())),
+                    snapshot
+                )
+                file.writeText(encoded, Charsets.UTF_8)
+            }
+        }
+    }
+
+    private fun loadDetailDiskCache(userId: Int): List<TicketDetail> {
+        val file = File(context.filesDir, "cache_details_$userId.json")
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            json.decodeFromString(ListSerializer(TicketDetail.serializer()), file.readText(Charsets.UTF_8))
+        }.getOrElse { emptyList() }
+    }
+
+    private fun saveDetailDiskCache(userId: Int) {
+        val snapshot = detailCache.values
+            .sortedByDescending { detailFreshAtMs[it.id] ?: 0L }
+            .take(40)
+            .map { it.copy(history = emptyList()) }
+        repoScope.launch {
+            runCatching {
+                val file = File(context.filesDir, "cache_details_$userId.json")
+                val encoded = json.encodeToString(ListSerializer(TicketDetail.serializer()), snapshot)
                 file.writeText(encoded, Charsets.UTF_8)
             }
         }
