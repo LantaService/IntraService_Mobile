@@ -14,6 +14,7 @@ import {
   compareSerialWithTicket,
   encodeBasicAuth,
   enrichToStatuses,
+  extractCustomFieldDisplayOverrides,
   extractCustomFieldValues,
   extractFileTokensFromRaw,
   extractTicketAddress,
@@ -250,8 +251,8 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.9.4'));
-  assert.ok(swJs.includes("'intra-pwa-2.9.4"));
+  assert.ok(indexHtml.includes('?v=2.10.0'));
+  assert.ok(swJs.includes("'intra-pwa-2.10.0"));
   assert.ok(swJs.includes('./js/telemetry.js'));
   assert.ok(swJs.includes("cache: 'no-cache'"));
   assert.ok(swJs.includes('notificationclick'));
@@ -758,6 +759,57 @@ test('2.9.4 _headers omits extra CORS headers and _request distinguishes timeout
   assert.equal(formatDateTimeDdMmYyyyHhMm(new Date(2026, 11, 8, 9, 5)), '08.12.2026 09:05');
   const sanitized = sanitizeTelemetryDetails({ password: '123', token: 'abc', authorization: 'Basic x', okField: 'ok' });
   assert.deepEqual(sanitized, { okField: 'ok' });
+});
+
+test('2.10.0 structured ticket info fields resolve combo/text and bottom Починил button needs no checkbox', () => {
+  const raw = {
+    Task: {
+      Id: 750001,
+      Field301: 501,
+      Field302: '300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A',
+      Field303: 'Lexmark CS943de',
+      Field304: '50800HP705647',
+      Field305: '<p>Заменить фьюзер<br/>Проверить печать</p>',
+      Field306: 'Мальцев Иван Алексеевич',
+      Field307: '+79809387061'
+    },
+    TaskType: {
+      TaskTypeFields: [
+        { Id: 301, Name: 'Юридические лица', FieldTypeId: 5, TaskTypeComboBoxes: [{ Id: 501, Name: 'ПАО Промсвязьбанк' }] },
+        { Id: 302, Name: 'Полный адрес', FieldTypeId: 1 },
+        { Id: 303, Name: 'Модель аппарата', FieldTypeId: 1 },
+        { Id: 304, Name: 'Серийный номер (важно)', FieldTypeId: 1 },
+        { Id: 305, Name: 'Итог исследования проблемы', FieldTypeId: 1 },
+        { Id: 306, Name: 'ФИО', FieldTypeId: 1 },
+        { Id: 307, Name: 'Номер телефона', FieldTypeId: 1 }
+      ]
+    }
+  };
+  const fieldDefs = parseTaskTypeFields(raw);
+  const fieldValues = extractCustomFieldValues(raw);
+  const displayOverrides = extractCustomFieldDisplayOverrides(raw);
+  const meta = resolveCustomFieldsMeta({ typeId: 12, serviceId: 3, fieldDefs, fieldValues, displayOverrides });
+
+  assert.equal(meta.clientName, 'ПАО Промсвязьбанк');
+  assert.equal(meta.fullAddress, '300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A');
+  assert.equal(meta.deviceModel, 'Lexmark CS943de');
+  assert.equal(meta.deviceSerial, '50800HP705647');
+  assert.equal(meta.whatToDo, 'Заменить фьюзер\nПроверить печать');
+  assert.equal(meta.contactName, 'Мальцев Иван Алексеевич');
+  assert.equal(meta.contactPhone, '+79809387061');
+
+  const ready = TaskSaveValidator.evaluate({
+    pendingPhotos: [{ documentType: 'TEST_LIST' }, { documentType: 'AVR' }],
+    existingAttachments: [],
+    counterValue: '12500',
+    hasChanges: true,
+    skipTestListAndCounter: false,
+    requireRepaired: false,
+    isRepairedSelected: true,
+    hasIncompletePartRows: false
+  });
+  assert.equal(ready.isReadyToSave, true);
+  assert.deepEqual(ready.missingItems(), []);
 });
 
 test('all PWA JS modules and service worker pass node --check syntax validation', () => {

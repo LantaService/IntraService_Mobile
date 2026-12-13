@@ -182,7 +182,9 @@ enum IntraCustomFieldsLogic {
             for (k, v) in taskObj {
                 if let m = rx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
                    let fid = Int((k as NSString).substring(with: m.range(at: 1))),
-                   !(v is NSNull) {
+                   !(v is NSNull),
+                   !(v is [String: Any]),
+                   !(v is [Any]) {
                     let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !s.isEmpty && s.lowercased() != "<null>" {
                         result[fid] = s
@@ -193,12 +195,109 @@ enum IntraCustomFieldsLogic {
         return result
     }
 
+    static func extractCustomFieldDisplayOverrides(rootJson: [String: Any]) -> [Int: String] {
+        let taskObj = (rootJson["Task"] as? [String: Any]) ?? rootJson
+        var result: [Int: String] = [:]
+        let dispRx = try? NSRegularExpression(pattern: "^Field(\\d+)(?:Name|Text|Display|Title)$", options: .caseInsensitive)
+        let baseRx = try? NSRegularExpression(pattern: "^Field(\\d+)$", options: .caseInsensitive)
+
+        for (k, v) in taskObj {
+            if v is NSNull { continue }
+            if let dispRx,
+               let m = dispRx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
+               let fid = Int((k as NSString).substring(with: m.range(at: 1))),
+               !(v is [String: Any]), !(v is [Any]) {
+                let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty && s.lowercased() != "<null>" {
+                    result[fid] = s
+                }
+                continue
+            }
+            if let baseRx,
+               let m = baseRx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
+               let fid = Int((k as NSString).substring(with: m.range(at: 1))) {
+                if let dict = v as? [String: Any] {
+                    let named = (dict["Name"] as? String) ?? (dict["Text"] as? String) ?? (dict["Title"] as? String) ?? ""
+                    let clean = named.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty { result[fid] = clean }
+                } else if let arr = v as? [Any] {
+                    let parts: [String] = arr.compactMap { el in
+                        if let d = el as? [String: Any] {
+                            let s = ((d["Name"] as? String) ?? (d["Text"] as? String) ?? (d["Title"] as? String) ?? "")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            return s.isEmpty ? nil : s
+                        }
+                        let s = String(describing: el).trimmingCharacters(in: .whitespacesAndNewlines)
+                        return s.isEmpty ? nil : s
+                    }
+                    if !parts.isEmpty { result[fid] = parts.joined(separator: ", ") }
+                }
+            }
+        }
+        return result
+    }
+
+    private static func cleanDisplayHtml(_ raw: String) -> String {
+        var text = decodeBasicXml(raw)
+            .replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+        let breakPatterns = ["<br\\s*/?>", "</p>", "</div>", "</li>"]
+        for pat in breakPatterns {
+            if let rx = try? NSRegularExpression(pattern: pat, options: .caseInsensitive) {
+                text = rx.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+            }
+        }
+        if let tagRx = try? NSRegularExpression(pattern: "<[^>]+>", options: []) {
+            text = tagRx.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        }
+        if let spRx = try? NSRegularExpression(pattern: "[ \\t]+", options: []) {
+            text = spRx.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        }
+        if let nlRx = try? NSRegularExpression(pattern: "\\n{3,}", options: []) {
+            text = nlRx.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n\n")
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func resolveInfoDisplayText(
+        fieldDef: TaskTypeFieldDef?,
+        fieldValues: [Int: String],
+        displayOverrides: [Int: String]
+    ) -> String {
+        guard let def = fieldDef else { return "" }
+        if let ov = displayOverrides[def.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !ov.isEmpty {
+            return cleanDisplayHtml(ov)
+        }
+        let rawVal = (fieldValues[def.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = rawVal.isEmpty ? def.defaultValue.trimmingCharacters(in: .whitespacesAndNewlines) : rawVal
+        if effective.isEmpty { return "" }
+
+        if !def.options.isEmpty {
+            let tokens = effective
+                .components(separatedBy: CharacterSet(charactersIn: ",;"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !tokens.isEmpty && tokens.allSatisfy({ Int($0) != nil }) {
+                let resolved = tokens.compactMap { tok -> String? in
+                    guard let oid = Int(tok) else { return nil }
+                    return def.options.first(where: { $0.id == oid })?.name
+                }
+                if !resolved.isEmpty {
+                    return resolved.joined(separator: ", ")
+                }
+            }
+        }
+        return cleanDisplayHtml(effective)
+    }
+
     static func resolveCustomFieldsMeta(
         typeId: Int?,
         serviceId: Int?,
         typeName: String?,
         fieldDefs: [TaskTypeFieldDef],
-        fieldValues: [Int: String]
+        fieldValues: [Int: String],
+        displayOverrides: [Int: String] = [:],
+        fallbackCompanyName: String = ""
     ) -> TicketCustomFieldsMeta {
         let warehouseField = fieldDefs.first {
             let n = normalizeName($0.name)
@@ -251,6 +350,46 @@ enum IntraCustomFieldsLogic {
             isCounterCandidate(f) && f.id != colorCounterField?.id
         }
 
+        let clientField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо")
+        }
+        let addressField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "полный адрес" || n.contains("полный адрес")
+        } ?? fieldDefs.first { normalizeName($0.name) == "адрес" }
+        let modelField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "модель аппарата" || n.contains("модель аппарата")
+        } ?? fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n.contains("модель оборудования") || n == "модель"
+        }
+        let serialField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "серийный номер (важно)" || n.contains("серийный номер (важно)")
+        } ?? fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "серийный номер" || n.contains("серийный номер")
+        }
+        let whatToDoField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "итог исследования проблемы" || n.contains("итог исследования проблемы")
+        } ?? fieldDefs.first { normalizeName($0.name).contains("итог исследования") }
+        let contactNameField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return !n.contains("инженер") && !n.contains("исполнитель") &&
+                (n == "фио" || n.contains("фио контакт") || n == "контактное лицо")
+        }
+        let contactPhoneField = fieldDefs.first {
+            let n = normalizeName($0.name)
+            return !n.contains("инженер") && !n.contains("исполнитель") &&
+                (n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n == "телефон")
+        }
+
+        let resolvedClient = resolveInfoDisplayText(fieldDef: clientField, fieldValues: fieldValues, displayOverrides: displayOverrides)
+        let clientFinal = resolvedClient.isEmpty ? fallbackCompanyName.trimmingCharacters(in: .whitespacesAndNewlines) : resolvedClient
+
         return TicketCustomFieldsMeta(
             typeId: typeId,
             serviceId: serviceId,
@@ -262,7 +401,14 @@ enum IntraCustomFieldsLogic {
             warehouseField: warehouseField,
             bwCounterField: bwCounterField,
             colorCounterField: colorCounterField,
-            initialFieldValues: fieldValues
+            initialFieldValues: fieldValues,
+            clientName: clientFinal,
+            fullAddress: resolveInfoDisplayText(fieldDef: addressField, fieldValues: fieldValues, displayOverrides: displayOverrides),
+            deviceModel: resolveInfoDisplayText(fieldDef: modelField, fieldValues: fieldValues, displayOverrides: displayOverrides),
+            deviceSerial: resolveInfoDisplayText(fieldDef: serialField, fieldValues: fieldValues, displayOverrides: displayOverrides),
+            whatToDo: resolveInfoDisplayText(fieldDef: whatToDoField, fieldValues: fieldValues, displayOverrides: displayOverrides),
+            contactName: resolveInfoDisplayText(fieldDef: contactNameField, fieldValues: fieldValues, displayOverrides: displayOverrides),
+            contactPhone: resolveInfoDisplayText(fieldDef: contactPhoneField, fieldValues: fieldValues, displayOverrides: displayOverrides)
         )
     }
 

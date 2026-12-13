@@ -56,12 +56,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -74,9 +76,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
@@ -88,6 +90,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -208,8 +211,8 @@ fun TaskDetailScreen(
     val latestPendingAvr = remember(state.pendingPhotos) {
         state.pendingPhotos.lastOrNull { it.documentType == PhotoDocumentType.AVR }
     }
-    val expectedEquipment = remember(state.detail?.name, state.detail?.description) {
-        state.detail?.let { EquipmentScanParser.extractExpectedFromTicket("${it.name}\n${it.description}") }
+    val expectedEquipment = remember(state.detail?.name, state.detail?.description, state.detail?.customFieldsMeta?.deviceSerial) {
+        state.detail?.let { EquipmentScanParser.extractExpectedFromTicket(it.serialSearchText()) }
     }
 
     val hasUnlockedPending = remember(state.pendingPhotos, nowEpochMs) {
@@ -402,7 +405,7 @@ fun TaskDetailScreen(
     }
 
     if (showEquipmentScanner) {
-        val ticketTextForScanner = state.detail?.let { "${it.name}\n${it.description}" }.orEmpty()
+        val ticketTextForScanner = state.detail?.serialSearchText().orEmpty()
         EquipmentScannerScreen(
             taskId = state.taskId,
             ticketText = ticketTextForScanner,
@@ -418,7 +421,7 @@ fun TaskDetailScreen(
         SerialNumberInputDialog(
             initialValue = state.equipmentScan?.serialNumber.orEmpty(),
             expectedSerial = expectedEquipment?.serialNumber.orEmpty(),
-            ticketText = state.detail?.let { "${it.name}\n${it.description}" }.orEmpty(),
+            ticketText = state.detail?.serialSearchText().orEmpty(),
             onOpenScanner = {
                 showSerialInputDialog = false
                 startEquipmentScanner()
@@ -631,51 +634,17 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        item {
-                            QuickRepairedStatusCard(
-                                detail = detail,
-                                expanded = state.isStatusExpanded,
-                                onToggleExpand = viewModel::toggleStatusExpanded,
-                                markAsRepaired = state.markAsRepaired,
-                                commentText = state.commentText,
-                                isSaving = state.isSaving,
-                                isTransitioningStatus = state.isTransitioningStatus,
-                                onToggleRepaired = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.toggleMarkAsRepaired()
-                                },
-                                onTransitionStatus = viewModel::transitionToIntermediateStatus,
-                                onCommentChange = viewModel::onCommentChange
-                            )
-                        }
-
-                        if (detail.customFieldsMeta.warehouseField != null) {
+                        val showStatusBanner = detail.isCurrentlyRepaired ||
+                            (!detail.canSetRepaired && (!detail.repairedUnavailableReason.isNullOrBlank() || detail.availableTransitions.isNotEmpty()))
+                        if (showStatusBanner) {
                             item {
-                                WarehouseSelectorCard(
-                                    fieldName = detail.customFieldsMeta.warehouseField.name.ifBlank { "Инженер ОТС" },
-                                    expanded = state.isWarehouseExpanded,
-                                    onToggleExpand = viewModel::toggleWarehouseExpanded,
-                                    selectionState = state.warehouseSelectionState,
-                                    selectedOption = state.selectedWarehouseOption,
-                                    otherWarehouse = state.otherWarehouse,
-                                    autoSelected = state.warehouseAutoSelected,
-                                    enabled = !state.isSaving,
-                                    onToggleOtherWarehouse = viewModel::setOtherWarehouse,
-                                    onSelectOption = viewModel::selectWarehouseOption
+                                StatusTransitionNoticeCard(
+                                    detail = detail,
+                                    isSaving = state.isSaving,
+                                    isTransitioningStatus = state.isTransitioningStatus,
+                                    onTransitionStatus = viewModel::transitionToIntermediateStatus
                                 )
                             }
-                        }
-
-                        item {
-                            PartsItemsCard(
-                                rows = state.partItems,
-                                expanded = state.isPartsExpanded,
-                                enabled = !state.isSaving,
-                                onToggleExpand = viewModel::togglePartsExpanded,
-                                onAddRow = viewModel::addPartRow,
-                                onRemoveRow = viewModel::removePartRow,
-                                onUpdateRow = viewModel::updatePartRow
-                            )
                         }
 
                         item {
@@ -750,12 +719,42 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        if (detail.history.isNotEmpty()) {
+                        if (detail.canComment) {
                             item {
-                                HistoryCard(
-                                    detail = detail,
-                                    expanded = state.isHistoryExpanded,
-                                    onToggleExpand = viewModel::toggleHistoryExpanded
+                                TicketCommentCard(
+                                    commentText = state.commentText,
+                                    isRequired = !detail.isCurrentlyRepaired && detail.isCommentRequiredForRepaired,
+                                    isSaving = state.isSaving,
+                                    onCommentChange = viewModel::onCommentChange
+                                )
+                            }
+                        }
+
+                        item {
+                            PartsItemsCard(
+                                rows = state.partItems,
+                                expanded = state.isPartsExpanded,
+                                enabled = !state.isSaving,
+                                onToggleExpand = viewModel::togglePartsExpanded,
+                                onAddRow = viewModel::addPartRow,
+                                onRemoveRow = viewModel::removePartRow,
+                                onUpdateRow = viewModel::updatePartRow
+                            )
+                        }
+
+                        if (detail.customFieldsMeta.warehouseField != null) {
+                            item {
+                                WarehouseSelectorCard(
+                                    fieldName = detail.customFieldsMeta.warehouseField.name.ifBlank { "Инженер ОТС" },
+                                    expanded = state.isWarehouseExpanded,
+                                    onToggleExpand = viewModel::toggleWarehouseExpanded,
+                                    selectionState = state.warehouseSelectionState,
+                                    selectedOption = state.selectedWarehouseOption,
+                                    otherWarehouse = state.otherWarehouse,
+                                    autoSelected = state.warehouseAutoSelected,
+                                    enabled = !state.isSaving,
+                                    onToggleOtherWarehouse = viewModel::setOtherWarehouse,
+                                    onSelectOption = viewModel::selectWarehouseOption
                                 )
                             }
                         }
@@ -1404,7 +1403,7 @@ private fun CounterInputDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Rounded.FactCheck,
+                        imageVector = Icons.AutoMirrored.Rounded.FactCheck,
                         contentDescription = null,
                         tint = IntraColors.BrandPrimary,
                         modifier = Modifier.size(22.dp)
@@ -1561,6 +1560,9 @@ private fun TicketInfoCard(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
+                val cf = detail.customFieldsMeta
+                val resolvedAddress = cf.fullAddress.ifBlank { detail.addressText }
+                val resolvedContactPhone = cf.contactPhone
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1572,60 +1574,47 @@ private fun TicketInfoCard(
                             isRepaired = detail.isCurrentlyRepaired,
                             isOverdue = detail.isOverdue && !detail.isCurrentlyRepaired
                         )
-                        if (detail.priorityName.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = detail.priorityName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = IntraColors.TextSecondary,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                        }
                     }
-
-                    Text(
-                        text = detail.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = IntraColors.TextPrimary
-                    )
-
-                    Text(
-                        text = detail.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = IntraColors.TextSecondary
-                    )
 
                     HorizontalDivider(color = IntraColors.SubtleBorder)
 
-                    DetailMetaRow(label = "Сервис", value = detail.serviceName.ifBlank { "Не указан" })
-                    if (detail.categories.isNotBlank()) {
-                        DetailMetaRow(label = "Категория", value = detail.categories)
-                    }
-                    DetailMetaRow(label = "Заявитель", value = detail.creatorName)
-                    if (detail.addressText.isNotBlank()) {
+                    DetailMetaRow(
+                        label = "Клиент",
+                        value = cf.clientName.ifBlank { "Не указан" }
+                    )
+                    DetailMetaRow(
+                        label = "Срок",
+                        value = detail.deadlineText.ifBlank { "Не указан" },
+                        valueColor = if (detail.isOverdue && !detail.isCurrentlyRepaired) {
+                            IntraColors.ErrorRed
+                        } else {
+                            IntraColors.TextPrimary
+                        }
+                    )
+                    if (resolvedAddress.isNotBlank()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Top
                         ) {
                             Text(
                                 text = "Адрес",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IntraColors.TextTertiary,
-                                modifier = Modifier.width(104.dp)
+                                modifier = Modifier.width(124.dp)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = detail.addressText,
+                                    text = resolvedAddress,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = IntraColors.TextPrimary,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Medium
                                 )
                                 OutlinedButton(
-                                    onClick = { onOpenAddressOnMap(detail.addressText) },
+                                    onClick = { onOpenAddressOnMap(resolvedAddress) },
                                     modifier = Modifier.height(34.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     shape = RoundedCornerShape(10.dp),
@@ -1647,21 +1636,39 @@ private fun TicketInfoCard(
                                 }
                             }
                         }
+                    } else {
+                        DetailMetaRow(label = "Адрес", value = "Не указан")
                     }
-                    if (!detail.creatorPhone.isNullOrBlank()) {
+                    DetailMetaRow(
+                        label = "Модель аппарата",
+                        value = cf.deviceModel.ifBlank { "Не указана" }
+                    )
+                    DetailMetaRow(
+                        label = "Серийный номер аппарата",
+                        value = cf.deviceSerial.ifBlank { "Не указан" }
+                    )
+                    DetailMetaRow(
+                        label = "Что сделать",
+                        value = cf.whatToDo.ifBlank { "Не указано" }
+                    )
+                    DetailMetaRow(
+                        label = "Контактное лицо",
+                        value = cf.contactName.ifBlank { "Не указано" }
+                    )
+                    if (resolvedContactPhone.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onCallPhone(detail.creatorPhone) }
+                                .clickable { onCallPhone(resolvedContactPhone) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Телефон",
+                                text = "Телефон контактного лица",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IntraColors.TextTertiary,
-                                modifier = Modifier.width(104.dp)
+                                modifier = Modifier.width(124.dp)
                             )
                             Row(
                                 modifier = Modifier.weight(1f),
@@ -1675,26 +1682,16 @@ private fun TicketInfoCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = detail.creatorPhone,
+                                    text = resolvedContactPhone,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = IntraColors.BrandPrimary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
+                    } else {
+                        DetailMetaRow(label = "Телефон контактного лица", value = "Не указан")
                     }
-                    if (detail.createdText.isNotBlank()) {
-                        DetailMetaRow(label = "Создана", value = detail.createdText)
-                    }
-                    if (detail.changedText.isNotBlank()) {
-                        DetailMetaRow(label = "Изменена", value = detail.changedText)
-                    }
-                    DetailMetaRow(
-                        label = "Срок",
-                        value = detail.deadlineText,
-                        valueColor = if (detail.isOverdue) IntraColors.ErrorRed else IntraColors.TextPrimary
-                    )
-                    DetailMetaRow(label = "Исполнители", value = detail.executors)
                 }
             }
         }
@@ -1716,7 +1713,7 @@ private fun DetailMetaRow(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = IntraColors.TextTertiary,
-            modifier = Modifier.width(104.dp)
+            modifier = Modifier.width(124.dp)
         )
         Text(
             text = value,
@@ -1729,29 +1726,114 @@ private fun DetailMetaRow(
 }
 
 @Composable
-private fun QuickRepairedStatusCard(
+private fun StatusTransitionNoticeCard(
     detail: TicketDetail,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    markAsRepaired: Boolean,
-    commentText: String,
     isSaving: Boolean,
     isTransitioningStatus: Boolean,
-    onToggleRepaired: () -> Unit,
-    onTransitionStatus: (com.lantaservice.intra.data.model.TaskStatusSimpleViewDto) -> Unit,
+    onTransitionStatus: (com.lantaservice.intra.data.model.TaskStatusSimpleViewDto) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = IntraColors.SurfaceWhite,
+        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+        shadowElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (detail.isCurrentlyRepaired) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = IntraColors.EmeraldTint
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = IntraColors.EmeraldDeep
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Статус «${detail.statusName}» уже установлен",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = IntraColors.EmeraldDeep
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = IntraColors.WarningTint
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!detail.repairedUnavailableReason.isNullOrBlank()) {
+                            Text(
+                                text = detail.repairedUnavailableReason,
+                                color = IntraColors.WarningAmber,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (detail.availableTransitions.isNotEmpty()) {
+                            Text(
+                                text = "Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:",
+                                color = IntraColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                detail.availableTransitions.forEach { st ->
+                                    val isPreferred = com.lantaservice.intra.data.repository.IntraRepository
+                                        .isDirectRepairedEligibleStatus(st.name)
+                                    OutlinedButton(
+                                        onClick = { onTransitionStatus(st) },
+                                        enabled = !isTransitioningStatus && !isSaving,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (isPreferred) IntraColors.BrandPrimary.copy(alpha = 0.10f) else Color.Transparent
+                                        ),
+                                        border = BorderStroke(
+                                            if (isPreferred) 1.5.dp else 1.dp,
+                                            IntraColors.BrandPrimary
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (isTransitioningStatus) "Перевод..." else "Перевести в «${st.name}»",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isPreferred) FontWeight.Bold else FontWeight.Medium,
+                                            color = IntraColors.BrandPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TicketCommentCard(
+    commentText: String,
+    isRequired: Boolean,
+    isSaving: Boolean,
     onCommentChange: (String) -> Unit
 ) {
-    val toggleBg by animateColorAsState(
-        targetValue = if (markAsRepaired) IntraColors.EmeraldSuccess else IntraColors.BackgroundIce,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "repaired_toggle_bg"
-    )
-    val toggleFg by animateColorAsState(
-        targetValue = if (markAsRepaired) Color.White else IntraColors.TextPrimary,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "repaired_toggle_fg"
-    )
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1761,203 +1843,36 @@ private fun QuickRepairedStatusCard(
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onToggleExpand),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Build,
-                        contentDescription = null,
-                        tint = IntraColors.BrandPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Выполнение и статус",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IntraColors.TextPrimary
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Свернуть" else "Развернуть",
-                    tint = IntraColors.TextSecondary
+                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = null,
+                    tint = IntraColors.BrandPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isRequired) "Комментарий к заявке (обязательно)" else "Комментарий к заявке (необязательно)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IntraColors.TextPrimary
                 )
             }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when {
-                        detail.isCurrentlyRepaired -> {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
-                                color = IntraColors.EmeraldTint
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = IntraColors.EmeraldDeep
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Статус «${detail.statusName}» уже установлен",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = IntraColors.EmeraldDeep
-                                    )
-                                }
-                            }
-                        }
-                        detail.canSetRepaired -> {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = !isSaving && !isTransitioningStatus, onClick = onToggleRepaired),
-                                shape = RoundedCornerShape(16.dp),
-                                color = toggleBg,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (markAsRepaired) IntraColors.EmeraldDeep else IntraColors.SubtleBorder
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (markAsRepaired) {
-                                                "Выбран статус: ${detail.repairedStatusName}"
-                                            } else {
-                                                "Поставить статус «${detail.repairedStatusName}»"
-                                            },
-                                            color = toggleFg,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (markAsRepaired) {
-                                                "После сохранения заявка перейдет на вкладку «Выполнено»"
-                                            } else {
-                                                "Нажмите, чтобы отметить работу выполненной"
-                                            },
-                                            color = if (markAsRepaired) toggleFg.copy(alpha = 0.88f) else IntraColors.TextSecondary,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                    if (markAsRepaired) {
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        !detail.repairedUnavailableReason.isNullOrBlank() -> {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = IntraColors.WarningTint
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = detail.repairedUnavailableReason,
-                                        color = IntraColors.WarningAmber,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (detail.availableTransitions.isNotEmpty()) {
-                                        Text(
-                                            text = "Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:",
-                                            color = IntraColors.TextSecondary,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            detail.availableTransitions.forEach { st ->
-                                                val isPreferred = com.lantaservice.intra.data.repository.IntraRepository
-                                                    .isDirectRepairedEligibleStatus(st.name)
-                                                OutlinedButton(
-                                                    onClick = { onTransitionStatus(st) },
-                                                    enabled = !isTransitioningStatus && !isSaving,
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    colors = ButtonDefaults.outlinedButtonColors(
-                                                        containerColor = if (isPreferred) IntraColors.BrandPrimary.copy(alpha = 0.10f) else Color.Transparent
-                                                    ),
-                                                    border = BorderStroke(
-                                                        if (isPreferred) 1.5.dp else 1.dp,
-                                                        IntraColors.BrandPrimary
-                                                    )
-                                                ) {
-                                                    Text(
-                                                        text = if (isTransitioningStatus) "Перевод..." else "Перевести в «${st.name}»",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = if (isPreferred) FontWeight.Bold else FontWeight.Medium,
-                                                        color = IntraColors.BrandPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (detail.canComment) {
-                        val commentRequired = markAsRepaired && detail.isCommentRequiredForRepaired
-                        OutlinedTextField(
-                            value = commentText,
-                            onValueChange = onCommentChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isSaving,
-                            minLines = 2,
-                            maxLines = 4,
-                            label = {
-                                Text(
-                                    if (commentRequired) {
-                                        "Комментарий (обязательно)"
-                                    } else {
-                                        "Комментарий к заявке (необязательно)"
-                                    }
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = IntraColors.BrandPrimary,
-                                unfocusedBorderColor = IntraColors.SubtleBorder
-                            )
-                        )
-                    }
-                }
-            }
+            OutlinedTextField(
+                value = commentText,
+                onValueChange = onCommentChange,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isSaving,
+                minLines = 2,
+                maxLines = 4,
+                placeholder = { Text("Введите комментарий при необходимости...") },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = IntraColors.BrandPrimary,
+                    unfocusedBorderColor = IntraColors.SubtleBorder
+                )
+            )
         }
     }
 }
@@ -2158,8 +2073,12 @@ private fun AttachmentsCard(
                 }
             }
 
-            // 3 Structured Photo Document Blocks
-            PhotoDocumentType.entries.forEach { docType ->
+            // 3 Structured Photo Document Blocks: Test-List -> Config-List -> AVR (below)
+            listOf(
+                PhotoDocumentType.TEST_LIST,
+                PhotoDocumentType.CONFIG_LIST,
+                PhotoDocumentType.AVR
+            ).forEach { docType ->
                 val catPending = pendingPhotos.filter { it.documentType == docType }
                 val catExisting = detail.attachments.filter {
                     PhotoDocumentTypeLock.detectTypeFromFileName(it.name) == docType
@@ -3328,12 +3247,78 @@ private fun DeferredOutboxCard(
     }
 }
 
+private enum class StatusCheckIconKind {
+    AVR, TEST_LIST, COUNTER, PARTS
+}
+
+private enum class StatusIconTone {
+    GRAY, GREEN, BLUE, ERROR
+}
+
 @Composable
 private fun SaveStickyBottomBar(
     state: TaskDetailUiState,
     onSaveClick: () -> Unit
 ) {
     val readiness = state.saveReadiness
+    var activeTooltip by remember { mutableStateOf<StatusCheckIconKind?>(null) }
+
+    val avrTone = if (readiness.hasAvr) StatusIconTone.GREEN else StatusIconTone.GRAY
+    val testTone = when {
+        readiness.hasTestList -> StatusIconTone.GREEN
+        readiness.skipTestListAndCounter -> StatusIconTone.BLUE
+        else -> StatusIconTone.GRAY
+    }
+    val counterTone = when {
+        readiness.hasValidCounter -> StatusIconTone.GREEN
+        readiness.skipTestListAndCounter -> StatusIconTone.BLUE
+        else -> StatusIconTone.GRAY
+    }
+    val partsTone = when {
+        readiness.hasIncompletePartRows -> StatusIconTone.ERROR
+        state.completePartRowsCount > 0 -> StatusIconTone.GREEN
+        else -> StatusIconTone.GRAY
+    }
+
+    val tooltipContent: Pair<String, String>? = when (activeTooltip) {
+        StatusCheckIconKind.AVR -> "АВР" to if (readiness.hasAvr) {
+            "Документ приложен"
+        } else {
+            "Не приложен (обязательно)"
+        }
+        StatusCheckIconKind.TEST_LIST -> "Тест-лист" to when {
+            readiness.hasTestList -> "Документ приложен"
+            readiness.skipTestListAndCounter -> "Не требуется (отмечено «Нет доступа»)"
+            else -> "Не приложен (обязательно)"
+        }
+        StatusCheckIconKind.COUNTER -> "Счётчик" to when {
+            readiness.hasValidCounter && TaskSaveValidator.isValidCounter(state.colorCounterValue) ->
+                "Указан: ${AvrCounterParser.formatCounterDisplay(state.counterValue)} / ${AvrCounterParser.formatCounterDisplay(state.colorCounterValue)}"
+            readiness.hasValidCounter ->
+                "Указан: ${AvrCounterParser.formatCounterDisplay(state.counterValue)}"
+            readiness.skipTestListAndCounter ->
+                "Не требуется (отмечено «Нет доступа»)"
+            else ->
+                "Не указан (обязательно)"
+        }
+        StatusCheckIconKind.PARTS -> "Товары (необязательно)" to when {
+            readiness.hasIncompletePartRows ->
+                "Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)"
+            state.completePartRowsCount > 0 ->
+                "Добавлено позиций: ${state.completePartRowsCount}"
+            else ->
+                "Не добавлены (поле необязательно)"
+        }
+        null -> null
+    }
+
+    val isAlreadyRepaired = state.detail?.isCurrentlyRepaired == true
+    val ctaLabel = when {
+        state.queuedOutbox != null -> "Обновить очередь"
+        isAlreadyRepaired -> "Сохранить"
+        else -> "Починил"
+    }
+
     Surface(
         color = IntraColors.SurfaceWhite,
         shadowElevation = 10.dp,
@@ -3365,33 +3350,111 @@ private fun SaveStickyBottomBar(
                 }
             }
 
-            if (!state.isSaving) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (readiness.requireRepaired) {
-                        RequirementCheckPill(label = "Починил", satisfied = readiness.isRepairedSelected)
+            AnimatedVisibility(
+                visible = !state.isSaving && tooltipContent != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                tooltipContent?.let { (title, desc) ->
+                    val tipTone = when (activeTooltip) {
+                        StatusCheckIconKind.AVR -> avrTone
+                        StatusCheckIconKind.TEST_LIST -> testTone
+                        StatusCheckIconKind.COUNTER -> counterTone
+                        StatusCheckIconKind.PARTS -> partsTone
+                        null -> StatusIconTone.GRAY
                     }
-                    RequirementCheckPill(label = "АВР", satisfied = readiness.hasAvr)
-                    if (!readiness.skipTestListAndCounter) {
-                        RequirementCheckPill(label = "Тест-лист", satisfied = readiness.hasTestList)
-                        val counterPillText = when {
-                            readiness.hasValidCounter && TaskSaveValidator.isValidCounter(state.colorCounterValue) ->
-                                "Счётчик: ${AvrCounterParser.formatCounterDisplay(state.counterValue)} / ${AvrCounterParser.formatCounterDisplay(state.colorCounterValue)}"
-                            readiness.hasValidCounter ->
-                                "Счётчик: ${AvrCounterParser.formatCounterDisplay(state.counterValue)}"
-                            else -> "Счётчик"
+                    val dotColor = when (tipTone) {
+                        StatusIconTone.GREEN -> IntraColors.EmeraldSuccess
+                        StatusIconTone.BLUE -> IntraColors.BrandPrimary
+                        StatusIconTone.ERROR -> IntraColors.ErrorRed
+                        StatusIconTone.GRAY -> IntraColors.TextTertiary
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { activeTooltip = null },
+                        shape = RoundedCornerShape(12.dp),
+                        color = IntraColors.BackgroundIce,
+                        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.4f)),
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(dotColor, RoundedCornerShape(50))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = IntraColors.TextPrimary
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = IntraColors.TextSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Закрыть подсказку",
+                                tint = IntraColors.TextTertiary,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                        RequirementCheckPill(
-                            label = counterPillText,
-                            satisfied = readiness.hasValidCounter
-                        )
                     }
-                    if (readiness.hasIncompletePartRows) {
-                        RequirementCheckPill(label = "Товары", satisfied = false)
-                    }
+                }
+            }
+
+            if (!state.isSaving) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusCheckIconBadge(
+                        icon = Icons.Rounded.Description,
+                        contentDescription = "АВР",
+                        tone = avrTone,
+                        selected = activeTooltip == StatusCheckIconKind.AVR,
+                        onClick = {
+                            activeTooltip = if (activeTooltip == StatusCheckIconKind.AVR) null else StatusCheckIconKind.AVR
+                        }
+                    )
+                    StatusCheckIconBadge(
+                        icon = Icons.AutoMirrored.Rounded.FactCheck,
+                        contentDescription = "Тест-лист",
+                        tone = testTone,
+                        selected = activeTooltip == StatusCheckIconKind.TEST_LIST,
+                        onClick = {
+                            activeTooltip = if (activeTooltip == StatusCheckIconKind.TEST_LIST) null else StatusCheckIconKind.TEST_LIST
+                        }
+                    )
+                    StatusCheckIconBadge(
+                        icon = Icons.Rounded.Speed,
+                        contentDescription = "Счётчик",
+                        tone = counterTone,
+                        selected = activeTooltip == StatusCheckIconKind.COUNTER,
+                        onClick = {
+                            activeTooltip = if (activeTooltip == StatusCheckIconKind.COUNTER) null else StatusCheckIconKind.COUNTER
+                        }
+                    )
+                    StatusCheckIconBadge(
+                        icon = Icons.Rounded.Inventory2,
+                        contentDescription = "Товары",
+                        tone = partsTone,
+                        selected = activeTooltip == StatusCheckIconKind.PARTS,
+                        onClick = {
+                            activeTooltip = if (activeTooltip == StatusCheckIconKind.PARTS) null else StatusCheckIconKind.PARTS
+                        }
+                    )
                 }
             }
 
@@ -3403,11 +3466,7 @@ private fun SaveStickyBottomBar(
                     .height(52.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.markAsRepaired) {
-                        IntraColors.EmeraldSuccess
-                    } else {
-                        IntraColors.BrandPrimary
-                    },
+                    containerColor = if (isAlreadyRepaired) IntraColors.BrandPrimary else IntraColors.EmeraldSuccess,
                     contentColor = Color.White,
                     disabledContainerColor = IntraColors.SubtleBorder,
                     disabledContentColor = IntraColors.TextTertiary
@@ -3423,14 +3482,15 @@ private fun SaveStickyBottomBar(
                     Text(state.savingStage.ifBlank { "Сохранение..." })
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Save,
+                        imageVector = if (isAlreadyRepaired) Icons.Rounded.Save else Icons.Rounded.CheckCircle,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (state.queuedOutbox != null) "Обновить очередь" else "Сохранить",
-                        style = MaterialTheme.typography.titleMedium
+                        text = ctaLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -3439,40 +3499,65 @@ private fun SaveStickyBottomBar(
 }
 
 @Composable
-private fun RequirementCheckPill(
-    label: String,
-    satisfied: Boolean
+private fun StatusCheckIconBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tone: StatusIconTone,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = when (tone) {
+            StatusIconTone.GREEN -> IntraColors.EmeraldTint
+            StatusIconTone.BLUE -> IntraColors.BrandPrimary.copy(alpha = 0.14f)
+            StatusIconTone.ERROR -> IntraColors.ErrorTint
+            StatusIconTone.GRAY -> IntraColors.BackgroundIce
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "status_icon_bg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = when (tone) {
+            StatusIconTone.GREEN -> IntraColors.EmeraldDeep
+            StatusIconTone.BLUE -> IntraColors.BrandPrimary
+            StatusIconTone.ERROR -> IntraColors.ErrorRed
+            StatusIconTone.GRAY -> IntraColors.TextTertiary
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "status_icon_fg"
+    )
+    val borderColor = when {
+        selected -> iconColor
+        tone == StatusIconTone.GRAY -> IntraColors.SubtleBorder
+        else -> iconColor.copy(alpha = 0.45f)
+    }
+
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (satisfied) IntraColors.EmeraldTint else IntraColors.WarningTint,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (satisfied) {
-                IntraColors.EmeraldSuccess.copy(alpha = 0.55f)
-            } else {
-                IntraColors.WarningAmber.copy(alpha = 0.55f)
-            }
-        ),
-        shadowElevation = 1.dp
+        modifier = Modifier
+            .size(46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 3.dp else 1.dp
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = if (satisfied) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = if (satisfied) IntraColors.EmeraldDeep else IntraColors.WarningAmber,
-                modifier = Modifier.size(16.dp)
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (satisfied) IntraColors.EmeraldDeep else IntraColors.WarningAmber
-            )
+            if (tone != StatusIconTone.GRAY) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(7.dp)
+                        .background(iconColor, RoundedCornerShape(50))
+                )
+            }
         }
     }
 }
@@ -3891,7 +3976,7 @@ private fun PartsItemsCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FactCheck,
+                        imageVector = Icons.AutoMirrored.Rounded.FactCheck,
                         contentDescription = null,
                         tint = IntraColors.BrandPrimary,
                         modifier = Modifier.size(19.dp)

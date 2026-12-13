@@ -1015,12 +1015,21 @@ final class IntraRepository: ObservableObject {
             taskTypeFieldsCache["\(typeId):\(resolvedServiceId ?? 0)"] = parsedFields
         }
         let fieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
+        let displayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
+        let taskDict = (rootJson["Task"] as? [String: Any]) ?? rootJson
+        let fallbackCompany = (taskDict["CompanyName"] as? String)
+            ?? (taskDict["CreatorCompany"] as? String)
+            ?? (taskDict["Company"] as? String)
+            ?? (taskDict["CustomerCompany"] as? String)
+            ?? ""
         let customMeta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
             typeId: resolvedTypeId,
             serviceId: resolvedServiceId,
             typeName: typeNameVal,
             fieldDefs: parsedFields,
-            fieldValues: fieldValues
+            fieldValues: fieldValues,
+            displayOverrides: displayOverrides,
+            fallbackCompanyName: fallbackCompany
         )
 
         let detail = TicketDetail(

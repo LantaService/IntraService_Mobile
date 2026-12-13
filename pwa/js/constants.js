@@ -1,8 +1,8 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = '';
-export const APP_VERSION = '2.9.4';
-export const APP_BUILD = 38;
+export const APP_VERSION = '2.10.0';
+export const APP_BUILD = 39;
 
 export function resolveIntraBaseUrl() {
   const configured = String(SERVER_GATEWAY_BASE_URL || '').trim().replace(/\/+$/, '');

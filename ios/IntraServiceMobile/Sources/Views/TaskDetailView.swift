@@ -46,8 +46,23 @@ struct TaskDetailView: View {
     @State private var isGeoExpanded = false
     @State private var isTransitioningStatus = false
     @State private var pendingTransitionTarget: AvailableStatusTransition?
+    private enum StatusCheckIconKind: Equatable {
+        case avr
+        case testList
+        case counter
+        case parts
+    }
+
+    private enum StatusIconTone {
+        case gray
+        case green
+        case blue
+        case error
+    }
+
     @State private var isSaving = false
     @State private var actionError: String?
+    @State private var activeStatusTooltip: StatusCheckIconKind? = nil
 
     // Modals & pickers
     @State private var showDocScanner = false
@@ -328,30 +343,33 @@ struct TaskDetailView: View {
                 }
 
                 ticketInfoCard(d)
-                quickRepairedStatusCard(d)
-                warehouseSelectorCard(d)
-                partsItemsCard()
-                attachmentsCard(d)
-
-                if !d.history.isEmpty {
-                    historyCard(d)
+                if d.isCurrentlyRepaired || (!d.canSetRepaired && (d.repairedUnavailableReason != nil || !d.availableTransitions.isEmpty)) {
+                    statusTransitionNoticeCard(d)
                 }
+                attachmentsCard(d)
+                if d.canComment {
+                    commentCard(d)
+                }
+                partsItemsCard()
+                warehouseSelectorCard(d)
                 geolocationCard()
             }
             .padding(14)
-            .padding(.bottom, 120)
+            .padding(.bottom, 130)
         }
         .scrollDismissesKeyboard(.interactively)
     }
 
     private func ticketInfoCard(_ d: TicketDetail) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let cf = d.customFieldsMeta
+        let resolvedAddress = cf.fullAddress.isEmpty ? d.addressText : cf.fullAddress
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
                 isInfoExpanded.toggle()
             } label: {
                 HStack {
                     Image(systemName: "info.circle.fill").foregroundColor(IntraColors.brandPrimary)
-                    Text(isInfoExpanded ? "Информация о заявке" : d.name)
+                    Text(isInfoExpanded ? "Информация о заявке" : (cf.clientName.isEmpty ? d.name : cf.clientName))
                         .font(.headline)
                         .foregroundColor(IntraColors.textPrimary)
                         .lineLimit(1)
@@ -365,148 +383,140 @@ struct TaskDetailView: View {
             if isInfoExpanded {
                 HStack {
                     IntraPill(text: d.statusName)
-                    if !d.priorityName.isEmpty {
-                        IntraPill(text: d.priorityName, fg: IntraColors.textSecondary, bg: IntraColors.backgroundIce)
-                    }
-                }
-                Text(d.name).font(.headline).foregroundColor(IntraColors.textPrimary)
-                if !d.description.isEmpty {
-                    Text(d.description).font(.subheadline).foregroundColor(IntraColors.textSecondary)
                 }
                 Divider()
-                if !d.addressText.isEmpty {
-                    HStack(alignment: .center) {
-                        Text("Адрес").font(.caption).foregroundColor(IntraColors.textTertiary)
+                kvRowAlways("Клиент", cf.clientName.isEmpty ? "Не указан" : cf.clientName)
+                kvRowAlways(
+                    "Срок",
+                    d.deadlineText.isEmpty ? "Не указан" : d.deadlineText,
+                    highlightRed: d.isOverdue && !d.isCurrentlyRepaired
+                )
+                if !resolvedAddress.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("Адрес")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textTertiary)
+                            .frame(width: 112, alignment: .leading)
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Text(resolvedAddress)
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(IntraColors.textPrimary)
+                                .multilineTextAlignment(.trailing)
+                            Button("На карте") {
+                                let enc = resolvedAddress.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                if let url = URL(string: "http://maps.apple.com/?q=\(enc)") {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .font(.caption.bold())
+                            .buttonStyle(.bordered)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                } else {
+                    kvRowAlways("Адрес", "Не указан")
+                }
+                kvRowAlways("Модель аппарата", cf.deviceModel.isEmpty ? "Не указана" : cf.deviceModel)
+                kvRowAlways("Серийный номер аппарата", cf.deviceSerial.isEmpty ? "Не указан" : cf.deviceSerial)
+                kvRowAlways("Что сделать", cf.whatToDo.isEmpty ? "Не указано" : cf.whatToDo)
+                kvRowAlways("Контактное лицо", cf.contactName.isEmpty ? "Не указано" : cf.contactName)
+                if !cf.contactPhone.isEmpty {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Телефон контактного лица")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textTertiary)
+                            .frame(width: 112, alignment: .leading)
                         Spacer()
-                        Text(d.addressText).font(.caption.weight(.semibold)).multilineTextAlignment(.trailing)
-                        Button("На карте") {
-                            let enc = d.addressText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                            if let url = URL(string: "http://maps.apple.com/?q=\(enc)") {
+                        Button {
+                            let clean = cf.contactPhone.filter { $0.isNumber || $0 == "+" }
+                            if let url = URL(string: "tel:\(clean)") {
                                 UIApplication.shared.open(url)
                             }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "phone.fill").font(.caption)
+                                Text(cf.contactPhone).font(.caption.weight(.semibold))
+                            }
+                            .foregroundColor(IntraColors.brandPrimary)
                         }
-                        .font(.caption.bold())
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
                     }
+                } else {
+                    kvRowAlways("Телефон контактного лица", "Не указан")
                 }
-                kvRow("Категория", d.categories)
-                kvRow("Сервис", d.serviceName)
-                kvRow("Заявитель", d.creatorName)
-                if let phone = d.creatorPhone, !phone.isEmpty {
-                    kvRow("Телефон", phone)
-                }
-                kvRow("Создана", d.createdText)
-                kvRow("Изменена", d.changedText)
-                kvRow("Срок", d.deadlineText, highlightRed: d.isOverdue)
-                kvRow("Исполнители", d.executors)
             }
         }
-        .intraCard(borderColor: d.isOverdue ? IntraColors.errorRed.opacity(0.6) : IntraColors.subtleBorder)
+        .intraCard(borderColor: (d.isOverdue && !d.isCurrentlyRepaired) ? IntraColors.errorRed.opacity(0.6) : IntraColors.subtleBorder)
     }
 
-    @ViewBuilder
-    private func kvRow(_ key: String, _ value: String, highlightRed: Bool = false) -> some View {
-        if !value.isEmpty {
-            HStack(alignment: .top) {
-                Text(key).font(.caption).foregroundColor(IntraColors.textTertiary).frame(width: 92, alignment: .leading)
-                Spacer()
-                Text(value)
-                    .font(.caption.weight(highlightRed ? .bold : .regular))
-                    .foregroundColor(highlightRed ? IntraColors.errorRed : IntraColors.textPrimary)
-                    .multilineTextAlignment(.trailing)
-            }
+    private func kvRowAlways(_ key: String, _ value: String, highlightRed: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(key)
+                .font(.caption)
+                .foregroundColor(IntraColors.textTertiary)
+                .frame(width: 112, alignment: .leading)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(highlightRed ? .bold : .medium))
+                .foregroundColor(highlightRed ? IntraColors.errorRed : IntraColors.textPrimary)
+                .multilineTextAlignment(.trailing)
         }
     }
 
-    private func quickRepairedStatusCard(_ d: TicketDetail) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                isStatusExpanded.toggle()
-            } label: {
-                HStack {
-                    Image(systemName: "wrench.and.screwdriver.fill").foregroundColor(IntraColors.brandPrimary)
-                    Text("Выполнение и статус").font(.headline).foregroundColor(IntraColors.textPrimary)
-                    Spacer()
-                    Image(systemName: isStatusExpanded ? "chevron.up" : "chevron.down")
-                        .foregroundColor(IntraColors.textSecondary)
-                }
-            }
-            .buttonStyle(.plain)
-
-            if isStatusExpanded {
-                if d.isCurrentlyRepaired {
-                    Text("Статус «\(d.repairedStatusName)» уже установлен")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundColor(IntraColors.emeraldDeep)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(IntraColors.emeraldTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                } else if d.canSetRepaired {
-                    Button {
-                        markAsRepaired.toggle()
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(markAsRepaired ? "Выбран статус: \(d.repairedStatusName)" : "Поставить статус «\(d.repairedStatusName)»")
-                                    .font(.subheadline.bold())
-                                Text(markAsRepaired ? "После сохранения заявка перейдёт на вкладку «Выполнено»" : "Нажмите, чтобы отметить работу выполненной")
-                                    .font(.caption)
-                                    .opacity(0.88)
-                            }
-                            Spacer()
-                            if markAsRepaired {
-                                Image(systemName: "checkmark.circle.fill").font(.title3)
-                            }
-                        }
-                        .foregroundColor(markAsRepaired ? .white : IntraColors.textPrimary)
-                        .padding(14)
-                        .background(markAsRepaired ? IntraColors.emeraldSuccess : IntraColors.backgroundIce)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16)
-                                .stroke(markAsRepaired ? IntraColors.emeraldDeep : IntraColors.subtleBorder, lineWidth: 1.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                } else if let reason = d.repairedUnavailableReason {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(reason)
-                            .font(.caption.bold())
-                        if !d.availableTransitions.isEmpty {
-                            Text("Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:")
-                                .font(.caption)
-                                .foregroundColor(IntraColors.textSecondary)
-                            ForEach(d.availableTransitions) { st in
-                                Button {
-                                    pendingTransitionTarget = st
-                                } label: {
-                                    Text(isTransitioningStatus ? "Перевод..." : "Перевести в «\(st.name)»")
-                                        .font(.caption.bold())
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(isTransitioningStatus || isSaving)
-                            }
-                        }
-                    }
-                    .padding(10)
+    private func statusTransitionNoticeCard(_ d: TicketDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if d.isCurrentlyRepaired {
+                Text("Статус «\(d.statusName)» уже установлен")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(IntraColors.emeraldDeep)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(IntraColors.warningTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .background(IntraColors.emeraldTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let reason = d.repairedUnavailableReason, !reason.isEmpty {
+                        Text(reason).font(.caption.bold())
+                    }
+                    if !d.availableTransitions.isEmpty {
+                        Text("Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textSecondary)
+                        ForEach(d.availableTransitions) { st in
+                            Button {
+                                pendingTransitionTarget = st
+                            } label: {
+                                Text(isTransitioningStatus ? "Перевод..." : "Перевести в «\(st.name)»")
+                                    .font(.caption.bold())
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(isTransitioningStatus || isSaving)
+                        }
+                    }
                 }
-
-                if d.canComment {
-                    Text(markAsRepaired && d.isCommentRequiredForRepaired ? "Комментарий (обязательно)" : "Комментарий к заявке (необязательно)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(IntraColors.textSecondary)
-                    TextEditor(text: $commentText)
-                        .frame(minHeight: 74)
-                        .padding(6)
-                        .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
-                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(IntraColors.warningTint)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+        }
+        .intraCard()
+    }
+
+    private func commentCard(_ d: TicketDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "text.bubble.fill").foregroundColor(IntraColors.brandPrimary)
+                Text(!d.isCurrentlyRepaired && d.isCommentRequiredForRepaired ? "Комментарий к заявке (обязательно)" : "Комментарий к заявке (необязательно)")
+                    .font(.headline)
+                    .foregroundColor(IntraColors.textPrimary)
+            }
+            TextEditor(text: $commentText)
+                .frame(minHeight: 74)
+                .padding(6)
+                .background(IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
         }
         .intraCard()
     }
@@ -901,7 +911,7 @@ struct TaskDetailView: View {
                     }
                 }
 
-                ForEach(PhotoDocumentType.allCases) { dt in
+                ForEach([PhotoDocumentType.testList, PhotoDocumentType.configList, PhotoDocumentType.avr]) { dt in
                     photoCategoryBox(dt, detail: d, skipTestListAndCounter: skipTestListAndCounter)
                 }
 
@@ -1043,9 +1053,17 @@ struct TaskDetailView: View {
     private func avrCounterBanner(hasAvrPhoto: Bool, isOptional: Bool) -> some View {
         let valid = TaskSaveValidator.isValidCounter(counterValue)
         let neutralBg = valid ? IntraColors.emeraldTint : (isOptional ? Color.white : IntraColors.warningTint)
-        let subtitle = valid
-            ? (counterSourceLabel == "AUTO" ? "Автоматически распознан на фото АВР" : "Указано инженером")
-            : (isOptional ? "Необязательно (нет доступа)" : "Обязательно перед сохранением")
+        let subtitle: String = {
+            if valid {
+                switch counterSourceLabel {
+                case "AUTO_TEST_LIST": return "Распознан на тест-листе"
+                case "AUTO_CONFIG_LIST": return "Распознан на листе конфигурации"
+                case "AUTO": return "Автоматически распознан на фото АВР"
+                default: return "Указано инженером"
+                }
+            }
+            return isOptional ? "Необязательно (нет доступа)" : "Определится с тест-листа, ЛК или АВР"
+        }()
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(showColorCounter ? "Чёрно-белый счётчик" : "Счётчик копий")
@@ -1262,16 +1280,57 @@ struct TaskDetailView: View {
 
     private func bottomStickyBar(_ d: TicketDetail) -> some View {
         let skipTestListAndCounter = isSkipTestListAndCounter(d)
+        let hasIncompleteParts = partItems.contains(where: \.isIncompleteRow)
+        let completePartsCount = partItems.filter(\.isCompleteRow).count
         let readiness = TaskSaveValidator.evaluate(
             pendingPhotos: pendingPhotos,
             existingAttachments: d.attachments,
             counterValue: counterValue,
             hasChanges: hasChanges,
             skipTestListAndCounter: skipTestListAndCounter,
-            requireRepaired: !d.isCurrentlyRepaired,
-            isRepairedSelected: markAsRepaired || d.isCurrentlyRepaired,
-            hasIncompletePartRows: partItems.contains(where: \.isIncompleteRow)
+            requireRepaired: false,
+            isRepairedSelected: true,
+            hasIncompletePartRows: hasIncompleteParts
         )
+        let avrTone: StatusIconTone = readiness.hasAvr ? .green : .gray
+        let testTone: StatusIconTone = readiness.hasTestList ? .green : (readiness.skipTestListAndCounter ? .blue : .gray)
+        let counterTone: StatusIconTone = readiness.hasValidCounter ? .green : (readiness.skipTestListAndCounter ? .blue : .gray)
+        let partsTone: StatusIconTone = hasIncompleteParts ? .error : (completePartsCount > 0 ? .green : .gray)
+
+        let tooltipInfo: (title: String, desc: String, tone: StatusIconTone)? = {
+            switch activeStatusTooltip {
+            case .avr:
+                return ("АВР", readiness.hasAvr ? "Документ приложен" : "Не приложен (обязательно)", avrTone)
+            case .testList:
+                let desc = readiness.hasTestList
+                    ? "Документ приложен"
+                    : (readiness.skipTestListAndCounter ? "Не требуется (отмечено «Нет доступа»)" : "Не приложен (обязательно)")
+                return ("Тест-лист", desc, testTone)
+            case .counter:
+                let desc: String
+                if readiness.hasValidCounter {
+                    if TaskSaveValidator.isValidCounter(colorCounterValue) {
+                        desc = "Указан: \(IntraDomainLogic.groupThousands(counterValue)) / \(IntraDomainLogic.groupThousands(colorCounterValue))"
+                    } else {
+                        desc = "Указан: \(IntraDomainLogic.groupThousands(counterValue))"
+                    }
+                } else if readiness.skipTestListAndCounter {
+                    desc = "Не требуется (отмечено «Нет доступа»)"
+                } else {
+                    desc = "Не указан (обязательно)"
+                }
+                return ("Счётчик", desc, counterTone)
+            case .parts:
+                let desc = hasIncompleteParts
+                    ? "Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)"
+                    : (completePartsCount > 0 ? "Добавлено позиций: \(completePartsCount)" : "Не добавлены (поле необязательно)")
+                return ("Товары (необязательно)", desc, partsTone)
+            case nil:
+                return nil
+            }
+        }()
+
+        let ctaTitle = d.isCurrentlyRepaired ? "Сохранить" : "Починил"
         return VStack(spacing: 8) {
             if let actionError {
                 let errContent = Text(actionError)
@@ -1291,78 +1350,120 @@ struct TaskDetailView: View {
                 .background(IntraColors.errorTint)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            let repairedPill = IntraPill(
-                text: (readiness.isRepairedSelected ? "✓ " : "! ") + "Починил",
-                fg: readiness.isRepairedSelected ? IntraColors.emeraldDeep : IntraColors.warningAmber,
-                bg: readiness.isRepairedSelected ? IntraColors.emeraldTint : IntraColors.warningTint
-            )
-            let avrPill = IntraPill(
-                text: (readiness.hasAvr ? "✓ " : "! ") + "АВР",
-                fg: readiness.hasAvr ? IntraColors.emeraldDeep : IntraColors.warningAmber,
-                bg: readiness.hasAvr ? IntraColors.emeraldTint : IntraColors.warningTint
-            )
-            let testPill = IntraPill(
-                text: (readiness.hasTestList ? "✓ " : "! ") + "Тест-лист",
-                fg: readiness.hasTestList ? IntraColors.emeraldDeep : IntraColors.warningAmber,
-                bg: readiness.hasTestList ? IntraColors.emeraldTint : IntraColors.warningTint
-            )
-            let counterPillText: String = {
-                guard readiness.hasValidCounter else { return "! Счётчик" }
-                if TaskSaveValidator.isValidCounter(colorCounterValue) {
-                    return "✓ Счётчик: \(IntraDomainLogic.groupThousands(counterValue)) / \(IntraDomainLogic.groupThousands(colorCounterValue))"
-                }
-                return "✓ Счётчик: \(IntraDomainLogic.groupThousands(counterValue))"
-            }()
-            let counterPill = IntraPill(
-                text: counterPillText,
-                fg: readiness.hasValidCounter ? IntraColors.emeraldDeep : IntraColors.warningAmber,
-                bg: readiness.hasValidCounter ? IntraColors.emeraldTint : IntraColors.warningTint
-            )
-            if readiness.requireRepaired && !readiness.skipTestListAndCounter {
-                VStack(spacing: 6) {
+
+            if !isSaving, let tip = tooltipInfo {
+                let dotColor = statusIconForeground(tip.tone)
+                Button {
+                    activeStatusTooltip = nil
+                } label: {
                     HStack(spacing: 8) {
-                        repairedPill
-                        avrPill
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 9, height: 9)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tip.title)
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                            Text(tip.desc)
+                                .font(.caption)
+                                .foregroundColor(IntraColors.textSecondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer()
+                        Image(systemName: "xmark")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textTertiary)
                     }
-                    HStack(spacing: 8) {
-                        testPill
-                        counterPill
-                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(IntraColors.backgroundIce)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(dotColor.opacity(0.45), lineWidth: 1)
+                    )
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                HStack(spacing: 8) {
-                    if readiness.requireRepaired {
-                        repairedPill
-                    }
-                    avrPill
-                    if !readiness.skipTestListAndCounter {
-                        testPill
-                        counterPill
-                    }
+                .buttonStyle(.plain)
+            }
+
+            if !isSaving {
+                HStack(spacing: 12) {
+                    statusCheckIconButton(systemName: "doc.text.fill", tone: avrTone, kind: .avr)
+                    statusCheckIconButton(systemName: "checklist", tone: testTone, kind: .testList)
+                    statusCheckIconButton(systemName: "gauge.medium", tone: counterTone, kind: .counter)
+                    statusCheckIconButton(systemName: "shippingbox.fill", tone: partsTone, kind: .parts)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            if readiness.hasIncompletePartRows {
-                IntraPill(text: "! Товары", fg: IntraColors.warningAmber, bg: IntraColors.warningTint)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
+
             Button {
                 saveTicket(d)
             } label: {
-                Text(isSaving ? "Сохранение..." : "Сохранить")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                HStack(spacing: 8) {
+                    if !isSaving {
+                        Image(systemName: d.isCurrentlyRepaired ? "square.and.arrow.down.fill" : "checkmark.circle.fill")
+                    }
+                    Text(isSaving ? "Сохранение..." : ctaTitle)
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
             }
             .buttonStyle(.borderedProminent)
-            .tint(markAsRepaired ? IntraColors.emeraldSuccess : IntraColors.brandPrimary)
+            .tint(d.isCurrentlyRepaired ? IntraColors.brandPrimary : IntraColors.emeraldSuccess)
             .disabled(!readiness.isReadyToSave || isSaving)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial)
         .overlay(Divider(), alignment: .top)
+    }
+
+    private func statusIconBackground(_ tone: StatusIconTone) -> Color {
+        switch tone {
+        case .green: return IntraColors.emeraldTint
+        case .blue: return IntraColors.brandPrimary.opacity(0.14)
+        case .error: return IntraColors.errorTint
+        case .gray: return IntraColors.backgroundIce
+        }
+    }
+
+    private func statusIconForeground(_ tone: StatusIconTone) -> Color {
+        switch tone {
+        case .green: return IntraColors.emeraldDeep
+        case .blue: return IntraColors.brandPrimary
+        case .error: return IntraColors.errorRed
+        case .gray: return IntraColors.textTertiary
+        }
+    }
+
+    private func statusCheckIconButton(systemName: String, tone: StatusIconTone, kind: StatusCheckIconKind) -> some View {
+        let fg = statusIconForeground(tone)
+        let bg = statusIconBackground(tone)
+        let selected = activeStatusTooltip == kind
+        return Button {
+            activeStatusTooltip = selected ? nil : kind
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: systemName)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(fg)
+                    .frame(width: 46, height: 46)
+                    .background(bg)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(selected ? fg : (tone == .gray ? IntraColors.subtleBorder : fg.opacity(0.45)), lineWidth: selected ? 2 : 1)
+                    )
+                if tone != .gray {
+                    Circle()
+                        .fill(fg)
+                        .frame(width: 7, height: 7)
+                        .padding(5)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Actions
@@ -1376,10 +1477,8 @@ struct TaskDetailView: View {
         Task {
             geoSnapshot = await locationService.captureFreshSnapshot()
         }
-        async let fastTask = repository.loadTicketDetailFast(taskId: taskId)
-        async let histTask = repository.loadTicketHistory(taskId: taskId)
         do {
-            let loaded = try await fastTask
+            let loaded = try await repository.loadTicketDetailFast(taskId: taskId)
             detail = loaded
             applyLoadedCustomFields(loaded)
             if let queued = repository.outboxEntries.first(where: { $0.taskId == taskId }),
@@ -1406,10 +1505,6 @@ struct TaskDetailView: View {
                 }
             }
             isLoading = false
-            let hist = await histTask
-            if let cur = detail {
-                detail = repository.mergeHistoryIntoDetail(cur, history: hist)
-            }
         } catch {
             loadError = error.localizedDescription
             isLoading = false
@@ -1437,24 +1532,33 @@ struct TaskDetailView: View {
             createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
         )
         pendingPhotos.append(entry)
-        if docType == .avr {
-            runAvrOcr(on: image)
+        if docType == .avr || counterValue.isEmpty || serialNumber.isEmpty {
+            runDocumentOcr(on: image, docType: docType, promptManualIfMissing: docType == .avr)
         }
     }
 
-    private func runAvrOcr(on image: UIImage) {
+    private func runDocumentOcr(on image: UIImage, docType: PhotoDocumentType, promptManualIfMissing: Bool) {
+        let sourceLabel: String = {
+            switch docType {
+            case .testList: return "AUTO_TEST_LIST"
+            case .configList: return "AUTO_CONFIG_LIST"
+            case .avr: return "AUTO"
+            }
+        }()
         Task {
             let res = await AvrVisionRecognizer.recognizeAvrDocument(image: image)
             await MainActor.run {
-                detectedCounterRoi = res.roi
+                if docType == .avr {
+                    detectedCounterRoi = res.roi
+                }
                 if let val = res.counter.value, counterValue.isEmpty {
                     counterValue = TaskSaveValidator.normalizeCounterDigits(val)
-                    counterSourceLabel = "AUTO"
+                    counterSourceLabel = sourceLabel
                 }
                 if let sn = res.serial?.serialNumber, serialNumber.isEmpty {
                     serialNumber = sn
                 }
-                if counterValue.isEmpty && !isSkipTestListAndCounter(detail) {
+                if promptManualIfMissing && counterValue.isEmpty && !isSkipTestListAndCounter(detail) {
                     manualCounterDraft = ""
                     showManualCounterAlert = true
                 }
@@ -1464,13 +1568,14 @@ struct TaskDetailView: View {
 
     private func cyclePhotoType(photoId: String) {
         guard let idx = pendingPhotos.firstIndex(where: { $0.id == photoId }) else { return }
-        let all = PhotoDocumentType.allCases
+        let all: [PhotoDocumentType] = [.testList, .configList, .avr]
         guard let curIdx = all.firstIndex(of: pendingPhotos[idx].documentType) else { return }
         let nextType = all[(curIdx + 1) % all.count]
         pendingPhotos[idx].documentType = nextType
         pendingPhotos[idx].nameWithoutExt = PhotoDocumentTypeLock.renamePrefix(pendingPhotos[idx].nameWithoutExt, to: nextType)
-        if nextType == .avr, let img = UIImage(contentsOfFile: pendingPhotos[idx].fileURL.path) {
-            runAvrOcr(on: img)
+        if (nextType == .avr || counterValue.isEmpty || serialNumber.isEmpty),
+           let img = UIImage(contentsOfFile: pendingPhotos[idx].fileURL.path) {
+            runDocumentOcr(on: img, docType: nextType, promptManualIfMissing: nextType == .avr)
         }
     }
 
@@ -1488,7 +1593,8 @@ struct TaskDetailView: View {
     }
 
     private func saveTicket(_ d: TicketDetail) {
-        if markAsRepaired && d.isCommentRequiredForRepaired && commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let shouldApplyRepaired = !d.isCurrentlyRepaired
+        if shouldApplyRepaired && d.isCommentRequiredForRepaired && commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             actionError = "Для статуса «\(d.repairedStatusName)» обязателен комментарий"
             return
         }
@@ -1496,11 +1602,11 @@ struct TaskDetailView: View {
         actionError = nil
         Task {
             do {
-                var targetId: Int? = markAsRepaired ? d.repairedStatusId : nil
-                if markAsRepaired && targetId == nil {
+                var targetId: Int? = shouldApplyRepaired ? d.repairedStatusId : nil
+                if shouldApplyRepaired && targetId == nil {
                     targetId = await repository.resolveRepairedStatusIdForSave(taskId: d.id)
                 }
-                if markAsRepaired && targetId == nil {
+                if shouldApplyRepaired && targetId == nil {
                     await MainActor.run {
                         isSaving = false
                         actionError = "В системе не найден статус «Починил»"

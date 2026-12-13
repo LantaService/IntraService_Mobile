@@ -658,4 +658,63 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(payload.fieldValues["Field11"], "УТ111111")
         XCTAssertEqual(payload.fieldValues["Field12"], "17")
     }
+
+    func testStructuredInfoFieldsResolveComboAndTextAndRepairedButtonNeedsNoCheckbox() {
+        let rootJson: [String: Any] = [
+            "Task": [
+                "Id": 750001,
+                "Field301": 501,
+                "Field302": "300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A",
+                "Field303": "Lexmark CS943de",
+                "Field304": "50800HP705647",
+                "Field305": "<p>Заменить фьюзер<br/>Проверить печать</p>",
+                "Field306": "Мальцев Иван Алексеевич",
+                "Field307": "+79809387061"
+            ],
+            "TaskType": [
+                "TaskTypeFields": [
+                    ["Id": 301, "Name": "Юридические лица", "FieldTypeId": 5, "TaskTypeComboBoxes": [["Id": 501, "Name": "ПАО Промсвязьбанк"]]],
+                    ["Id": 302, "Name": "Полный адрес", "FieldTypeId": 1],
+                    ["Id": 303, "Name": "Модель аппарата", "FieldTypeId": 1],
+                    ["Id": 304, "Name": "Серийный номер (важно)", "FieldTypeId": 1],
+                    ["Id": 305, "Name": "Итог исследования проблемы", "FieldTypeId": 1],
+                    ["Id": 306, "Name": "ФИО", "FieldTypeId": 1],
+                    ["Id": 307, "Name": "Номер телефона", "FieldTypeId": 1]
+                ]
+            ]
+        ]
+        let defs = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson)
+        let vals = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
+        let overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
+        let meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
+            typeId: 12,
+            serviceId: 3,
+            typeName: "Выездной",
+            fieldDefs: defs,
+            fieldValues: vals,
+            displayOverrides: overrides
+        )
+        XCTAssertEqual(meta.clientName, "ПАО Промсвязьбанк")
+        XCTAssertEqual(meta.fullAddress, "300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A")
+        XCTAssertEqual(meta.deviceModel, "Lexmark CS943de")
+        XCTAssertEqual(meta.deviceSerial, "50800HP705647")
+        XCTAssertEqual(meta.whatToDo, "Заменить фьюзер\nПроверить печать")
+        XCTAssertEqual(meta.contactName, "Мальцев Иван Алексеевич")
+        XCTAssertEqual(meta.contactPhone, "+79809387061")
+
+        let avr = PendingPhoto(id: "1", fileURL: URL(fileURLWithPath: "/tmp/a.jpg"), nameWithoutExt: "AVR_1", sizeBytes: 10, documentType: .avr, createdAtEpochMs: 1)
+        let tl = PendingPhoto(id: "2", fileURL: URL(fileURLWithPath: "/tmp/t.jpg"), nameWithoutExt: "TestList_1", sizeBytes: 10, documentType: .testList, createdAtEpochMs: 1)
+        let ready = TaskSaveValidator.evaluate(
+            pendingPhotos: [tl, avr],
+            existingAttachments: [],
+            counterValue: "12500",
+            hasChanges: true,
+            skipTestListAndCounter: false,
+            requireRepaired: false,
+            isRepairedSelected: true,
+            hasIncompletePartRows: false
+        )
+        XCTAssertTrue(ready.isReadyToSave)
+        XCTAssertTrue(ready.missingItems().isEmpty)
+    }
 }

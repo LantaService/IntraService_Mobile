@@ -158,6 +158,7 @@ const state = {
   isSaving: false,
   savingStage: '',
   saveActionMessage: null,
+  activeStatusTooltip: null,
 
   modal: null
 };
@@ -353,7 +354,9 @@ function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
     return;
   }
   if (sourceLabel) state.serialSourceLabel = sourceLabel;
-  const cmp = compareSerialWithTicket(clean, state.detail?.name || '', state.detail?.description || '');
+  const customSn = state.detail?.customFieldsMeta?.deviceSerial || '';
+  const searchName = customSn ? `S/N: ${customSn}\n${state.detail?.name || ''}` : (state.detail?.name || '');
+  const cmp = compareSerialWithTicket(clean, searchName, state.detail?.description || '');
   state.serialMatchesTicket = cmp.matchesTicket;
   state.serialMatchNote = cmp.matchNote || '';
 }
@@ -663,6 +666,7 @@ async function openTicketDetail(taskId) {
   state.warehouseManualOverride = false;
   state.savingStage = '';
   state.saveActionMessage = null;
+  state.activeStatusTooltip = null;
 
   const queued = state.outboxByTaskId.get(taskId);
   if (queued) {
@@ -699,16 +703,10 @@ async function reloadDetailPreservingEdits() {
   state.detailLoading = state.detail == null;
   render();
 
-  const historyPromise = repo.loadTicketHistory(taskId).catch(() => null);
   try {
     const detail = await repo.loadTicketDetailFast(taskId);
     if (state.currentTaskId !== taskId) return;
-    const prevHist = state.detail?.history || [];
-    state.detail = {
-      ...detail,
-      history: detail.history?.length ? detail.history : prevHist,
-      hasHadRepairedStatus: Boolean(detail.hasHadRepairedStatus || state.detail?.hasHadRepairedStatus)
-    };
+    state.detail = detail;
     if (!state.detail.canSetRepaired) state.markAsRepaired = false;
     hydrateServerImageThumbs(state.detail.attachments);
     syncCustomFieldsStateFromDetail(state.detail);
@@ -746,12 +744,6 @@ async function reloadDetailPreservingEdits() {
       state.detailLoading = false;
       render();
     }
-  }
-
-  const history = await historyPromise;
-  if (history && state.currentTaskId === taskId && state.detail) {
-    state.detail = repo.mergeHistoryIntoDetail(state.detail, history);
-    render();
   }
 }
 
@@ -809,12 +801,14 @@ function triggerPhotoInput({ preferCamera = true, preselectedType = null }) {
     if (files.length > 1 && preselectedType) {
       showToast(`Обработка фото (${files.length})...`, 'info');
       const meta = PHOTO_DOC_TYPES[preselectedType];
-      let firstAvrId = null;
+      const needOcr = preselectedType === 'AVR' || !state.counterValue || !state.serialNumber;
+      let firstOcrId = null;
       for (const file of files) {
         try {
           const processed = await processCapturedDocument(file);
           const blob = processed.variants.SCAN_BW;
           const photoId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const runOnThis = needOcr && !firstOcrId;
           state.pendingPhotos.push({
             id: photoId,
             blob,
@@ -823,15 +817,17 @@ function triggerPhotoInput({ preferCamera = true, preselectedType = null }) {
             sizeBytes: blob.size,
             documentType: preselectedType,
             createdAtEpochMs: Date.now(),
-            ocrRunning: preselectedType === 'AVR'
+            ocrRunning: runOnThis
           });
-          if (preselectedType === 'AVR' && !firstAvrId) firstAvrId = photoId;
+          if (runOnThis) firstOcrId = photoId;
         } catch {
           // Skip broken image
         }
       }
       render();
-      if (firstAvrId) runOcrForAvrPhoto(firstAvrId);
+      if (firstOcrId) {
+        runOcrForDocumentPhoto(firstOcrId, { promptManualIfMissing: preselectedType === 'AVR' });
+      }
       return;
     }
 
@@ -885,6 +881,7 @@ async function confirmPhotoReviewModal() {
 
   const meta = PHOTO_DOC_TYPES[docType];
   const photoId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const shouldRunOcr = docType === 'AVR' || !state.counterValue || !state.serialNumber;
   const entry = {
     id: photoId,
     blob,
@@ -893,7 +890,7 @@ async function confirmPhotoReviewModal() {
     sizeBytes: blob.size,
     documentType: docType,
     createdAtEpochMs: Date.now(),
-    ocrRunning: docType === 'AVR'
+    ocrRunning: shouldRunOcr
   };
   state.pendingPhotos.push(entry);
   render();
@@ -920,31 +917,38 @@ async function confirmPhotoReviewModal() {
     render();
   }
 
-  if (docType === 'AVR') {
-    runOcrForAvrPhoto(photoId);
+  if (shouldRunOcr) {
+    runOcrForDocumentPhoto(photoId, { promptManualIfMissing: docType === 'AVR' });
   }
 }
 
-async function runOcrForAvrPhoto(photoId) {
+async function runOcrForDocumentPhoto(photoId, { promptManualIfMissing = false } = {}) {
   const photo = state.pendingPhotos.find((p) => p.id === photoId);
   if (!photo) return;
-  showToast('Распознавание счётчика и S/N...', 'info');
+  const docLabel = PHOTO_DOC_TYPES[photo.documentType]?.shortTitle || 'документа';
+  if (promptManualIfMissing) {
+    showToast('Распознавание счётчика и S/N...', 'info');
+  }
   const res = await runAvrOcrAnalysis(photo.blob);
   const target = state.pendingPhotos.find((p) => p.id === photoId);
   if (target) target.ocrRunning = false;
 
+  const sourceCode = photo.documentType === 'TEST_LIST'
+    ? 'AUTO_TEST_LIST'
+    : (photo.documentType === 'CONFIG_LIST' ? 'AUTO_CONFIG_LIST' : 'AUTO');
+
   if (res.counter?.value && !state.counterValue) {
     state.counterValue = TaskSaveValidator.normalizeCounterDigits(res.counter.value);
-    state.counterSourceLabel = 'AUTO';
-    showToast(`Распознан счётчик: ${groupThousands(state.counterValue)}`, 'success');
+    state.counterSourceLabel = sourceCode;
+    showToast(`Распознан счётчик (${docLabel}): ${groupThousands(state.counterValue)}`, 'success');
   }
   if (res.serial?.serialNumber && !state.serialNumber) {
-    updateSerialWithTicketCheck(res.serial.serialNumber, 'AUTO_AVR');
-    showToast(`Распознан S/N: ${state.serialNumber}`, 'success');
+    updateSerialWithTicketCheck(res.serial.serialNumber, sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode);
+    showToast(`Распознан S/N (${docLabel}): ${state.serialNumber}`, 'success');
   }
   render();
 
-  if (!state.counterValue && !isSkipTestAndCounter()) {
+  if (promptManualIfMissing && !state.counterValue && !isSkipTestAndCounter()) {
     if (!res.offline) {
       openManualCounterModal('Автоматически не найден счётчик. Введите вручную или выделите область.');
     } else {
@@ -1136,14 +1140,15 @@ async function handleSaveTicket() {
   if (state.isSaving || !state.detail) return;
   const detail = state.detail;
 
+  const shouldApplyRepaired = !Boolean(detail.isCurrentlyRepaired);
   const readiness = TaskSaveValidator.evaluate({
     pendingPhotos: state.pendingPhotos,
     existingAttachments: detail.attachments,
     counterValue: state.counterValue,
     hasChanges: computeHasChanges(),
     skipTestListAndCounter: isSkipTestAndCounter(),
-    requireRepaired: !Boolean(detail.isCurrentlyRepaired),
-    isRepairedSelected: Boolean(state.markAsRepaired || detail.isCurrentlyRepaired),
+    requireRepaired: false,
+    isRepairedSelected: true,
     hasIncompletePartRows: hasIncompletePartRows(state.partItems)
   });
 
@@ -1153,7 +1158,7 @@ async function handleSaveTicket() {
     return;
   }
 
-  if (state.markAsRepaired && detail.isCommentRequiredForRepaired && !state.commentText.trim()) {
+  if (shouldApplyRepaired && detail.isCommentRequiredForRepaired && !state.commentText.trim()) {
     showToast(`Для статуса «${detail.repairedStatusName}» обязателен комментарий`, 'error');
     return;
   }
@@ -1164,11 +1169,11 @@ async function handleSaveTicket() {
   render();
 
   try {
-    let newStatusId = state.markAsRepaired ? detail.repairedStatusId : null;
-    if (state.markAsRepaired && newStatusId == null) {
+    let newStatusId = shouldApplyRepaired ? detail.repairedStatusId : null;
+    if (shouldApplyRepaired && newStatusId == null) {
       newStatusId = await repo.resolveRepairedStatusIdForSave(detail.id);
     }
-    if (state.markAsRepaired && newStatusId == null) {
+    if (shouldApplyRepaired && newStatusId == null) {
       throw new Error('В системе не найден статус «Починил»');
     }
     const cfPayload = buildCustomFieldsUpdatePayload({
@@ -1275,20 +1280,32 @@ function computeHasChanges() {
 function updateSaveBtnReadiness() {
   const saveBtn = document.getElementById('save-ticket-btn');
   if (!saveBtn || !state.detail) return;
+  const incompParts = hasIncompletePartRows(state.partItems);
+  const completePartsCount = state.partItems.filter((r) => isPartRowComplete(r)).length;
   const readiness = TaskSaveValidator.evaluate({
     pendingPhotos: state.pendingPhotos,
     existingAttachments: state.detail.attachments,
     counterValue: state.counterValue,
     hasChanges: computeHasChanges(),
     skipTestListAndCounter: isSkipTestAndCounter(),
-    requireRepaired: !Boolean(state.detail.isCurrentlyRepaired),
-    isRepairedSelected: Boolean(state.markAsRepaired || state.detail.isCurrentlyRepaired),
-    hasIncompletePartRows: hasIncompletePartRows(state.partItems)
+    requireRepaired: false,
+    isRepairedSelected: true,
+    hasIncompletePartRows: incompParts
   });
   saveBtn.disabled = !readiness.isReadyToSave || state.isSaving;
-  const partsPill = document.getElementById('parts-readiness-pill');
-  if (partsPill) {
-    partsPill.style.display = readiness.hasIncompletePartRows ? 'inline-flex' : 'none';
+  const partsBadge = document.querySelector('[data-status-badge="PARTS"]');
+  if (partsBadge) {
+    const tone = incompParts ? 'error' : (completePartsCount > 0 ? 'green' : 'gray');
+    partsBadge.classList.remove('tone-gray', 'tone-green', 'tone-blue', 'tone-error');
+    partsBadge.classList.add(`tone-${tone}`);
+    let dot = partsBadge.querySelector('.status-icon-dot');
+    if (tone === 'gray' && dot) {
+      dot.remove();
+    } else if (tone !== 'gray' && !dot) {
+      dot = document.createElement('span');
+      dot.className = 'status-icon-dot';
+      partsBadge.appendChild(dot);
+    }
   }
 }
 
@@ -1740,7 +1757,8 @@ function renderPhotoCategoryBlock(docKey, d) {
     const hasSerial = Boolean(state.serialNumber.trim());
     const serialMismatch = hasSerial && state.serialMatchesTicket === false;
     const serialBannerClass = serialMismatch ? 'error' : (hasSerial ? 'ok' : 'warn');
-    const expectedSn = extractExpectedSerialFromTicket(d.name, d.description);
+    const customSn = d.customFieldsMeta?.deviceSerial || '';
+    const expectedSn = customSn || extractExpectedSerialFromTicket(d.name, d.description);
     const serialSub = hasSerial
       ? (state.serialMatchesTicket === true
         ? 'Совпадает с заявкой'
@@ -1748,12 +1766,23 @@ function renderPhotoCategoryBlock(docKey, d) {
           ? (state.serialMatchNote || 'Не совпадает с заявкой')
           : state.serialSourceLabel === 'MANUAL'
             ? 'Указано инженером вручную'
-            : state.serialSourceLabel === 'AUTO_AVR'
-              ? 'Автоматически распознан на фото документа'
-              : 'Считан с шильдика / штрихкода')
-      : (expectedSn ? `В заявке указан S/N: ${expectedSn}` : 'Определится после фото АВР или нажмите для ввода');
+            : state.serialSourceLabel === 'AUTO_TEST_LIST'
+              ? 'Распознан на тест-листе'
+              : state.serialSourceLabel === 'AUTO_CONFIG_LIST'
+                ? 'Распознан на листе конфигурации'
+                : state.serialSourceLabel === 'AUTO_AVR'
+                  ? 'Автоматически распознан на фото документа'
+                  : 'Считан с шильдика / штрихкода')
+      : (expectedSn ? `В заявке указан S/N: ${expectedSn}` : 'Определится с тест-листа, ЛК или АВР (либо нажмите для ввода)');
 
     const hasColorCounter = TaskSaveValidator.isValidCounter(state.colorCounterValue);
+    const counterSourceSub = state.counterSourceLabel === 'AUTO_TEST_LIST'
+      ? 'Распознан на тест-листе'
+      : state.counterSourceLabel === 'AUTO_CONFIG_LIST'
+        ? 'Распознан на листе конфигурации'
+        : state.counterSourceLabel === 'AUTO'
+          ? 'Автоматически распознан на фото АВР'
+          : 'Указано инженером вручную';
     extrasHtml = `
       <div class="avr-metric-banner ${hasCounter ? 'ok' : 'warn'}" id="avr-counter-banner" role="button" tabindex="0">
         <div class="avr-metric-top">
@@ -1761,9 +1790,7 @@ function renderPhotoCategoryBlock(docKey, d) {
             <span class="avr-metric-label">${state.showColorCounter ? 'Чёрно-белый счётчик' : 'Счётчик копий'}</span>
             <div class="avr-metric-value">${hasCounter ? esc(groupThousands(state.counterValue)) : 'Не указан'}</div>
             <div class="avr-metric-sub">
-              ${hasCounter
-                ? (state.counterSourceLabel === 'AUTO' ? 'Автоматически распознан на фото АВР' : 'Указано инженером вручную')
-                : 'Определится после фото АВР или нажмите для ввода'}
+              ${hasCounter ? counterSourceSub : 'Определится с тест-листа, ЛК или АВР (либо нажмите для ввода)'}
             </div>
           </div>
           <div class="avr-metric-actions">
@@ -1934,20 +1961,80 @@ function renderDetail() {
 
 function renderDetailBody(d, queued) {
   const skipTestAndCounter = Boolean(state.noAccess);
+  const incompParts = hasIncompletePartRows(state.partItems);
+  const completePartsCount = state.partItems.filter((r) => isPartRowComplete(r)).length;
   const readiness = TaskSaveValidator.evaluate({
     pendingPhotos: state.pendingPhotos,
     existingAttachments: d.attachments,
     counterValue: state.counterValue,
     hasChanges: computeHasChanges(),
     skipTestListAndCounter: skipTestAndCounter,
-    requireRepaired: !Boolean(d.isCurrentlyRepaired),
-    isRepairedSelected: Boolean(state.markAsRepaired || d.isCurrentlyRepaired),
-    hasIncompletePartRows: hasIncompletePartRows(state.partItems)
+    requireRepaired: false,
+    isRepairedSelected: true,
+    hasIncompletePartRows: incompParts
   });
   const otherAtts = d.attachments.filter((a) => !PhotoDocumentTypeLock.detectTypeFromFileName(a.name));
   const geo = state.geoSnapshot;
   const detailPillVar = statusPillVariant(d.statusName, d.isOverdue && !d.isCurrentlyRepaired);
-  const shownHistory = state.historyShowAll ? d.history : d.history.slice(0, 25);
+  const cf = d.customFieldsMeta || {};
+  const resolvedClient = cf.clientName || '';
+  const resolvedAddress = cf.fullAddress || d.addressText || '';
+  const resolvedModel = cf.deviceModel || '';
+  const resolvedSerial = cf.deviceSerial || '';
+  const resolvedWhatToDo = cf.whatToDo || '';
+  const resolvedContactName = cf.contactName || '';
+  const resolvedContactPhone = cf.contactPhone || '';
+  const showStatusNotice = Boolean(
+    d.isCurrentlyRepaired ||
+    (!d.canSetRepaired && (d.repairedUnavailableReason || d.availableTransitions?.length > 0))
+  );
+
+  const avrTone = readiness.hasAvr ? 'green' : 'gray';
+  const testTone = readiness.hasTestList ? 'green' : (readiness.skipTestListAndCounter ? 'blue' : 'gray');
+  const counterTone = readiness.hasValidCounter ? 'green' : (readiness.skipTestListAndCounter ? 'blue' : 'gray');
+  const partsTone = incompParts ? 'error' : (completePartsCount > 0 ? 'green' : 'gray');
+
+  const tooltipMeta = (() => {
+    switch (state.activeStatusTooltip) {
+      case 'AVR':
+        return {
+          tone: avrTone,
+          title: 'АВР',
+          desc: readiness.hasAvr ? 'Документ приложен' : 'Не приложен (обязательно)'
+        };
+      case 'TEST_LIST':
+        return {
+          tone: testTone,
+          title: 'Тест-лист',
+          desc: readiness.hasTestList
+            ? 'Документ приложен'
+            : (readiness.skipTestListAndCounter ? 'Не требуется (отмечено «Нет доступа»)' : 'Не приложен (обязательно)')
+        };
+      case 'COUNTER':
+        return {
+          tone: counterTone,
+          title: 'Счётчик',
+          desc: readiness.hasValidCounter
+            ? (TaskSaveValidator.isValidCounter(state.colorCounterValue)
+              ? `Указан: ${groupThousands(state.counterValue)} / ${groupThousands(state.colorCounterValue)}`
+              : `Указан: ${groupThousands(state.counterValue)}`)
+            : (readiness.skipTestListAndCounter ? 'Не требуется (отмечено «Нет доступа»)' : 'Не указан (обязательно)')
+        };
+      case 'PARTS':
+        return {
+          tone: partsTone,
+          title: 'Товары (необязательно)',
+          desc: incompParts
+            ? 'Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)'
+            : (completePartsCount > 0 ? `Добавлено позиций: ${completePartsCount}` : 'Не добавлены (поле необязательно)')
+        };
+      default:
+        return null;
+    }
+  })();
+
+  const ctaLabel = queued ? 'Обновить очередь' : (d.isCurrentlyRepaired ? 'Сохранить' : 'Починил');
+  const ctaBtnClass = d.isCurrentlyRepaired ? 'btn-primary' : 'btn-emerald';
 
   return `
     <main class="detail-scroll">
@@ -1962,12 +2049,12 @@ function renderDetailBody(d, queued) {
         </div>
       ` : ''}
 
-      <!-- 1. TicketInfoCard (collapsible, expanded by default) -->
-      <section class="card ${d.isOverdue ? 'card-overdue' : ''}">
+      <!-- 1. TicketInfoCard (8 structured IntraService fields) -->
+      <section class="card ${d.isOverdue && !d.isCurrentlyRepaired ? 'card-overdue' : ''}">
         <button type="button" class="collapse-header" id="toggle-info-btn">
           <span class="card-title-row">
             <span class="section-ico">${svgIcon('info', 20)}</span>
-            <span class="card-title">${state.isInfoExpanded ? 'Информация о заявке' : esc(d.name)}</span>
+            <span class="card-title">${state.isInfoExpanded ? 'Информация о заявке' : esc(resolvedClient || d.name)}</span>
           </span>
           <span class="collapse-chevron">${svgIcon(state.isInfoExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
         </button>
@@ -1976,105 +2063,125 @@ function renderDetailBody(d, queued) {
           <div class="card-collapse-body">
             <div class="badges-row" style="justify-content:space-between;">
               <span class="pill pill-${detailPillVar}">${esc(d.statusName)}</span>
-              ${d.priorityName ? `<span style="font-size:12px;font-weight:600;color:var(--text-secondary);">${esc(d.priorityName)}</span>` : ''}
             </div>
-            <div style="font-size:18px;font-weight:700;color:var(--text-primary);">${esc(d.name)}</div>
-            <div style="font-size:14px;color:var(--text-secondary);white-space:pre-line;">${esc(d.description || 'Описание не указано')}</div>
 
             <div class="kv-table">
-              <div class="kv-row"><span class="kv-key">Сервис</span><span class="kv-val">${esc(d.serviceName || 'Не указан')}</span></div>
-              ${d.categories ? `<div class="kv-row"><span class="kv-key">Категория</span><span class="kv-val">${esc(d.categories)}</span></div>` : ''}
-              <div class="kv-row"><span class="kv-key">Заявитель</span><span class="kv-val">${esc(d.creatorName)}</span></div>
-              ${d.addressText ? `
-                <div class="kv-row">
-                  <span class="kv-key">Адрес</span>
+              <div class="kv-row"><span class="kv-key">Клиент</span><span class="kv-val">${esc(resolvedClient || 'Не указан')}</span></div>
+              <div class="kv-row"><span class="kv-key">Срок</span><span class="kv-val" style="color:${d.isOverdue && !d.isCurrentlyRepaired ? 'var(--red)' : 'inherit'};font-weight:${d.isOverdue && !d.isCurrentlyRepaired ? '700' : '500'};">${esc(d.deadlineText || 'Не указан')}</span></div>
+              <div class="kv-row">
+                <span class="kv-key">Адрес</span>
+                ${resolvedAddress ? `
                   <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
-                    <span style="font-weight:600;">${esc(d.addressText)}</span>
+                    <span style="font-weight:500;">${esc(resolvedAddress)}</span>
                     <div>
                       <a class="btn btn-outline btn-sm" style="text-decoration:none;min-height:32px;padding:4px 10px;font-size:12px;"
-                        href="https://maps.google.com/?q=${encodeURIComponent(d.addressText)}" target="_blank" rel="noopener">
+                        href="https://maps.google.com/?q=${encodeURIComponent(resolvedAddress)}" target="_blank" rel="noopener">
                         ${svgIcon('map', 14)} На карте
                       </a>
                     </div>
                   </div>
-                </div>
-              ` : ''}
-              ${d.creatorPhone ? `
-                <div class="kv-row">
-                  <span class="kv-key">Телефон</span>
+                ` : '<span class="kv-val">Не указан</span>'}
+              </div>
+              <div class="kv-row"><span class="kv-key">Модель аппарата</span><span class="kv-val">${esc(resolvedModel || 'Не указана')}</span></div>
+              <div class="kv-row"><span class="kv-key">Серийный номер аппарата</span><span class="kv-val">${esc(resolvedSerial || 'Не указан')}</span></div>
+              <div class="kv-row"><span class="kv-key">Что сделать</span><span class="kv-val" style="white-space:pre-line;">${esc(resolvedWhatToDo || 'Не указано')}</span></div>
+              <div class="kv-row"><span class="kv-key">Контактное лицо</span><span class="kv-val">${esc(resolvedContactName || 'Не указано')}</span></div>
+              <div class="kv-row">
+                <span class="kv-key">Телефон контактного лица</span>
+                ${resolvedContactPhone ? `
                   <span class="kv-val">
-                    <a href="tel:${esc(d.creatorPhone)}" style="color:var(--brand-primary);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
-                      ${svgIcon('phone', 15)} ${esc(d.creatorPhone)}
+                    <a href="tel:${esc(resolvedContactPhone)}" style="color:var(--brand-primary);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
+                      ${svgIcon('phone', 15)} ${esc(resolvedContactPhone)}
                     </a>
                   </span>
-                </div>
-              ` : ''}
-              ${d.createdText ? `<div class="kv-row"><span class="kv-key">Создана</span><span class="kv-val">${esc(d.createdText)}</span></div>` : ''}
-              ${d.changedText ? `<div class="kv-row"><span class="kv-key">Изменена</span><span class="kv-val">${esc(d.changedText)}</span></div>` : ''}
-              ${d.deadlineText ? `<div class="kv-row"><span class="kv-key">Срок</span><span class="kv-val" style="color:${d.isOverdue ? 'var(--red)' : 'inherit'};font-weight:${d.isOverdue ? '700' : '500'};">${esc(d.deadlineText)}</span></div>` : ''}
-              ${d.executors ? `<div class="kv-row"><span class="kv-key">Исполнители</span><span class="kv-val">${esc(d.executors)}</span></div>` : ''}
+                ` : '<span class="kv-val">Не указан</span>'}
+              </div>
             </div>
           </div>
         ` : ''}
       </section>
 
-      <!-- 2. QuickRepairedStatusCard (collapsible, expanded by default) -->
+      <!-- 2. Optional Status Notice (only when already repaired or intermediate transition needed) -->
+      ${showStatusNotice ? `
+        <section class="card">
+          ${d.isCurrentlyRepaired ? `
+            <div class="banner banner-emerald" style="flex-direction:row;align-items:center;">
+              ${svgIcon('checkCircle', 20)}
+              <strong>Статус «${esc(d.statusName || d.repairedStatusName)}» уже установлен</strong>
+            </div>
+          ` : `
+            <div class="banner banner-warn">
+              ${d.repairedUnavailableReason ? `<strong style="color:var(--amber);">${esc(d.repairedUnavailableReason)}</strong>` : ''}
+              ${d.availableTransitions?.length > 0 ? `
+                <span style="color:var(--text-secondary);">Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:</span>
+                <div class="badges-row">
+                  ${d.availableTransitions.map((st) => {
+                    const isPref = isDirectRepairedEligibleStatus(st.Name);
+                    return `
+                      <button type="button" class="btn btn-sm ${isPref ? 'btn-soft' : 'btn-outline'}"
+                        style="border:1px solid var(--brand-primary);font-weight:${isPref ? '700' : '600'};"
+                        data-transition-id="${st.Id}" data-transition-name="${esc(st.Name)}" ${state.isTransitioningStatus ? 'disabled' : ''}>
+                        ${state.isTransitioningStatus ? 'Перевод...' : `Перевести в «${esc(st.Name)}»`}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `}
+        </section>
+      ` : ''}
+
+      <!-- 3. AttachmentsCard (Test-List -> Config-List -> AVR below) -->
       <section class="card">
-        <button type="button" class="collapse-header" id="toggle-status-btn">
+        <button type="button" class="collapse-header" id="toggle-docs-btn">
           <span class="card-title-row">
-            <span class="section-ico">${svgIcon('build', 20)}</span>
-            <span class="card-title">Выполнение и статус</span>
+            <span class="section-ico">${svgIcon('attachFile', 20)}</span>
+            <span class="card-title">Документы и фотоотчёт</span>
           </span>
-          <span class="collapse-chevron">${svgIcon(state.isStatusExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="font-size:12px;color:var(--text-tertiary);font-weight:600;">${state.pendingPhotos.length + d.attachments.length}</span>
+            <span class="collapse-chevron">${svgIcon(state.isDocsExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
+          </span>
         </button>
 
-        ${state.isStatusExpanded ? `
+        ${state.isDocsExpanded ? `
           <div class="card-collapse-body">
-            ${d.isCurrentlyRepaired ? `
-              <div class="banner banner-emerald" style="flex-direction:row;align-items:center;">
-                ${svgIcon('checkCircle', 20)}
-                <strong>Статус «${esc(d.statusName || d.repairedStatusName)}» уже установлен</strong>
+            <label class="no-access-row ${state.noAccess ? 'checked' : ''}" for="no-access-checkbox">
+              <input type="checkbox" id="no-access-checkbox" ${state.noAccess ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:13.5px;font-weight:700;color:var(--text-primary);">Нет доступа</div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">Тест-лист и счётчик не обязательны (остаётся только АВР)</div>
               </div>
-            ` : d.canSetRepaired ? `
-              <button type="button" id="toggle-repaired-btn" class="repaired-toggle-card ${state.markAsRepaired ? 'checked' : 'unchecked'}">
-                <div>
-                  <div style="font-weight:700;font-size:15px;">
-                    ${state.markAsRepaired ? `Выбран статус: ${esc(d.repairedStatusName)}` : `Поставить статус «${esc(d.repairedStatusName)}»`}
-                  </div>
-                  <div style="font-size:12px;opacity:0.88;margin-top:2px;">
-                    ${state.markAsRepaired ? 'После сохранения заявка перейдёт на вкладку «Выполнено»' : 'Нажмите, чтобы отметить работу выполненной'}
-                  </div>
-                </div>
-                ${state.markAsRepaired ? svgIcon('checkCircle', 26) : ''}
-              </button>
-            ` : d.repairedUnavailableReason ? `
-              <div class="banner banner-warn">
-                <strong style="color:var(--amber);">${esc(d.repairedUnavailableReason)}</strong>
-                ${d.availableTransitions?.length > 0 ? `
-                  <span style="color:var(--text-secondary);">Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:</span>
-                  <div class="badges-row">
-                    ${d.availableTransitions.map((st) => {
-                      const isPref = isDirectRepairedEligibleStatus(st.Name);
-                      return `
-                        <button type="button" class="btn btn-sm ${isPref ? 'btn-soft' : 'btn-outline'}"
-                          style="border:1px solid var(--brand-primary);font-weight:${isPref ? '700' : '600'};"
-                          data-transition-id="${st.Id}" data-transition-name="${esc(st.Name)}" ${state.isTransitioningStatus ? 'disabled' : ''}>
-                          ${state.isTransitioningStatus ? 'Перевод...' : `Перевести в «${esc(st.Name)}»`}
-                        </button>
-                      `;
-                    }).join('')}
-                  </div>
-                ` : ''}
+            </label>
+
+            ${d.canAttachFiles ? `
+              <div class="doc-buttons-grid">
+                <button type="button" class="btn btn-primary" id="take-photo-btn">${svgIcon('camera', 18)} Сделать фото</button>
+                <button type="button" class="btn btn-outline" id="pick-gallery-btn">${svgIcon('gallery', 18)} Галерея</button>
               </div>
             ` : ''}
 
-            ${d.canComment ? `
-              <div class="m3-field" style="margin-top:4px;margin-bottom:0;">
-                <label class="m3-label" for="comment-textarea">
-                  ${state.markAsRepaired && d.isCommentRequiredForRepaired ? 'Комментарий (обязательно)' : 'Комментарий к заявке (необязательно)'}
-                </label>
-                <div class="m3-textarea-wrap">
-                  <textarea id="comment-textarea">${esc(state.commentText)}</textarea>
+            ${renderPhotoCategoryBlock('TEST_LIST', d)}
+            ${renderPhotoCategoryBlock('CONFIG_LIST', d)}
+            ${renderPhotoCategoryBlock('AVR', d)}
+
+            ${otherAtts.length > 0 ? `
+              <div>
+                <div style="font-size:13px;font-weight:700;margin-bottom:6px;">Прочие вложения в заявке (${otherAtts.length})</div>
+                <div class="server-atts-row">
+                  ${otherAtts.map((a) => {
+                    const thumb = serverImageThumbCache.get(a.id);
+                    const hasUrl = thumb && thumb !== 'LOADING' && thumb !== 'ERR';
+                    return `
+                      <button type="button" class="server-att-card" data-open-att="${esc(a.id)}">
+                        <div class="server-att-thumb">
+                          ${hasUrl ? `<img src="${esc(thumb)}" alt="${esc(a.name)}" style="width:100%;height:100%;object-fit:cover;">` : svgIcon(a.isImage ? 'gallery' : 'description', 22)}
+                        </div>
+                        <span class="server-att-name">${esc(a.name)}</span>
+                      </button>
+                    `;
+                  }).join('')}
                 </div>
               </div>
             ` : ''}
@@ -2082,7 +2189,73 @@ function renderDetailBody(d, queued) {
         ` : ''}
       </section>
 
-      <!-- 2b. Warehouse & Parts Custom Fields -->
+      <!-- 4. Comment Card (moved directly below Documents & Photo Report) -->
+      ${d.canComment ? `
+        <section class="card">
+          <div class="card-title-row" style="margin-bottom:10px;">
+            <span class="section-ico">${svgIcon('chat', 20)}</span>
+            <span class="card-title">${!d.isCurrentlyRepaired && d.isCommentRequiredForRepaired ? 'Комментарий к заявке (обязательно)' : 'Комментарий к заявке (необязательно)'}</span>
+          </div>
+          <div class="m3-field" style="margin:0;">
+            <div class="m3-textarea-wrap">
+              <textarea id="comment-textarea" placeholder="Введите комментарий при необходимости...">${esc(state.commentText)}</textarea>
+            </div>
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- 5. Parts Card (optional) -->
+      <section class="card">
+        ${(() => {
+          const filledRows = state.partItems.filter((r) => r.partNumber?.trim() || r.ut?.trim() || r.quantity?.trim()).length;
+          return `
+            <button type="button" class="collapse-header" id="toggle-parts-btn">
+              <span class="card-title-row">
+                <span class="section-ico">${svgIcon('inventory', 20)}</span>
+                <span class="card-title">Товары заявки</span>
+              </span>
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span class="pill ${filledRows > 0 ? 'pill-emerald' : 'pill-neutral'}" style="border-radius:8px;padding:2px 8px;font-size:11px;">
+                  ${filledRows > 0 ? `Строк: ${filledRows}` : 'Добавить'}
+                </span>
+                <span class="collapse-chevron">${svgIcon(state.isPartsExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
+              </span>
+            </button>
+            ${state.isPartsExpanded ? `
+              <div class="card-collapse-body">
+                ${state.partItems.map((row, idx) => {
+                  const rowIncomp = isPartRowIncomplete(row);
+                  const partErr = rowIncomp && !String(row?.partNumber || '').trim();
+                  const utErr = rowIncomp && !String(row?.ut || '').trim();
+                  const qtyErr = rowIncomp && !isPartRowQuantityPositive(row);
+                  return `
+                  <div class="parts-row-card ${rowIncomp ? 'error' : ''}" data-part-idx="${idx}">
+                    <div class="parts-row-head">
+                      <span style="${rowIncomp ? 'color:var(--red);' : ''}">Позиция ${idx + 1}</span>
+                      <button type="button" class="parts-del-btn" data-remove-part="${idx}" ${state.isSaving ? 'disabled' : ''}>Удалить</button>
+                    </div>
+                    <input type="text" class="parts-input ${partErr ? 'error' : ''}" data-part-field="partNumber" data-part-idx="${idx}"
+                      placeholder="Парт-номер (артикул)" value="${esc(row.partNumber || '')}" ${state.isSaving ? 'disabled' : ''}>
+                    <div class="parts-row-grid">
+                      <input type="text" class="parts-input ${utErr ? 'error' : ''}" data-part-field="ut" data-part-idx="${idx}"
+                        placeholder="УТ" value="${esc(row.ut || '')}" ${state.isSaving ? 'disabled' : ''}>
+                      <input type="text" inputmode="numeric" class="parts-input ${qtyErr ? 'error' : ''}" data-part-field="quantity" data-part-idx="${idx}"
+                        placeholder="Количество" value="${esc(row.quantity || '')}" ${state.isSaving ? 'disabled' : ''}>
+                    </div>
+                    <div class="parts-row-error" style="display:${rowIncomp ? 'block' : 'none'};">Заполните все 3 поля: Парт-номер (артикул), УТ и Количество (&gt; 0)</div>
+                  </div>
+                `;
+                }).join('')}
+                <button type="button" class="btn btn-outline btn-full btn-sm" id="add-part-row-btn" ${state.isSaving ? 'disabled' : ''}>
+                  + Добавить строку
+                </button>
+              </div>
+            ` : ''}
+          `;
+        })()}
+      </section>
+
+      <!-- 6. Warehouse Selector Card -->
       ${d.customFieldsMeta?.warehouseField ? (() => {
         const wField = d.customFieldsMeta.warehouseField;
         const wState = state.warehouseSelectionState || WarehouseSelectorLogic.resolveSelection({
@@ -2137,149 +2310,7 @@ function renderDetailBody(d, queued) {
         `;
       })() : ''}
 
-      <section class="card">
-        ${(() => {
-          const filledRows = state.partItems.filter((r) => r.partNumber?.trim() || r.ut?.trim() || r.quantity?.trim()).length;
-          return `
-            <button type="button" class="collapse-header" id="toggle-parts-btn">
-              <span class="card-title-row">
-                <span class="section-ico">${svgIcon('description', 20)}</span>
-                <span class="card-title">Товары заявки</span>
-              </span>
-              <span style="display:inline-flex;align-items:center;gap:6px;">
-                <span class="pill ${filledRows > 0 ? 'pill-emerald' : 'pill-neutral'}" style="border-radius:8px;padding:2px 8px;font-size:11px;">
-                  ${filledRows > 0 ? `Строк: ${filledRows}` : 'Добавить'}
-                </span>
-                <span class="collapse-chevron">${svgIcon(state.isPartsExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
-              </span>
-            </button>
-            ${state.isPartsExpanded ? `
-              <div class="card-collapse-body">
-                ${state.partItems.map((row, idx) => {
-                  const rowIncomp = isPartRowIncomplete(row);
-                  const partErr = rowIncomp && !String(row?.partNumber || '').trim();
-                  const utErr = rowIncomp && !String(row?.ut || '').trim();
-                  const qtyErr = rowIncomp && !isPartRowQuantityPositive(row);
-                  return `
-                  <div class="parts-row-card ${rowIncomp ? 'error' : ''}" data-part-idx="${idx}">
-                    <div class="parts-row-head">
-                      <span style="${rowIncomp ? 'color:var(--red);' : ''}">Позиция ${idx + 1}</span>
-                      <button type="button" class="parts-del-btn" data-remove-part="${idx}" ${state.isSaving ? 'disabled' : ''}>Удалить</button>
-                    </div>
-                    <input type="text" class="parts-input ${partErr ? 'error' : ''}" data-part-field="partNumber" data-part-idx="${idx}"
-                      placeholder="Парт-номер (артикул)" value="${esc(row.partNumber || '')}" ${state.isSaving ? 'disabled' : ''}>
-                    <div class="parts-row-grid">
-                      <input type="text" class="parts-input ${utErr ? 'error' : ''}" data-part-field="ut" data-part-idx="${idx}"
-                        placeholder="УТ" value="${esc(row.ut || '')}" ${state.isSaving ? 'disabled' : ''}>
-                      <input type="text" inputmode="numeric" class="parts-input ${qtyErr ? 'error' : ''}" data-part-field="quantity" data-part-idx="${idx}"
-                        placeholder="Количество" value="${esc(row.quantity || '')}" ${state.isSaving ? 'disabled' : ''}>
-                    </div>
-                    <div class="parts-row-error" style="display:${rowIncomp ? 'block' : 'none'};">Заполните все 3 поля: Парт-номер (артикул), УТ и Количество (&gt; 0)</div>
-                  </div>
-                `;
-                }).join('')}
-                <button type="button" class="btn btn-outline btn-full btn-sm" id="add-part-row-btn" ${state.isSaving ? 'disabled' : ''}>
-                  + Добавить строку
-                </button>
-              </div>
-            ` : ''}
-          `;
-        })()}
-      </section>
-
-      <!-- 3. AttachmentsCard (collapsible, expanded by default) -->
-      <section class="card">
-        <button type="button" class="collapse-header" id="toggle-docs-btn">
-          <span class="card-title-row">
-            <span class="section-ico">${svgIcon('attachFile', 20)}</span>
-            <span class="card-title">Документы и фотоотчёт</span>
-          </span>
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            <span style="font-size:12px;color:var(--text-tertiary);font-weight:600;">${state.pendingPhotos.length + d.attachments.length}</span>
-            <span class="collapse-chevron">${svgIcon(state.isDocsExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
-          </span>
-        </button>
-
-        ${state.isDocsExpanded ? `
-          <div class="card-collapse-body">
-            <label class="no-access-row ${state.noAccess ? 'checked' : ''}" for="no-access-checkbox">
-              <input type="checkbox" id="no-access-checkbox" ${state.noAccess ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
-              <div style="flex:1;min-width:0;">
-                <div style="font-size:13.5px;font-weight:700;color:var(--text-primary);">Нет доступа</div>
-                <div style="font-size:11.5px;color:var(--text-secondary);">Тест-лист и счётчик не обязательны (остаётся только АВР)</div>
-              </div>
-            </label>
-
-            ${d.canAttachFiles ? `
-              <div class="doc-buttons-grid">
-                <button type="button" class="btn btn-primary" id="take-photo-btn">${svgIcon('camera', 18)} Сделать фото</button>
-                <button type="button" class="btn btn-outline" id="pick-gallery-btn">${svgIcon('gallery', 18)} Галерея</button>
-              </div>
-            ` : ''}
-
-            ${renderPhotoCategoryBlock('AVR', d)}
-            ${renderPhotoCategoryBlock('TEST_LIST', d)}
-            ${renderPhotoCategoryBlock('CONFIG_LIST', d)}
-
-            ${otherAtts.length > 0 ? `
-              <div>
-                <div style="font-size:13px;font-weight:700;margin-bottom:6px;">Прочие вложения в заявке (${otherAtts.length})</div>
-                <div class="server-atts-row">
-                  ${otherAtts.map((a) => {
-                    const thumb = serverImageThumbCache.get(a.id);
-                    const hasUrl = thumb && thumb !== 'LOADING' && thumb !== 'ERR';
-                    return `
-                      <button type="button" class="server-att-card" data-open-att="${esc(a.id)}">
-                        <div class="server-att-thumb">
-                          ${hasUrl ? `<img src="${esc(thumb)}" alt="${esc(a.name)}" style="width:100%;height:100%;object-fit:cover;">` : svgIcon(a.isImage ? 'gallery' : 'description', 22)}
-                        </div>
-                        <span class="server-att-name">${esc(a.name)}</span>
-                      </button>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
-            ` : ''}
-          </div>
-        ` : ''}
-      </section>
-
-      <!-- 4. HistoryCard (collapsed by default) -->
-      ${d.history.length > 0 ? `
-        <section class="card">
-          <button type="button" class="collapse-header" id="toggle-history-btn">
-            <span class="card-title-row">
-              <span class="section-ico">${svgIcon('history', 20)}</span>
-              <span class="card-title">История (${d.history.length})</span>
-            </span>
-            <span class="collapse-chevron">${svgIcon(state.isHistoryExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
-          </button>
-          ${state.isHistoryExpanded ? `
-            <div class="card-collapse-body">
-              ${shownHistory.map((h) => `
-                <div class="history-item">
-                  <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;">
-                    <strong style="color:var(--text-primary);">${esc(h.editorName)}</strong>
-                    <span style="color:var(--text-tertiary);">${esc(h.dateText)}</span>
-                  </div>
-                  ${h.statusName ? `<div style="font-size:12px;color:var(--brand-primary);font-weight:600;">Статус: ${esc(h.statusName)}</div>` : ''}
-                  ${h.comment ? `<div style="white-space:pre-line;color:var(--text-secondary);">${esc(h.comment)}</div>` : ''}
-                  ${h.addedFiles.length ? `<div style="font-size:12px;color:var(--emerald-deep);">+ ${esc(h.addedFiles.join(', '))}</div>` : ''}
-                  ${h.removedFiles?.length ? `<div style="font-size:12px;color:var(--red);">- ${esc(h.removedFiles.join(', '))}</div>` : ''}
-                  ${h.changes?.length ? `<div style="font-size:12px;color:var(--text-tertiary);">${esc(h.changes.join(' | '))}</div>` : ''}
-                </div>
-              `).join('')}
-              ${d.history.length > 25 && !state.historyShowAll ? `
-                <button type="button" class="btn btn-soft btn-sm btn-full" id="show-all-history-btn">
-                  Показать все (${d.history.length})
-                </button>
-              ` : ''}
-            </div>
-          ` : ''}
-        </section>
-      ` : ''}
-
-      <!-- 5. GeolocationCard (collapsed by default) -->
+      <!-- 7. GeolocationCard (collapsed by default) -->
       <section class="card">
         <div class="collapse-header">
           <button type="button" id="toggle-geo-btn" style="flex:1;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;min-width:0;">
@@ -2339,28 +2370,45 @@ function renderDetailBody(d, queued) {
       </section>
     </main>
 
-    <!-- Centered Bottom Sticky Readiness & Save Bar -->
+    <!-- Stylized Status Check Icons + Починил Sticky Bar -->
     <div class="sticky-save-bar">
       <div class="sticky-save-inner">
         ${state.saveActionMessage ? `<div style="font-size:12px;color:var(--red);font-weight:600;text-align:left;background:var(--red-tint);border-radius:10px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;max-height:140px;overflow-y:auto;line-height:1.35;">${esc(state.saveActionMessage)}</div>` : ''}
-        ${!state.isSaving ? `
-          <div class="readiness-row">
-            ${readiness.requireRepaired ? `<span class="req-pill ${readiness.isRepairedSelected ? 'ok' : 'miss'}">${svgIcon(readiness.isRepairedSelected ? 'checkCircle' : 'warning', 14)} Починил</span>` : ''}
-            <span class="req-pill ${readiness.hasAvr ? 'ok' : 'miss'}">${svgIcon(readiness.hasAvr ? 'checkCircle' : 'warning', 14)} АВР</span>
-            ${!readiness.skipTestListAndCounter ? `
-              <span class="req-pill ${readiness.hasTestList ? 'ok' : 'miss'}">${svgIcon(readiness.hasTestList ? 'checkCircle' : 'warning', 14)} Тест-лист</span>
-              <span class="req-pill ${readiness.hasValidCounter ? 'ok' : 'miss'}">
-                ${svgIcon(readiness.hasValidCounter ? 'checkCircle' : 'warning', 14)} ${readiness.hasValidCounter ? (TaskSaveValidator.isValidCounter(state.colorCounterValue) ? `Счётчик: ${esc(groupThousands(state.counterValue))} / ${esc(groupThousands(state.colorCounterValue))}` : `Счётчик: ${esc(groupThousands(state.counterValue))}`) : 'Счётчик'}
-              </span>
-            ` : ''}
-            <span class="req-pill miss" id="parts-readiness-pill" style="display:${readiness.hasIncompletePartRows ? 'inline-flex' : 'none'};">${svgIcon('warning', 14)} Товары</span>
+        ${!state.isSaving && tooltipMeta ? `
+          <div class="status-tooltip-box tone-${tooltipMeta.tone}" id="status-tooltip-box" role="status">
+            <span class="status-tooltip-dot"></span>
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12px;font-weight:700;color:var(--text-primary);">${esc(tooltipMeta.title)}</div>
+              <div style="font-size:12px;color:var(--text-secondary);">${esc(tooltipMeta.desc)}</div>
+            </div>
+            <span style="color:var(--text-tertiary);">${svgIcon('close', 16)}</span>
           </div>
         ` : ''}
-        <button type="button" id="save-ticket-btn" class="btn btn-lg btn-full ${state.markAsRepaired ? 'btn-emerald' : 'btn-primary'}"
+        ${!state.isSaving ? `
+          <div class="status-icon-row">
+            <button type="button" class="status-icon-btn tone-${avrTone} ${state.activeStatusTooltip === 'AVR' ? 'selected' : ''}" data-status-badge="AVR" aria-label="АВР">
+              ${svgIcon('description', 22)}
+              ${avrTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
+            </button>
+            <button type="button" class="status-icon-btn tone-${testTone} ${state.activeStatusTooltip === 'TEST_LIST' ? 'selected' : ''}" data-status-badge="TEST_LIST" aria-label="Тест-лист">
+              ${svgIcon('factCheck', 22)}
+              ${testTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
+            </button>
+            <button type="button" class="status-icon-btn tone-${counterTone} ${state.activeStatusTooltip === 'COUNTER' ? 'selected' : ''}" data-status-badge="COUNTER" aria-label="Счётчик">
+              ${svgIcon('speed', 22)}
+              ${counterTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
+            </button>
+            <button type="button" class="status-icon-btn tone-${partsTone} ${state.activeStatusTooltip === 'PARTS' ? 'selected' : ''}" data-status-badge="PARTS" aria-label="Товары">
+              ${svgIcon('inventory', 22)}
+              ${partsTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
+            </button>
+          </div>
+        ` : ''}
+        <button type="button" id="save-ticket-btn" class="btn btn-lg btn-full ${ctaBtnClass}"
           ${(!readiness.isReadyToSave || state.isSaving) ? 'disabled' : ''}>
           ${state.isSaving
             ? `${svgIcon('refresh', 18, 'spin-ico')} ${esc(state.savingStage || 'Сохранение...')}`
-            : `${svgIcon('save', 18)} ${queued ? 'Обновить очередь' : 'Сохранить'}`}
+            : `${svgIcon(d.isCurrentlyRepaired ? 'save' : 'checkCircle', 18)} ${esc(ctaLabel)}`}
         </button>
       </div>
     </div>
@@ -3148,16 +3196,30 @@ function bindEvents() {
       });
     });
 
+    document.querySelectorAll('[data-status-badge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.statusBadge;
+        state.activeStatusTooltip = state.activeStatusTooltip === key ? null : key;
+        render();
+      });
+    });
+    document.getElementById('status-tooltip-box')?.addEventListener('click', () => {
+      state.activeStatusTooltip = null;
+      render();
+    });
+
     document.querySelectorAll('[data-cycle-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const p = state.pendingPhotos.find((it) => it.id === btn.dataset.cycleType);
         if (!p || !PhotoDocumentTypeLock.canChangeType(p.createdAtEpochMs)) return;
-        const order = ['AVR', 'TEST_LIST', 'CONFIG_LIST'];
+        const order = ['TEST_LIST', 'CONFIG_LIST', 'AVR'];
         const nextType = order[(order.indexOf(p.documentType) + 1) % order.length];
         p.documentType = nextType;
         p.nameWithoutExt = PhotoDocumentTypeLock.renamePrefix(p.nameWithoutExt, nextType);
         render();
-        if (nextType === 'AVR') runOcrForAvrPhoto(p.id);
+        if (nextType === 'AVR' || !state.counterValue || !state.serialNumber) {
+          runOcrForDocumentPhoto(p.id, { promptManualIfMissing: nextType === 'AVR' });
+        }
       });
     });
 

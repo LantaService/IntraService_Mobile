@@ -1642,3 +1642,90 @@ button:disabled {
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42);
   pointer-events: none;
 }
+
+.status-icon-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.status-icon-btn {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  border: 1px solid var(--subtle-border);
+  background: var(--bg-ice);
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.status-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.status-icon-btn.tone-green {
+  background: var(--emerald-tint);
+  color: var(--emerald-deep);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.status-icon-btn.tone-blue {
+  background: rgba(30, 126, 200, 0.14);
+  color: var(--brand-primary);
+  border-color: rgba(30, 126, 200, 0.45);
+}
+
+.status-icon-btn.tone-error {
+  background: var(--red-tint);
+  color: var(--red);
+  border-color: rgba(220, 38, 38, 0.48);
+}
+
+.status-icon-btn.selected {
+  box-shadow: 0 0 0 2px currentColor, 0 4px 10px rgba(15, 23, 42, 0.12);
+}
+
+.status-icon-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.status-tooltip-box {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--bg-ice);
+  border: 1px solid var(--subtle-border);
+  border-radius: 12px;
+  padding: 8px 12px;
+  text-align: left;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  cursor: pointer;
+}
+
+.status-tooltip-box.tone-green { border-color: rgba(16, 185, 129, 0.45); }
+.status-tooltip-box.tone-blue { border-color: rgba(30, 126, 200, 0.45); }
+.status-tooltip-box.tone-error { border-color: rgba(220, 38, 38, 0.48); }
+
+.status-tooltip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.status-tooltip-box.tone-green .status-tooltip-dot { background: var(--emerald); }
+.status-tooltip-box.tone-blue .status-tooltip-dot { background: var(--brand-primary); }
+.status-tooltip-box.tone-error .status-tooltip-dot { background: var(--red); }

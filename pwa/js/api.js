@@ -14,6 +14,7 @@ import {
   encodeBasicAuth,
   enrichToStatuses,
   extractFileTokensFromRaw,
+  extractCustomFieldDisplayOverrides,
   extractCustomFieldValues,
   extractRawTaskAddress,
   extractTicketAddress,
@@ -1196,12 +1197,18 @@ export class IntraRepository {
       }
     }
     const fieldValues = extractCustomFieldValues(rawDetail);
+    const displayOverrides = extractCustomFieldDisplayOverrides(rawDetail);
+    const fallbackCompanyName = String(
+      taskObj.CompanyName || taskObj.CreatorCompany || taskObj.Company || taskObj.CustomerCompany || ''
+    ).trim();
     const customFieldsMeta = resolveCustomFieldsMeta({
       typeId: resolvedTypeId,
       serviceId: resolvedServiceId,
       typeName: resolvedTypeName,
       fieldDefs,
-      fieldValues
+      fieldValues,
+      displayOverrides,
+      fallbackCompanyName
     });
 
     const detail = {

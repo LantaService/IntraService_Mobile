@@ -933,11 +933,76 @@ export function extractCustomFieldValues(rawJson) {
   }
   for (const [k, v] of Object.entries(taskObj || {})) {
     const m = /^Field(\d+)$/i.exec(k);
-    if (!m || v == null) continue;
+    if (!m || v == null || typeof v === 'object') continue;
     const text = String(v).trim();
     if (text) out[Number(m[1])] = text;
   }
   return out;
+}
+
+export function extractCustomFieldDisplayOverrides(rawJson) {
+  const out = {};
+  if (!rawJson || typeof rawJson !== 'object') return out;
+  const taskObj = rawJson.Task || rawJson;
+  for (const [k, v] of Object.entries(taskObj || {})) {
+    const dispM = /^Field(\d+)(?:Name|Text|Display|Title)$/i.exec(k);
+    if (dispM && v != null && typeof v !== 'object') {
+      const t = String(v).trim();
+      if (t) out[Number(dispM[1])] = t;
+      continue;
+    }
+    const baseM = /^Field(\d+)$/i.exec(k);
+    if (!baseM || v == null || typeof v !== 'object') continue;
+    const fid = Number(baseM[1]);
+    if (Array.isArray(v)) {
+      const parts = v
+        .map((el) => (el && typeof el === 'object' ? (el.Name || el.Text || el.Title || '') : String(el ?? '')))
+        .map((s) => String(s).trim())
+        .filter(Boolean);
+      if (parts.length > 0) out[fid] = parts.join(', ');
+    } else {
+      const named = String(v.Name || v.Text || v.Title || '').trim();
+      if (named) out[fid] = named;
+    }
+  }
+  return out;
+}
+
+function cleanDisplayHtml(raw) {
+  return String(raw || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function resolveInfoDisplayText(fieldDef, fieldValues, displayOverrides) {
+  if (!fieldDef) return '';
+  const overrideVal = String(displayOverrides?.[fieldDef.id] || '').trim();
+  if (overrideVal) return cleanDisplayHtml(overrideVal);
+
+  const raw = String(fieldValues?.[fieldDef.id] || fieldDef.defaultValue || '').trim();
+  if (!raw) return '';
+
+  if (Array.isArray(fieldDef.options) && fieldDef.options.length > 0) {
+    const tokens = raw.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+    if (tokens.length > 0 && tokens.every((t) => /^\d+$/.test(t))) {
+      const names = tokens
+        .map((t) => fieldDef.options.find((o) => Number(o.id) === Number(t))?.name)
+        .filter(Boolean);
+      if (names.length > 0) return names.join(', ');
+    }
+  }
+  return cleanDisplayHtml(raw);
 }
 
 export function resolveCustomFieldsMeta({
@@ -945,7 +1010,9 @@ export function resolveCustomFieldsMeta({
   serviceId = null,
   typeName = '',
   fieldDefs = [],
-  fieldValues = {}
+  fieldValues = {},
+  displayOverrides = {},
+  fallbackCompanyName = ''
 } = {}) {
   const defs = Array.isArray(fieldDefs) ? fieldDefs : [];
   const warehouseField = defs.find((f) => {
@@ -991,6 +1058,43 @@ export function resolveCustomFieldsMeta({
     return n.includes('ч/б') || n.includes('чб') || n.includes('черно') || n.includes('чёрно') || n.includes('моно');
   }) || defs.find((f) => isCounterCandidate(f) && (!colorCounterField || f.id !== colorCounterField.id)) || null;
 
+  const clientField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'юридические лица' || n.includes('юридические лица') || n.includes('юридическое лицо');
+  }) || null;
+  const addressField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'полный адрес' || n.includes('полный адрес');
+  }) || defs.find((f) => normalizeCustomFieldName(f.name) === 'адрес') || null;
+  const modelField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'модель аппарата' || n.includes('модель аппарата');
+  }) || defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n.includes('модель оборудования') || n === 'модель';
+  }) || null;
+  const serialField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'серийный номер (важно)' || n.includes('серийный номер (важно)');
+  }) || defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'серийный номер' || n.includes('серийный номер');
+  }) || null;
+  const whatToDoField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'итог исследования проблемы' || n.includes('итог исследования проблемы');
+  }) || defs.find((f) => normalizeCustomFieldName(f.name).includes('итог исследования')) || null;
+  const contactNameField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return !n.includes('инженер') && !n.includes('исполнитель') &&
+      (n === 'фио' || n.includes('фио контакт') || n === 'контактное лицо');
+  }) || null;
+  const contactPhoneField = defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return !n.includes('инженер') && !n.includes('исполнитель') &&
+      (n === 'номер телефона' || n.includes('номер телефона') || n.includes('телефон контакт') || n === 'телефон');
+  }) || null;
+
   return {
     typeId,
     serviceId,
@@ -1002,7 +1106,14 @@ export function resolveCustomFieldsMeta({
     warehouseField,
     bwCounterField,
     colorCounterField,
-    initialFieldValues: fieldValues || {}
+    initialFieldValues: fieldValues || {},
+    clientName: resolveInfoDisplayText(clientField, fieldValues, displayOverrides) || String(fallbackCompanyName || '').trim(),
+    fullAddress: resolveInfoDisplayText(addressField, fieldValues, displayOverrides),
+    deviceModel: resolveInfoDisplayText(modelField, fieldValues, displayOverrides),
+    deviceSerial: resolveInfoDisplayText(serialField, fieldValues, displayOverrides),
+    whatToDo: resolveInfoDisplayText(whatToDoField, fieldValues, displayOverrides),
+    contactName: resolveInfoDisplayText(contactNameField, fieldValues, displayOverrides),
+    contactPhone: resolveInfoDisplayText(contactPhoneField, fieldValues, displayOverrides)
   };
 }
 

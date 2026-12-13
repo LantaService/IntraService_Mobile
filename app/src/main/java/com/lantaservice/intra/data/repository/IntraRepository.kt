@@ -1876,12 +1876,22 @@ class IntraRepository(
                 }
             }
             val customFieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rawJson)
+            val customFieldDisplayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rawJson)
+            val fallbackCompanyName = (rawJson as? JsonObject)?.let { root ->
+                val tObj = (root["Task"] as? JsonObject) ?: root
+                listOf("CompanyName", "CreatorCompany", "Company", "CustomerCompany")
+                    .firstNotNullOfOrNull { key ->
+                        (tObj[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+            }.orEmpty()
             val customFieldsMeta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
                 typeId = resolvedTypeId,
                 serviceId = resolvedServiceId,
                 typeName = resolvedTypeName,
                 fieldDefs = resolvedFieldDefs,
-                fieldValues = customFieldValues
+                fieldValues = customFieldValues,
+                displayOverrides = customFieldDisplayOverrides,
+                fallbackCompanyName = fallbackCompanyName
             )
 
             val detail = TicketDetail(

@@ -2888,4 +2888,73 @@ class IntraLogicTest {
         assertEquals("УТ111111", payload.fieldValues["Field102"])
         assertEquals("17", payload.fieldValues["Field103"])
     }
+
+    @Test
+    fun structuredInfoFieldsResolveComboAndTextAndRepairedButtonNeedsNoCheckbox() {
+        val sampleJson = json.parseToJsonElement(
+            """
+            {
+              "Task": {
+                "Id": 750001,
+                "Field301": 501,
+                "Field302": "300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A",
+                "Field303": "Lexmark CS943de",
+                "Field304": "50800HP705647",
+                "Field305": "<p>Заменить фьюзер<br/>Проверить печать</p>",
+                "Field306": "Мальцев Иван Алексеевич",
+                "Field307": "+79809387061"
+              },
+              "TaskType": {
+                "TaskTypeFields": [
+                  {"Id": 301, "Name": "Юридические лица", "FieldTypeId": 5, "TaskTypeComboBoxes": [{"Id": 501, "Name": "ПАО Промсвязьбанк"}]},
+                  {"Id": 302, "Name": "Полный адрес", "FieldTypeId": 1},
+                  {"Id": 303, "Name": "Модель аппарата", "FieldTypeId": 1},
+                  {"Id": 304, "Name": "Серийный номер (важно)", "FieldTypeId": 1},
+                  {"Id": 305, "Name": "Итог исследования проблемы", "FieldTypeId": 1},
+                  {"Id": 306, "Name": "ФИО", "FieldTypeId": 1},
+                  {"Id": 307, "Name": "Номер телефона", "FieldTypeId": 1}
+                ]
+              }
+            }
+            """.trimIndent()
+        )
+        val defs = IntraCustomFieldsLogic.parseTaskTypeFields(sampleJson)
+        val vals = IntraCustomFieldsLogic.extractCustomFieldValues(sampleJson)
+        val overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(sampleJson)
+        val meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(12, 3, "Выездной", defs, vals, overrides)
+
+        assertEquals("ПАО Промсвязьбанк", meta.clientName)
+        assertEquals("300000, Россия, Тульская обл, г Тула, ул Тургеневская, д 5A", meta.fullAddress)
+        assertEquals("Lexmark CS943de", meta.deviceModel)
+        assertEquals("50800HP705647", meta.deviceSerial)
+        assertEquals("Заменить фьюзер\nПроверить печать", meta.whatToDo)
+        assertEquals("Мальцев Иван Алексеевич", meta.contactName)
+        assertEquals("+79809387061", meta.contactPhone)
+
+        // Default disabled on fresh ticket (no checkbox required)
+        val initialDisabled = TaskSaveValidator.evaluate(
+            pendingPhotos = emptyList(),
+            existingAttachments = emptyList(),
+            counterValue = "",
+            hasChanges = false
+        )
+        assertFalse(initialDisabled.isReadyToSave)
+
+        // Enabled when AVR + Test-list + valid counter filled, even with 0 parts and no manual checkbox
+        val ready = TaskSaveValidator.evaluate(
+            pendingPhotos = listOf(
+                PendingPhoto(id = "1", file = java.io.File("AVR_1.jpg"), nameWithoutExt = "AVR_1", sizeBytes = 10L, documentType = PhotoDocumentType.AVR),
+                PendingPhoto(id = "2", file = java.io.File("TestList_1.jpg"), nameWithoutExt = "TestList_1", sizeBytes = 10L, documentType = PhotoDocumentType.TEST_LIST)
+            ),
+            existingAttachments = emptyList(),
+            counterValue = "12500",
+            hasChanges = true,
+            skipTestListAndCounter = false,
+            requireRepaired = false,
+            isRepairedSelected = true,
+            hasIncompletePartRows = false
+        )
+        assertTrue(ready.isReadyToSave)
+        assertTrue(ready.missingItems().isEmpty())
+    }
 }

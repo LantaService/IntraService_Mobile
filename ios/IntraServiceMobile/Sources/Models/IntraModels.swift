@@ -3,7 +3,7 @@ import Foundation
 enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.9.2"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.10.0"
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
         "направлен си",
@@ -575,6 +575,13 @@ struct TicketCustomFieldsMeta: Equatable {
     let bwCounterField: TaskTypeFieldDef?
     let colorCounterField: TaskTypeFieldDef?
     let initialFieldValues: [Int: String]
+    let clientName: String
+    let fullAddress: String
+    let deviceModel: String
+    let deviceSerial: String
+    let whatToDo: String
+    let contactName: String
+    let contactPhone: String
 
     init(
         typeId: Int? = nil,
@@ -587,7 +594,14 @@ struct TicketCustomFieldsMeta: Equatable {
         warehouseField: TaskTypeFieldDef? = nil,
         bwCounterField: TaskTypeFieldDef? = nil,
         colorCounterField: TaskTypeFieldDef? = nil,
-        initialFieldValues: [Int: String] = [:]
+        initialFieldValues: [Int: String] = [:],
+        clientName: String = "",
+        fullAddress: String = "",
+        deviceModel: String = "",
+        deviceSerial: String = "",
+        whatToDo: String = "",
+        contactName: String = "",
+        contactPhone: String = ""
     ) {
         self.typeId = typeId
         self.serviceId = serviceId
@@ -600,6 +614,13 @@ struct TicketCustomFieldsMeta: Equatable {
         self.bwCounterField = bwCounterField
         self.colorCounterField = colorCounterField
         self.initialFieldValues = initialFieldValues
+        self.clientName = clientName
+        self.fullAddress = fullAddress
+        self.deviceModel = deviceModel
+        self.deviceSerial = deviceSerial
+        self.whatToDo = whatToDo
+        self.contactName = contactName
+        self.contactPhone = contactPhone
     }
 }
 

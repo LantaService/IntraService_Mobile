@@ -115,10 +115,13 @@ data class TaskDetailUiState(
             counterValue = counterValue,
             hasChanges = hasChangesToSave,
             skipTestListAndCounter = skipTestListAndCounter,
-            requireRepaired = detail?.isCurrentlyRepaired != true,
-            isRepairedSelected = markAsRepaired || detail?.isCurrentlyRepaired == true,
+            requireRepaired = false,
+            isRepairedSelected = true,
             hasIncompletePartRows = hasIncompletePartRows
         )
+
+    val completePartRowsCount: Int
+        get() = partItems.count { it.isCompleteRow }
 
     val canSave: Boolean
         get() = saveReadiness.isReadyToSave &&
@@ -231,74 +234,39 @@ class TaskDetailViewModel(
     fun loadDetail() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.detail == null, loadError = null) }
-            coroutineScope {
-                val fastDeferred = async { repository.loadTicketDetailFast(taskId) }
-                val historyDeferred = async { repository.loadTicketHistory(taskId) }
-
-                val fastRes = fastDeferred.await()
-                fastRes.onSuccess { detail ->
-                    _uiState.update { cur ->
-                        val mergedDetail = detail.copy(
-                            history = if (detail.history.isNotEmpty()) detail.history else cur.detail?.history.orEmpty(),
-                            hasHadRepairedStatus = detail.hasHadRepairedStatus || (cur.detail?.hasHadRepairedStatus == true)
-                        )
-                        applyCustomFieldsToState(
-                            state = cur.copy(
-                                isLoading = false,
-                                detail = mergedDetail,
-                                loadError = null
-                            ),
-                            detail = mergedDetail
-                        )
-                    }
-                }.onFailure { err ->
-                    _uiState.update {
-                        it.copy(
+            val fastRes = repository.loadTicketDetailFast(taskId)
+            fastRes.onSuccess { detail ->
+                _uiState.update { cur ->
+                    applyCustomFieldsToState(
+                        state = cur.copy(
                             isLoading = false,
-                            loadError = err.message ?: "Не удалось загрузить заявку"
-                        )
-                    }
+                            detail = detail,
+                            loadError = null
+                        ),
+                        detail = detail
+                    )
                 }
-
-                historyDeferred.await().onSuccess { hist ->
-                    _uiState.update { cur ->
-                        val curDetail = cur.detail ?: return@update cur
-                        val merged = repository.mergeHistoryIntoDetail(curDetail, hist)
-                        cur.copy(detail = merged)
-                    }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        loadError = err.message ?: "Не удалось загрузить заявку"
+                    )
                 }
             }
         }
     }
 
     /**
-     * Silent 1-minute refresh while preserving engineer's unsaved photos, status toggle, and comment.
+     * Silent 1-minute refresh while preserving engineer's unsaved photos and comment.
      */
     fun silentAutoRefresh() {
         val state = _uiState.value
         if (state.isLoading || state.isSaving || state.isProcessingPhoto || state.detail == null) return
         viewModelScope.launch {
-            coroutineScope {
-                val fastDeferred = async { repository.loadTicketDetailFast(taskId) }
-                val historyDeferred = async { repository.loadTicketHistory(taskId) }
-
-                fastDeferred.await().onSuccess { fresh ->
-                    _uiState.update { cur ->
-                        cur.copy(
-                            detail = fresh.copy(
-                                history = if (fresh.history.isNotEmpty()) fresh.history else cur.detail?.history.orEmpty(),
-                                hasHadRepairedStatus = fresh.hasHadRepairedStatus || (cur.detail?.hasHadRepairedStatus == true)
-                            ),
-                            markAsRepaired = if (fresh.canSetRepaired || cur.queuedOutbox != null) cur.markAsRepaired else false
-                        )
-                    }
-                }
-
-                historyDeferred.await().onSuccess { hist ->
-                    _uiState.update { cur ->
-                        val curDetail = cur.detail ?: return@update cur
-                        cur.copy(detail = repository.mergeHistoryIntoDetail(curDetail, hist))
-                    }
+            repository.loadTicketDetailFast(taskId).onSuccess { fresh ->
+                _uiState.update { cur ->
+                    cur.copy(detail = fresh)
                 }
             }
         }
@@ -601,7 +569,7 @@ class TaskDetailViewModel(
 
     fun onEquipmentScanned(result: EquipmentScanResult) {
         val detail = _uiState.value.detail
-        val ticketText = if (detail != null) "${detail.name}\n${detail.description}" else ""
+        val ticketText = detail?.serialSearchText().orEmpty()
         val serialOnly = EquipmentScanParser.buildManualResult(
             modelName = "",
             serialNumber = result.serialNumber,
@@ -633,7 +601,7 @@ class TaskDetailViewModel(
         rawSource: String = "Ручной ввод"
     ) {
         val detail = _uiState.value.detail
-        val ticketText = if (detail != null) "${detail.name}\n${detail.description}" else ""
+        val ticketText = detail?.serialSearchText().orEmpty()
         val built = EquipmentScanParser.buildManualResult(
             modelName = modelName,
             serialNumber = serialNumber,
@@ -710,9 +678,14 @@ class TaskDetailViewModel(
             refreshGeolocation()
         }
         if (stampedPhoto.documentType == PhotoDocumentType.AVR) {
-            recognizeDocumentFields(context, stampedPhoto.file, promptManualCounterIfMissing = true)
+            recognizeDocumentFields(context, stampedPhoto.file, promptManualCounterIfMissing = true, sourceLabel = "АВР (OCR)")
         } else if (_uiState.value.counterValue.isBlank() || _uiState.value.equipmentScan?.serialNumber.isNullOrBlank()) {
-            recognizeDocumentFields(context, stampedPhoto.file, promptManualCounterIfMissing = false)
+            recognizeDocumentFields(
+                context,
+                stampedPhoto.file,
+                promptManualCounterIfMissing = false,
+                sourceLabel = "${stampedPhoto.documentType.shortTitle} (OCR)"
+            )
         }
     }
 
@@ -784,7 +757,12 @@ class TaskDetailViewModel(
             if (added.isNotEmpty()) {
                 val isAvr = documentType == PhotoDocumentType.AVR
                 if (isAvr || _uiState.value.counterValue.isBlank() || _uiState.value.equipmentScan?.serialNumber.isNullOrBlank()) {
-                    recognizeDocumentFields(context, added.last().file, promptManualCounterIfMissing = isAvr)
+                    recognizeDocumentFields(
+                        context,
+                        added.last().file,
+                        promptManualCounterIfMissing = isAvr,
+                        sourceLabel = "${documentType.shortTitle} (OCR)"
+                    )
                 }
             }
         }
@@ -825,7 +803,8 @@ class TaskDetailViewModel(
     private fun recognizeDocumentFields(
         context: Context,
         imageFile: File,
-        promptManualCounterIfMissing: Boolean
+        promptManualCounterIfMissing: Boolean,
+        sourceLabel: String = "Фото документа (OCR)"
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRecognizingCounter = true) }
@@ -845,20 +824,19 @@ class TaskDetailViewModel(
 
             _uiState.update { state ->
                 val updatedSerialScan = if (detectedSerial != null && state.equipmentScan?.serialNumber.isNullOrBlank()) {
-                    val detail = state.detail
-                    val ticketText = if (detail != null) "${detail.name}\n${detail.description}" else ""
+                    val ticketText = state.detail?.serialSearchText().orEmpty()
                     EquipmentScanParser.buildManualResult(
                         modelName = "",
                         serialNumber = detectedSerial,
                         inventoryNumber = "",
                         ticketText = ticketText,
-                        rawSource = "Фото документа (OCR)"
+                        rawSource = sourceLabel
                     ) ?: state.equipmentScan
                 } else {
                     state.equipmentScan
                 }
 
-                if (recognizedDigits != null && (promptManualCounterIfMissing || state.counterValue.isBlank())) {
+                if (recognizedDigits != null && state.counterValue.isBlank()) {
                     state.copy(
                         isRecognizingCounter = false,
                         counterValue = recognizedDigits,
@@ -968,12 +946,13 @@ class TaskDetailViewModel(
             return
         }
 
-        val targetStatusId = if (state.markAsRepaired) {
+        val shouldApplyRepaired = !detail.isCurrentlyRepaired
+        val targetStatusId = if (shouldApplyRepaired) {
             detail.repairedStatusId ?: state.queuedOutbox?.newStatusId
         } else {
             null
         }
-        if (state.markAsRepaired && detail.isCommentRequiredForRepaired && state.commentText.isBlank()) {
+        if (shouldApplyRepaired && detail.isCommentRequiredForRepaired && state.commentText.isBlank()) {
             _uiState.update {
                 it.copy(actionMessage = "Для перевода в статус «Починил» необходимо заполнить комментарий")
             }
@@ -981,12 +960,12 @@ class TaskDetailViewModel(
         }
 
         viewModelScope.launch {
-            val resolvedStatusId = if (state.markAsRepaired && targetStatusId == null) {
+            val resolvedStatusId = if (shouldApplyRepaired && targetStatusId == null) {
                 repository.resolveRepairedStatusIdForSave(taskId)
             } else {
                 targetStatusId
             }
-            if (state.markAsRepaired && resolvedStatusId == null) {
+            if (shouldApplyRepaired && resolvedStatusId == null) {
                 _uiState.update { it.copy(actionMessage = "В системе не найден статус «Починил»") }
                 return@launch
             }
@@ -1014,7 +993,7 @@ class TaskDetailViewModel(
                 taskId = taskId,
                 taskName = detail.name,
                 newStatusId = resolvedStatusId,
-                newStatusName = if (state.markAsRepaired) detail.repairedStatusName else null,
+                newStatusName = if (shouldApplyRepaired) detail.repairedStatusName else null,
                 pendingPhotos = state.pendingPhotos,
                 comment = combinedComment,
                 counterValue = state.counterValue,
@@ -1114,5 +1093,18 @@ class TaskDetailViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return TaskDetailViewModel(taskId, repository) as T
         }
+    }
+}
+
+internal fun TicketDetail.serialSearchText(): String = buildString {
+    if (customFieldsMeta.deviceSerial.isNotBlank()) {
+        append("S/N: ")
+        append(customFieldsMeta.deviceSerial)
+        append('\n')
+    }
+    append(name)
+    if (description.isNotBlank()) {
+        append('\n')
+        append(description)
     }
 }

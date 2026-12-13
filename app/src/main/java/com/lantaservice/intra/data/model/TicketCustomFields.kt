@@ -70,7 +70,14 @@ data class TicketCustomFieldsMeta(
     val warehouseField: TaskTypeFieldDef? = null,
     val bwCounterField: TaskTypeFieldDef? = null,
     val colorCounterField: TaskTypeFieldDef? = null,
-    val initialFieldValues: Map<Int, String> = emptyMap()
+    val initialFieldValues: Map<Int, String> = emptyMap(),
+    val clientName: String = "",
+    val fullAddress: String = "",
+    val deviceModel: String = "",
+    val deviceSerial: String = "",
+    val whatToDo: String = "",
+    val contactName: String = "",
+    val contactPhone: String = ""
 ) {
     val hasPartsFields: Boolean
         get() = partNumberField != null || utField != null || quantityField != null || combinedItemsField != null
@@ -271,12 +278,99 @@ object IntraCustomFieldsLogic {
         return result
     }
 
+    private val fieldDisplayKeyRegex = Regex("^Field(\\d+)(?:Name|Text|Display|Title)$", RegexOption.IGNORE_CASE)
+    private val htmlTagRegex = Regex("<[^>]+>")
+
+    fun extractCustomFieldDisplayOverrides(rootJson: JsonElement): Map<Int, String> {
+        val rootObj = rootJson as? JsonObject ?: return emptyMap()
+        val taskObj = rootObj.objIgnoreCase("Task") ?: rootObj
+        val result = LinkedHashMap<Int, String>()
+
+        for ((k, v) in taskObj.entries) {
+            val dispMatch = fieldDisplayKeyRegex.matchEntire(k)
+            if (dispMatch != null) {
+                val fid = dispMatch.groupValues[1].toIntOrNull() ?: continue
+                val prim = v as? JsonPrimitive ?: continue
+                if (prim is JsonNull) continue
+                val text = prim.content.trim()
+                if (text.isNotEmpty()) result[fid] = text
+                continue
+            }
+            val baseMatch = fieldKeyRegex.matchEntire(k) ?: continue
+            val fid = baseMatch.groupValues[1].toIntOrNull() ?: continue
+            when (v) {
+                is JsonObject -> {
+                    val named = v.stringIgnoreCase("Name")
+                        ?: v.stringIgnoreCase("Text")
+                        ?: v.stringIgnoreCase("Title")
+                    if (!named.isNullOrBlank()) result[fid] = named.trim()
+                }
+                is JsonArray -> {
+                    val parts = v.mapNotNull { el ->
+                        when (el) {
+                            is JsonObject -> el.stringIgnoreCase("Name") ?: el.stringIgnoreCase("Text")
+                            is JsonPrimitive -> if (el is JsonNull) null else el.content.trim()
+                            else -> null
+                        }?.takeIf { it.isNotBlank() }
+                    }
+                    if (parts.isNotEmpty()) result[fid] = parts.joinToString(", ")
+                }
+                else -> Unit
+            }
+        }
+        return result
+    }
+
+    private fun cleanDisplayHtml(raw: String): String {
+        val decoded = decodeBasicXml(raw)
+        val withNewlines = decoded
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)</p>"), "\n")
+            .replace(Regex("(?i)</div>"), "\n")
+            .replace(Regex("(?i)</li>"), "\n")
+        return htmlTagRegex.replace(withNewlines, "")
+            .replace("&nbsp;", " ")
+            .replace("\u00A0", " ")
+            .replace(Regex("[ \\t]+"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    private fun resolveDisplayText(
+        fieldDef: TaskTypeFieldDef?,
+        fieldValues: Map<Int, String>,
+        displayOverrides: Map<Int, String>
+    ): String {
+        if (fieldDef == null) return ""
+        val overrideVal = displayOverrides[fieldDef.id]?.trim().orEmpty()
+        if (overrideVal.isNotEmpty()) return cleanDisplayHtml(overrideVal)
+
+        val raw = fieldValues[fieldDef.id]?.trim().orEmpty().ifBlank { fieldDef.defaultValue.trim() }
+        if (raw.isEmpty()) return ""
+
+        if (fieldDef.options.isNotEmpty()) {
+            val tokens = raw.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            if (tokens.isNotEmpty() && tokens.all { it.toIntOrNull() != null }) {
+                val resolvedNames = tokens.mapNotNull { tok ->
+                    val id = tok.toIntOrNull()
+                    fieldDef.options.firstOrNull { it.id == id }?.name
+                }
+                if (resolvedNames.isNotEmpty()) {
+                    return resolvedNames.joinToString(", ")
+                }
+            }
+        }
+        return cleanDisplayHtml(raw)
+    }
+
     fun resolveCustomFieldsMeta(
         typeId: Int?,
         serviceId: Int?,
         typeName: String?,
         fieldDefs: List<TaskTypeFieldDef>,
-        fieldValues: Map<Int, String>
+        fieldValues: Map<Int, String>,
+        displayOverrides: Map<Int, String> = emptyMap(),
+        fallbackCompanyName: String = ""
     ): TicketCustomFieldsMeta {
         val warehouseField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
@@ -323,6 +417,51 @@ object IntraCustomFieldsLogic {
             n.contains("ч/б") || n.contains("чб") || n.contains("черн") || n.contains("моно") || n.contains("bw")
         } ?: counterFields.firstOrNull { f -> f.id != colorCounterField?.id }
 
+        val clientField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо")
+        }
+        val addressField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "полный адрес" || n.contains("полный адрес")
+        } ?: fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "адрес"
+        }
+        val modelField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "модель аппарата" || n.contains("модель аппарата")
+        } ?: fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n.contains("модель оборудования") || n == "модель"
+        }
+        val serialField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "серийный номер (важно)" || n.contains("серийный номер (важно)")
+        } ?: fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "серийный номер" || n.contains("серийный номер")
+        }
+        val whatToDoField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "итог исследования проблемы" || n.contains("итог исследования проблемы")
+        } ?: fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n.contains("итог исследования")
+        }
+        val contactNameField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            !n.contains("инженер") && !n.contains("исполнитель") && (
+                n == "фио" || n.contains("фио контакт") || n == "контактное лицо"
+            )
+        }
+        val contactPhoneField = fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            !n.contains("инженер") && !n.contains("исполнитель") && (
+                n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n == "телефон"
+            )
+        }
+
         return TicketCustomFieldsMeta(
             typeId = typeId,
             serviceId = serviceId,
@@ -334,7 +473,15 @@ object IntraCustomFieldsLogic {
             warehouseField = warehouseField,
             bwCounterField = bwCounterField,
             colorCounterField = colorCounterField,
-            initialFieldValues = fieldValues
+            initialFieldValues = fieldValues,
+            clientName = resolveDisplayText(clientField, fieldValues, displayOverrides)
+                .ifBlank { fallbackCompanyName.trim() },
+            fullAddress = resolveDisplayText(addressField, fieldValues, displayOverrides),
+            deviceModel = resolveDisplayText(modelField, fieldValues, displayOverrides),
+            deviceSerial = resolveDisplayText(serialField, fieldValues, displayOverrides),
+            whatToDo = resolveDisplayText(whatToDoField, fieldValues, displayOverrides),
+            contactName = resolveDisplayText(contactNameField, fieldValues, displayOverrides),
+            contactPhone = resolveDisplayText(contactPhoneField, fieldValues, displayOverrides)
         )
     }
 
