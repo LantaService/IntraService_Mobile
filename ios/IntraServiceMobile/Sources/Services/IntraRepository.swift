@@ -649,11 +649,12 @@ final class IntraRepository: ObservableObject {
     func prefetchTopTicketDetails(userId: Int, buckets: [TicketTab: [TicketItem]]) {
         guard activeDetailPrefetchTask == nil else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let candidates = (buckets[.inWork] ?? []) +
-            (buckets[.requiresDocument] ?? []) +
-            (buckets[.completed] ?? []) +
-            (buckets[.observer] ?? []) +
-            (buckets[.closed] ?? [])
+        var candidates: [TicketItem] = []
+        candidates.append(contentsOf: buckets[.inWork] ?? [])
+        candidates.append(contentsOf: buckets[.requiresDocument] ?? [])
+        candidates.append(contentsOf: buckets[.completed] ?? [])
+        candidates.append(contentsOf: buckets[.observer] ?? [])
+        candidates.append(contentsOf: buckets[.closed] ?? [])
         var orderedIds: [Int] = []
         var seen = Set<Int>()
         for item in candidates {
