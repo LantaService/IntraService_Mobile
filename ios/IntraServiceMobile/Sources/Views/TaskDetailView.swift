@@ -1748,7 +1748,7 @@ struct TaskDetailView: View {
         let priorityOrder: [PhotoDocumentType] = [.testList, .configList, .avr]
         var orderedDocs: [(PhotoDocumentType, TaskAttachment)] = []
         for dt in priorityOrder {
-            for att in loaded.attachments where att.isImage && PhotoDocumentTypeLock.detectType(fromFileName: att.name) == dt {
+            for att in loaded.attachments where att.isImage && PhotoDocumentTypeLock.detectTypeFromFileName(att.name) == dt {
                 orderedDocs.append((dt, att))
             }
         }
