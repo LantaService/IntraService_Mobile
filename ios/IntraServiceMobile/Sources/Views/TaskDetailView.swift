@@ -24,6 +24,12 @@ struct TaskDetailView: View {
     @State private var showColorCounter = false
     @State private var detectedCounterRoi: NormalizedCounterRect?
     @State private var serialNumber = ""
+    @State private var counterEditedByUser = false
+    @State private var colorCounterEditedByUser = false
+    @State private var serialEditedByUser = false
+    @State private var serverOcrSignature = ""
+    @State private var isServerOcrRunning = false
+    @State private var serverOcrCropImage: UIImage? = nil
     @State private var noAccess = false
     @State private var geoSnapshot: GeoAddressSnapshot?
 
@@ -186,12 +192,23 @@ struct TaskDetailView: View {
             }
         }
         .sheet(isPresented: $showCropSheet) {
-            if let avrPhoto = pendingPhotos.first(where: { $0.documentType == .avr }),
-               let uiImg = UIImage(contentsOfFile: avrPhoto.fileURL.path) {
+            let cropImg: UIImage? = {
+                if let avrPhoto = pendingPhotos.first(where: { $0.documentType == .avr }),
+                   let ui = UIImage(contentsOfFile: avrPhoto.fileURL.path) {
+                    return ui
+                }
+                if let docPhoto = pendingPhotos.first(where: { $0.documentType == .testList || $0.documentType == .configList }),
+                   let ui = UIImage(contentsOfFile: docPhoto.fileURL.path) {
+                    return ui
+                }
+                return serverOcrCropImage
+            }()
+            if let uiImg = cropImg {
                 CounterCropSheet(
                     image: uiImg,
                     initialNormalizedRect: detectedCounterRoi,
                     onRecognized: { digits in
+                        counterEditedByUser = true
                         counterValue = digits
                         counterSourceLabel = "CROP"
                         showCropSheet = false
@@ -204,6 +221,7 @@ struct TaskDetailView: View {
             SerialScannerView(
                 initialSerial: serialNumber,
                 onConfirm: { norm in
+                    serialEditedByUser = true
                     serialNumber = norm
                     showSerialScanner = false
                 },
@@ -229,6 +247,7 @@ struct TaskDetailView: View {
             TextField("Например: 2320", text: $manualCounterDraft)
                 .keyboardType(.numberPad)
             Button("Сохранить") {
+                counterEditedByUser = true
                 counterValue = TaskSaveValidator.normalizeCounterDigits(manualCounterDraft)
                 counterSourceLabel = counterValue.isEmpty ? "" : "MANUAL"
             }
@@ -238,6 +257,7 @@ struct TaskDetailView: View {
             TextField("Например: 42150", text: $manualColorCounterDraft)
                 .keyboardType(.numberPad)
             Button("Сохранить") {
+                colorCounterEditedByUser = true
                 colorCounterValue = TaskSaveValidator.normalizeCounterDigits(manualColorCounterDraft)
                 if !colorCounterValue.isEmpty { showColorCounter = true }
             }
@@ -247,6 +267,7 @@ struct TaskDetailView: View {
             TextField("Например: CNG9D4V0G3", text: $manualSerialDraft)
                 .textInputAutocapitalization(.characters)
             Button("Сохранить") {
+                serialEditedByUser = true
                 serialNumber = EquipmentScanParser.normalizePrinterSerial(manualSerialDraft)
             }
             Button("Отмена", role: .cancel) {}
@@ -343,15 +364,12 @@ struct TaskDetailView: View {
                 }
 
                 ticketInfoCard(d)
-                if d.isCurrentlyRepaired || (!d.canSetRepaired && (d.repairedUnavailableReason != nil || !d.availableTransitions.isEmpty)) {
-                    statusTransitionNoticeCard(d)
-                }
                 attachmentsCard(d)
+                partsItemsCard()
+                warehouseSelectorCard(d)
                 if d.canComment {
                     commentCard(d)
                 }
-                partsItemsCard()
-                warehouseSelectorCard(d)
                 geolocationCard()
             }
             .padding(14)
@@ -1023,7 +1041,10 @@ struct TaskDetailView: View {
             }
 
             if dt == .avr {
-                avrCounterBanner(hasAvrPhoto: !ofType.isEmpty, isOptional: skipTestListAndCounter)
+                let hasAnyCropPhoto = !ofType.isEmpty ||
+                    pendingPhotos.contains(where: { $0.documentType == .testList || $0.documentType == .configList }) ||
+                    serverOcrCropImage != nil
+                avrCounterBanner(hasAvrPhoto: hasAnyCropPhoto, isOptional: skipTestListAndCounter)
                 if showColorCounter {
                     avrColorCounterBanner()
                 } else {
@@ -1054,15 +1075,19 @@ struct TaskDetailView: View {
         let valid = TaskSaveValidator.isValidCounter(counterValue)
         let neutralBg = valid ? IntraColors.emeraldTint : (isOptional ? Color.white : IntraColors.warningTint)
         let subtitle: String = {
+            if isServerOcrRunning && !valid {
+                return "Распознаём счётчик и S/N по документам..."
+            }
             if valid {
                 switch counterSourceLabel {
+                case "SERVER_FIELD": return "Загружен из заявки"
                 case "AUTO_TEST_LIST": return "Распознан на тест-листе"
                 case "AUTO_CONFIG_LIST": return "Распознан на листе конфигурации"
-                case "AUTO": return "Автоматически распознан на фото АВР"
+                case "AUTO": return "Автоматически распознан по документам"
                 default: return "Указано инженером"
                 }
             }
-            return isOptional ? "Необязательно (нет доступа)" : "Определится с тест-листа, ЛК или АВР"
+            return isOptional ? "Необязательно (нет доступа)" : "Определится по тест-листу, ЛК или АВР, либо нажмите для ввода"
         }()
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -1330,8 +1355,8 @@ struct TaskDetailView: View {
             }
         }()
 
-        let ctaTitle = d.isCurrentlyRepaired ? "Сохранить" : "Починил"
-        return VStack(spacing: 8) {
+        let ctaTitle = "Починил"
+        return VStack(spacing: 6) {
             if let actionError {
                 let errContent = Text(actionError)
                     .font(.caption.bold())
@@ -1387,7 +1412,7 @@ struct TaskDetailView: View {
             }
 
             if !isSaving {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     statusCheckIconButton(systemName: "doc.text.fill", tone: avrTone, kind: .avr)
                     statusCheckIconButton(systemName: "checklist", tone: testTone, kind: .testList)
                     statusCheckIconButton(systemName: "gauge.medium", tone: counterTone, kind: .counter)
@@ -1399,22 +1424,22 @@ struct TaskDetailView: View {
             Button {
                 saveTicket(d)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if !isSaving {
-                        Image(systemName: d.isCurrentlyRepaired ? "square.and.arrow.down.fill" : "checkmark.circle.fill")
+                        Image(systemName: "checkmark.circle.fill")
                     }
                     Text(isSaving ? "Сохранение..." : ctaTitle)
-                        .font(.headline)
+                        .font(.subheadline.bold())
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 50)
+                .frame(height: 40)
             }
             .buttonStyle(.borderedProminent)
-            .tint(d.isCurrentlyRepaired ? IntraColors.brandPrimary : IntraColors.emeraldSuccess)
+            .tint(IntraColors.emeraldSuccess)
             .disabled(!readiness.isReadyToSave || isSaving)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(.ultraThinMaterial)
         .overlay(Divider(), alignment: .top)
     }
@@ -1446,20 +1471,20 @@ struct TaskDetailView: View {
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemName)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(fg)
-                    .frame(width: 46, height: 46)
+                    .frame(width: 34, height: 34)
                     .background(bg)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(selected ? fg : (tone == .gray ? IntraColors.subtleBorder : fg.opacity(0.45)), lineWidth: selected ? 2 : 1)
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(selected ? fg : (tone == .gray ? IntraColors.subtleBorder : fg.opacity(0.45)), lineWidth: selected ? 1.5 : 1)
                     )
                 if tone != .gray {
                     Circle()
                         .fill(fg)
-                        .frame(width: 7, height: 7)
-                        .padding(5)
+                        .frame(width: 5, height: 5)
+                        .padding(3)
                 }
             }
         }
@@ -1489,6 +1514,9 @@ struct TaskDetailView: View {
                 colorCounterValue = queued.colorCounterValue
                 showColorCounter = !queued.colorCounterValue.isEmpty
                 serialNumber = queued.serialNumber
+                counterEditedByUser = !queued.counterValue.isEmpty
+                colorCounterEditedByUser = !queued.colorCounterValue.isEmpty
+                serialEditedByUser = !queued.serialNumber.isEmpty
                 markAsRepaired = queued.newStatusId != nil
                 noAccess = queued.noAccess
                 pendingPhotos = queued.photos.map { ref in
@@ -1505,6 +1533,7 @@ struct TaskDetailView: View {
                 }
             }
             isLoading = false
+            runServerAttachmentsOcrIfNeeded(for: loaded)
         } catch {
             loadError = error.localizedDescription
             isLoading = false
@@ -1700,6 +1729,76 @@ struct TaskDetailView: View {
         if !warehouseManualOverride {
             selectedWarehouseOption = warehouseSelectionState.selectedOption
             warehouseAutoSelected = warehouseSelectionState.autoSelected
+        }
+        if !counterEditedByUser && counterValue.isEmpty && !meta.initialBwCounter.isEmpty {
+            counterValue = meta.initialBwCounter
+            counterSourceLabel = "SERVER_FIELD"
+        }
+        if !colorCounterEditedByUser && colorCounterValue.isEmpty && !meta.initialColorCounter.isEmpty {
+            colorCounterValue = meta.initialColorCounter
+            showColorCounter = true
+        }
+    }
+
+    private func runServerAttachmentsOcrIfNeeded(for loaded: TicketDetail) {
+        let needCounter = counterValue.isEmpty && !counterEditedByUser
+        let needSerial = serialNumber.isEmpty && !serialEditedByUser
+        guard needCounter || needSerial else { return }
+
+        let priorityOrder: [PhotoDocumentType] = [.testList, .configList, .avr]
+        var orderedDocs: [(PhotoDocumentType, TaskAttachment)] = []
+        for dt in priorityOrder {
+            for att in loaded.attachments where att.isImage && PhotoDocumentTypeLock.detectType(fromFileName: att.name) == dt {
+                orderedDocs.append((dt, att))
+            }
+        }
+        guard !orderedDocs.isEmpty else { return }
+
+        let sig = "\(loaded.id)|\(orderedDocs.map { $0.1.id }.joined(separator: ","))"
+        guard serverOcrSignature != sig && !isServerOcrRunning else { return }
+        serverOcrSignature = sig
+        isServerOcrRunning = true
+
+        Task {
+            defer {
+                Task { @MainActor in
+                    isServerOcrRunning = false
+                }
+            }
+            for (dt, att) in orderedDocs {
+                let shouldContinue = await MainActor.run {
+                    (counterValue.isEmpty && !counterEditedByUser) || (serialNumber.isEmpty && !serialEditedByUser)
+                }
+                if !shouldContinue { break }
+
+                guard let data = try? await repository.api.downloadTaskFile(fileId: att.id),
+                      let img = UIImage(data: data) else { continue }
+
+                await MainActor.run {
+                    if serverOcrCropImage == nil || dt == .avr {
+                        serverOcrCropImage = img
+                    }
+                }
+
+                let res = await AvrVisionRecognizer.recognizeAvrDocument(image: img)
+                let srcLabel: String = {
+                    switch dt {
+                    case .testList: return "AUTO_TEST_LIST"
+                    case .configList: return "AUTO_CONFIG_LIST"
+                    case .avr: return "AUTO"
+                    }
+                }()
+                await MainActor.run {
+                    if let val = res.counter.value, counterValue.isEmpty && !counterEditedByUser {
+                        counterValue = TaskSaveValidator.normalizeCounterDigits(val)
+                        counterSourceLabel = srcLabel
+                        detectedCounterRoi = res.roi
+                    }
+                    if let sn = res.serial?.serialNumber, serialNumber.isEmpty && !serialEditedByUser {
+                        serialNumber = sn
+                    }
+                }
+            }
         }
     }
 

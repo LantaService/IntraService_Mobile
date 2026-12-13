@@ -208,11 +208,21 @@ fun TaskDetailScreen(
     var avrCropTargetPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val latestPendingAvr = remember(state.pendingPhotos) {
+    val latestPendingAvr = remember(state.pendingPhotos, state.serverOcrPhoto) {
         state.pendingPhotos.lastOrNull { it.documentType == PhotoDocumentType.AVR }
+            ?: state.pendingPhotos.lastOrNull {
+                it.documentType == PhotoDocumentType.TEST_LIST || it.documentType == PhotoDocumentType.CONFIG_LIST
+            }
+            ?: state.serverOcrPhoto
     }
     val expectedEquipment = remember(state.detail?.name, state.detail?.description, state.detail?.customFieldsMeta?.deviceSerial) {
         state.detail?.let { EquipmentScanParser.extractExpectedFromTicket(it.serialSearchText()) }
+    }
+
+    LaunchedEffect(state.detail?.id, state.detail?.attachments) {
+        if (state.detail != null) {
+            viewModel.runServerAttachmentsOcrIfNeeded(context)
+        }
     }
 
     val hasUnlockedPending = remember(state.pendingPhotos, nowEpochMs) {
@@ -634,19 +644,6 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        val showStatusBanner = detail.isCurrentlyRepaired ||
-                            (!detail.canSetRepaired && (!detail.repairedUnavailableReason.isNullOrBlank() || detail.availableTransitions.isNotEmpty()))
-                        if (showStatusBanner) {
-                            item {
-                                StatusTransitionNoticeCard(
-                                    detail = detail,
-                                    isSaving = state.isSaving,
-                                    isTransitioningStatus = state.isTransitioningStatus,
-                                    onTransitionStatus = viewModel::transitionToIntermediateStatus
-                                )
-                            }
-                        }
-
                         item {
                             AttachmentsCard(
                                 detail = detail,
@@ -656,6 +653,8 @@ fun TaskDetailScreen(
                                 nowEpochMs = nowEpochMs,
                                 counterValue = state.counterValue,
                                 counterAutoDetected = state.counterAutoDetected,
+                                counterFromServerField = state.counterFromServerField,
+                                hasCropSource = latestPendingAvr != null,
                                 isRecognizingCounter = state.isRecognizingCounter,
                                 colorCounterValue = state.colorCounterValue,
                                 showColorCounter = state.showColorCounter,
@@ -719,17 +718,6 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        if (detail.canComment) {
-                            item {
-                                TicketCommentCard(
-                                    commentText = state.commentText,
-                                    isRequired = !detail.isCurrentlyRepaired && detail.isCommentRequiredForRepaired,
-                                    isSaving = state.isSaving,
-                                    onCommentChange = viewModel::onCommentChange
-                                )
-                            }
-                        }
-
                         item {
                             PartsItemsCard(
                                 rows = state.partItems,
@@ -755,6 +743,17 @@ fun TaskDetailScreen(
                                     enabled = !state.isSaving,
                                     onToggleOtherWarehouse = viewModel::setOtherWarehouse,
                                     onSelectOption = viewModel::selectWarehouseOption
+                                )
+                            }
+                        }
+
+                        if (detail.canComment) {
+                            item {
+                                TicketCommentCard(
+                                    commentText = state.commentText,
+                                    isRequired = !detail.isCurrentlyRepaired && detail.isCommentRequiredForRepaired,
+                                    isSaving = state.isSaving,
+                                    onCommentChange = viewModel::onCommentChange
                                 )
                             }
                         }
@@ -1886,6 +1885,8 @@ private fun AttachmentsCard(
     nowEpochMs: Long,
     counterValue: String,
     counterAutoDetected: Boolean,
+    counterFromServerField: Boolean = false,
+    hasCropSource: Boolean = false,
     isRecognizingCounter: Boolean,
     colorCounterValue: String = "",
     showColorCounter: Boolean = false,
@@ -2105,9 +2106,10 @@ private fun AttachmentsCard(
                             AvrCounterBanner(
                                 counterValue = counterValue,
                                 counterAutoDetected = counterAutoDetected,
+                                counterFromServerField = counterFromServerField,
                                 isRecognizing = isRecognizingCounter,
                                 isSaving = isSaving,
-                                hasAvrPhoto = catPending.isNotEmpty(),
+                                hasAvrPhoto = hasCropSource || catPending.isNotEmpty(),
                                 titleLabel = if (showColorCounter) "Чёрно-белый счётчик" else "Счётчик копий",
                                 onEditCounter = onEditCounter,
                                 onSelectRegion = onSelectCounterRegion
@@ -2552,6 +2554,7 @@ private fun PhotoCategoryBlock(
 private fun AvrCounterBanner(
     counterValue: String,
     counterAutoDetected: Boolean,
+    counterFromServerField: Boolean = false,
     isRecognizing: Boolean,
     isSaving: Boolean,
     hasAvrPhoto: Boolean = false,
@@ -2596,7 +2599,7 @@ private fun AvrCounterBanner(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Распознаём счётчик копий на АВР...",
+                        text = "Распознаём счётчик и S/N по документам...",
                         style = MaterialTheme.typography.bodySmall,
                         color = IntraColors.TextPrimary,
                         fontWeight = FontWeight.Medium
@@ -2631,10 +2634,10 @@ private fun AvrCounterBanner(
                                 color = IntraColors.EmeraldDeep
                             )
                             Text(
-                                text = if (counterAutoDetected) {
-                                    "Автоматически распознан на фото АВР"
-                                } else {
-                                    "Указано инженером вручную"
+                                text = when {
+                                    counterAutoDetected -> "Автоматически распознан по документам"
+                                    counterFromServerField -> "Загружен из заявки"
+                                    else -> "Указано инженером вручную"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = IntraColors.EmeraldDeep.copy(alpha = 0.85f)
@@ -2647,7 +2650,7 @@ private fun AvrCounterBanner(
                                 color = IntraColors.WarningAmber
                             )
                             Text(
-                                text = "Определится после фото АВР или нажмите для ввода",
+                                text = "Определится по тест-листу, ЛК или АВР, либо нажмите для ввода",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = IntraColors.TextSecondary
                             )
@@ -3312,12 +3315,7 @@ private fun SaveStickyBottomBar(
         null -> null
     }
 
-    val isAlreadyRepaired = state.detail?.isCurrentlyRepaired == true
-    val ctaLabel = when {
-        state.queuedOutbox != null -> "Обновить очередь"
-        isAlreadyRepaired -> "Сохранить"
-        else -> "Починил"
-    }
+    val ctaLabel = if (state.queuedOutbox != null) "Обновить очередь" else "Починил"
 
     Surface(
         color = IntraColors.SurfaceWhite,
@@ -3328,8 +3326,8 @@ private fun SaveStickyBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             AnimatedVisibility(visible = state.actionMessage != null) {
                 Surface(
@@ -3416,7 +3414,7 @@ private fun SaveStickyBottomBar(
             if (!state.isSaving) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusCheckIconBadge(
@@ -3463,10 +3461,11 @@ private fun SaveStickyBottomBar(
                 enabled = state.canSave,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                    .height(42.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isAlreadyRepaired) IntraColors.BrandPrimary else IntraColors.EmeraldSuccess,
+                    containerColor = IntraColors.EmeraldSuccess,
                     contentColor = Color.White,
                     disabledContainerColor = IntraColors.SubtleBorder,
                     disabledContentColor = IntraColors.TextTertiary
@@ -3475,21 +3474,24 @@ private fun SaveStickyBottomBar(
                 if (state.isSaving) {
                     CircularProgressIndicator(
                         color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(state.savingStage.ifBlank { "Сохранение..." })
-                } else {
-                    Icon(
-                        imageVector = if (isAlreadyRepaired) Icons.Rounded.Save else Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
+                        text = state.savingStage.ifBlank { "Сохранение..." },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
                         text = ctaLabel,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -3534,27 +3536,27 @@ private fun StatusCheckIconBadge(
 
     Surface(
         modifier = Modifier
-            .size(46.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         color = bgColor,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
-        shadowElevation = if (selected) 3.dp else 1.dp
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 2.dp else 0.5.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(17.dp)
             )
             if (tone != StatusIconTone.GRAY) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .size(7.dp)
+                        .padding(3.dp)
+                        .size(5.dp)
                         .background(iconColor, RoundedCornerShape(50))
                 )
             }

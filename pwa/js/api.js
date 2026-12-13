@@ -13,9 +13,10 @@ import {
   buildSubmissionComment,
   encodeBasicAuth,
   enrichToStatuses,
-  extractFileTokensFromRaw,
   extractCustomFieldDisplayOverrides,
   extractCustomFieldValues,
+  extractExpectedSerialFromTicket,
+  extractFileTokensFromRaw,
   extractRawTaskAddress,
   extractTicketAddress,
   findBestRepairedTarget,
@@ -33,6 +34,8 @@ import {
   isWithinLast30Days,
   mergeActiveWithAppCompletedRepaired,
   mergeStatusMaps,
+  mergeTaskTypeFields,
+  needsTaskTypeOptionsFetch,
   normalizeStatusName,
   parseAttachments,
   parseLifetimeEvent,
@@ -1087,7 +1090,7 @@ export class IntraRepository {
 
   async loadTicketDetailFast(taskId) {
     if (!this.session) throw new IntraApiError('Требуется авторизация', { status: 401 });
-    const detailResp = await this._request(`api/task/${taskId}?include=status,priority,service,usertaskrights,tasktype`);
+    const detailResp = await this._request(`api/task/${taskId}?include=status,priority,service,usertaskrights,tasktype,user`);
     if (!detailResp.ok) {
       throw new IntraApiError(`Ошибка загрузки заявки #${taskId} (HTTP ${detailResp.status})`, { status: detailResp.status });
     }
@@ -1177,30 +1180,48 @@ export class IntraRepository {
     const resolvedCategories = String(taskObj.Categories || '').trim() || cachedTicket?.categories || '';
     const resolvedTypeName = String(taskObj.TypeName || '').trim() || cachedTicket?.typeName || '';
     const resolvedServiceName = String(taskObj.ServiceName || '').trim();
-    const resolvedTypeId = taskObj.TypeId ?? taskObj.TaskTypeId ?? rawDetail?.TaskType?.Id ?? null;
+    const resolvedTypeId = taskObj.TypeId ?? taskObj.TaskTypeId ?? rawDetail?.TaskType?.Id ?? rawDetail?.TaskTypes?.[0]?.Id ?? null;
     const resolvedServiceId = taskObj.ServiceId ?? null;
 
-    let fieldDefs = parseTaskTypeFields(rawDetail);
-    if (fieldDefs.length === 0 && resolvedTypeId != null && resolvedServiceId != null) {
+    let fieldDefs = parseTaskTypeFields(rawDetail, resolvedTypeId);
+    if (needsTaskTypeOptionsFetch(fieldDefs) && resolvedTypeId != null && resolvedServiceId != null) {
       const ttKey = `${resolvedServiceId}:${resolvedTypeId}`;
-      fieldDefs = this.taskTypeFieldsCache.get(ttKey) || [];
-      if (fieldDefs.length === 0) {
+      let fetchedDefs = this.taskTypeFieldsCache.get(ttKey) || [];
+      if (needsTaskTypeOptionsFetch(fetchedDefs)) {
         try {
           const ttResp = await this._request(`api/tasktype/${resolvedTypeId}?serviceid=${resolvedServiceId}`);
           if (ttResp.ok) {
-            fieldDefs = parseTaskTypeFields(await ttResp.json());
-            if (fieldDefs.length > 0) this.taskTypeFieldsCache.set(ttKey, fieldDefs);
+            fetchedDefs = parseTaskTypeFields(await ttResp.json(), resolvedTypeId);
+            if (fetchedDefs.length > 0) this.taskTypeFieldsCache.set(ttKey, fetchedDefs);
           }
         } catch {
           // Optional fallback
         }
       }
+      fieldDefs = mergeTaskTypeFields(fieldDefs, fetchedDefs);
     }
     const fieldValues = extractCustomFieldValues(rawDetail);
     const displayOverrides = extractCustomFieldDisplayOverrides(rawDetail);
-    const fallbackCompanyName = String(
-      taskObj.CompanyName || taskObj.CreatorCompany || taskObj.Company || taskObj.CustomerCompany || ''
+    const usersArr = Array.isArray(rawDetail?.Users) ? rawDetail.Users : (Array.isArray(rawDetail?.users) ? rawDetail.users : []);
+    const creatorUserObj = taskObj.CreatorId != null
+      ? usersArr.find((u) => Number(u?.Id) === Number(taskObj.CreatorId))
+      : null;
+    const rawComp = taskObj.CompanyName || taskObj.CreatorCompany ||
+      (typeof taskObj.Company === 'object' ? (taskObj.Company?.Name || taskObj.Company?.Text) : taskObj.Company) ||
+      taskObj.CustomerCompany || creatorUserObj?.CompanyName || '';
+    const descOrgMatch = /(?:название\s+организации|организация|клиент|юридическое\s+лицо)\s*[:-]\s*([^\n\r;]{2,120})/i.exec(plainDesc || '');
+    const fallbackCompanyName = String(rawComp || descOrgMatch?.[1] || '').trim();
+    const fallbackContactName = String(taskObj.Creator || creatorUserObj?.Name || '').trim();
+    const fallbackContactPhone = String(
+      taskObj.CreatorMobilePhone || taskObj.CreatorPhone || creatorUserObj?.MobilePhone || creatorUserObj?.Phone || cachedTicket?.creatorPhone || ''
     ).trim();
+    const fallbackDeviceModel = String(taskObj.Assets || '').trim();
+    const fallbackDeviceSerial = extractExpectedSerialFromTicket(
+      [taskObj.Assets, taskObj.Name].filter(Boolean).join(' '),
+      plainDesc || ''
+    ) || '';
+    const fallbackWhatToDo = plainDesc && plainDesc !== 'Описание не указано' ? plainDesc : '';
+
     const customFieldsMeta = resolveCustomFieldsMeta({
       typeId: resolvedTypeId,
       serviceId: resolvedServiceId,
@@ -1208,7 +1229,13 @@ export class IntraRepository {
       fieldDefs,
       fieldValues,
       displayOverrides,
-      fallbackCompanyName
+      fallbackCompanyName,
+      fallbackAddress: addressText || '',
+      fallbackDeviceModel,
+      fallbackDeviceSerial,
+      fallbackWhatToDo,
+      fallbackContactName,
+      fallbackContactPhone
     });
 
     const detail = {
@@ -1346,14 +1373,18 @@ export class IntraRepository {
     }
   }
 
-  async fetchAttachmentBlobUrl(fileId) {
+  async fetchAttachmentBlob(fileId) {
     const resp = await this._request(`api/taskfile/${encodeURIComponent(fileId)}`, {
       headers: { Accept: '*/*' }
     });
     if (!resp.ok) {
       throw new IntraApiError(`Ошибка загрузки файла (HTTP ${resp.status})`, { status: resp.status });
     }
-    const blob = await resp.blob();
+    return resp.blob();
+  }
+
+  async fetchAttachmentBlobUrl(fileId) {
+    const blob = await this.fetchAttachmentBlob(fileId);
     return URL.createObjectURL(blob);
   }
 

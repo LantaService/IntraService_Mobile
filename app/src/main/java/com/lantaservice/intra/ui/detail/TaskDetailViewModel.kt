@@ -54,7 +54,9 @@ data class TaskDetailUiState(
     val colorCounterValue: String = "",
     val showColorCounter: Boolean = false,
     val counterAutoDetected: Boolean = false,
+    val counterFromServerField: Boolean = false,
     val detectedCounterRoi: NormalizedRect? = null,
+    val serverOcrPhoto: PendingPhoto? = null,
     val isRecognizingCounter: Boolean = false,
     val isRecognizingRoiCrop: Boolean = false,
     val showManualCounterPrompt: Boolean = false,
@@ -161,6 +163,11 @@ class TaskDetailViewModel(
     val uiState: StateFlow<TaskDetailUiState> = _uiState.asStateFlow()
 
     private var photoCounter = initialQueuedPhotos.size
+    private var counterEditedByUser = !initialOutbox?.counterValue.isNullOrBlank()
+    private var colorCounterEditedByUser = !initialOutbox?.colorCounterValue.isNullOrBlank()
+    private var serialEditedByUser = initialOutbox?.equipmentScan != null
+    private var scannedServerAttachmentsKey: String? = null
+    private var isServerOcrRunning = false
 
     init {
         viewModelScope.launch {
@@ -420,14 +427,145 @@ class TaskDetailViewModel(
             previousSelection = state.selectedWarehouseOption,
             manualOverride = state.warehouseManualOverride
         )
+        val hydratedCounter = if (!counterEditedByUser && state.counterValue.isBlank() && meta.initialBwCounter.isNotBlank()) {
+            meta.initialBwCounter
+        } else {
+            state.counterValue
+        }
+        val hydratedCounterFromServer = if (!counterEditedByUser && state.counterValue.isBlank() && meta.initialBwCounter.isNotBlank()) {
+            true
+        } else {
+            state.counterFromServerField
+        }
+        val hydratedColorCounter = if (!colorCounterEditedByUser && state.colorCounterValue.isBlank() && meta.initialColorCounter.isNotBlank()) {
+            meta.initialColorCounter
+        } else {
+            state.colorCounterValue
+        }
+        val hydratedShowColor = state.showColorCounter || hydratedColorCounter.isNotBlank()
         return state.copy(
             partItems = parsedRows,
             isPartsExpanded = expandParts,
             otherWarehouse = state.otherWarehouse || wState.shouldEnableOtherWarehouse,
             warehouseSelectionState = wState,
             selectedWarehouseOption = wState.selectedOption,
-            warehouseAutoSelected = wState.autoSelected
+            warehouseAutoSelected = wState.autoSelected,
+            counterValue = hydratedCounter,
+            counterFromServerField = hydratedCounterFromServer,
+            colorCounterValue = hydratedColorCounter,
+            showColorCounter = hydratedShowColor
         )
+    }
+
+    /**
+     * Automatically downloads and runs OCR on existing server document images
+     * (priority: TEST_LIST -> CONFIG_LIST -> AVR) when counter or serial is still empty.
+     */
+    fun runServerAttachmentsOcrIfNeeded(context: Context) {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        val needCounter = state.counterValue.isBlank() && !counterEditedByUser
+        val needSerial = state.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser
+        if (!needCounter && !needSerial) return
+
+        val orderedDocs = buildList {
+            listOf(
+                PhotoDocumentType.TEST_LIST,
+                PhotoDocumentType.CONFIG_LIST,
+                PhotoDocumentType.AVR
+            ).forEach { docType ->
+                detail.attachments.filter { att ->
+                    att.isImage && PhotoDocumentTypeLock.detectTypeFromFileName(att.name) == docType
+                }.forEach { att -> add(docType to att) }
+            }
+        }
+        if (orderedDocs.isEmpty()) return
+
+        val sig = "${detail.id}|${orderedDocs.joinToString(",") { it.second.id }}"
+        if (scannedServerAttachmentsKey == sig || isServerOcrRunning) return
+        scannedServerAttachmentsKey = sig
+        isServerOcrRunning = true
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRecognizingCounter = true) }
+            try {
+                var firstCropCandidate: PendingPhoto? = null
+                for ((docType, att) in orderedDocs) {
+                    val cur = _uiState.value
+                    val stillNeedCounter = cur.counterValue.isBlank() && !counterEditedByUser
+                    val stillNeedSerial = cur.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser
+                    if (!stillNeedCounter && !stillNeedSerial) break
+
+                    val file = repository.downloadAttachmentToCacheFile(att).getOrNull() ?: continue
+                    if (firstCropCandidate == null || docType == PhotoDocumentType.AVR) {
+                        firstCropCandidate = PendingPhoto(
+                            id = "server_${att.id}",
+                            file = file,
+                            nameWithoutExt = att.name.substringBeforeLast('.'),
+                            sizeBytes = file.length(),
+                            documentType = docType
+                        )
+                    }
+
+                    val docResult = runCatching {
+                        AvrCounterRecognizer.recognizeDocumentFieldsFromFile(context, file)
+                    }.getOrNull() ?: continue
+
+                    val recognizedDigits = if (docResult.counter.confidence == com.lantaservice.intra.util.CounterConfidence.HIGH) {
+                        docResult.counter.value
+                            ?.let { TaskSaveValidator.normalizeCounterDigits(it) }
+                            ?.takeIf { TaskSaveValidator.isValidCounter(it) }
+                    } else {
+                        null
+                    }
+                    val detectedSerial = docResult.serialNumber?.takeIf { it.isNotBlank() }
+                    runCatching {
+                        android.util.Log.d(
+                            "IntraOcr",
+                            "serverDoc task=${detail.id} type=${docType.name} file=${att.name} counter=${docResult.counter.value}/${docResult.counter.confidence} serial=$detectedSerial"
+                        )
+                    }
+
+                    _uiState.update { st ->
+                        val nextSerial = if (detectedSerial != null && st.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser) {
+                            val ticketText = st.detail?.serialSearchText().orEmpty()
+                            EquipmentScanParser.buildManualResult(
+                                modelName = "",
+                                serialNumber = detectedSerial,
+                                inventoryNumber = "",
+                                ticketText = ticketText,
+                                rawSource = "${docType.shortTitle} с сервера (OCR)"
+                            ) ?: st.equipmentScan
+                        } else {
+                            st.equipmentScan
+                        }
+                        val nextCounter = if (recognizedDigits != null && st.counterValue.isBlank() && !counterEditedByUser) {
+                            recognizedDigits
+                        } else {
+                            st.counterValue
+                        }
+                        val didFillCounter = recognizedDigits != null && st.counterValue.isBlank() && !counterEditedByUser
+                        st.copy(
+                            counterValue = nextCounter,
+                            counterAutoDetected = if (didFillCounter) true else st.counterAutoDetected,
+                            counterFromServerField = if (didFillCounter) false else st.counterFromServerField,
+                            detectedCounterRoi = if (didFillCounter) (docResult.counterBoxNormalized ?: st.detectedCounterRoi) else st.detectedCounterRoi,
+                            equipmentScan = nextSerial,
+                            serverOcrPhoto = firstCropCandidate
+                        )
+                    }
+                }
+                // If server attachments yielded a crop photo but no OCR hit yet, still keep it available for "Область"
+                if (firstCropCandidate != null) {
+                    _uiState.update { st ->
+                        st.copy(serverOcrPhoto = st.serverOcrPhoto ?: firstCropCandidate)
+                    }
+                }
+            } finally {
+                isServerOcrRunning = false
+                _uiState.update { it.copy(isRecognizingCounter = false) }
+            }
+        }
     }
 
     fun toggleGeoExpanded() {
@@ -491,10 +629,12 @@ class TaskDetailViewModel(
             }
             return
         }
+        counterEditedByUser = true
         _uiState.update {
             it.copy(
                 counterValue = normalized,
                 counterAutoDetected = false,
+                counterFromServerField = false,
                 showManualCounterPrompt = false,
                 counterPromptReason = null,
                 actionMessage = null
@@ -535,6 +675,7 @@ class TaskDetailViewModel(
     }
 
     fun removeColorCounter() {
+        colorCounterEditedByUser = true
         _uiState.update {
             it.copy(
                 colorCounterValue = "",
@@ -556,6 +697,7 @@ class TaskDetailViewModel(
             }
             return
         }
+        colorCounterEditedByUser = true
         _uiState.update {
             it.copy(
                 colorCounterValue = normalized,
@@ -577,6 +719,7 @@ class TaskDetailViewModel(
             ticketText = ticketText,
             rawSource = result.rawSource.ifBlank { "Штрихкод / шильдик" }
         )
+        serialEditedByUser = true
         _uiState.update {
             it.copy(
                 equipmentScan = serialOnly,
@@ -609,6 +752,7 @@ class TaskDetailViewModel(
             ticketText = ticketText,
             rawSource = rawSource
         )
+        serialEditedByUser = true
         _uiState.update {
             it.copy(
                 equipmentScan = built,
@@ -618,6 +762,7 @@ class TaskDetailViewModel(
     }
 
     fun clearEquipmentScan() {
+        serialEditedByUser = true
         _uiState.update { it.copy(equipmentScan = null) }
     }
 

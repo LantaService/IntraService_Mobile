@@ -43,6 +43,7 @@ import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.worker.TicketNotificationHelper
 import com.lantaservice.intra.util.AvrCounterParser
 import com.lantaservice.intra.util.DateAndTextFormatter
+import com.lantaservice.intra.util.EquipmentScanParser
 import com.lantaservice.intra.util.EquipmentScanResult
 import com.lantaservice.intra.util.ImageCompressor
 import kotlinx.coroutines.CoroutineScope
@@ -1856,34 +1857,76 @@ class IntraRepository(
                 ?: task.taskTypeId
                 ?: (rawJson as? JsonObject)?.let { root ->
                     val tObj = (root["Task"] as? JsonObject) ?: root
-                    tObj.intField("TypeId") ?: tObj.intField("TaskTypeId")
+                    val ttObj = root["TaskType"] as? JsonObject
+                    val ttFirst = (root["TaskTypes"] as? kotlinx.serialization.json.JsonArray)
+                        ?.firstOrNull() as? JsonObject
+                    tObj.intField("TypeId")
+                        ?: tObj.intField("TaskTypeId")
+                        ?: ttObj?.intField("Id")
+                        ?: ttFirst?.intField("Id")
                 }
             val resolvedServiceId = task.serviceId
-            var resolvedFieldDefs = IntraCustomFieldsLogic.parseTaskTypeFields(rawJson)
-            if (resolvedFieldDefs.isEmpty() && resolvedTypeId != null && resolvedServiceId != null) {
+            var resolvedFieldDefs = IntraCustomFieldsLogic.parseTaskTypeFields(rawJson, resolvedTypeId)
+            if (IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(resolvedFieldDefs) &&
+                resolvedTypeId != null &&
+                resolvedServiceId != null
+            ) {
                 val ttKey = "$resolvedServiceId:$resolvedTypeId"
-                resolvedFieldDefs = taskTypeFieldsCache[ttKey] ?: run {
-                    val fetchedDefs = runCatching {
+                val cachedDefs = taskTypeFieldsCache[ttKey]
+                val fetchedDefs = if (cachedDefs != null && !IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(cachedDefs)) {
+                    cachedDefs
+                } else {
+                    val freshDefs = runCatching {
                         val ttResp = api.getTaskType(taskTypeId = resolvedTypeId, serviceId = resolvedServiceId)
                         if (ttResp.isSuccessful) {
-                            ttResp.body()?.let(IntraCustomFieldsLogic::parseTaskTypeFields).orEmpty()
+                            ttResp.body()?.let { IntraCustomFieldsLogic.parseTaskTypeFields(it, resolvedTypeId) }.orEmpty()
                         } else emptyList()
                     }.getOrDefault(emptyList())
-                    if (fetchedDefs.isNotEmpty()) {
-                        taskTypeFieldsCache[ttKey] = fetchedDefs
+                    if (freshDefs.isNotEmpty()) {
+                        taskTypeFieldsCache[ttKey] = freshDefs
                     }
-                    fetchedDefs
+                    freshDefs
                 }
+                resolvedFieldDefs = IntraCustomFieldsLogic.mergeTaskTypeFields(resolvedFieldDefs, fetchedDefs)
             }
             val customFieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rawJson)
             val customFieldDisplayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rawJson)
+            val creatorUserObj = (rawJson as? JsonObject)?.let { root ->
+                val usersArr = (root["Users"] as? kotlinx.serialization.json.JsonArray)
+                    ?: (root["users"] as? kotlinx.serialization.json.JsonArray)
+                usersArr?.mapNotNull { it as? JsonObject }?.firstOrNull { u ->
+                    task.creatorId != null && u.intField("Id") == task.creatorId
+                }
+            }
             val fallbackCompanyName = (rawJson as? JsonObject)?.let { root ->
                 val tObj = (root["Task"] as? JsonObject) ?: root
                 listOf("CompanyName", "CreatorCompany", "Company", "CustomerCompany")
                     .firstNotNullOfOrNull { key ->
-                        (tObj[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                        when (val el = tObj[key]) {
+                            is JsonPrimitive -> el.takeIf { it !is JsonNull }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                            is JsonObject -> el.stringField("Name") ?: el.stringField("Text")
+                            else -> null
+                        }
                     }
             }.orEmpty()
+                .ifBlank { creatorUserObj?.stringField("CompanyName").orEmpty() }
+                .ifBlank {
+                    Regex("(?im)(?:название\\s+организации|организация|клиент|юридическое\\s+лицо)\\s*[:\\-]\\s*([^\\n\\r;]{2,120})")
+                        .find(cleanDescription)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                }
+            val fallbackContactName = task.creator?.takeIf { it.isNotBlank() }
+                ?: creatorUserObj?.stringField("Name").orEmpty()
+            val fallbackContactPhone = resolvedCreatorPhone.orEmpty()
+                .ifBlank { creatorUserObj?.stringField("MobilePhone").orEmpty() }
+                .ifBlank { creatorUserObj?.stringField("Phone").orEmpty() }
+            val expectedFromText = EquipmentScanParser.extractExpectedFromTicket(
+                listOfNotNull(task.assets, task.name, cleanDescription).joinToString("\n")
+            )
+            val fallbackDeviceModel = expectedFromText?.modelName.orEmpty()
+                .ifBlank { task.assets?.trim().orEmpty() }
+            val fallbackDeviceSerial = expectedFromText?.serialNumber.orEmpty()
+            val fallbackWhatToDo = cleanDescription.takeIf { it.isNotBlank() && it != "Описание не указано" }.orEmpty()
+
             val customFieldsMeta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
                 typeId = resolvedTypeId,
                 serviceId = resolvedServiceId,
@@ -1891,8 +1934,22 @@ class IntraRepository(
                 fieldDefs = resolvedFieldDefs,
                 fieldValues = customFieldValues,
                 displayOverrides = customFieldDisplayOverrides,
-                fallbackCompanyName = fallbackCompanyName
+                fallbackCompanyName = fallbackCompanyName,
+                fallbackAddress = resolvedTicketAddress,
+                fallbackDeviceModel = fallbackDeviceModel,
+                fallbackDeviceSerial = fallbackDeviceSerial,
+                fallbackWhatToDo = fallbackWhatToDo,
+                fallbackContactName = fallbackContactName,
+                fallbackContactPhone = fallbackContactPhone
             )
+            runCatching {
+                Log.d(
+                    "IntraFields",
+                    "task=$taskId type=$resolvedTypeId svc=$resolvedServiceId defs=${resolvedFieldDefs.size} vals=${customFieldValues.size} " +
+                        "bw=${customFieldsMeta.bwCounterField?.id}:${customFieldsMeta.initialBwCounter.isNotEmpty()} " +
+                        "color=${customFieldsMeta.colorCounterField?.id}:${customFieldsMeta.initialColorCounter.isNotEmpty()}"
+                )
+            }
 
             val detail = TicketDetail(
                 id = task.id,
@@ -3014,34 +3071,40 @@ class IntraRepository(
         }
     }
 
-    suspend fun downloadAttachmentForViewing(attachment: TaskAttachment): Result<Uri> =
+    suspend fun downloadAttachmentToCacheFile(attachment: TaskAttachment): Result<File> =
         withContext(Dispatchers.IO) {
             try {
                 requireAuthenticatedSession()
+                val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
+                val safeName = attachment.name.replace(Regex("[^A-Za-zА-Яа-я0-9._-]"), "_")
+                    .ifBlank { "file_${attachment.id}" }
+                val outFile = File(dir, "${attachment.id}_$safeName")
+                if (outFile.exists() && outFile.length() > 128L) {
+                    return@withContext Result.success(outFile)
+                }
                 val resp = api.downloadTaskFile(attachment.id)
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("Не удалось скачать файл: ${parseErrorMessage(resp)}")
                 }
                 val body = resp.body() ?: throw IllegalStateException("Пустой файл")
-                val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                val safeName = attachment.name.replace(Regex("[^A-Za-zА-Яа-я0-9._-]"), "_")
-                    .ifBlank { "file_${attachment.id}" }
-                val outFile = File(dir, "${attachment.id}_$safeName")
                 body.byteStream().use { input ->
                     FileOutputStream(outFile).use { output ->
                         input.copyTo(output)
                     }
                 }
-                Result.success(
-                    FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        outFile
-                    )
-                )
+                Result.success(outFile)
             } catch (t: Throwable) {
                 Result.failure(toIntraException(t))
             }
+        }
+
+    suspend fun downloadAttachmentForViewing(attachment: TaskAttachment): Result<Uri> =
+        downloadAttachmentToCacheFile(attachment).map { outFile ->
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
         }
 
     private fun requireAuthenticatedSession(): UserSession {

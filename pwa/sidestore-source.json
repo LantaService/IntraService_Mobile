@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.10.1",
+          "buildVersion": "40",
+          "date": "2026-12-13",
+          "localizedDescription": "IntraService Mobile 2.10.1: исправлено чтение полей заявки (XML-атрибуты, CDATA, FieldValues, справочники, Users и резервные значения), автозаполнение счётчика и S/N из заявки и серверных вложений (Тест-лист/ЛК/АВР), убран блок статуса «Починил» уже установлен, Комментарий перенесён под Склад (Инженер ОТС), кнопка всегда «Починил», компактные иконки и нижняя панель.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.1/IntraService-Mobile-iOS-2.10.1.ipa",
+          "size": 3111183,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.10.0",
           "buildVersion": "39",
           "date": "2026-12-13",

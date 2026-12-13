@@ -51,7 +51,7 @@ interface IntraApiService {
     @GET("api/task/{taskId}")
     suspend fun getTaskDetail(
         @Path("taskId") taskId: Int,
-        @Query("include") include: String = "status,priority,service,usertaskrights,tasktype"
+        @Query("include") include: String = "status,priority,service,usertaskrights,tasktype,user"
     ): Response<JsonElement>
 
     @GET("api/tasktype/{taskTypeId}")

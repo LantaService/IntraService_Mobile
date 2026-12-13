@@ -996,32 +996,66 @@ final class IntraRepository: ObservableObject {
         let categoriesVal = (t.Categories ?? cachedItem?.categories ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let typeNameVal = (t.TypeName ?? cachedItem?.typeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let svcVal = (t.ServiceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTypeId = t.TypeId ?? t.TaskTypeId
+        let taskDict = (rootJson["Task"] as? [String: Any]) ?? rootJson
+        let ttFromRoot = (rootJson["TaskType"] as? [String: Any])?["Id"] as? Int
+        let ttFromArr = (rootJson["TaskTypes"] as? [[String: Any]])?.first?["Id"] as? Int
+        let resolvedTypeId = t.TypeId ?? t.TaskTypeId ?? ttFromRoot ?? ttFromArr
         let resolvedServiceId = t.ServiceId
-        var parsedFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson)
-        if (parsedFields.isEmpty || parsedFields.allSatisfy { $0.options.isEmpty && $0.fieldTypeId == 5 }),
+        var parsedFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson, preferredTypeId: resolvedTypeId)
+        if IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(parsedFields),
            let typeId = resolvedTypeId {
             let cacheKey = "\(typeId):\(resolvedServiceId ?? 0)"
-            if let cachedDefs = taskTypeFieldsCache[cacheKey], !cachedDefs.isEmpty {
-                parsedFields = cachedDefs
+            var fetchedDefs: [TaskTypeFieldDef] = []
+            if let cachedDefs = taskTypeFieldsCache[cacheKey], !IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(cachedDefs) {
+                fetchedDefs = cachedDefs
             } else if let ttRoot = await api.fetchTaskTypeRaw(typeId: typeId, serviceId: resolvedServiceId ?? 0) {
-                let ttFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: ttRoot)
+                let ttFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: ttRoot, preferredTypeId: typeId)
                 if !ttFields.isEmpty {
                     taskTypeFieldsCache[cacheKey] = ttFields
-                    parsedFields = ttFields
+                    fetchedDefs = ttFields
                 }
             }
+            parsedFields = IntraCustomFieldsLogic.mergeTaskTypeFields(primary: parsedFields, secondary: fetchedDefs)
         } else if let typeId = resolvedTypeId, !parsedFields.isEmpty {
             taskTypeFieldsCache["\(typeId):\(resolvedServiceId ?? 0)"] = parsedFields
         }
         let fieldValues = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
         let displayOverrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
-        let taskDict = (rootJson["Task"] as? [String: Any]) ?? rootJson
-        let fallbackCompany = (taskDict["CompanyName"] as? String)
-            ?? (taskDict["CreatorCompany"] as? String)
-            ?? (taskDict["Company"] as? String)
-            ?? (taskDict["CustomerCompany"] as? String)
-            ?? ""
+        let usersArr = (rootJson["Users"] as? [[String: Any]]) ?? (rootJson["users"] as? [[String: Any]]) ?? []
+        let creatorIdNum: Int? = (taskDict["CreatorId"] as? Int) ?? (taskDict["CreatorId"] as? NSNumber)?.intValue
+        let creatorUserObj: [String: Any]? = creatorIdNum.flatMap { cid in
+            usersArr.first { (($0["Id"] as? Int) ?? ($0["Id"] as? NSNumber)?.intValue) == cid }
+        }
+        let rawCompanyFromDict: String = {
+            if let s = taskDict["CompanyName"] as? String, !s.isEmpty { return s }
+            if let s = taskDict["CreatorCompany"] as? String, !s.isEmpty { return s }
+            if let s = taskDict["Company"] as? String, !s.isEmpty { return s }
+            if let d = taskDict["Company"] as? [String: Any], let s = (d["Name"] as? String) ?? (d["Text"] as? String), !s.isEmpty { return s }
+            if let s = taskDict["CustomerCompany"] as? String, !s.isEmpty { return s }
+            if let s = creatorUserObj?["CompanyName"] as? String, !s.isEmpty { return s }
+            if let rx = try? NSRegularExpression(pattern: "(?:название\\s+организации|организация|клиент|юридическое\\s+лицо)\\s*[:-]\\s*([^\\n\\r;]{2,120})", options: .caseInsensitive),
+               let m = rx.firstMatch(in: plainDesc, range: NSRange(plainDesc.startIndex..., in: plainDesc)) {
+                return (plainDesc as NSString).substring(with: m.range(at: 1))
+            }
+            return ""
+        }()
+        let fallbackContactName = (t.Creator ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ((creatorUserObj?["Name"] as? String) ?? "")
+            : (t.Creator ?? "")
+        let fallbackContactPhone = [
+            t.CreatorMobilePhone,
+            t.CreatorPhone,
+            creatorUserObj?["MobilePhone"] as? String,
+            creatorUserObj?["Phone"] as? String,
+            cachedItem?.creatorPhone
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first(where: { !$0.isEmpty }) ?? ""
+        let assetsRaw = (taskDict["Assets"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let expectedSerial = EquipmentScanParser.extractExpectedSerial(
+            title: [assetsRaw, t.Name ?? ""].filter { !$0.isEmpty }.joined(separator: " "),
+            description: plainDesc
+        ) ?? ""
+        let fallbackWhatToDo = (plainDesc.isEmpty || plainDesc == "Описание не указано") ? "" : plainDesc
+
         let customMeta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
             typeId: resolvedTypeId,
             serviceId: resolvedServiceId,
@@ -1029,7 +1063,13 @@ final class IntraRepository: ObservableObject {
             fieldDefs: parsedFields,
             fieldValues: fieldValues,
             displayOverrides: displayOverrides,
-            fallbackCompanyName: fallbackCompany
+            fallbackCompanyName: rawCompanyFromDict,
+            fallbackAddress: addressText,
+            fallbackDeviceModel: assetsRaw,
+            fallbackDeviceSerial: expectedSerial,
+            fallbackWhatToDo: fallbackWhatToDo,
+            fallbackContactName: fallbackContactName,
+            fallbackContactPhone: fallbackContactPhone
         )
 
         let detail = TicketDetail(

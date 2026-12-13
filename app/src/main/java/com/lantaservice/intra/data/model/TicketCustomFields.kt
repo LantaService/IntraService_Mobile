@@ -71,6 +71,8 @@ data class TicketCustomFieldsMeta(
     val bwCounterField: TaskTypeFieldDef? = null,
     val colorCounterField: TaskTypeFieldDef? = null,
     val initialFieldValues: Map<Int, String> = emptyMap(),
+    val initialBwCounter: String = "",
+    val initialColorCounter: String = "",
     val clientName: String = "",
     val fullAddress: String = "",
     val deviceModel: String = "",
@@ -104,7 +106,11 @@ data class CustomFieldsPayloadResult(
 object IntraCustomFieldsLogic {
     private val whitespaceRegex = Regex("\\s+")
     private val fieldKeyRegex = Regex("^Field(\\d+)$", RegexOption.IGNORE_CASE)
-    private val xmlFieldRegex = Regex("<field\\s+id=\"(\\d+)\"\\s*>([\\s\\S]*?)</field>", RegexOption.IGNORE_CASE)
+    private val xmlFieldTokenRegex = Regex("<field\\b([^>]*)/>|<field\\b([^>]*)>([\\s\\S]*?)</field>", RegexOption.IGNORE_CASE)
+    private val xmlAttrIdRegex = Regex("\\bid=[\"'](\\d+)[\"']", RegexOption.IGNORE_CASE)
+    private val xmlAttrValueRegex = Regex("\\b(?:displayvalue|value|text|name)=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val xmlDirectFieldTagRegex = Regex("<Field(\\d+)\\b[^>/]*>([\\s\\S]*?)</Field\\1>", RegexOption.IGNORE_CASE)
+    private val cdataRegex = Regex("^\\s*<!\\[CDATA\\[([\\s\\S]*?)]]>\\s*$")
     private val titleCaseCyrillicRegex = Regex("^[А-ЯЁ][а-яё]{1,}$")
     private val utCodeSuffixRegex = Regex("\\s+УТ\\d+.*$", RegexOption.IGNORE_CASE)
 
@@ -208,27 +214,40 @@ object IntraCustomFieldsLogic {
         return null
     }
 
-    fun parseTaskTypeFields(rootJson: JsonElement): List<TaskTypeFieldDef> {
+    fun parseTaskTypeFields(rootJson: JsonElement, preferredTypeId: Int? = null): List<TaskTypeFieldDef> {
         val rootObj = rootJson as? JsonObject ?: return emptyList()
-        val taskTypeObj = rootObj.objIgnoreCase("TaskType") ?: rootObj
+        val taskTypesArr = rootObj.arrayIgnoreCase("TaskTypes")
+        val taskTypeFromArray = taskTypesArr?.let { arr ->
+            val objs = arr.mapNotNull { it as? JsonObject }
+            if (preferredTypeId != null) {
+                objs.firstOrNull { it.intIgnoreCase("Id") == preferredTypeId } ?: objs.firstOrNull()
+            } else {
+                objs.firstOrNull()
+            }
+        }
+        val taskTypeObj = rootObj.objIgnoreCase("TaskType") ?: taskTypeFromArray ?: rootObj
         val fieldsArr = taskTypeObj.arrayIgnoreCase("TaskTypeFields")
+            ?: taskTypeObj.arrayIgnoreCase("Fields")
             ?: rootObj.arrayIgnoreCase("TaskTypeFields")
+            ?: rootObj.arrayIgnoreCase("Fields")
             ?: rootObj.arrayIgnoreCase("Data")
             ?: return emptyList()
 
         return fieldsArr.mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
-            val id = obj.intIgnoreCase("Id") ?: return@mapNotNull null
-            val name = obj.stringIgnoreCase("Name").orEmpty()
+            val id = obj.intIgnoreCase("Id") ?: obj.intIgnoreCase("FieldId") ?: obj.intIgnoreCase("TaskTypeFieldId") ?: return@mapNotNull null
+            val name = obj.stringIgnoreCase("Name") ?: obj.stringIgnoreCase("Title") ?: obj.stringIgnoreCase("Caption") ?: ""
             val fieldTypeId = obj.intIgnoreCase("FieldTypeId") ?: 1
             val isRequired = obj.boolIgnoreCase("IsRequired") ?: false
             val defaultVal = obj.stringIgnoreCase("DefaultValue").orEmpty()
             val rights = obj.intIgnoreCase("Rights") ?: 0
             val comboArr = obj.arrayIgnoreCase("TaskTypeComboBoxes")
+                ?: obj.arrayIgnoreCase("ComboBoxes")
+                ?: obj.arrayIgnoreCase("Options")
             val options = comboArr?.mapNotNull { cEl ->
                 val cObj = cEl as? JsonObject ?: return@mapNotNull null
                 val optId = cObj.intIgnoreCase("Id") ?: return@mapNotNull null
-                val optName = cObj.stringIgnoreCase("Name")?.trim().orEmpty()
+                val optName = (cObj.stringIgnoreCase("Name") ?: cObj.stringIgnoreCase("Text") ?: cObj.stringIgnoreCase("Title"))?.trim().orEmpty()
                 if (optName.isEmpty()) return@mapNotNull null
                 TaskTypeComboBoxOption(
                     id = optId,
@@ -249,6 +268,61 @@ object IntraCustomFieldsLogic {
         }
     }
 
+    fun needsTaskTypeOptionsFetch(defs: List<TaskTypeFieldDef>): Boolean {
+        if (defs.isEmpty()) return true
+        return defs.any { def ->
+            val n = normalizeName(def.name)
+            def.options.isEmpty() && (
+                def.fieldTypeId == 5 ||
+                    n.contains("инженер отс") ||
+                    n.contains("юридическ")
+                )
+        }
+    }
+
+    fun mergeTaskTypeFields(
+        primary: List<TaskTypeFieldDef>,
+        secondary: List<TaskTypeFieldDef>
+    ): List<TaskTypeFieldDef> {
+        if (primary.isEmpty()) return secondary
+        if (secondary.isEmpty()) return primary
+        val byId = LinkedHashMap<Int, TaskTypeFieldDef>()
+        primary.forEach { byId[it.id] = it }
+        secondary.forEach { sec ->
+            val prev = byId[sec.id]
+            if (prev == null) {
+                byId[sec.id] = sec
+            } else {
+                byId[sec.id] = prev.copy(
+                    name = prev.name.ifBlank { sec.name },
+                    options = if (prev.options.isNotEmpty()) prev.options else sec.options,
+                    defaultValue = prev.defaultValue.ifBlank { sec.defaultValue }
+                )
+            }
+        }
+        return byId.values.toList()
+    }
+
+    private fun stripCdata(raw: String): String {
+        val m = cdataRegex.matchEntire(raw)
+        return if (m != null) m.groupValues[1] else raw
+    }
+
+    private fun extractTextFromJsonElement(el: JsonElement): String? {
+        return when (el) {
+            is JsonPrimitive -> if (el is JsonNull) null else el.content.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            is JsonObject -> {
+                listOf("DisplayValue", "Name", "Text", "Title", "Caption", "StringValue", "Value")
+                    .firstNotNullOfOrNull { k -> el.stringIgnoreCase(k)?.trim()?.takeIf { it.isNotEmpty() } }
+                    ?: el.intIgnoreCase("Id")?.toString()
+            }
+            is JsonArray -> {
+                val parts = el.mapNotNull { extractTextFromJsonElement(it) }
+                if (parts.isNotEmpty()) parts.joinToString(", ") else null
+            }
+        }
+    }
+
     fun extractCustomFieldValues(rootJson: JsonElement): Map<Int, String> {
         val rootObj = rootJson as? JsonObject ?: return emptyMap()
         val taskObj = rootObj.objIgnoreCase("Task") ?: rootObj
@@ -256,11 +330,26 @@ object IntraCustomFieldsLogic {
 
         val dataXml = taskObj.stringIgnoreCase("Data")
         if (!dataXml.isNullOrBlank()) {
-            xmlFieldRegex.findAll(dataXml).forEach { m ->
+            xmlFieldTokenRegex.findAll(dataXml).forEach { m ->
+                val selfAttrs = m.groupValues[1]
+                val openAttrs = m.groupValues[2]
+                val body = m.groupValues[3]
+                if (selfAttrs.isNotEmpty()) {
+                    val fid = xmlAttrIdRegex.find(selfAttrs)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return@forEach
+                    val attrVal = xmlAttrValueRegex.find(selfAttrs)?.groupValues?.getOrNull(1)
+                    val decoded = attrVal?.let { decodeBasicXml(it).trim() }.orEmpty()
+                    if (decoded.isNotEmpty()) result[fid] = decoded
+                } else {
+                    val fid = xmlAttrIdRegex.find(openAttrs)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return@forEach
+                    val valText = decodeBasicXml(stripCdata(body)).trim()
+                    if (valText.isNotEmpty()) result[fid] = valText
+                }
+            }
+            xmlDirectFieldTagRegex.findAll(dataXml).forEach { m ->
                 val fid = m.groupValues[1].toIntOrNull() ?: return@forEach
-                val valText = decodeBasicXml(m.groupValues[2]).trim()
-                if (valText.isNotEmpty()) {
-                    result[fid] = valText
+                if (!result.containsKey(fid)) {
+                    val valText = decodeBasicXml(stripCdata(m.groupValues[2])).trim()
+                    if (valText.isNotEmpty()) result[fid] = valText
                 }
             }
         }
@@ -268,17 +357,32 @@ object IntraCustomFieldsLogic {
         for ((k, v) in taskObj.entries) {
             val match = fieldKeyRegex.matchEntire(k) ?: continue
             val fid = match.groupValues[1].toIntOrNull() ?: continue
-            val prim = v as? JsonPrimitive ?: continue
-            if (prim is JsonNull) continue
-            val text = prim.content.trim()
-            if (text.isNotEmpty()) {
+            val text = extractTextFromJsonElement(v)
+            if (!text.isNullOrBlank()) {
                 result[fid] = text
+            }
+        }
+
+        val arrayKeys = setOf("fieldvalues", "customfields", "attributes", "fields", "tasktypefieldsdata")
+        for ((k, v) in taskObj.entries) {
+            if (k.lowercase() !in arrayKeys) continue
+            val arr = v as? JsonArray ?: continue
+            for (el in arr) {
+                val obj = el as? JsonObject ?: continue
+                val fid = obj.intIgnoreCase("Id") ?: obj.intIgnoreCase("FieldId") ?: obj.intIgnoreCase("TaskTypeFieldId") ?: continue
+                val valText = listOf("Value", "StringValue", "DisplayValue", "Text", "Name")
+                    .firstNotNullOfOrNull { key ->
+                        obj.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value?.let(::extractTextFromJsonElement)
+                    }
+                if (!valText.isNullOrBlank() && !result.containsKey(fid)) {
+                    result[fid] = valText
+                }
             }
         }
         return result
     }
 
-    private val fieldDisplayKeyRegex = Regex("^Field(\\d+)(?:Name|Text|Display|Title)$", RegexOption.IGNORE_CASE)
+    private val fieldDisplayKeyRegex = Regex("^Field(\\d+)(?:Name|Text|Display|DisplayValue|Title)$", RegexOption.IGNORE_CASE)
     private val htmlTagRegex = Regex("<[^>]+>")
 
     fun extractCustomFieldDisplayOverrides(rootJson: JsonElement): Map<Int, String> {
@@ -290,32 +394,38 @@ object IntraCustomFieldsLogic {
             val dispMatch = fieldDisplayKeyRegex.matchEntire(k)
             if (dispMatch != null) {
                 val fid = dispMatch.groupValues[1].toIntOrNull() ?: continue
-                val prim = v as? JsonPrimitive ?: continue
-                if (prim is JsonNull) continue
-                val text = prim.content.trim()
-                if (text.isNotEmpty()) result[fid] = text
+                val text = extractTextFromJsonElement(v)
+                if (!text.isNullOrBlank()) result[fid] = text
                 continue
             }
             val baseMatch = fieldKeyRegex.matchEntire(k) ?: continue
             val fid = baseMatch.groupValues[1].toIntOrNull() ?: continue
             when (v) {
                 is JsonObject -> {
-                    val named = v.stringIgnoreCase("Name")
-                        ?: v.stringIgnoreCase("Text")
-                        ?: v.stringIgnoreCase("Title")
-                    if (!named.isNullOrBlank()) result[fid] = named.trim()
+                    val named = listOf("DisplayValue", "Name", "Text", "Title", "Caption", "StringValue", "Value")
+                        .firstNotNullOfOrNull { key -> v.stringIgnoreCase(key)?.trim()?.takeIf { it.isNotEmpty() } }
+                    if (!named.isNullOrBlank()) result[fid] = named
                 }
                 is JsonArray -> {
-                    val parts = v.mapNotNull { el ->
-                        when (el) {
-                            is JsonObject -> el.stringIgnoreCase("Name") ?: el.stringIgnoreCase("Text")
-                            is JsonPrimitive -> if (el is JsonNull) null else el.content.trim()
-                            else -> null
-                        }?.takeIf { it.isNotBlank() }
-                    }
+                    val parts = v.mapNotNull { el -> extractTextFromJsonElement(el) }
                     if (parts.isNotEmpty()) result[fid] = parts.joinToString(", ")
                 }
                 else -> Unit
+            }
+        }
+
+        val arrayKeys = setOf("fieldvalues", "customfields", "attributes", "fields", "tasktypefieldsdata")
+        for ((k, v) in taskObj.entries) {
+            if (k.lowercase() !in arrayKeys) continue
+            val arr = v as? JsonArray ?: continue
+            for (el in arr) {
+                val obj = el as? JsonObject ?: continue
+                val fid = obj.intIgnoreCase("Id") ?: obj.intIgnoreCase("FieldId") ?: obj.intIgnoreCase("TaskTypeFieldId") ?: continue
+                val disp = listOf("DisplayValue", "Name", "Text", "Title")
+                    .firstNotNullOfOrNull { key -> obj.stringIgnoreCase(key)?.trim()?.takeIf { it.isNotEmpty() } }
+                if (!disp.isNullOrBlank() && !result.containsKey(fid)) {
+                    result[fid] = disp
+                }
             }
         }
         return result
@@ -370,7 +480,13 @@ object IntraCustomFieldsLogic {
         fieldDefs: List<TaskTypeFieldDef>,
         fieldValues: Map<Int, String>,
         displayOverrides: Map<Int, String> = emptyMap(),
-        fallbackCompanyName: String = ""
+        fallbackCompanyName: String = "",
+        fallbackAddress: String = "",
+        fallbackDeviceModel: String = "",
+        fallbackDeviceSerial: String = "",
+        fallbackWhatToDo: String = "",
+        fallbackContactName: String = "",
+        fallbackContactPhone: String = ""
     ): TicketCustomFieldsMeta {
         val warehouseField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
@@ -419,48 +535,60 @@ object IntraCustomFieldsLogic {
 
         val clientField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
-            n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо")
+            n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо") || n.contains("юр. лицо") || n.contains("юр лицо")
+        } ?: fieldDefs.firstOrNull {
+            val n = normalizeName(it.name)
+            n == "клиент" || n == "контрагент" || n == "организация" || n == "заказчик" || n.contains("наименование организации") || n.contains("название организации")
         }
         val addressField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             n == "полный адрес" || n.contains("полный адрес")
         } ?: fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
-            n == "адрес"
+            n == "адрес" || n.contains("адрес объекта") || n.contains("адрес клиента") || n.contains("адрес установки") || n.contains("фактический адрес")
         }
         val modelField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             n == "модель аппарата" || n.contains("модель аппарата")
         } ?: fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
-            n.contains("модель оборудования") || n == "модель"
+            n.contains("модель оборудования") || n.contains("модель устройства") || n == "модель" || n == "оборудование" || n == "аппарат"
         }
         val serialField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             n == "серийный номер (важно)" || n.contains("серийный номер (важно)")
         } ?: fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
-            n == "серийный номер" || n.contains("серийный номер")
+            n == "серийный номер" || n.contains("серийный номер") || n.contains("серийный №") || n == "s/n" || n == "с/н" || n.contains("серийник")
         }
         val whatToDoField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             n == "итог исследования проблемы" || n.contains("итог исследования проблемы")
         } ?: fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
-            n.contains("итог исследования")
+            n.contains("итог исследования") || n.contains("суть проблемы") || n == "что сделать"
         }
         val contactNameField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             !n.contains("инженер") && !n.contains("исполнитель") && (
-                n == "фио" || n.contains("фио контакт") || n == "контактное лицо"
-            )
+                n == "фио" || n.contains("фио контакт") || n.contains("фио заявит") || n.contains("фио клиент") || n == "контактное лицо" || n.contains("контактное лицо")
+                )
         }
         val contactPhoneField = fieldDefs.firstOrNull {
             val n = normalizeName(it.name)
             !n.contains("инженер") && !n.contains("исполнитель") && (
-                n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n == "телефон"
-            )
+                n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n.contains("контактный телефон") || n.contains("телефон заявит") || n == "телефон"
+                )
         }
+
+        val initialBwDigits = bwCounterField?.let { fieldValues[it.id] }
+            ?.let { TaskSaveValidator.normalizeCounterDigits(it) }
+            ?.takeIf { TaskSaveValidator.isValidCounter(it) }
+            .orEmpty()
+        val initialColorDigits = colorCounterField?.let { fieldValues[it.id] }
+            ?.let { TaskSaveValidator.normalizeCounterDigits(it) }
+            ?.takeIf { TaskSaveValidator.isValidCounter(it) }
+            .orEmpty()
 
         return TicketCustomFieldsMeta(
             typeId = typeId,
@@ -474,14 +602,22 @@ object IntraCustomFieldsLogic {
             bwCounterField = bwCounterField,
             colorCounterField = colorCounterField,
             initialFieldValues = fieldValues,
+            initialBwCounter = initialBwDigits,
+            initialColorCounter = initialColorDigits,
             clientName = resolveDisplayText(clientField, fieldValues, displayOverrides)
                 .ifBlank { fallbackCompanyName.trim() },
-            fullAddress = resolveDisplayText(addressField, fieldValues, displayOverrides),
-            deviceModel = resolveDisplayText(modelField, fieldValues, displayOverrides),
-            deviceSerial = resolveDisplayText(serialField, fieldValues, displayOverrides),
-            whatToDo = resolveDisplayText(whatToDoField, fieldValues, displayOverrides),
-            contactName = resolveDisplayText(contactNameField, fieldValues, displayOverrides),
+            fullAddress = resolveDisplayText(addressField, fieldValues, displayOverrides)
+                .ifBlank { fallbackAddress.trim() },
+            deviceModel = resolveDisplayText(modelField, fieldValues, displayOverrides)
+                .ifBlank { fallbackDeviceModel.trim() },
+            deviceSerial = resolveDisplayText(serialField, fieldValues, displayOverrides)
+                .ifBlank { fallbackDeviceSerial.trim() },
+            whatToDo = resolveDisplayText(whatToDoField, fieldValues, displayOverrides)
+                .ifBlank { fallbackWhatToDo.trim() },
+            contactName = resolveDisplayText(contactNameField, fieldValues, displayOverrides)
+                .ifBlank { fallbackContactName.trim() },
             contactPhone = resolveDisplayText(contactPhoneField, fieldValues, displayOverrides)
+                .ifBlank { fallbackContactPhone.trim() }
         )
     }
 

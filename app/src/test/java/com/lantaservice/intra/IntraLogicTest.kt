@@ -2920,6 +2920,9 @@ class IntraLogicTest {
         )
         val defs = IntraCustomFieldsLogic.parseTaskTypeFields(sampleJson)
         val vals = IntraCustomFieldsLogic.extractCustomFieldValues(sampleJson)
+        assertEquals(null, vals[1226])
+        assertEquals(null, vals[1227])
+        assertEquals(null, vals[1307])
         val overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(sampleJson)
         val meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(12, 3, "Выездной", defs, vals, overrides)
 
@@ -2956,5 +2959,66 @@ class IntraLogicTest {
         )
         assertTrue(ready.isReadyToSave)
         assertTrue(ready.missingItems().isEmpty())
+    }
+
+    @Test
+    fun flexibleXmlAttributesCdataFieldValuesArrayAndCounterHydrationWork() {
+        val sampleJson = json.parseToJsonElement(
+            """
+            {
+              "Task": {
+                "Id": 664289,
+                "Data": "<Data><field id=\"1226\" /><field id=\"1227\" /><field id=\"302\" name=\"Полный адрес\" type=\"1\"><![CDATA[Москва, ул. Ленина, 10]]></field><field id=\"303\" value=\"Kyocera M2040dn\" /><field id=\"1307\" /><Field4024>2920</Field4024></Data>",
+                "Field4025": 145,
+                "FieldValues": [
+                  {"FieldId": 304, "Value": "VNC3B65037"},
+                  {"FieldId": 301, "Value": "501", "DisplayValue": "ООО ЛантаСервис"}
+                ]
+              },
+              "TaskTypes": [
+                {
+                  "Id": 12,
+                  "TaskTypeFields": [
+                    {"Id": 301, "Name": "Юридические лица", "FieldTypeId": 5, "TaskTypeComboBoxes": []},
+                    {"Id": 302, "Name": "Полный адрес", "FieldTypeId": 1},
+                    {"Id": 303, "Name": "Модель аппарата", "FieldTypeId": 1},
+                    {"Id": 304, "Name": "Серийный номер (важно)", "FieldTypeId": 1},
+                    {"Id": 4024, "Name": "Счётчик ч/б", "FieldTypeId": 2},
+                    {"Id": 4025, "Name": "Цветной счётчик", "FieldTypeId": 2}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val defs = IntraCustomFieldsLogic.parseTaskTypeFields(sampleJson, preferredTypeId = 12)
+        assertEquals(6, defs.size)
+        assertTrue(IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(defs))
+
+        val vals = IntraCustomFieldsLogic.extractCustomFieldValues(sampleJson)
+        assertEquals(null, vals[1226])
+        assertEquals(null, vals[1227])
+        assertEquals(null, vals[1307])
+        val overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(sampleJson)
+        val meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
+            typeId = 12,
+            serviceId = 3,
+            typeName = "Выездной",
+            fieldDefs = defs,
+            fieldValues = vals,
+            displayOverrides = overrides,
+            fallbackWhatToDo = "Замена термоблока",
+            fallbackContactName = "Иванов Иван",
+            fallbackContactPhone = "+79001112233"
+        )
+        assertEquals("ООО ЛантаСервис", meta.clientName)
+        assertEquals("Москва, ул. Ленина, 10", meta.fullAddress)
+        assertEquals("Kyocera M2040dn", meta.deviceModel)
+        assertEquals("VNC3B65037", meta.deviceSerial)
+        assertEquals("Замена термоблока", meta.whatToDo)
+        assertEquals("Иванов Иван", meta.contactName)
+        assertEquals("+79001112233", meta.contactPhone)
+        assertEquals("2920", meta.initialBwCounter)
+        assertEquals("145", meta.initialColorCounter)
     }
 }

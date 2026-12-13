@@ -122,26 +122,41 @@ enum IntraCustomFieldsLogic {
         return fmt.string(from: target)
     }
 
-    static func parseTaskTypeFields(rootJson: [String: Any]) -> [TaskTypeFieldDef] {
-        let taskType = rootJson["TaskType"] as? [String: Any]
-            ?? rootJson["taskType"] as? [String: Any]
+    static func parseTaskTypeFields(rootJson: [String: Any], preferredTypeId: Int? = nil) -> [TaskTypeFieldDef] {
+        let taskTypesArr = (rootJson["TaskTypes"] as? [[String: Any]]) ?? (rootJson["taskTypes"] as? [[String: Any]])
+        let taskTypeFromArr: [String: Any]? = {
+            guard let arr = taskTypesArr, !arr.isEmpty else { return nil }
+            if let pid = preferredTypeId {
+                return arr.first(where: { anyToInt($0["Id"]) == pid }) ?? arr.first
+            }
+            return arr.first
+        }()
+        let taskType = (rootJson["TaskType"] as? [String: Any])
+            ?? (rootJson["taskType"] as? [String: Any])
+            ?? taskTypeFromArr
             ?? rootJson
-        let rawFields = taskType["TaskTypeFields"] as? [[String: Any]]
-            ?? rootJson["TaskTypeFields"] as? [[String: Any]]
-            ?? rootJson["Data"] as? [[String: Any]]
+        let rawFields = (taskType["TaskTypeFields"] as? [[String: Any]])
+            ?? (taskType["Fields"] as? [[String: Any]])
+            ?? (rootJson["TaskTypeFields"] as? [[String: Any]])
+            ?? (rootJson["Fields"] as? [[String: Any]])
+            ?? (rootJson["Data"] as? [[String: Any]])
             ?? []
         return rawFields.compactMap { obj -> TaskTypeFieldDef? in
-            guard let id = anyToInt(obj["Id"]) else { return nil }
-            let name = (obj["Name"] as? String) ?? ""
+            guard let id = anyToInt(obj["Id"]) ?? anyToInt(obj["FieldId"]) ?? anyToInt(obj["TaskTypeFieldId"]) else { return nil }
+            let name = (obj["Name"] as? String) ?? (obj["Title"] as? String) ?? (obj["Caption"] as? String) ?? ""
             let fieldTypeId = anyToInt(obj["FieldTypeId"]) ?? 1
             let isRequired = (obj["IsRequired"] as? Bool) ?? false
             let defaultVal = (obj["DefaultValue"] as? String) ?? ""
             let rights = anyToInt(obj["Rights"]) ?? 0
-            let rawCombo = obj["TaskTypeComboBoxes"] as? [[String: Any]] ?? []
+            let rawCombo = (obj["TaskTypeComboBoxes"] as? [[String: Any]])
+                ?? (obj["ComboBoxes"] as? [[String: Any]])
+                ?? (obj["Options"] as? [[String: Any]])
+                ?? []
             let opts = rawCombo.compactMap { c -> TaskTypeComboBoxOption? in
-                guard let oid = anyToInt(c["Id"]),
-                      let oName = (c["Name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !oName.isEmpty else { return nil }
+                guard let oid = anyToInt(c["Id"]) else { return nil }
+                let rawName = (c["Name"] as? String) ?? (c["Text"] as? String) ?? (c["Title"] as? String) ?? ""
+                let oName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !oName.isEmpty else { return nil }
                 return TaskTypeComboBoxOption(
                     id: oid,
                     name: oName,
@@ -161,19 +176,117 @@ enum IntraCustomFieldsLogic {
         }
     }
 
+    static func needsTaskTypeOptionsFetch(_ defs: [TaskTypeFieldDef]) -> Bool {
+        if defs.isEmpty { return true }
+        return defs.contains { def in
+            let n = normalizeName(def.name)
+            return def.options.isEmpty && (
+                def.fieldTypeId == 5 ||
+                n.contains("инженер отс") ||
+                n.contains("юридическ")
+            )
+        }
+    }
+
+    static func mergeTaskTypeFields(primary: [TaskTypeFieldDef], secondary: [TaskTypeFieldDef]) -> [TaskTypeFieldDef] {
+        if primary.isEmpty { return secondary }
+        if secondary.isEmpty { return primary }
+        var order: [Int] = []
+        var byId: [Int: TaskTypeFieldDef] = [:]
+        for p in primary {
+            order.append(p.id)
+            byId[p.id] = p
+        }
+        for s in secondary {
+            if let prev = byId[s.id] {
+                byId[s.id] = TaskTypeFieldDef(
+                    id: prev.id,
+                    name: prev.name.isEmpty ? s.name : prev.name,
+                    fieldTypeId: prev.fieldTypeId,
+                    isRequired: prev.isRequired,
+                    defaultValue: prev.defaultValue.isEmpty ? s.defaultValue : prev.defaultValue,
+                    rights: prev.rights,
+                    options: prev.options.isEmpty ? s.options : prev.options
+                )
+            } else {
+                order.append(s.id)
+                byId[s.id] = s
+            }
+        }
+        return order.compactMap { byId[$0] }
+    }
+
+    private static func stripCdata(_ raw: String) -> String {
+        if let rx = try? NSRegularExpression(pattern: "^\\s*<!\\[CDATA\\[([\\s\\S]*?)]]>", options: []),
+           let m = rx.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) {
+            return (raw as NSString).substring(with: m.range(at: 1))
+        }
+        return raw
+    }
+
+    private static func extractValueTextFromAny(_ v: Any?) -> String? {
+        guard let v, !(v is NSNull) else { return nil }
+        if let dict = v as? [String: Any] {
+            for key in ["DisplayValue", "Name", "Text", "Title", "Caption", "StringValue", "Value"] {
+                if let s = dict[key] as? String {
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty && clean.lowercased() != "null" { return clean }
+                } else if let n = dict[key] as? NSNumber {
+                    return n.stringValue
+                }
+            }
+            if let oid = anyToInt(dict["Id"]) { return String(oid) }
+            return nil
+        }
+        if let arr = v as? [Any] {
+            let parts = arr.compactMap { extractValueTextFromAny($0) }
+            return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        }
+        let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty || s.lowercased() == "<null>" || s.lowercased() == "null" { return nil }
+        return s
+    }
+
     static func extractCustomFieldValues(rootJson: [String: Any]) -> [Int: String] {
         let taskObj = (rootJson["Task"] as? [String: Any]) ?? rootJson
         var result: [Int: String] = [:]
 
-        if let dataXml = taskObj["Data"] as? String, !dataXml.isEmpty,
-           let rx = try? NSRegularExpression(pattern: "<field\\s+id=\"(\\d+)\"\\s*>([\\s\\S]*?)</field>", options: .caseInsensitive) {
-            let matches = rx.matches(in: dataXml, range: NSRange(dataXml.startIndex..., in: dataXml))
-            for m in matches {
-                let idStr = (dataXml as NSString).substring(with: m.range(at: 1))
-                let rawVal = (dataXml as NSString).substring(with: m.range(at: 2))
-                if let fid = Int(idStr) {
-                    let clean = decodeBasicXml(rawVal).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty { result[fid] = clean }
+        if let dataXml = taskObj["Data"] as? String, !dataXml.isEmpty {
+            let nsXml = dataXml as NSString
+            let fullRange = NSRange(dataXml.startIndex..., in: dataXml)
+            if let tokenRx = try? NSRegularExpression(pattern: "<field\\b([^>]*)/>|<field\\b([^>]*)>([\\s\\S]*?)</field>", options: .caseInsensitive),
+               let idRx = try? NSRegularExpression(pattern: "\\bid=[\"'](\\d+)[\"']", options: .caseInsensitive),
+               let attrRx = try? NSRegularExpression(pattern: "\\b(?:displayvalue|value|text|name)=[\"']([^\"']+)[\"']", options: .caseInsensitive) {
+                for m in tokenRx.matches(in: dataXml, range: fullRange) {
+                    if m.range(at: 1).location != NSNotFound {
+                        let attrs = nsXml.substring(with: m.range(at: 1))
+                        let attrNS = attrs as NSString
+                        let attrRange = NSRange(attrs.startIndex..., in: attrs)
+                        if let im = idRx.firstMatch(in: attrs, range: attrRange),
+                           let fid = Int(attrNS.substring(with: im.range(at: 1))),
+                           let vm = attrRx.firstMatch(in: attrs, range: attrRange) {
+                            let clean = decodeBasicXml(attrNS.substring(with: vm.range(at: 1))).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty { result[fid] = clean }
+                        }
+                    } else if m.range(at: 2).location != NSNotFound && m.range(at: 3).location != NSNotFound {
+                        let attrs = nsXml.substring(with: m.range(at: 2))
+                        let attrNS = attrs as NSString
+                        let attrRange = NSRange(attrs.startIndex..., in: attrs)
+                        if let im = idRx.firstMatch(in: attrs, range: attrRange),
+                           let fid = Int(attrNS.substring(with: im.range(at: 1))) {
+                            let body = nsXml.substring(with: m.range(at: 3))
+                            let clean = decodeBasicXml(stripCdata(body)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty { result[fid] = clean }
+                        }
+                    }
+                }
+            }
+            if let directRx = try? NSRegularExpression(pattern: "<Field(\\d+)\\b[^>/]*>([\\s\\S]*?)</Field\\1>", options: .caseInsensitive) {
+                for m in directRx.matches(in: dataXml, range: fullRange) {
+                    if let fid = Int(nsXml.substring(with: m.range(at: 1))), result[fid] == nil {
+                        let clean = decodeBasicXml(stripCdata(nsXml.substring(with: m.range(at: 2)))).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !clean.isEmpty { result[fid] = clean }
+                    }
                 }
             }
         }
@@ -182,13 +295,20 @@ enum IntraCustomFieldsLogic {
             for (k, v) in taskObj {
                 if let m = rx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
                    let fid = Int((k as NSString).substring(with: m.range(at: 1))),
-                   !(v is NSNull),
-                   !(v is [String: Any]),
-                   !(v is [Any]) {
-                    let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !s.isEmpty && s.lowercased() != "<null>" {
-                        result[fid] = s
-                    }
+                   let text = extractValueTextFromAny(v) {
+                    result[fid] = text
+                }
+            }
+        }
+
+        for arrKey in ["FieldValues", "CustomFields", "Attributes", "Fields", "TaskTypeFieldsData"] {
+            guard let arr = taskObj[arrKey] as? [[String: Any]] else { continue }
+            for item in arr {
+                guard let fid = anyToInt(item["Id"]) ?? anyToInt(item["FieldId"]) ?? anyToInt(item["TaskTypeFieldId"]),
+                      result[fid] == nil else { continue }
+                let candidate = item["Value"] ?? item["StringValue"] ?? item["DisplayValue"] ?? item["Text"] ?? item["Name"]
+                if let text = extractValueTextFromAny(candidate) {
+                    result[fid] = text
                 }
             }
         }
@@ -198,7 +318,7 @@ enum IntraCustomFieldsLogic {
     static func extractCustomFieldDisplayOverrides(rootJson: [String: Any]) -> [Int: String] {
         let taskObj = (rootJson["Task"] as? [String: Any]) ?? rootJson
         var result: [Int: String] = [:]
-        let dispRx = try? NSRegularExpression(pattern: "^Field(\\d+)(?:Name|Text|Display|Title)$", options: .caseInsensitive)
+        let dispRx = try? NSRegularExpression(pattern: "^Field(\\d+)(?:Name|Text|Display|DisplayValue|Title)$", options: .caseInsensitive)
         let baseRx = try? NSRegularExpression(pattern: "^Field(\\d+)$", options: .caseInsensitive)
 
         for (k, v) in taskObj {
@@ -206,31 +326,32 @@ enum IntraCustomFieldsLogic {
             if let dispRx,
                let m = dispRx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
                let fid = Int((k as NSString).substring(with: m.range(at: 1))),
-               !(v is [String: Any]), !(v is [Any]) {
-                let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty && s.lowercased() != "<null>" {
-                    result[fid] = s
-                }
+               let text = extractValueTextFromAny(v) {
+                result[fid] = text
                 continue
             }
             if let baseRx,
                let m = baseRx.firstMatch(in: k, range: NSRange(k.startIndex..., in: k)),
-               let fid = Int((k as NSString).substring(with: m.range(at: 1))) {
-                if let dict = v as? [String: Any] {
-                    let named = (dict["Name"] as? String) ?? (dict["Text"] as? String) ?? (dict["Title"] as? String) ?? ""
-                    let clean = named.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !clean.isEmpty { result[fid] = clean }
-                } else if let arr = v as? [Any] {
-                    let parts: [String] = arr.compactMap { el in
-                        if let d = el as? [String: Any] {
-                            let s = ((d["Name"] as? String) ?? (d["Text"] as? String) ?? (d["Title"] as? String) ?? "")
-                                .trimmingCharacters(in: .whitespacesAndNewlines)
-                            return s.isEmpty ? nil : s
+               let fid = Int((k as NSString).substring(with: m.range(at: 1))),
+               (v is [String: Any] || v is [Any]),
+               let text = extractValueTextFromAny(v) {
+                result[fid] = text
+            }
+        }
+
+        for arrKey in ["FieldValues", "CustomFields", "Attributes", "Fields", "TaskTypeFieldsData"] {
+            guard let arr = taskObj[arrKey] as? [[String: Any]] else { continue }
+            for item in arr {
+                guard let fid = anyToInt(item["Id"]) ?? anyToInt(item["FieldId"]) ?? anyToInt(item["TaskTypeFieldId"]),
+                      result[fid] == nil else { continue }
+                for dk in ["DisplayValue", "Name", "Text", "Title"] {
+                    if let s = item[dk] as? String {
+                        let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !clean.isEmpty {
+                            result[fid] = clean
+                            break
                         }
-                        let s = String(describing: el).trimmingCharacters(in: .whitespacesAndNewlines)
-                        return s.isEmpty ? nil : s
                     }
-                    if !parts.isEmpty { result[fid] = parts.joined(separator: ", ") }
                 }
             }
         }
@@ -297,7 +418,13 @@ enum IntraCustomFieldsLogic {
         fieldDefs: [TaskTypeFieldDef],
         fieldValues: [Int: String],
         displayOverrides: [Int: String] = [:],
-        fallbackCompanyName: String = ""
+        fallbackCompanyName: String = "",
+        fallbackAddress: String = "",
+        fallbackDeviceModel: String = "",
+        fallbackDeviceSerial: String = "",
+        fallbackWhatToDo: String = "",
+        fallbackContactName: String = "",
+        fallbackContactPhone: String = ""
     ) -> TicketCustomFieldsMeta {
         let warehouseField = fieldDefs.first {
             let n = normalizeName($0.name)
@@ -352,43 +479,65 @@ enum IntraCustomFieldsLogic {
 
         let clientField = fieldDefs.first {
             let n = normalizeName($0.name)
-            return n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо")
+            return n == "юридические лица" || n.contains("юридические лица") || n.contains("юридическое лицо") || n.contains("юр. лицо") || n.contains("юр лицо")
+        } ?? fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "клиент" || n == "контрагент" || n == "организация" || n == "заказчик" || n.contains("наименование организации") || n.contains("название организации")
         }
         let addressField = fieldDefs.first {
             let n = normalizeName($0.name)
             return n == "полный адрес" || n.contains("полный адрес")
-        } ?? fieldDefs.first { normalizeName($0.name) == "адрес" }
+        } ?? fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n == "адрес" || n.contains("адрес объекта") || n.contains("адрес клиента") || n.contains("адрес установки") || n.contains("фактический адрес")
+        }
         let modelField = fieldDefs.first {
             let n = normalizeName($0.name)
             return n == "модель аппарата" || n.contains("модель аппарата")
         } ?? fieldDefs.first {
             let n = normalizeName($0.name)
-            return n.contains("модель оборудования") || n == "модель"
+            return n.contains("модель оборудования") || n.contains("модель устройства") || n == "модель" || n == "оборудование" || n == "аппарат"
         }
         let serialField = fieldDefs.first {
             let n = normalizeName($0.name)
             return n == "серийный номер (важно)" || n.contains("серийный номер (важно)")
         } ?? fieldDefs.first {
             let n = normalizeName($0.name)
-            return n == "серийный номер" || n.contains("серийный номер")
+            return n == "серийный номер" || n.contains("серийный номер") || n.contains("серийный №") || n == "s/n" || n == "с/н" || n.contains("серийник")
         }
         let whatToDoField = fieldDefs.first {
             let n = normalizeName($0.name)
             return n == "итог исследования проблемы" || n.contains("итог исследования проблемы")
-        } ?? fieldDefs.first { normalizeName($0.name).contains("итог исследования") }
+        } ?? fieldDefs.first {
+            let n = normalizeName($0.name)
+            return n.contains("итог исследования") || n.contains("суть проблемы") || n == "что сделать"
+        }
         let contactNameField = fieldDefs.first {
             let n = normalizeName($0.name)
             return !n.contains("инженер") && !n.contains("исполнитель") &&
-                (n == "фио" || n.contains("фио контакт") || n == "контактное лицо")
+                (n == "фио" || n.contains("фио контакт") || n.contains("фио заявит") || n.contains("фио клиент") || n == "контактное лицо" || n.contains("контактное лицо"))
         }
         let contactPhoneField = fieldDefs.first {
             let n = normalizeName($0.name)
             return !n.contains("инженер") && !n.contains("исполнитель") &&
-                (n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n == "телефон")
+                (n == "номер телефона" || n.contains("номер телефона") || n.contains("телефон контакт") || n.contains("контактный телефон") || n.contains("телефон заявит") || n == "телефон")
         }
 
-        let resolvedClient = resolveInfoDisplayText(fieldDef: clientField, fieldValues: fieldValues, displayOverrides: displayOverrides)
-        let clientFinal = resolvedClient.isEmpty ? fallbackCompanyName.trimmingCharacters(in: .whitespacesAndNewlines) : resolvedClient
+        func pickWithFallback(_ primary: String, _ fallback: String) -> String {
+            let p = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+            return p.isEmpty ? fallback.trimmingCharacters(in: .whitespacesAndNewlines) : p
+        }
+
+        let initialBw: String = {
+            guard let f = bwCounterField, let raw = fieldValues[f.id] else { return "" }
+            let norm = TaskSaveValidator.normalizeCounterDigits(raw)
+            return TaskSaveValidator.isValidCounter(norm) ? norm : ""
+        }()
+        let initialColor: String = {
+            guard let f = colorCounterField, let raw = fieldValues[f.id] else { return "" }
+            let norm = TaskSaveValidator.normalizeCounterDigits(raw)
+            return TaskSaveValidator.isValidCounter(norm) ? norm : ""
+        }()
 
         return TicketCustomFieldsMeta(
             typeId: typeId,
@@ -402,13 +551,15 @@ enum IntraCustomFieldsLogic {
             bwCounterField: bwCounterField,
             colorCounterField: colorCounterField,
             initialFieldValues: fieldValues,
-            clientName: clientFinal,
-            fullAddress: resolveInfoDisplayText(fieldDef: addressField, fieldValues: fieldValues, displayOverrides: displayOverrides),
-            deviceModel: resolveInfoDisplayText(fieldDef: modelField, fieldValues: fieldValues, displayOverrides: displayOverrides),
-            deviceSerial: resolveInfoDisplayText(fieldDef: serialField, fieldValues: fieldValues, displayOverrides: displayOverrides),
-            whatToDo: resolveInfoDisplayText(fieldDef: whatToDoField, fieldValues: fieldValues, displayOverrides: displayOverrides),
-            contactName: resolveInfoDisplayText(fieldDef: contactNameField, fieldValues: fieldValues, displayOverrides: displayOverrides),
-            contactPhone: resolveInfoDisplayText(fieldDef: contactPhoneField, fieldValues: fieldValues, displayOverrides: displayOverrides)
+            initialBwCounter: initialBw,
+            initialColorCounter: initialColor,
+            clientName: pickWithFallback(resolveInfoDisplayText(fieldDef: clientField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackCompanyName),
+            fullAddress: pickWithFallback(resolveInfoDisplayText(fieldDef: addressField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackAddress),
+            deviceModel: pickWithFallback(resolveInfoDisplayText(fieldDef: modelField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackDeviceModel),
+            deviceSerial: pickWithFallback(resolveInfoDisplayText(fieldDef: serialField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackDeviceSerial),
+            whatToDo: pickWithFallback(resolveInfoDisplayText(fieldDef: whatToDoField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackWhatToDo),
+            contactName: pickWithFallback(resolveInfoDisplayText(fieldDef: contactNameField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackContactName),
+            contactPhone: pickWithFallback(resolveInfoDisplayText(fieldDef: contactPhoneField, fieldValues: fieldValues, displayOverrides: displayOverrides), fallbackContactPhone)
         )
     }
 

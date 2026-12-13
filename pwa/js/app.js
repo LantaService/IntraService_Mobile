@@ -648,6 +648,12 @@ async function openTicketDetail(taskId) {
   state.serialSourceLabel = '';
   state.serialMatchesTicket = null;
   state.serialMatchNote = '';
+  state.counterEditedByUser = false;
+  state.colorCounterEditedByUser = false;
+  state.serialEditedByUser = false;
+  state.serverOcrSignature = '';
+  state.serverOcrRunning = false;
+  state.serverOcrCropTarget = null;
   state.noAccess = false;
   state.isInfoExpanded = true;
   state.isStatusExpanded = true;
@@ -675,6 +681,9 @@ async function openTicketDetail(taskId) {
     state.counterSourceLabel = queued.counterValue ? 'MANUAL' : '';
     state.colorCounterValue = queued.colorCounterValue || '';
     state.showColorCounter = Boolean(queued.colorCounterValue);
+    state.counterEditedByUser = Boolean(queued.counterValue);
+    state.colorCounterEditedByUser = Boolean(queued.colorCounterValue);
+    state.serialEditedByUser = Boolean(queued.serialNumber);
     updateSerialWithTicketCheck(queued.serialNumber || '', queued.serialNumber ? 'MANUAL' : '');
     state.markAsRepaired = Boolean(queued.newStatusId);
     state.noAccess = Boolean(queued.noAccess);
@@ -742,6 +751,77 @@ async function reloadDetailPreservingEdits() {
   } finally {
     if (state.currentTaskId === taskId) {
       state.detailLoading = false;
+      render();
+      if (state.detail) {
+        runServerAttachmentsOcrIfNeeded(state.detail);
+      }
+    }
+  }
+}
+
+async function runServerAttachmentsOcrIfNeeded(detail) {
+  if (!detail || state.currentTaskId !== detail.id) return;
+  const needCounter = !state.counterValue && !state.counterEditedByUser;
+  const needSerial = !state.serialNumber && !state.serialEditedByUser;
+  if (!needCounter && !needSerial) return;
+
+  const priorityOrder = ['TEST_LIST', 'CONFIG_LIST', 'AVR'];
+  const orderedDocs = [];
+  for (const docType of priorityOrder) {
+    for (const att of (detail.attachments || [])) {
+      if (att.isImage && PhotoDocumentTypeLock.detectTypeFromFileName(att.name) === docType) {
+        orderedDocs.push({ docType, att });
+      }
+    }
+  }
+  if (orderedDocs.length === 0) return;
+
+  const sig = `${detail.id}|${orderedDocs.map((x) => x.att.id).join(',')}`;
+  if (state.serverOcrSignature === sig || state.serverOcrRunning) return;
+  state.serverOcrSignature = sig;
+  state.serverOcrRunning = true;
+  render();
+
+  try {
+    for (const { docType, att } of orderedDocs) {
+      if (state.currentTaskId !== detail.id) break;
+      const stillNeedCounter = !state.counterValue && !state.counterEditedByUser;
+      const stillNeedSerial = !state.serialNumber && !state.serialEditedByUser;
+      if (!stillNeedCounter && !stillNeedSerial) break;
+
+      let blob;
+      try {
+        blob = await repo.fetchAttachmentBlob(att.id);
+      } catch {
+        continue;
+      }
+      if (!blob || state.currentTaskId !== detail.id) break;
+      if (!state.serverOcrCropTarget || docType === 'AVR') {
+        const prevUrl = state.serverOcrCropTarget?.url;
+        if (prevUrl) {
+          try { URL.revokeObjectURL(prevUrl); } catch {}
+        }
+        state.serverOcrCropTarget = { blob, url: URL.createObjectURL(blob), documentType: docType };
+      }
+
+      const res = await runAvrOcrAnalysis(blob);
+      if (state.currentTaskId !== detail.id) break;
+
+      const sourceCode = docType === 'TEST_LIST'
+        ? 'AUTO_TEST_LIST'
+        : (docType === 'CONFIG_LIST' ? 'AUTO_CONFIG_LIST' : 'AUTO');
+
+      if (res?.counter?.value && !state.counterValue && !state.counterEditedByUser) {
+        state.counterValue = TaskSaveValidator.normalizeCounterDigits(res.counter.value);
+        state.counterSourceLabel = sourceCode;
+      }
+      if (res?.serial?.serialNumber && !state.serialNumber && !state.serialEditedByUser) {
+        updateSerialWithTicketCheck(res.serial.serialNumber, sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode);
+      }
+    }
+  } finally {
+    if (state.currentTaskId === detail.id) {
+      state.serverOcrRunning = false;
       render();
     }
   }
@@ -968,9 +1048,11 @@ function openManualCounterModal(hint = '', isColor = false) {
 }
 
 function openCropCounterModal() {
-  const avrPhoto = state.pendingPhotos.find((p) => p.documentType === 'AVR');
+  const avrPhoto = state.pendingPhotos.find((p) => p.documentType === 'AVR') ||
+    state.pendingPhotos.find((p) => p.documentType === 'TEST_LIST' || p.documentType === 'CONFIG_LIST') ||
+    state.serverOcrCropTarget;
   if (!avrPhoto) {
-    showToast('Сначала приложите фото АВР', 'error');
+    showToast('Сначала приложите фото документа', 'error');
     return;
   }
   const savedTpl = StorageService.loadAvrCropRoiTemplate();
@@ -1130,6 +1212,15 @@ function syncCustomFieldsStateFromDetail(detail) {
   state.warehouseSelectionState = wState;
   state.selectedWarehouseOption = wState.selectedOption;
   state.warehouseAutoSelected = wState.autoSelected;
+
+  if (!state.counterEditedByUser && !state.counterValue && meta.initialBwCounter) {
+    state.counterValue = meta.initialBwCounter;
+    state.counterSourceLabel = 'SERVER_FIELD';
+  }
+  if (!state.colorCounterEditedByUser && !state.colorCounterValue && meta.initialColorCounter) {
+    state.colorCounterValue = meta.initialColorCounter;
+    state.showColorCounter = true;
+  }
 }
 
 function isSkipTestAndCounter() {
@@ -1776,28 +1867,35 @@ function renderPhotoCategoryBlock(docKey, d) {
       : (expectedSn ? `В заявке указан S/N: ${expectedSn}` : 'Определится с тест-листа, ЛК или АВР (либо нажмите для ввода)');
 
     const hasColorCounter = TaskSaveValidator.isValidCounter(state.colorCounterValue);
-    const counterSourceSub = state.counterSourceLabel === 'AUTO_TEST_LIST'
-      ? 'Распознан на тест-листе'
-      : state.counterSourceLabel === 'AUTO_CONFIG_LIST'
-        ? 'Распознан на листе конфигурации'
-        : state.counterSourceLabel === 'AUTO'
-          ? 'Автоматически распознан на фото АВР'
-          : 'Указано инженером вручную';
+    const hasCropPhoto = pendingOfType.length > 0 ||
+      state.pendingPhotos.some((p) => p.documentType === 'TEST_LIST' || p.documentType === 'CONFIG_LIST') ||
+      Boolean(state.serverOcrCropTarget);
+    const counterSourceSub = state.serverOcrRunning
+      ? 'Распознавание счётчика и S/N по документам...'
+      : state.counterSourceLabel === 'SERVER_FIELD'
+        ? 'Загружен из заявки'
+        : state.counterSourceLabel === 'AUTO_TEST_LIST'
+          ? 'Распознан на тест-листе'
+          : state.counterSourceLabel === 'AUTO_CONFIG_LIST'
+            ? 'Распознан на листе конфигурации'
+            : state.counterSourceLabel === 'AUTO'
+              ? 'Автоматически распознан по документам'
+              : 'Указано инженером вручную';
     extrasHtml = `
       <div class="avr-metric-banner ${hasCounter ? 'ok' : 'warn'}" id="avr-counter-banner" role="button" tabindex="0">
         <div class="avr-metric-top">
           <div>
             <span class="avr-metric-label">${state.showColorCounter ? 'Чёрно-белый счётчик' : 'Счётчик копий'}</span>
-            <div class="avr-metric-value">${hasCounter ? esc(groupThousands(state.counterValue)) : 'Не указан'}</div>
+            <div class="avr-metric-value">${state.serverOcrRunning && !hasCounter ? 'Поиск...' : (hasCounter ? esc(groupThousands(state.counterValue)) : 'Не указан')}</div>
             <div class="avr-metric-sub">
-              ${hasCounter ? counterSourceSub : 'Определится с тест-листа, ЛК или АВР (либо нажмите для ввода)'}
+              ${hasCounter || state.serverOcrRunning ? counterSourceSub : 'Определится по тест-листу, ЛК или АВР, либо нажмите для ввода'}
             </div>
           </div>
           <div class="avr-metric-actions">
             <button type="button" class="avr-metric-pill-btn" id="avr-counter-edit-btn" style="color:${hasCounter ? 'var(--emerald-deep)' : 'var(--amber)'};">
               ${svgIcon('edit', 14)} ${hasCounter ? 'Изменить' : 'Ввести'}
             </button>
-            ${pendingOfType.length > 0 ? `<button type="button" class="avr-metric-pill-btn region" id="avr-crop-btn">${svgIcon('crop', 14)} Область</button>` : ''}
+            ${hasCropPhoto ? `<button type="button" class="avr-metric-pill-btn region" id="avr-crop-btn">${svgIcon('crop', 14)} Область</button>` : ''}
           </div>
         </div>
       </div>
@@ -1984,10 +2082,6 @@ function renderDetailBody(d, queued) {
   const resolvedWhatToDo = cf.whatToDo || '';
   const resolvedContactName = cf.contactName || '';
   const resolvedContactPhone = cf.contactPhone || '';
-  const showStatusNotice = Boolean(
-    d.isCurrentlyRepaired ||
-    (!d.canSetRepaired && (d.repairedUnavailableReason || d.availableTransitions?.length > 0))
-  );
 
   const avrTone = readiness.hasAvr ? 'green' : 'gray';
   const testTone = readiness.hasTestList ? 'green' : (readiness.skipTestListAndCounter ? 'blue' : 'gray');
@@ -2033,8 +2127,8 @@ function renderDetailBody(d, queued) {
     }
   })();
 
-  const ctaLabel = queued ? 'Обновить очередь' : (d.isCurrentlyRepaired ? 'Сохранить' : 'Починил');
-  const ctaBtnClass = d.isCurrentlyRepaired ? 'btn-primary' : 'btn-emerald';
+  const ctaLabel = queued ? 'Обновить очередь' : 'Починил';
+  const ctaBtnClass = 'btn-emerald';
 
   return `
     <main class="detail-scroll">
@@ -2101,38 +2195,7 @@ function renderDetailBody(d, queued) {
         ` : ''}
       </section>
 
-      <!-- 2. Optional Status Notice (only when already repaired or intermediate transition needed) -->
-      ${showStatusNotice ? `
-        <section class="card">
-          ${d.isCurrentlyRepaired ? `
-            <div class="banner banner-emerald" style="flex-direction:row;align-items:center;">
-              ${svgIcon('checkCircle', 20)}
-              <strong>Статус «${esc(d.statusName || d.repairedStatusName)}» уже установлен</strong>
-            </div>
-          ` : `
-            <div class="banner banner-warn">
-              ${d.repairedUnavailableReason ? `<strong style="color:var(--amber);">${esc(d.repairedUnavailableReason)}</strong>` : ''}
-              ${d.availableTransitions?.length > 0 ? `
-                <span style="color:var(--text-secondary);">Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:</span>
-                <div class="badges-row">
-                  ${d.availableTransitions.map((st) => {
-                    const isPref = isDirectRepairedEligibleStatus(st.Name);
-                    return `
-                      <button type="button" class="btn btn-sm ${isPref ? 'btn-soft' : 'btn-outline'}"
-                        style="border:1px solid var(--brand-primary);font-weight:${isPref ? '700' : '600'};"
-                        data-transition-id="${st.Id}" data-transition-name="${esc(st.Name)}" ${state.isTransitioningStatus ? 'disabled' : ''}>
-                        ${state.isTransitioningStatus ? 'Перевод...' : `Перевести в «${esc(st.Name)}»`}
-                      </button>
-                    `;
-                  }).join('')}
-                </div>
-              ` : ''}
-            </div>
-          `}
-        </section>
-      ` : ''}
-
-      <!-- 3. AttachmentsCard (Test-List -> Config-List -> AVR below) -->
+      <!-- 2. AttachmentsCard (Test-List -> Config-List -> AVR below) -->
       <section class="card">
         <button type="button" class="collapse-header" id="toggle-docs-btn">
           <span class="card-title-row">
@@ -2189,22 +2252,7 @@ function renderDetailBody(d, queued) {
         ` : ''}
       </section>
 
-      <!-- 4. Comment Card (moved directly below Documents & Photo Report) -->
-      ${d.canComment ? `
-        <section class="card">
-          <div class="card-title-row" style="margin-bottom:10px;">
-            <span class="section-ico">${svgIcon('chat', 20)}</span>
-            <span class="card-title">${!d.isCurrentlyRepaired && d.isCommentRequiredForRepaired ? 'Комментарий к заявке (обязательно)' : 'Комментарий к заявке (необязательно)'}</span>
-          </div>
-          <div class="m3-field" style="margin:0;">
-            <div class="m3-textarea-wrap">
-              <textarea id="comment-textarea" placeholder="Введите комментарий при необходимости...">${esc(state.commentText)}</textarea>
-            </div>
-          </div>
-        </section>
-      ` : ''}
-
-      <!-- 5. Parts Card (optional) -->
+      <!-- 3. Parts Card (optional) -->
       <section class="card">
         ${(() => {
           const filledRows = state.partItems.filter((r) => r.partNumber?.trim() || r.ut?.trim() || r.quantity?.trim()).length;
@@ -2310,7 +2358,22 @@ function renderDetailBody(d, queued) {
         `;
       })() : ''}
 
-      <!-- 7. GeolocationCard (collapsed by default) -->
+      <!-- 5. Comment Card (directly below Warehouse) -->
+      ${d.canComment ? `
+        <section class="card">
+          <div class="card-title-row" style="margin-bottom:10px;">
+            <span class="section-ico">${svgIcon('chat', 20)}</span>
+            <span class="card-title">${!d.isCurrentlyRepaired && d.isCommentRequiredForRepaired ? 'Комментарий к заявке (обязательно)' : 'Комментарий к заявке (необязательно)'}</span>
+          </div>
+          <div class="m3-field" style="margin:0;">
+            <div class="m3-textarea-wrap">
+              <textarea id="comment-textarea" placeholder="Введите комментарий при необходимости...">${esc(state.commentText)}</textarea>
+            </div>
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- 6. GeolocationCard (collapsed by default) -->
       <section class="card">
         <div class="collapse-header">
           <button type="button" id="toggle-geo-btn" style="flex:1;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;min-width:0;">
@@ -2387,28 +2450,28 @@ function renderDetailBody(d, queued) {
         ${!state.isSaving ? `
           <div class="status-icon-row">
             <button type="button" class="status-icon-btn tone-${avrTone} ${state.activeStatusTooltip === 'AVR' ? 'selected' : ''}" data-status-badge="AVR" aria-label="АВР">
-              ${svgIcon('description', 22)}
+              ${svgIcon('description', 17)}
               ${avrTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
             </button>
             <button type="button" class="status-icon-btn tone-${testTone} ${state.activeStatusTooltip === 'TEST_LIST' ? 'selected' : ''}" data-status-badge="TEST_LIST" aria-label="Тест-лист">
-              ${svgIcon('factCheck', 22)}
+              ${svgIcon('factCheck', 17)}
               ${testTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
             </button>
             <button type="button" class="status-icon-btn tone-${counterTone} ${state.activeStatusTooltip === 'COUNTER' ? 'selected' : ''}" data-status-badge="COUNTER" aria-label="Счётчик">
-              ${svgIcon('speed', 22)}
+              ${svgIcon('speed', 17)}
               ${counterTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
             </button>
             <button type="button" class="status-icon-btn tone-${partsTone} ${state.activeStatusTooltip === 'PARTS' ? 'selected' : ''}" data-status-badge="PARTS" aria-label="Товары">
-              ${svgIcon('inventory', 22)}
+              ${svgIcon('inventory', 17)}
               ${partsTone !== 'gray' ? '<span class="status-icon-dot"></span>' : ''}
             </button>
           </div>
         ` : ''}
-        <button type="button" id="save-ticket-btn" class="btn btn-lg btn-full ${ctaBtnClass}"
+        <button type="button" id="save-ticket-btn" class="btn btn-compact-cta btn-full ${ctaBtnClass}"
           ${(!readiness.isReadyToSave || state.isSaving) ? 'disabled' : ''}>
           ${state.isSaving
-            ? `${svgIcon('refresh', 18, 'spin-ico')} ${esc(state.savingStage || 'Сохранение...')}`
-            : `${svgIcon(d.isCurrentlyRepaired ? 'save' : 'checkCircle', 18)} ${esc(ctaLabel)}`}
+            ? `${svgIcon('refresh', 17, 'spin-ico')} ${esc(state.savingStage || 'Сохранение...')}`
+            : `${svgIcon('checkCircle', 17)} ${esc(ctaLabel)}`}
         </button>
       </div>
     </div>
@@ -2585,9 +2648,11 @@ function renderModal() {
     modalRoot.querySelector('#save-counter-btn').onclick = () => {
       const clean = TaskSaveValidator.normalizeCounterDigits(inputEl.value);
       if (isColor) {
+        state.colorCounterEditedByUser = true;
         state.colorCounterValue = clean;
         if (clean) state.showColorCounter = true;
       } else {
+        state.counterEditedByUser = true;
         state.counterValue = clean;
         state.counterSourceLabel = clean ? 'MANUAL' : '';
       }
@@ -2715,6 +2780,7 @@ function renderModal() {
       inputEl.value = expectedFromTicket;
     });
     modalRoot.querySelector('#clear-sn-btn')?.addEventListener('click', () => {
+      state.serialEditedByUser = true;
       updateSerialWithTicketCheck('', '');
       state.modal = null;
       renderModal();
@@ -2722,6 +2788,7 @@ function renderModal() {
     });
     modalRoot.querySelector('#open-sn-scanner-from-manual').onclick = openSerialCameraScanner;
     modalRoot.querySelector('#save-sn-btn').onclick = () => {
+      state.serialEditedByUser = true;
       updateSerialWithTicketCheck(inputEl.value, 'MANUAL');
       state.modal = null;
       renderModal();
@@ -3243,6 +3310,7 @@ function bindEvents() {
     });
     document.getElementById('avr-color-edit-btn')?.addEventListener('click', () => openManualCounterModal('', true));
     document.getElementById('avr-color-remove-btn')?.addEventListener('click', () => {
+      state.colorCounterEditedByUser = true;
       state.showColorCounter = false;
       state.colorCounterValue = '';
       render();

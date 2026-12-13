@@ -35,6 +35,8 @@ import {
   computeUnifiedTicketBucketsAndSearch,
   mergeActiveWithAppCompletedRepaired,
   mergeStatusMaps,
+  mergeTaskTypeFields,
+  needsTaskTypeOptionsFetch,
   parsePaginator,
   parsePartRowsFromFields,
   parseTaskStatusesFlexible,
@@ -251,8 +253,8 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.10.0'));
-  assert.ok(swJs.includes("'intra-pwa-2.10.0"));
+  assert.ok(indexHtml.includes('?v=2.10.1'));
+  assert.ok(swJs.includes("'intra-pwa-2.10.1"));
   assert.ok(swJs.includes('./js/telemetry.js'));
   assert.ok(swJs.includes("cache: 'no-cache'"));
   assert.ok(swJs.includes('notificationclick'));
@@ -810,6 +812,66 @@ test('2.10.0 structured ticket info fields resolve combo/text and bottom Поч�
   });
   assert.equal(ready.isReadyToSave, true);
   assert.deepEqual(ready.missingItems(), []);
+});
+
+test('2.10.1 flexible XML attributes, CDATA, FieldValues array, TaskTypes plural and counter hydration', () => {
+  const raw = {
+    Task: {
+      Id: 664289,
+      Data: '<Data><field id="1226" /><field id="1227" /><field id="302" name="Полный адрес" type="1"><![CDATA[Москва, ул. Ленина, 10]]></field><field id="303" value="Kyocera M2040dn" /><field id="1307" /><Field4024>2920</Field4024></Data>',
+      Field4025: 145,
+      FieldValues: [
+        { FieldId: 304, Value: 'VNC3B65037' },
+        { FieldId: 301, Value: '501', DisplayValue: 'ООО ЛантаСервис' }
+      ]
+    },
+    TaskTypes: [
+      {
+        Id: 12,
+        TaskTypeFields: [
+          { Id: 301, Name: 'Юридические лица', FieldTypeId: 5, TaskTypeComboBoxes: [] },
+          { Id: 302, Name: 'Полный адрес', FieldTypeId: 1 },
+          { Id: 303, Name: 'Модель аппарата', FieldTypeId: 1 },
+          { Id: 304, Name: 'Серийный номер (важно)', FieldTypeId: 1 },
+          { Id: 4024, Name: 'Счётчик ч/б', FieldTypeId: 2 },
+          { Id: 4025, Name: 'Цветной счётчик', FieldTypeId: 2 }
+        ]
+      }
+    ]
+  };
+  const defs = parseTaskTypeFields(raw, 12);
+  assert.equal(defs.length, 6);
+  assert.equal(needsTaskTypeOptionsFetch(defs), true);
+
+  const merged = mergeTaskTypeFields(defs, [
+    { id: 301, name: 'Юридические лица', fieldTypeId: 5, options: [{ id: 501, name: 'ООО ЛантаСервис' }] }
+  ]);
+  assert.equal(needsTaskTypeOptionsFetch(merged), false);
+
+  const vals = extractCustomFieldValues(raw);
+  assert.equal(vals[1226], undefined);
+  assert.equal(vals[1227], undefined);
+  assert.equal(vals[1307], undefined);
+  const overrides = extractCustomFieldDisplayOverrides(raw);
+  const meta = resolveCustomFieldsMeta({
+    typeId: 12,
+    serviceId: 3,
+    fieldDefs: merged,
+    fieldValues: vals,
+    displayOverrides: overrides,
+    fallbackWhatToDo: 'Замена термоблока',
+    fallbackContactName: 'Иванов Иван',
+    fallbackContactPhone: '+79001112233'
+  });
+  assert.equal(meta.clientName, 'ООО ЛантаСервис');
+  assert.equal(meta.fullAddress, 'Москва, ул. Ленина, 10');
+  assert.equal(meta.deviceModel, 'Kyocera M2040dn');
+  assert.equal(meta.deviceSerial, 'VNC3B65037');
+  assert.equal(meta.whatToDo, 'Замена термоблока');
+  assert.equal(meta.contactName, 'Иванов Иван');
+  assert.equal(meta.contactPhone, '+79001112233');
+  assert.equal(meta.initialBwCounter, '2920');
+  assert.equal(meta.initialColorCounter, '145');
 });
 
 test('all PWA JS modules and service worker pass node --check syntax validation', () => {

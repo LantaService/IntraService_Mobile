@@ -685,6 +685,9 @@ final class IntraLogicTests: XCTestCase {
         ]
         let defs = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson)
         let vals = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
+        XCTAssertNil(vals[1226])
+        XCTAssertNil(vals[1227])
+        XCTAssertNil(vals[1307])
         let overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
         let meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
             typeId: 12,
@@ -716,5 +719,74 @@ final class IntraLogicTests: XCTestCase {
         )
         XCTAssertTrue(ready.isReadyToSave)
         XCTAssertTrue(ready.missingItems().isEmpty)
+    }
+
+    func testFlexibleXmlCdataFieldValuesAndCounterHydration() {
+        let rootJson: [String: Any] = [
+            "Task": [
+                "Id": 664289,
+                "Data": "<Data><field id=\"1226\" /><field id=\"1227\" /><field id=\"302\" name=\"Полный адрес\" type=\"1\"><![CDATA[Москва, ул. Ленина, 10]]></field><field id=\"303\" value=\"Kyocera M2040dn\" /><field id=\"1307\" /><Field4024>2920</Field4024></Data>",
+                "Field4025": 145,
+                "FieldValues": [
+                    ["FieldId": 304, "Value": "VNC3B65037"],
+                    ["FieldId": 301, "Value": "501", "DisplayValue": "ООО ЛантаСервис"]
+                ]
+            ],
+            "TaskTypes": [
+                [
+                    "Id": 12,
+                    "TaskTypeFields": [
+                        ["Id": 301, "Name": "Юридические лица", "FieldTypeId": 5, "TaskTypeComboBoxes": []],
+                        ["Id": 302, "Name": "Полный адрес", "FieldTypeId": 1],
+                        ["Id": 303, "Name": "Модель аппарата", "FieldTypeId": 1],
+                        ["Id": 304, "Name": "Серийный номер (важно)", "FieldTypeId": 1],
+                        ["Id": 4024, "Name": "Счётчик ч/б", "FieldTypeId": 2],
+                        ["Id": 4025, "Name": "Цветной счётчик", "FieldTypeId": 2]
+                    ]
+                ]
+            ]
+        ]
+        let defs = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: rootJson, preferredTypeId: 12)
+        XCTAssertEqual(defs.count, 6)
+        XCTAssertTrue(IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(defs))
+
+        let merged = IntraCustomFieldsLogic.mergeTaskTypeFields(
+            primary: defs,
+            secondary: [
+                TaskTypeFieldDef(
+                    id: 301,
+                    name: "Юридические лица",
+                    fieldTypeId: 5,
+                    options: [TaskTypeComboBoxOption(id: 501, name: "ООО ЛантаСервис")]
+                )
+            ]
+        )
+        XCTAssertFalse(IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(merged))
+
+        let vals = IntraCustomFieldsLogic.extractCustomFieldValues(rootJson: rootJson)
+        XCTAssertNil(vals[1226])
+        XCTAssertNil(vals[1227])
+        XCTAssertNil(vals[1307])
+        let overrides = IntraCustomFieldsLogic.extractCustomFieldDisplayOverrides(rootJson: rootJson)
+        let meta = IntraCustomFieldsLogic.resolveCustomFieldsMeta(
+            typeId: 12,
+            serviceId: 3,
+            typeName: "Выездной",
+            fieldDefs: merged,
+            fieldValues: vals,
+            displayOverrides: overrides,
+            fallbackWhatToDo: "Замена термоблока",
+            fallbackContactName: "Иванов Иван",
+            fallbackContactPhone: "+79001112233"
+        )
+        XCTAssertEqual(meta.clientName, "ООО ЛантаСервис")
+        XCTAssertEqual(meta.fullAddress, "Москва, ул. Ленина, 10")
+        XCTAssertEqual(meta.deviceModel, "Kyocera M2040dn")
+        XCTAssertEqual(meta.deviceSerial, "VNC3B65037")
+        XCTAssertEqual(meta.whatToDo, "Замена термоблока")
+        XCTAssertEqual(meta.contactName, "Иванов Иван")
+        XCTAssertEqual(meta.contactPhone, "+79001112233")
+        XCTAssertEqual(meta.initialBwCounter, "2920")
+        XCTAssertEqual(meta.initialColorCounter, "145")
     }
 }

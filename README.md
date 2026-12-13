@@ -4,7 +4,7 @@
 
 Построено на современном стеке (**Kotlin + Jetpack Compose + Material 3 + CameraX + ML Kit**) с акцентом на минимальный вес APK, плавные анимации, защищённое хранение учётных данных и надёжную работу на мобильных и Wi-Fi сетях.
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.10.0`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.10.1`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
 - **Веб-версия PWA для iPhone (бесплатно, без слета каждые 7 дней)**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 
 ---
@@ -26,14 +26,19 @@
 ### 2. Нативное iOS-приложение `.ipa` (SwiftUI + Apple Vision + облачная сборка macOS-15)
 Исходники на **SwiftUI / VisionKit / Apple Vision** находятся в каталоге [`ios/`](ios/) и автоматически компилируются на облачном Mac (`macos-15`) через workflow [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml):
 - **Бесплатная установка без Mac (SideStore / AltStore / Sideloadly)**:
-  - Скачайте `IntraService-Mobile-iOS-2.10.0.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
+  - Скачайте `IntraService-Mobile-iOS-2.10.1.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
   - При установке с бесплатным Apple ID переподпись выполняется раз в 7 дней прямо на iPhone по Wi-Fi через SideStore.
 - **Корпоративная подпись Ad Hoc / TestFlight ($99/год Apple Developer)**:
   - Добавьте секреты репозитория `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` и запустите workflow `Build IntraService Mobile iOS (.ipa)` с параметром `signing_mode = adhoc` или `appstore`.
 
 ---
 
-## Возможности (версия 2.10.0)
+## Возможности (версия 2.10.1)
+
+- **Исправление чтения полей заявки, авто-OCR серверных вложений и компактная панель «Починил» (`2.10.1`, Android, iOS, PWA)**:
+  - Расширен парсер полей IntraService: добавлен `include=...,user`, поддержка XML-атрибутов `<field ...>`, `CDATA`, массивов `FieldValues`/`TaskTypes`, дозагрузка справочников `api/tasktype` и резервные значения из стандартных полей заявки (`Users`, `Company`, `Assets`, `Description`, `Creator`).
+  - Автозаполнение счётчика и серийного номера: при открытии заявки считываются сохранённые поля счётчиков, а при наличии серверных вложений (`Тест-лист`, `Лист конфигурации`, `АВР`) автоматически запускается OCR по серверным изображениям; кнопка «Область» также работает с серверными файлами.
+  - Убран 2-й блок «Статус „Починил“ уже установлен», блок «Комментарий к заявке» перенесён под «Склад (Инженер ОТС)», нижняя кнопка всегда называется **«Починил»**, а иконки статусов и кнопка сделаны компактными.
 
 - **Обновлённая карточка заявки, кнопка «Починил» и стилизованные иконки-индикаторы (`2.10.0`, Android, iOS, PWA)**:
   - В блоке «Информация о заявке» выводятся 8 ключевых полей из IntraService: **Клиент** («Юридические лица»), **Срок**, **Адрес** («Полный адрес» с переходом на карту), **Модель аппарата**, **Серийный номер аппарата** («Серийный номер (важно)»), **Что сделать** («Итог исследования проблемы»), **Контактное лицо** («ФИО») и **Телефон контактного лица** («Номер телефона» с быстрым звонком).

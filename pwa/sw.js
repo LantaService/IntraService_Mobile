@@ -1,4 +1,4 @@
-const CACHE_NAME = 'intra-pwa-2.10.0-1';
+const CACHE_NAME = 'intra-pwa-2.10.1-1';
 
 const PRECACHE_URLS = [
   './',

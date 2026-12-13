@@ -884,31 +884,103 @@ function normalizeCustomFieldName(raw) {
     .toLowerCase();
 }
 
-export function parseTaskTypeFields(rawJson) {
+export function parseTaskTypeFields(rawJson, preferredTypeId = null) {
   if (!rawJson || typeof rawJson !== 'object') return [];
-  const taskType = rawJson.TaskType || rawJson.taskType || rawJson;
-  const arr = taskType?.TaskTypeFields || rawJson.TaskTypeFields || rawJson.Data || [];
+  const taskTypesArr = Array.isArray(rawJson.TaskTypes) ? rawJson.TaskTypes : (Array.isArray(rawJson.taskTypes) ? rawJson.taskTypes : null);
+  const taskTypeFromArr = taskTypesArr
+    ? (preferredTypeId != null ? taskTypesArr.find((t) => Number(t?.Id) === Number(preferredTypeId)) : null) || taskTypesArr[0]
+    : null;
+  const taskType = rawJson.TaskType || rawJson.taskType || taskTypeFromArr || rawJson;
+  const arr = taskType?.TaskTypeFields || taskType?.Fields || rawJson.TaskTypeFields || rawJson.Fields || rawJson.Data || [];
   if (!Array.isArray(arr)) return [];
   return arr
-    .filter((f) => f && f.Id != null)
-    .map((f) => ({
-      id: Number(f.Id),
-      name: String(f.Name || ''),
-      fieldTypeId: Number(f.FieldTypeId || 1),
-      isRequired: Boolean(f.IsRequired),
-      defaultValue: String(f.DefaultValue || ''),
-      rights: Number(f.Rights || 0),
-      options: Array.isArray(f.TaskTypeComboBoxes)
-        ? f.TaskTypeComboBoxes
-            .filter((o) => o && o.Id != null && String(o.Name || '').trim())
-            .map((o) => ({
-              id: Number(o.Id),
-              name: String(o.Name || '').trim(),
-              parentId: o.ParentId != null ? Number(o.ParentId) : null,
-              path: String(o.Path || '')
-            }))
-        : []
-    }));
+    .filter((f) => f && (f.Id != null || f.FieldId != null || f.TaskTypeFieldId != null))
+    .map((f) => {
+      const combos = f.TaskTypeComboBoxes || f.ComboBoxes || f.Options || [];
+      return {
+        id: Number(f.Id ?? f.FieldId ?? f.TaskTypeFieldId),
+        name: String(f.Name || f.Title || f.Caption || ''),
+        fieldTypeId: Number(f.FieldTypeId || 1),
+        isRequired: Boolean(f.IsRequired),
+        defaultValue: String(f.DefaultValue || ''),
+        rights: Number(f.Rights || 0),
+        options: Array.isArray(combos)
+          ? combos
+              .filter((o) => o && o.Id != null && String(o.Name || o.Text || o.Title || '').trim())
+              .map((o) => ({
+                id: Number(o.Id),
+                name: String(o.Name || o.Text || o.Title || '').trim(),
+                parentId: o.ParentId != null ? Number(o.ParentId) : null,
+                path: String(o.Path || '')
+              }))
+          : []
+      };
+    });
+}
+
+export function needsTaskTypeOptionsFetch(defs) {
+  if (!Array.isArray(defs) || defs.length === 0) return true;
+  return defs.some((d) => {
+    const n = normalizeCustomFieldName(d?.name);
+    return (!Array.isArray(d?.options) || d.options.length === 0) &&
+      (Number(d?.fieldTypeId) === 5 || n.includes('инженер отс') || n.includes('юридическ'));
+  });
+}
+
+export function mergeTaskTypeFields(primary, secondary) {
+  const p = Array.isArray(primary) ? primary : [];
+  const s = Array.isArray(secondary) ? secondary : [];
+  if (p.length === 0) return s;
+  if (s.length === 0) return p;
+  const byId = new Map();
+  for (const item of p) byId.set(item.id, item);
+  for (const item of s) {
+    const prev = byId.get(item.id);
+    if (!prev) {
+      byId.set(item.id, item);
+    } else {
+      byId.set(item.id, {
+        ...prev,
+        name: prev.name || item.name,
+        options: prev.options?.length ? prev.options : (item.options || []),
+        defaultValue: prev.defaultValue || item.defaultValue
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function stripCdata(raw) {
+  const m = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(String(raw || ''));
+  return m ? m[1] : String(raw || '');
+}
+
+function decodeXmlBasic(raw) {
+  return stripCdata(raw)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+function extractValueTextFromAny(v) {
+  if (v == null) return '';
+  if (typeof v !== 'object') {
+    const t = String(v).trim();
+    return t && t.toLowerCase() !== 'null' ? t : '';
+  }
+  if (Array.isArray(v)) {
+    return v.map(extractValueTextFromAny).filter(Boolean).join(', ');
+  }
+  for (const k of ['DisplayValue', 'Name', 'Text', 'Title', 'Caption', 'StringValue', 'Value']) {
+    if (v[k] != null && typeof v[k] !== 'object') {
+      const t = String(v[k]).trim();
+      if (t && t.toLowerCase() !== 'null') return t;
+    }
+  }
+  return v.Id != null ? String(v.Id) : '';
 }
 
 export function extractCustomFieldValues(rawJson) {
@@ -917,25 +989,50 @@ export function extractCustomFieldValues(rawJson) {
   const taskObj = rawJson.Task || rawJson;
   const dataXml = String(taskObj?.Data || '');
   if (dataXml) {
-    const rx = /<field\s+id="(\d+)"\s*>([\s\S]*?)<\/field>/gi;
+    const tokenRx = /<field\b([^>]*)\/>|<field\b([^>]*)>([\s\S]*?)<\/field>/gi;
+    const idRx = /\bid=["'](\d+)["']/i;
+    const valRx = /\b(?:displayvalue|value|text|name)=["']([^"']+)["']/i;
     let m;
-    while ((m = rx.exec(dataXml)) !== null) {
+    while ((m = tokenRx.exec(dataXml)) !== null) {
+      if (m[1] != null) {
+        const idm = idRx.exec(m[1]);
+        const vm = valRx.exec(m[1]);
+        if (idm && vm) {
+          const decoded = decodeXmlBasic(vm[1]);
+          if (decoded) out[Number(idm[1])] = decoded;
+        }
+      } else if (m[2] != null) {
+        const idm = idRx.exec(m[2]);
+        if (idm) {
+          const decoded = decodeXmlBasic(m[3] || '');
+          if (decoded) out[Number(idm[1])] = decoded;
+        }
+      }
+    }
+    const directRx = /<Field(\d+)\b[^>/]*>([\s\S]*?)<\/Field\1>/gi;
+    while ((m = directRx.exec(dataXml)) !== null) {
       const fid = Number(m[1]);
-      const decoded = m[2]
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'")
-        .trim();
+      if (out[fid]) continue;
+      const decoded = decodeXmlBasic(m[2]);
       if (decoded) out[fid] = decoded;
     }
   }
   for (const [k, v] of Object.entries(taskObj || {})) {
     const m = /^Field(\d+)$/i.exec(k);
-    if (!m || v == null || typeof v === 'object') continue;
-    const text = String(v).trim();
+    if (!m || v == null) continue;
+    const text = extractValueTextFromAny(v);
     if (text) out[Number(m[1])] = text;
+  }
+  for (const key of ['FieldValues', 'CustomFields', 'Attributes', 'Fields', 'TaskTypeFieldsData']) {
+    const arr = taskObj?.[key];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const fid = Number(item.Id ?? item.FieldId ?? item.TaskTypeFieldId);
+      if (!Number.isFinite(fid) || out[fid]) continue;
+      const text = extractValueTextFromAny(item.Value ?? item.StringValue ?? item.DisplayValue ?? item.Text ?? item.Name);
+      if (text) out[fid] = text;
+    }
   }
   return out;
 }
@@ -945,24 +1042,27 @@ export function extractCustomFieldDisplayOverrides(rawJson) {
   if (!rawJson || typeof rawJson !== 'object') return out;
   const taskObj = rawJson.Task || rawJson;
   for (const [k, v] of Object.entries(taskObj || {})) {
-    const dispM = /^Field(\d+)(?:Name|Text|Display|Title)$/i.exec(k);
-    if (dispM && v != null && typeof v !== 'object') {
-      const t = String(v).trim();
+    const dispM = /^Field(\d+)(?:Name|Text|Display|DisplayValue|Title)$/i.exec(k);
+    if (dispM && v != null) {
+      const t = extractValueTextFromAny(v);
       if (t) out[Number(dispM[1])] = t;
       continue;
     }
     const baseM = /^Field(\d+)$/i.exec(k);
     if (!baseM || v == null || typeof v !== 'object') continue;
     const fid = Number(baseM[1]);
-    if (Array.isArray(v)) {
-      const parts = v
-        .map((el) => (el && typeof el === 'object' ? (el.Name || el.Text || el.Title || '') : String(el ?? '')))
-        .map((s) => String(s).trim())
-        .filter(Boolean);
-      if (parts.length > 0) out[fid] = parts.join(', ');
-    } else {
-      const named = String(v.Name || v.Text || v.Title || '').trim();
-      if (named) out[fid] = named;
+    const named = extractValueTextFromAny(v);
+    if (named) out[fid] = named;
+  }
+  for (const key of ['FieldValues', 'CustomFields', 'Attributes', 'Fields', 'TaskTypeFieldsData']) {
+    const arr = taskObj?.[key];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const fid = Number(item.Id ?? item.FieldId ?? item.TaskTypeFieldId);
+      if (!Number.isFinite(fid) || out[fid]) continue;
+      const disp = String(item.DisplayValue || item.Name || item.Text || item.Title || '').trim();
+      if (disp) out[fid] = disp;
     }
   }
   return out;
@@ -1012,7 +1112,13 @@ export function resolveCustomFieldsMeta({
   fieldDefs = [],
   fieldValues = {},
   displayOverrides = {},
-  fallbackCompanyName = ''
+  fallbackCompanyName = '',
+  fallbackAddress = '',
+  fallbackDeviceModel = '',
+  fallbackDeviceSerial = '',
+  fallbackWhatToDo = '',
+  fallbackContactName = '',
+  fallbackContactPhone = ''
 } = {}) {
   const defs = Array.isArray(fieldDefs) ? fieldDefs : [];
   const warehouseField = defs.find((f) => {
@@ -1060,40 +1166,54 @@ export function resolveCustomFieldsMeta({
 
   const clientField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
-    return n === 'юридические лица' || n.includes('юридические лица') || n.includes('юридическое лицо');
+    return n === 'юридические лица' || n.includes('юридические лица') || n.includes('юридическое лицо') || n.includes('юр. лицо') || n.includes('юр лицо');
+  }) || defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'клиент' || n === 'контрагент' || n === 'организация' || n === 'заказчик' || n.includes('наименование организации') || n.includes('название организации');
   }) || null;
   const addressField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return n === 'полный адрес' || n.includes('полный адрес');
-  }) || defs.find((f) => normalizeCustomFieldName(f.name) === 'адрес') || null;
+  }) || defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n === 'адрес' || n.includes('адрес объекта') || n.includes('адрес клиента') || n.includes('адрес установки') || n.includes('фактический адрес');
+  }) || null;
   const modelField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return n === 'модель аппарата' || n.includes('модель аппарата');
   }) || defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
-    return n.includes('модель оборудования') || n === 'модель';
+    return n.includes('модель оборудования') || n.includes('модель устройства') || n === 'модель' || n === 'оборудование' || n === 'аппарат';
   }) || null;
   const serialField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return n === 'серийный номер (важно)' || n.includes('серийный номер (важно)');
   }) || defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
-    return n === 'серийный номер' || n.includes('серийный номер');
+    return n === 'серийный номер' || n.includes('серийный номер') || n.includes('серийный №') || n === 's/n' || n === 'с/н' || n.includes('серийник');
   }) || null;
   const whatToDoField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return n === 'итог исследования проблемы' || n.includes('итог исследования проблемы');
-  }) || defs.find((f) => normalizeCustomFieldName(f.name).includes('итог исследования')) || null;
+  }) || defs.find((f) => {
+    const n = normalizeCustomFieldName(f.name);
+    return n.includes('итог исследования') || n.includes('суть проблемы') || n === 'что сделать';
+  }) || null;
   const contactNameField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return !n.includes('инженер') && !n.includes('исполнитель') &&
-      (n === 'фио' || n.includes('фио контакт') || n === 'контактное лицо');
+      (n === 'фио' || n.includes('фио контакт') || n.includes('фио заявит') || n.includes('фио клиент') || n === 'контактное лицо' || n.includes('контактное лицо'));
   }) || null;
   const contactPhoneField = defs.find((f) => {
     const n = normalizeCustomFieldName(f.name);
     return !n.includes('инженер') && !n.includes('исполнитель') &&
-      (n === 'номер телефона' || n.includes('номер телефона') || n.includes('телефон контакт') || n === 'телефон');
+      (n === 'номер телефона' || n.includes('номер телефона') || n.includes('телефон контакт') || n.includes('контактный телефон') || n.includes('телефон заявит') || n === 'телефон');
   }) || null;
+
+  const rawBw = bwCounterField ? String(fieldValues?.[bwCounterField.id] || '').replace(/\D/g, '') : '';
+  const initialBwCounter = rawBw.length >= 1 && rawBw.length <= 9 ? rawBw : '';
+  const rawColor = colorCounterField ? String(fieldValues?.[colorCounterField.id] || '').replace(/\D/g, '') : '';
+  const initialColorCounter = rawColor.length >= 1 && rawColor.length <= 9 ? rawColor : '';
 
   return {
     typeId,
@@ -1107,13 +1227,15 @@ export function resolveCustomFieldsMeta({
     bwCounterField,
     colorCounterField,
     initialFieldValues: fieldValues || {},
+    initialBwCounter,
+    initialColorCounter,
     clientName: resolveInfoDisplayText(clientField, fieldValues, displayOverrides) || String(fallbackCompanyName || '').trim(),
-    fullAddress: resolveInfoDisplayText(addressField, fieldValues, displayOverrides),
-    deviceModel: resolveInfoDisplayText(modelField, fieldValues, displayOverrides),
-    deviceSerial: resolveInfoDisplayText(serialField, fieldValues, displayOverrides),
-    whatToDo: resolveInfoDisplayText(whatToDoField, fieldValues, displayOverrides),
-    contactName: resolveInfoDisplayText(contactNameField, fieldValues, displayOverrides),
-    contactPhone: resolveInfoDisplayText(contactPhoneField, fieldValues, displayOverrides)
+    fullAddress: resolveInfoDisplayText(addressField, fieldValues, displayOverrides) || String(fallbackAddress || '').trim(),
+    deviceModel: resolveInfoDisplayText(modelField, fieldValues, displayOverrides) || String(fallbackDeviceModel || '').trim(),
+    deviceSerial: resolveInfoDisplayText(serialField, fieldValues, displayOverrides) || String(fallbackDeviceSerial || '').trim(),
+    whatToDo: resolveInfoDisplayText(whatToDoField, fieldValues, displayOverrides) || String(fallbackWhatToDo || '').trim(),
+    contactName: resolveInfoDisplayText(contactNameField, fieldValues, displayOverrides) || String(fallbackContactName || '').trim(),
+    contactPhone: resolveInfoDisplayText(contactPhoneField, fieldValues, displayOverrides) || String(fallbackContactPhone || '').trim()
   };
 }
 
