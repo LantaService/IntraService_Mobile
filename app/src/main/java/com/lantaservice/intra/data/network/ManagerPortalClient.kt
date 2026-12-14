@@ -206,7 +206,7 @@ class ManagerPortalClient(
         val req = Request.Builder()
             .url("$base/api/manager/preferences")
             .header("Authorization", "Bearer $token")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
         httpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
@@ -229,7 +229,7 @@ class ManagerPortalClient(
         val req = Request.Builder()
             .url("$base/api/manager/sync-directory")
             .header("Authorization", "Bearer $token")
-            .post("{}".toRequestBody(JSON_MEDIA))
+            .post("{}".toRequestBody(jsonMediaType))
             .build()
         httpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
