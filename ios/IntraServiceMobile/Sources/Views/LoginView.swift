@@ -264,7 +264,7 @@ struct LoginView: View {
                 }
             }
         }
-        .onChange(of: locationService.accessStatus) { _, status in
+        .onChange(of: locationService.accessStatus) { status in
             if status == .ready {
                 errorMessage = nil
             }
