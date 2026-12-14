@@ -12,8 +12,8 @@
 
 - **ОС**: Ubuntu 22.04 / 24.04 LTS или Debian 12 (российский VPS или внутренний сервер с белым IP).
 - **Ресурсы**: от `1 vCPU`, `1 GB RAM`, `10 GB SSD`.
-- **Порты**: открыты `80/tcp` и `443/tcp`.
-- **DNS**: A-запись домена (например, `app.lantaservice.com`) направлена на IP этого сервера.
+- **Порты**: порт `80/tcp` за корпоративным обратным HTTPS-прокси (`nginx/nginx.port80.conf`) либо `80/tcp` + `443/tcp` с собственным TLS (`nginx/nginx.conf`).
+- **DNS**: A-запись домена (`intraservice-mobile.lantaservice.ru`) направлена на корпоративный прокси или IP этого сервера.
 
 ---
 
@@ -28,7 +28,7 @@ nano .env
 ```
 
 В файле `.env` обязательно замените:
-- `DOMAIN` - ваш домен (например, `app.lantaservice.com`);
+- `DOMAIN` - ваш домен (например, `intraservice-mobile.lantaservice.ru`);
 - `CERTBOT_EMAIL` - ваша почта для уведомлений Let's Encrypt;
 - `SESSION_SECRET` - длинная случайная строка (`openssl rand -hex 32`);
 - `ADMIN_USERNAME` / `ADMIN_PASSWORD` - логин и пароль только для вас (суперадмин);
@@ -42,6 +42,7 @@ chmod +x nginx/init-ssl.sh
 ```
 
 После запуска:
-- PWA для инженеров откроется по адресу `https://app.lantaservice.com/` (однодоменный режим включается автоматически).
-- Портал менеджеров и админ-логи откроются по адресу `https://app.lantaservice.com/portal/`.
-- Чтобы оставить вход через GitHub Pages (`https://lantaservice.github.io/IntraService_Mobile/`), но направить трафик и телеметрию через ваш сервер, задайте `SERVER_GATEWAY_BASE_URL = 'https://app.lantaservice.com'` в `pwa/js/constants.js` (а для Android/iOS клиентов - этот же базовый URL).
+- PWA для инженеров и встроенный Отдел менеджера откроются по адресу `https://intraservice-mobile.lantaservice.ru/` (однодоменный режим включается автоматически).
+- Веб-портал менеджеров и админ-логи откроются по адресу `https://intraservice-mobile.lantaservice.ru/portal/`.
+- При развёртывании за корпоративным HTTPS-прокси используйте `nginx/nginx.port80.conf` (порт 80) и сервис `systemd` (`node src/server.js` на `127.0.0.1:8080`).
+- Все секреты и пароли хранятся строго во внешнем файле `.env` вне Git (`chmod 640`).

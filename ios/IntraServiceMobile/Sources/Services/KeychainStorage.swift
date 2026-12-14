@@ -45,7 +45,8 @@ enum KeychainStorage {
     }
 
     static func loadPortalBaseUrl() -> String {
-        ManagerPortalHelper.normalizePortalBaseUrl(UserDefaults.standard.string(forKey: portalUrlKey) ?? "")
+        let saved = ManagerPortalHelper.normalizePortalBaseUrl(UserDefaults.standard.string(forKey: portalUrlKey) ?? "")
+        return saved.isEmpty ? IntraConfig.defaultPortalBaseURL : saved
     }
 
     static func saveTelemetryKey(_ key: String) {

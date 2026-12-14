@@ -119,7 +119,8 @@ class SecureSessionStorage(context: Context) {
 
     @Synchronized
     fun loadPortalBaseUrl(): String {
-        return prefs.getString(KEY_PORTAL_BASE_URL, "").orEmpty().trim()
+        val saved = prefs.getString(KEY_PORTAL_BASE_URL, null)?.trim().orEmpty()
+        return saved.ifBlank { com.lantaservice.intra.BuildConfig.DEFAULT_PORTAL_BASE_URL }
     }
 
     @Synchronized

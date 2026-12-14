@@ -253,9 +253,12 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.11.0'));
+  assert.ok(indexHtml.includes('?v=2.11.1'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.11.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.11.1"));
+  assert.ok(swJs.includes("url.pathname.startsWith('/api/')"));
+  assert.ok(swJs.includes("url.pathname.startsWith('/intra-api/')"));
+  assert.ok(swJs.includes("url.pathname.startsWith('/portal/')"));
   assert.ok(swJs.includes('./js/telemetry.js'));
   assert.ok(swJs.includes('./js/manager-portal.js'));
   assert.ok(swJs.includes("cache: 'no-cache'"));
@@ -695,8 +698,8 @@ test('2.9.4 _headers omits extra CORS headers and _request distinguishes timeout
   assert.equal(hdrs.Accept, 'application/json');
   assert.equal(hdrs.Authorization, 'Basic dGVzdDp0ZXN0');
 
-  assert.equal(resolveIntraBaseUrl(), 'https://intra.lantaservice.com');
-  assert.equal(resolveTelemetryBaseUrl(), '');
+  assert.equal(resolveIntraBaseUrl(), 'https://intraservice-mobile.lantaservice.ru/intra-api');
+  assert.equal(resolveTelemetryBaseUrl(), 'https://intraservice-mobile.lantaservice.ru');
 
   const prevFetch = globalThis.fetch;
   try {
@@ -742,10 +745,14 @@ test('2.9.4 _headers omits extra CORS headers and _request distinguishes timeout
       }
     );
 
-    // 4. Dormant TelemetryClient on GitHub Pages does not invoke fetch
+    // 4. TelemetryClient uses default https://intraservice-mobile.lantaservice.ru and strips secrets
     let telemetryFetchCalls = 0;
-    globalThis.fetch = async () => {
+    let lastTelemetryUrl = '';
+    let lastTelemetryBody = '';
+    globalThis.fetch = async (url, init) => {
       telemetryFetchCalls += 1;
+      lastTelemetryUrl = String(url || '');
+      lastTelemetryBody = String(init?.body || '');
       return { ok: true };
     };
     const sent = await TelemetryClient.logEvent({
@@ -754,8 +761,12 @@ test('2.9.4 _headers omits extra CORS headers and _request distinguishes timeout
       message: 'test',
       details: { password: 'secret', authorization: 'Basic xxx', reason: 'timeout' }
     });
-    assert.equal(sent, false);
-    assert.equal(telemetryFetchCalls, 0);
+    assert.equal(sent, true);
+    assert.equal(telemetryFetchCalls, 1);
+    assert.equal(lastTelemetryUrl, 'https://intraservice-mobile.lantaservice.ru/api/telemetry/log');
+    assert.equal(lastTelemetryBody.includes('secret'), false);
+    assert.equal(lastTelemetryBody.includes('Basic xxx'), false);
+    assert.equal(lastTelemetryBody.includes('timeout'), true);
   } finally {
     globalThis.fetch = prevFetch;
   }

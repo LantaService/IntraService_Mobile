@@ -1,12 +1,12 @@
-const CACHE_NAME = 'intra-pwa-2.11.0-1';
+const CACHE_NAME = 'intra-pwa-2.11.1-1';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=2.11.0',
-  './vendor/leaflet/leaflet.css?v=2.11.0',
-  './vendor/leaflet/leaflet.js?v=2.11.0',
-  './css/app.css?v=2.11.0',
+  './manifest.webmanifest?v=2.11.1',
+  './vendor/leaflet/leaflet.css?v=2.11.1',
+  './vendor/leaflet/leaflet.js?v=2.11.1',
+  './css/app.css?v=2.11.1',
   './js/constants.js',
   './js/icons.js',
   './js/formatters.js',
@@ -17,7 +17,7 @@ const PRECACHE_URLS = [
   './js/api.js',
   './js/manager-portal.js',
   './js/cameraAndScan.js',
-  './js/app.js?v=2.11.0-1',
+  './js/app.js?v=2.11.1-1',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -73,9 +73,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never cache live API, geocoders, or external CDNs
+  // Never cache live API, same-origin backend gateways, portal, geocoders, or map tiles
   if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/intra-api/') ||
+    url.pathname.startsWith('/portal/') ||
+    url.pathname === '/portal' ||
     url.hostname.includes('lantaservice.com') ||
+    (url.hostname.includes('lantaservice.ru') && url.origin !== self.location.origin) ||
+    url.hostname.includes('yandex.net') ||
     url.hostname.includes('openstreetmap.org') ||
     url.hostname.includes('komoot.io') ||
     url.hostname.includes('overpass-api.de') ||

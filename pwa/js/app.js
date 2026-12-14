@@ -2639,11 +2639,11 @@ function renderModal() {
             <button type="button" id="close-vps-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:13px;color:var(--text-secondary);">
-            Укажите адрес вашего VPS (например, <code>https://app.lantaservice.com</code>), чтобы включить Отдел менеджера, карту GPS и скрытые логи.
+            Укажите адрес вашего сервера (по умолчанию <code>https://intraservice-mobile.lantaservice.ru</code>) для Отдела менеджера, карты GPS и скрытых логов.
           </div>
           <div style="display:flex;flex-direction:column;gap:8px;">
             <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Адрес сервера (URL)</label>
-            <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://app.lantaservice.com" value="${esc(curUrl)}">
+            <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://intraservice-mobile.lantaservice.ru" value="${esc(curUrl)}">
             <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Ключ телеметрии X-Telemetry-Key (необязательно)</label>
             <input id="vps-key-input" type="text" class="mgr-input" placeholder="Оставьте пустым, если не задан" value="${esc(curKey)}">
           </div>

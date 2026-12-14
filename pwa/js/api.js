@@ -622,7 +622,7 @@ export class IntraRepository {
       if (!includeClosed && (isFinal || hasClosedDate || isRejected)) continue;
       if (applyAllowedStatusFilter && (!isAllowedListStatusName(stName) || isRejected)) continue;
 
-      const attachments = parseAttachments(t);
+      const attachments = parseAttachments(t, resolveIntraBaseUrl());
       const hasAvrAttached = attachments.some(
         (a) => PhotoDocumentTypeLock.detectTypeFromFileName(a.name) === 'AVR'
       );
@@ -1471,7 +1471,7 @@ export class IntraRepository {
       repairedUnavailableReason,
       canAttachFiles,
       canComment,
-      attachments: parseAttachments(taskObj),
+      attachments: parseAttachments(taskObj, resolveIntraBaseUrl()),
       history: prevHistory,
       addressText,
       availableTransitions

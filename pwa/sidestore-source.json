@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.11.1",
+          "buildVersion": "43",
+          "date": "2026-12-14",
+          "localizedDescription": "IntraService Mobile 2.11.1: подключён корпоративный сервер https://intraservice-mobile.lantaservice.ru по умолчанию на Android, iOS и PWA (Отдел менеджера, карта GPS, история перемещений, скрытые логи администратора и быстрый шлюз /intra-api/ без ручной настройки), исправлена работа Service Worker с API в однодоменном режиме и автоочистка статуса GPS на экране входа iOS.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.1/IntraService-Mobile-iOS-2.11.1.ipa",
+          "size": 3560960,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.11.0",
           "buildVersion": "42",
           "date": "2026-12-13",

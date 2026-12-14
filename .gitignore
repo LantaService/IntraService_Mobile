@@ -16,3 +16,11 @@ captures/
 *.ipa
 ios/*.xcodeproj/
 ios/build/
+
+# Local secrets and runtime server data
+.env
+.env.*
+!.env.example
+server/.env
+server/data/
+.secrets/

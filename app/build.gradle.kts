@@ -33,11 +33,12 @@ android {
         applicationId = "com.lantaservice.intra"
         minSdk = 26
         targetSdk = 36
-        versionCode = 42
-        versionName = "2.11.0"
+        versionCode = 43
+        versionName = "2.11.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "FIXED_BASE_URL", "\"https://intra.lantaservice.com\"")
+        buildConfigField("String", "DEFAULT_PORTAL_BASE_URL", "\"https://intraservice-mobile.lantaservice.ru\"")
         buildConfigField("String", "GITHUB_REPO", "\"ReiKatari/IntraService_Mobile\"")
     }
 

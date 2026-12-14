@@ -1,8 +1,8 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
-export const SERVER_GATEWAY_BASE_URL = '';
-export const APP_VERSION = '2.11.0';
-export const APP_BUILD = 42;
+export const SERVER_GATEWAY_BASE_URL = 'https://intraservice-mobile.lantaservice.ru';
+export const APP_VERSION = '2.11.1';
+export const APP_BUILD = 43;
 
 const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';
 const LS_TELEMETRY_KEY = 'intra_pwa_telemetry_key';
@@ -85,17 +85,7 @@ export function resolveTelemetryKey() {
   return '';
 }
 
-export function resolvePortalBaseUrl() {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const saved = normalizePortalBaseUrl(localStorage.getItem(LS_PORTAL_BASE_URL));
-      if (saved) return saved;
-    }
-  } catch {
-    // Ignore
-  }
-  const configured = normalizePortalBaseUrl(SERVER_GATEWAY_BASE_URL);
-  if (configured) return configured;
+function resolveSameOriginGateway() {
   if (typeof window !== 'undefined' && window.location) {
     const host = String(window.location.hostname || '').toLowerCase();
     if (host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.github.io')) {
@@ -105,15 +95,27 @@ export function resolvePortalBaseUrl() {
   return '';
 }
 
+export function resolvePortalBaseUrl() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = normalizePortalBaseUrl(localStorage.getItem(LS_PORTAL_BASE_URL));
+      if (saved) return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  const sameOrigin = resolveSameOriginGateway();
+  if (sameOrigin) return sameOrigin;
+  const configured = normalizePortalBaseUrl(SERVER_GATEWAY_BASE_URL);
+  if (configured) return configured;
+  return '';
+}
+
 export function resolveIntraBaseUrl() {
+  const sameOrigin = resolveSameOriginGateway();
+  if (sameOrigin) return `${sameOrigin}/intra-api`;
   const configured = normalizePortalBaseUrl(SERVER_GATEWAY_BASE_URL);
   if (configured) return `${configured}/intra-api`;
-  if (typeof window !== 'undefined' && window.location) {
-    const host = String(window.location.hostname || '').toLowerCase();
-    if (host && host !== 'localhost' && host !== '127.0.0.1' && !host.endsWith('.github.io')) {
-      return `${window.location.origin}/intra-api`;
-    }
-  }
   return FIXED_BASE_URL;
 }
 

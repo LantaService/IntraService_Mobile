@@ -210,7 +210,7 @@ struct LoginView: View {
             NavigationStack {
                 Form {
                     Section("Сервер Отдела менеджера (VPS)") {
-                        TextField("https://app.lantaservice.com", text: $portalBaseUrl)
+                        TextField("https://intraservice-mobile.lantaservice.ru", text: $portalBaseUrl)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
@@ -247,10 +247,10 @@ struct LoginView: View {
                                 }
                             }
                         }
-                        Button("Сбросить", role: .destructive) {
-                            portalBaseUrl = ""
+                        Button("По умолчанию", role: .destructive) {
                             telemetryKey = ""
                             repository.savePortalConfig(baseUrl: "", telemetryKey: "")
+                            portalBaseUrl = repository.getPortalBaseUrl()
                             showVpsSheet = false
                         }
                     }
@@ -262,6 +262,11 @@ struct LoginView: View {
                         Button("Закрыть") { showVpsSheet = false }
                     }
                 }
+            }
+        }
+        .onChange(of: locationService.accessStatus) { _, status in
+            if status == .ready {
+                errorMessage = nil
             }
         }
         .onAppear {

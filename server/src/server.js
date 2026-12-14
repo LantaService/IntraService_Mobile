@@ -17,7 +17,7 @@ import {
 import { PortalDb, formatLogsCsv } from './db.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.11.0';
+const SERVER_API_VERSION = '2.11.1';
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -27,6 +27,16 @@ const MIME_BY_EXT = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml'
 };
+
+function isRequestHttps(req) {
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return xfProto.split(',')[0].trim() === 'https' || Boolean(req.socket?.encrypted);
+}
+
+function buildSessionCookieHeader(token, maxAgeSec, req) {
+  const securePart = isRequestHttps(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${securePart}`;
+}
 
 function buildDirectCorsHeaders(req) {
   const origin = String(req.headers.origin || '').trim();
@@ -149,7 +159,7 @@ export function createPortalServer(options = {}) {
             token,
             user: standaloneUser
           }, {
-            'Set-Cookie': `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+            'Set-Cookie': buildSessionCookieHeader(token, 604800, req)
           });
           return;
         }
@@ -175,7 +185,7 @@ export function createPortalServer(options = {}) {
               user: resolvedUser,
               intraUserId: Number(intraRes.userId || 0) || 0
             }, {
-              'Set-Cookie': `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`
+              'Set-Cookie': buildSessionCookieHeader(token, 604800, req)
             });
             return;
           }
@@ -214,14 +224,14 @@ export function createPortalServer(options = {}) {
         }
         const token = signSessionCookie(user, authCfg.secret);
         sendJson(req, res, 200, { user, token }, {
-          'Set-Cookie': `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
+          'Set-Cookie': buildSessionCookieHeader(token, 86400, req)
         });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/auth/logout') {
         sendJson(req, res, 200, { ok: true }, {
-          'Set-Cookie': `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+          'Set-Cookie': buildSessionCookieHeader('', 0, req)
         });
         return;
       }
@@ -339,6 +349,19 @@ export function createPortalServer(options = {}) {
         }
         sendJson(req, res, 200, { items: rows });
         return;
+      }
+
+      // Local Leaflet vendor fallback when running Node directly without Nginx
+      if (method === 'GET' && pathname.startsWith('/vendor/leaflet/')) {
+        const vendorRoot = path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'leaflet');
+        const safeVendorRel = pathname.slice('/vendor/leaflet/'.length).replace(/^\/+/, '');
+        const resolvedVendor = path.resolve(vendorRoot, safeVendorRel);
+        if (resolvedVendor.startsWith(vendorRoot) && fs.existsSync(resolvedVendor) && fs.statSync(resolvedVendor).isFile()) {
+          const ext = path.extname(resolvedVendor).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
+          fs.createReadStream(resolvedVendor).pipe(res);
+          return;
+        }
       }
 
       // Static portal fallback

@@ -564,7 +564,7 @@ fun LoginScreen(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "Укажите адрес вашего VPS (например, https://app.lantaservice.com) для Отдела менеджера, карты GPS и скрытых логов.",
+                                    text = "Адрес сервера Отдела менеджера, карты GPS и скрытых логов (по умолчанию https://intraservice-mobile.lantaservice.ru).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = IntraColors.TextSecondary
                                 )
@@ -573,7 +573,7 @@ fun LoginScreen(
                                     onValueChange = { draftVpsUrl = it },
                                     singleLine = true,
                                     label = { Text("Адрес сервера (URL)") },
-                                    placeholder = { Text("https://app.lantaservice.com") },
+                                    placeholder = { Text("https://intraservice-mobile.lantaservice.ru") },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
@@ -607,14 +607,14 @@ fun LoginScreen(
                         dismissButton = {
                             Row {
                                 TextButton(onClick = {
-                                    draftVpsUrl = ""
+                                    draftVpsUrl = BuildConfig.DEFAULT_PORTAL_BASE_URL
                                     draftTelemetryKey = ""
                                     viewModel.savePortalConfig("", "") { _, msg ->
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         showVpsDialog = false
                                     }
                                 }) {
-                                    Text("Сбросить")
+                                    Text("По умолчанию")
                                 }
                                 TextButton(onClick = { showVpsDialog = false }) {
                                     Text("Закрыть")
