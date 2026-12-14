@@ -72,17 +72,42 @@ export function buildAuthConfig(overrides = {}) {
   };
 }
 
+function normalizeLoginCandidates(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return [];
+  const list = [];
+  const pushUnique = (val) => {
+    const v = String(val || '').trim();
+    if (!v) return;
+    if (!list.some((x) => x.toLowerCase() === v.toLowerCase())) {
+      list.push(v);
+    }
+  };
+  if (clean.includes('@')) {
+    pushUnique(clean.split('@')[0]);
+  }
+  if (clean.includes('\\')) {
+    pushUnique(clean.split('\\').pop());
+  }
+  pushUnique(clean);
+  return list;
+}
+
 export function findConfiguredRoleEntry(login, authCfg) {
   const clean = String(login || '').trim();
-  const lower = clean.toLowerCase();
-  if (!lower) return null;
+  const candidates = normalizeLoginCandidates(clean).map((x) => x.toLowerCase());
+  if (!candidates.length) return null;
 
-  if (lower === String(authCfg.adminUsername || '').trim().toLowerCase() || (authCfg.adminIntraLogins || []).includes(lower)) {
+  const adminLower = String(authCfg.adminUsername || '').trim().toLowerCase();
+  const adminIntraSet = new Set(
+    (authCfg.adminIntraLogins || []).flatMap((x) => normalizeLoginCandidates(x).map((c) => c.toLowerCase()))
+  );
+  if (candidates.includes(adminLower) || candidates.some((c) => adminIntraSet.has(c))) {
     return {
-      username: clean,
+      username: candidates[0] || clean,
       displayName: authCfg.adminDisplayName || 'Администратор',
       role: 'admin',
-      hasLocalPassword: Boolean(authCfg.adminPassword) && lower === String(authCfg.adminUsername || '').trim().toLowerCase(),
+      hasLocalPassword: Boolean(authCfg.adminPassword) && candidates.includes(adminLower),
       canSwitchToEngineer: true
     };
   }
@@ -91,9 +116,13 @@ export function findConfiguredRoleEntry(login, authCfg) {
     if (!m) continue;
     const uname = String(m.username || '').trim();
     const intraLogin = String(m.intraLogin || '').trim();
-    if ((uname && uname.toLowerCase() === lower) || (intraLogin && intraLogin.toLowerCase() === lower)) {
+    const entryKeys = [
+      ...normalizeLoginCandidates(uname),
+      ...normalizeLoginCandidates(intraLogin)
+    ].map((x) => x.toLowerCase());
+    if (entryKeys.length && candidates.some((c) => entryKeys.includes(c))) {
       return {
-        username: uname || intraLogin,
+        username: uname || intraLogin || candidates[0],
         displayName: String(m.displayName || uname || intraLogin).trim(),
         role: 'manager',
         hasLocalPassword: Boolean(m.password),
@@ -145,14 +174,8 @@ export function authenticatePortalUser(username, password, authCfg) {
   return null;
 }
 
-export async function verifyIntraServiceCredentials(login, password, upstreamUrl = 'https://intra.lantaservice.com') {
-  const cleanLogin = String(login || '').trim();
-  const cleanPass = String(password || '');
-  if (!cleanLogin || !cleanPass) {
-    return { ok: false, status: 400, error: 'Не указаны логин или пароль' };
-  }
-  const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
-  const basic = Buffer.from(`${cleanLogin}:${cleanPass}`, 'utf8').toString('base64');
+function verifySingleIntraCandidate(candidateLogin, cleanPass, base) {
+  const basic = Buffer.from(`${candidateLogin}:${cleanPass}`, 'utf8').toString('base64');
   const targetUrl = new URL(`${base}/api/user?getcurrentuserinfo=true`);
   const isHttps = targetUrl.protocol === 'https:';
   const transport = isHttps ? https : http;
@@ -176,7 +199,7 @@ export async function verifyIntraServiceCredentials(login, password, upstreamUrl
         Accept: 'application/json',
         Connection: 'close'
       },
-      timeout: 12000
+      timeout: 15000
     };
     if (isHttps) {
       reqOpts.minVersion = 'TLSv1.2';
@@ -207,14 +230,14 @@ export async function verifyIntraServiceCredentials(login, password, upstreamUrl
         }
         const userObj = (Array.isArray(data?.Users) && data.Users[0]) || data?.User || data || {};
         const displayName = String(userObj.Name || userObj.FullName || userObj.DisplayName || '').trim();
-        const resolvedLogin = String(userObj.Login || userObj.Email || cleanLogin).trim();
+        const resolvedLogin = String(userObj.Login || userObj.Email || candidateLogin).trim();
         const userId = Number(userObj.Id || 0) || 0;
         done({
           ok: true,
           status: 200,
           userId,
-          login: resolvedLogin || cleanLogin,
-          displayName: displayName || resolvedLogin || cleanLogin
+          login: resolvedLogin || candidateLogin,
+          displayName: displayName || resolvedLogin || candidateLogin
         });
       });
     });
@@ -227,6 +250,24 @@ export async function verifyIntraServiceCredentials(login, password, upstreamUrl
     });
     req.end();
   });
+}
+
+export async function verifyIntraServiceCredentials(login, password, upstreamUrl = 'https://intra.lantaservice.com') {
+  const cleanLogin = String(login || '').trim();
+  const cleanPass = String(password || '');
+  if (!cleanLogin || !cleanPass) {
+    return { ok: false, status: 400, error: 'Не указаны логин или пароль' };
+  }
+  const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
+  const candidates = normalizeLoginCandidates(cleanLogin);
+  let lastResult = { ok: false, status: 401, error: 'Неверный логин или пароль IntraService' };
+  for (const cand of candidates) {
+    const res = await verifySingleIntraCandidate(cand, cleanPass, base);
+    if (res.ok) return res;
+    lastResult = res;
+    if (res.status !== 401 && res.status !== 403) break;
+  }
+  return lastResult;
 }
 
 export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {

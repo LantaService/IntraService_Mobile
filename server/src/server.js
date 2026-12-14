@@ -167,7 +167,7 @@ export function createPortalServer(options = {}) {
         // 2. IntraService-backed admin/manager login check
         const configured = findConfiguredRoleEntry(rawLogin, authCfg);
         if (configured) {
-          const intraRes = await verifyIntra(rawLogin, rawPassword);
+          const intraRes = await verifyIntra(configured.username || rawLogin, rawPassword);
           if (intraRes?.ok) {
             const resolvedUser = {
               username: intraRes.login || configured.username,
@@ -217,7 +217,24 @@ export function createPortalServer(options = {}) {
       // Auth routes
       if (method === 'POST' && pathname === '/api/auth/login') {
         const body = await readJsonBody(req);
-        const user = authenticatePortalUser(body.username, body.password, authCfg);
+        const rawLogin = String(body.username || body.login || '').trim();
+        const rawPassword = String(body.password || '');
+        let user = authenticatePortalUser(rawLogin, rawPassword, authCfg);
+        if (!user) {
+          const configured = findConfiguredRoleEntry(rawLogin, authCfg);
+          if (configured) {
+            const intraRes = await verifyIntra(configured.username || rawLogin, rawPassword);
+            if (intraRes?.ok) {
+              user = {
+                username: intraRes.login || configured.username,
+                displayName: intraRes.displayName || configured.displayName,
+                role: configured.role,
+                canSwitchToEngineer: configured.role === 'admin',
+                hasIntraSession: true
+              };
+            }
+          }
+        }
         if (!user) {
           sendJson(req, res, 401, { error: 'Неверный логин или пароль' });
           return;

@@ -252,7 +252,28 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     assert.equal(vpsMgrData.authMode, 'vps');
     assert.ok(vpsMgrData.token);
 
-    // 5. Regular engineer -> role='engineer', token=null
+    // 5. Email login (k.vorobeva@lantaservice.ru) matches configured manager username (k.vorobeva) on /api/app-auth and /api/auth/login
+    const emailMgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+    });
+    assert.equal(emailMgrAuth.status, 200);
+    const emailMgrData = await emailMgrAuth.json();
+    assert.equal(emailMgrData.role, 'manager');
+    assert.equal(emailMgrData.authMode, 'intraservice');
+    assert.ok(emailMgrData.token);
+
+    const portalEmailLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+    });
+    assert.equal(portalEmailLogin.status, 200);
+    const portalEmailData = await portalEmailLogin.json();
+    assert.equal(portalEmailData.user?.role, 'manager');
+
+    // 6. Regular engineer -> role='engineer', token=null
     const engAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

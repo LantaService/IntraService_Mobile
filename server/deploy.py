@@ -261,7 +261,7 @@ curl -sS -i --max-time 8 http://127.0.0.1/intra-api/api/user?getcurrentuserinfo=
         askpass = make_askpass(tmp_dir, env_path)
 
         build_bundle(bundle_path)
-        runtime_env_path.write_text(runtime_env_content, encoding="utf-8")
+        runtime_env_path.write_text(runtime_env_content, encoding="utf-8", newline="\n")
 
         print(f"Bundle built ({bundle_path.stat().st_size} bytes). Uploading to target host...")
         scp_file(cfg, askpass, bundle_path, "/tmp/intraservice-bundle.tar.gz")
