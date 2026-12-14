@@ -100,6 +100,15 @@
         setTimeout(function () { try { map && map.invalidateSize(); } catch (e) {} }, 40);
       }
 
+      function hasValidCoords(lat, lon) {
+        if (lat == null || lon == null || lat === '' || lon === '') return false;
+        var la = Number(lat);
+        var lo = Number(lon);
+        if (!isFinite(la) || !isFinite(lo)) return false;
+        if (Math.abs(la) < 0.0001 && Math.abs(lo) < 0.0001) return false;
+        return la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
+      }
+
       window.renderLiveMap = function (engineers, selectedLogin, mapStyle) {
         ensureMap(mapStyle);
         layerGroup.clearLayers();
@@ -108,9 +117,9 @@
         var selObj = null;
         for (var i = 0; i < list.length; i++) {
           var e = list[i];
+          if (!hasValidCoords(e.lastLat, e.lastLon)) continue;
           var lat = Number(e.lastLat);
           var lon = Number(e.lastLon);
-          if (!isFinite(lat) || !isFinite(lon)) continue;
           bounds.push([lat, lon]);
           var isSel = selectedLogin && e.login === selectedLogin;
           if (isSel) selObj = { lat: lat, lon: lon };
@@ -143,9 +152,9 @@
         var valid = [];
         for (var i = 0; i < raw.length; i++) {
           var p = raw[i];
+          if (!hasValidCoords(p.lat, p.lon)) continue;
           var lat = Number(p.lat);
           var lon = Number(p.lon);
-          if (!isFinite(lat) || !isFinite(lon)) continue;
           coords.push([lat, lon]);
           valid.push({ lat: lat, lon: lon, idx: i });
         }

@@ -20,7 +20,8 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.12.0';
+const SERVER_API_VERSION = '2.12.1';
+const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -109,6 +110,15 @@ export function createPortalServer(options = {}) {
   const baseExcludedLogins = getExcludedManagerLogins(authCfg);
   db.removeEngineersByLogins(baseExcludedLogins);
 
+  // One-time cleanup of unfiltered pre-2.12.1 directory rows (office staff / service accounts)
+  if (db.getMeta('directory_schema_version') !== DIRECTORY_SCHEMA_VERSION) {
+    const purged = db.purgeDirectoryOnlyEngineers();
+    db.setMeta('directory_schema_version', DIRECTORY_SCHEMA_VERSION);
+    if (purged > 0) {
+      console.log(`Directory schema upgraded to ${DIRECTORY_SCHEMA_VERSION}: purged ${purged} unfiltered rows`);
+    }
+  }
+
   // In-memory-only IntraService Basic Auth cache per active manager session (never written to disk/DB)
   const intraSessionCreds = new Map();
   const envSyncUser = String(options.intraSyncUser ?? process.env.INTRA_SYNC_USERNAME ?? '').trim();
@@ -122,7 +132,8 @@ export function createPortalServer(options = {}) {
     lastSyncMs: 0,
     lastSyncedCount: 0,
     lastRawUserCount: 0,
-    lastSyncError: ''
+    lastSyncError: '',
+    diagnostics: null
   };
   let activeSyncPromise = null;
 
@@ -174,17 +185,28 @@ export function createPortalServer(options = {}) {
           excludedLogins: excluded
         });
         if (res && Array.isArray(res.engineers) && res.engineers.length > 0) {
-          const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now());
+          const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now(), { pruneStale: true });
           db.removeEngineersByLogins(excluded);
           directoryState.lastSyncedCount = upserted;
         }
         directoryState.lastRawUserCount = Number(res?.rawUserCount || 0);
         directoryState.lastSyncMs = Date.now();
         directoryState.lastSyncError = String(res?.error || '');
+        directoryState.diagnostics = res?.diagnostics || null;
+        if (res?.diagnostics) {
+          console.log(
+            `IntraService sync complete: synced=${directoryState.lastSyncedCount} raw=${directoryState.lastRawUserCount} ` +
+            `groups=${res.diagnostics.userGroupsTotal}(matched:${res.diagnostics.matchedGroups?.length || 0}) ` +
+            `companies=${res.diagnostics.companiesTotal}(matched:${res.diagnostics.matchedCompanies?.length || 0}) ` +
+            `depts=${res.diagnostics.departmentsTotal}(matched:${res.diagnostics.matchedDepartments?.length || 0}) ` +
+            `bindings=${res.diagnostics.groupBindingsCount}`
+          );
+        }
         return {
           ok: Boolean(res?.ok),
           syncedCount: directoryState.lastSyncedCount,
           rawUserCount: directoryState.lastRawUserCount,
+          diagnostics: directoryState.diagnostics,
           error: directoryState.lastSyncError
         };
       } catch (err) {
@@ -202,16 +224,17 @@ export function createPortalServer(options = {}) {
     if (!intraRes?.basicAuth) return;
     rememberIntraSessionCreds(username, intraRes.basicAuth, intraRes.companyId);
     const existingCount = db.listEngineers({ excludedLogins: getExcludedManagerLogins(authCfg) }).length;
+    const mustWait = existingCount === 0 || directoryState.lastSyncMs === 0;
     const syncPromise = triggerDirectorySync({
       basicAuth: intraRes.basicAuth,
       companyId: intraRes.companyId,
-      force: existingCount === 0
+      force: true
     });
-    if (existingCount === 0) {
-      // Wait up to 6.5s on initial empty directory so the manager sees all engineers immediately
+    if (mustWait) {
+      // Wait up to 9s on initial/fresh directory sync so manager sees Contractors + SC immediately
       await Promise.race([
         syncPromise.catch(() => null),
-        new Promise((resolve) => setTimeout(resolve, 6500))
+        new Promise((resolve) => setTimeout(resolve, 9000))
       ]);
     } else {
       syncPromise.catch(() => {});
@@ -472,7 +495,8 @@ export function createPortalServer(options = {}) {
             lastSyncText: formatRuDateTime(directoryState.lastSyncMs, tzOffsetMinutes),
             canSyncDirectory: Boolean(syncCreds),
             syncing: directoryState.syncing,
-            lastSyncError: directoryState.lastSyncError
+            lastSyncError: directoryState.lastSyncError,
+            diagnostics: directoryState.diagnostics
           }
         });
         return;
@@ -510,7 +534,7 @@ export function createPortalServer(options = {}) {
         if (!syncCreds) {
           sendJson(req, res, 200, {
             ok: false,
-            error: 'Для синхронизации списка инженеров из IntraService войдите корпоративным логином менеджера'
+            error: 'Для обновления списка Подрядчиков и СЦ выполните повторный вход (нажмите «Выйти» и войдите снова)'
           });
           return;
         }

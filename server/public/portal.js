@@ -658,12 +658,21 @@ function initLiveMap() {
   renderLiveMarkers();
 }
 
+function hasValidCoords(lat, lon) {
+  if (lat == null || lon == null || lat === '' || lon === '') return false;
+  const la = Number(lat);
+  const lo = Number(lon);
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
+  if (Math.abs(la) < 0.0001 && Math.abs(lo) < 0.0001) return false;
+  return la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
+}
+
 function renderLiveMarkers() {
   if (!liveMap || !liveLayerGroup || !window.L) return;
   liveLayerGroup.clearLayers();
   const bounds = [];
-  for (const eng of state.liveSnapshot) {
-    if (eng.lastLat == null || eng.lastLon == null) continue;
+  for (const eng of getPortalFilteredEngineers()) {
+    if (!hasValidCoords(eng.lastLat, eng.lastLon)) continue;
     const icon = window.L.divIcon({
       className: '',
       html: `<div class="eng-marker-pin"><span class="eng-marker-dot ${eng.isOnline ? 'online' : ''}"></span><span>${esc(eng.fio || eng.login)}</span></div>`,
@@ -729,7 +738,7 @@ function initHistoryMap() {
   if (historyTileLayer) historyTileLayer.addTo(historyMap);
 
   historyLayerGroup.clearLayers();
-  const ordered = [...state.geoHistory].reverse();
+  const ordered = [...state.geoHistory].reverse().filter((g) => hasValidCoords(g.lat, g.lon));
   const latLngs = ordered.map((g) => [Number(g.lat), Number(g.lon)]);
   if (latLngs.length > 1) {
     window.L.polyline(latLngs, { color: '#1A6FB5', weight: 4, opacity: 0.8 }).addTo(historyLayerGroup);

@@ -27,6 +27,15 @@ export function shouldOpenManagerPortal(session) {
   return false;
 }
 
+export function hasValidCoords(lat, lon) {
+  if (lat == null || lon == null || lat === '' || lon === '') return false;
+  const la = Number(lat);
+  const lo = Number(lon);
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return false;
+  if (Math.abs(la) < 0.0001 && Math.abs(lo) < 0.0001) return false;
+  return la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
+}
+
 export function shortSurnameLabel(fio, login) {
   const clean = String(fio || '').trim();
   if (!clean) return String(login || 'Инженер').slice(0, 14);
@@ -689,7 +698,7 @@ export class ManagerPortalController {
           <div class="mgr-map-overlay-top">
             <div class="mgr-map-search-box">
               <span class="input-ico">${svgIcon('search', 16)}</span>
-              <input id="mgr-live-search" type="text" placeholder="ФИО, логин, отдел, адрес..." value="${esc(this.liveSearch)}">
+              <input id="mgr-live-search" type="text" placeholder="ФИО, логин, СЦ, подрядчик, адрес..." value="${esc(this.liveSearch)}">
               ${this.liveSearch ? `<button type="button" id="mgr-clear-live-search" class="mgr-clear-btn">${svgIcon('close', 14)}</button>` : ''}
             </div>
             <div class="mgr-layer-toggle">
@@ -750,8 +759,9 @@ export class ManagerPortalController {
 
           ${this.selectMode ? `
             <div class="mgr-select-footer">
+              <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-select-visible-btn" ${this.savingPrefs || filtered.length === 0 ? 'disabled' : ''}>Выбрать видимых (${filtered.length})</button>
               <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="mgr-save-team-btn" ${this.savingPrefs || this.draftSelectedSet.size === 0 ? 'disabled' : ''}>
-                ${this.savingPrefs ? 'Сохранение...' : `Сохранить моих (${this.draftSelectedSet.size}) и скрыть остальных`}
+                ${this.savingPrefs ? 'Сохранение...' : `Сохранить (${this.draftSelectedSet.size}) и скрыть остальных`}
               </button>
               ${this.managerPrefs?.filterConfigured ? `
                 <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-show-all-team-btn" ${this.savingPrefs ? 'disabled' : ''}>Всех</button>
@@ -782,8 +792,12 @@ export class ManagerPortalController {
       }
       return `
         <div class="mgr-empty-state">
-          <div>Инженеры по выбранному фильтру не найдены.</div>
-          <div class="mgr-empty-sub">${this.engineers.length === 0 ? 'Нажмите «Обновить из Интры», чтобы загрузить список всех инженеров.' : 'Попробуйте очистить строку поиска или переключить вкладку.'}</div>
+          <div>Инженеры (Подрядчики и СЦ) по выбранному фильтру не найдены.</div>
+          <div class="mgr-empty-sub">${this.engineers.length === 0
+            ? (this.directoryMeta?.canSyncDirectory
+              ? 'Нажмите «Обновить из Интры», чтобы загрузить список Подрядчиков и СЦ.'
+              : 'Для загрузки обновлённого списка Подрядчиков и СЦ нажмите «Выйти» в правом верхнем углу и войдите снова.')
+            : 'Попробуйте очистить строку поиска или переключить вкладку.'}</div>
         </div>
       `;
     }
@@ -827,7 +841,7 @@ export class ManagerPortalController {
                   <div class="mgr-eng-time">${esc(e.lastGeoText || (isOnline ? 'Онлайн' : 'Нет GPS'))}</div>
                 </div>
               </div>
-              <div class="mgr-eng-addr">${esc(e.lastAddress || (e.lastLat != null ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'GPS ещё не передавался'))}</div>
+              <div class="mgr-eng-addr">${esc(e.lastAddress || (hasValidCoords(e.lastLat, e.lastLon) ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'GPS ещё не передавался'))}</div>
               <div class="mgr-eng-badges">
                 <span class="mgr-badge blue">В работе: ${Number(e.inWorkCount) || 0}</span>
                 ${Number(e.overdueCount) > 0 ? `<span class="mgr-badge red">Просрочено: ${Number(e.overdueCount)}</span>` : ''}
@@ -1126,6 +1140,14 @@ export class ManagerPortalController {
           this.onRequestRender();
         });
       });
+      document.getElementById('mgr-select-visible-btn')?.addEventListener('click', () => {
+        const visible = this.getFilteredEngineers();
+        for (const e of visible) {
+          const canon = String(e.login || '').toLowerCase();
+          if (canon) this.draftSelectedSet.add(canon);
+        }
+        this.onRequestRender();
+      });
       document.getElementById('mgr-save-team-btn')?.addEventListener('click', async () => {
         const chosen = Array.from(this.draftSelectedSet);
         if (chosen.length === 0) return;
@@ -1285,7 +1307,7 @@ export class ManagerPortalController {
     setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 60);
 
     this._liveLayerGroup.clearLayers();
-    const list = this.getMapEngineers().filter((e) => Number.isFinite(Number(e.lastLat)) && Number.isFinite(Number(e.lastLon)));
+    const list = this.getMapEngineers().filter((e) => hasValidCoords(e.lastLat, e.lastLon));
     const bounds = [];
     for (const e of list) {
       const lat = Number(e.lastLat);
@@ -1348,7 +1370,7 @@ export class ManagerPortalController {
 
     this._historyLayerGroup.clearLayers();
     const chrono = [...(this.geoHistory || [])].reverse()
-      .filter((pt) => Number.isFinite(Number(pt.lat)) && Number.isFinite(Number(pt.lon)));
+      .filter((pt) => hasValidCoords(pt.lat, pt.lon));
     if (chrono.length === 0) return;
 
     const coords = chrono.map((pt) => [Number(pt.lat), Number(pt.lon)]);
@@ -1379,7 +1401,7 @@ export class ManagerPortalController {
   _focusHistoryPointOnMap() {
     if (!this._historyMap) return;
     const chrono = [...(this.geoHistory || [])].reverse()
-      .filter((pt) => Number.isFinite(Number(pt.lat)) && Number.isFinite(Number(pt.lon)));
+      .filter((pt) => hasValidCoords(pt.lat, pt.lon));
     if (chrono.length === 0) return;
     const activeIdx = Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1);
     const pt = chrono[activeIdx];

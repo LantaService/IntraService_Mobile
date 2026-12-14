@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatRuDateTime, sanitizeDetails } from '../src/db.js';
+import { isTargetEngineerAffiliation, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
 
 function startTestServer(extraOpts = {}) {
@@ -395,6 +396,118 @@ test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, 
   } finally {
     await app.close();
   }
+});
+
+test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company hierarchy, and stale pruning', async () => {
+  // 1. Affiliation matching unit assertions
+  assert.equal(isTargetEngineerAffiliation('Подрядчики'), true);
+  assert.equal(isTargetEngineerAffiliation('Подрядчик'), true);
+  assert.equal(isTargetEngineerAffiliation('Внешние подрядные организации'), true);
+  assert.equal(isTargetEngineerAffiliation('СЦ (Красноярск)'), true);
+  assert.equal(isTargetEngineerAffiliation('СЦ(Санкт-Петербург)'), true);
+  assert.equal(isTargetEngineerAffiliation('СЦ Москва'), true);
+  assert.equal(isTargetEngineerAffiliation('СЦ-Новосибирск'), true);
+  assert.equal(isTargetEngineerAffiliation('Инженер СЦ (Барнаул)'), true);
+  assert.equal(isTargetEngineerAffiliation('Сервисный центр Самара'), true);
+
+  // Must reject non-SC / non-contractor / false substring matches
+  assert.equal(isTargetEngineerAffiliation('Бухгалтерия'), false);
+  assert.equal(isTargetEngineerAffiliation('Аналитики'), false);
+  assert.equal(isTargetEngineerAffiliation('Юрист'), false);
+  assert.equal(isTargetEngineerAffiliation('Склад Москва'), false);
+  assert.equal(isTargetEngineerAffiliation('Расценка работ'), false);
+  assert.equal(isTargetEngineerAffiliation('Сценарий обработки'), false);
+  assert.equal(isTargetEngineerAffiliation('ОСК'), false);
+
+  // 2. Full syncIntraServiceDirectory simulation with UserGroups + Company ParentId hierarchy + service accounts + office staff
+  const mockRequest = async (url) => {
+    if (url.includes('/api/usergroup?')) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          UserGroups: [
+            { Id: 10, Name: 'СЦ (Красноярск)', UserIds: [101] },
+            { Id: 11, Name: 'СЦ (Санкт-Петербург)' },
+            { Id: 12, Name: 'Подрядчики' },
+            { Id: 13, Name: 'Бухгалтерия', UserIds: [201] },
+            { Id: 14, Name: 'Аналитики', UserIds: [202] }
+          ]
+        }
+      };
+    }
+    if (url.includes('/api/usergroup/11')) {
+      return { ok: true, status: 200, data: { Id: 11, Name: 'СЦ (Санкт-Петербург)', UserIds: [102] } };
+    }
+    if (url.includes('/api/company?')) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          Companies: [
+            { Id: 1, Name: 'Ланта Сервис', ParentId: 0 },
+            { Id: 50, Name: 'Подрядчики', ParentId: 0 },
+            { Id: 51, Name: 'К Экспресс Сервис ООО', ParentId: 50 },
+            { Id: 60, Name: 'СЦ (Новосибирск)', ParentId: 1 },
+            { Id: 70, Name: 'ООО Р-КЛИМАТ', ParentId: 0 }
+          ]
+        }
+      };
+    }
+    if (url.includes('/api/department?')) {
+      return { ok: false, status: 404, data: null, error: 'HTTP 404' };
+    }
+    if (url.includes('/api/task?')) {
+      return { ok: true, status: 200, data: { Tasks: [], Users: [], Statuses: [] } };
+    }
+    if (url.includes('/api/user?')) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          Users: [
+            // Matched via UserGroup 10 "СЦ (Красноярск)"
+            { Id: 101, Login: 'i.krasnoyarsk', Name: 'Красноярский Иван', Email: 'i.kras@lantaservice.ru', CompanyId: 1, Post: 'Сервисный инженер' },
+            // Matched via UserGroupId 11 inline "СЦ (Санкт-Петербург)"
+            { Id: 102, Login: 'p.spb', Name: 'Питерский Пётр', Email: 'p.spb@lantaservice.ru', CompanyId: 1, UserGroupIds: '11', Post: 'Сервисный инженер' },
+            // Matched via Company ParentId -> "Подрядчики"
+            { Id: 103, Login: 'kexpress', Name: 'К Экспресс Сервис ООО', Email: 'kexpress@mail.ru', CompanyId: 51, Post: '' },
+            // Matched via Company "СЦ (Новосибирск)"
+            { Id: 104, Login: 's.nsk', Name: 'Новосибирский Сергей', Email: 's.nsk@lantaservice.ru', CompanyId: 60, Post: 'Инженер' },
+            // Matched via Position "Инженер СЦ (Барнаул)" even if Company is root Lanta
+            { Id: 105, Login: 'a.barnaul', Name: 'Барнаульский Алексей', Email: 'a.barnaul@lantaservice.ru', CompanyId: 1, Post: 'Инженер СЦ (Барнаул)' },
+            // MUST BE EXCLUDED: office staff & service accounts & client & manager
+            { Id: 201, Login: 'buh1', Name: 'Бухгалтер Ольга', Email: 'buh1@lantaservice.ru', CompanyId: 1, UserGroupIds: '13', Post: 'Главный бухгалтер' },
+            { Id: 202, Login: 'a.arshinov', Name: 'Аналитики', Email: 'a@lantaservice.com', CompanyId: 1, UserGroupIds: '14', Post: 'Аналитик' },
+            { Id: 203, Login: 'api.o', Name: 'API_observer', Email: 'api.o@lantaservice.ru', CompanyId: 1, Post: '' },
+            { Id: 204, Login: 'bradminneftm', Name: 'Bradmin', Email: 'bradminneftm@lantaservice.com', CompanyId: 1, Post: '' },
+            { Id: 205, Login: 'ls', Name: 'ls_lantaservice.com', Email: 'ls@lantaservice.com', CompanyId: 1, Post: '' },
+            { Id: 206, Login: 'metro', Name: 'MetroLanta', Email: 'metro@lantaservice.com', CompanyId: 1, Post: '' },
+            { Id: 207, Login: 'n8n', Name: 'n8n_handler', Email: 'n8n@lantaservice.ru', CompanyId: 1, Post: '' },
+            { Id: 208, Login: 'client.user', Name: 'Клиент Р-Климат', Email: 'client@rklimat.ru', CompanyId: 70, Post: '' },
+            { Id: 209, Login: 'k.vorobeva', Name: 'Воробьева Ксения', Email: 'k.vorobeva@lantaservice.ru', CompanyId: 60, Post: 'Менеджер' }
+          ]
+        }
+      };
+    }
+    return { ok: false, status: 404, data: null, error: 'HTTP 404' };
+  };
+
+  const syncRes = await syncIntraServiceDirectory({
+    basicAuth: 'dGVzdDp0ZXN0',
+    excludedLogins: new Set(['k.vorobeva']),
+    requestFn: mockRequest
+  });
+
+  assert.equal(syncRes.ok, true);
+  const logins = syncRes.engineers.map((e) => e.login).sort();
+  assert.deepEqual(logins, ['a.barnaul', 'i.krasnoyarsk', 'kexpress', 'p.spb', 's.nsk']);
+  assert.equal(syncRes.engineers.find((e) => e.login === 'i.krasnoyarsk').department, 'СЦ (Красноярск)');
+  assert.equal(syncRes.engineers.find((e) => e.login === 'p.spb').department, 'СЦ (Санкт-Петербург)');
+  assert.equal(syncRes.engineers.find((e) => e.login === 'kexpress').department, 'Подрядчики');
+  assert.equal(syncRes.engineers.find((e) => e.login === 's.nsk').department, 'СЦ (Новосибирск)');
+  assert.equal(syncRes.diagnostics.matchedGroups.length, 3);
+  assert.equal(syncRes.diagnostics.matchedCompanies.length, 3);
 });
 
 test('all server backend and portal JS files pass node --check syntax validation', () => {

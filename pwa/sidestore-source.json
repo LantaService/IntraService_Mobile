@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.12.1",
+          "buildVersion": "46",
+          "date": "2026-12-14",
+          "localizedDescription": "IntraService Mobile 2.12.1: строгий фильтр «Отдела менеджера» только по Подрядчикам и всем СЦ (Красноярск, Санкт-Петербург и т.д.) через группы пользователей, компании и подразделения IntraService (исключены служебные учётные записи и офисные отделы), исправлено отображение карты без координат GPS (убрана ложная точка 0,0 в океане на PWA, Android, iOS и веб-портале), добавлена кнопка «Выбрать видимых» в режиме отметки своих инженеров.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.1/IntraService-Mobile-iOS-2.12.1.ipa",
+          "size": 3563898,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.12.0",
           "buildVersion": "45",
           "date": "2026-12-14",

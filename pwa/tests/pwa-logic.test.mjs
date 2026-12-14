@@ -253,9 +253,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.12.0'));
+  assert.ok(indexHtml.includes('?v=2.12.1'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.12.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.12.1"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -982,6 +982,15 @@ test('2.11.0 in-app Manager Portal role routing, portal URL normalization, and s
 
   assert.equal(shortSurnameLabel('Петухов Максим Андреевич', 'm.petukhov'), 'Петухов М.');
   assert.equal(shortSurnameLabel('', 'm.petukhov'), 'm.petukhov');
+
+  const { hasValidCoords } = await import('../js/manager-portal.js');
+  assert.equal(hasValidCoords(null, null), false);
+  assert.equal(hasValidCoords(undefined, undefined), false);
+  assert.equal(hasValidCoords('', ''), false);
+  assert.equal(hasValidCoords(0, 0), false);
+  assert.equal(hasValidCoords(55.7558, 37.6173), true);
+  assert.equal(hasValidCoords(56.0153, 92.8932), true);
+  assert.equal(hasValidCoords(95, 37), false);
 });
 
 test('all PWA JS modules and service worker pass node --check syntax validation', () => {

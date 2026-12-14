@@ -156,6 +156,12 @@ export class PortalDb {
         filter_configured INTEGER NOT NULL DEFAULT 0,
         updated_ms INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS sync_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT '',
+        updated_ms INTEGER NOT NULL
+      );
     `);
 
     // Safe idempotent migrations for existing databases
@@ -326,13 +332,49 @@ export class PortalDb {
     );
   }
 
-  upsertDirectoryEngineers(engineersList, nowMs = Date.now()) {
+  getMeta(key) {
+    const row = this.db.prepare('SELECT value FROM sync_meta WHERE key = ?').get(String(key || ''));
+    return row ? String(row.value || '') : '';
+  }
+
+  setMeta(key, value, nowMs = Date.now()) {
+    this.db.prepare(`
+      INSERT INTO sync_meta (key, value, updated_ms)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms
+    `).run(String(key || ''), String(value ?? ''), Number(nowMs) || Date.now());
+  }
+
+  purgeDirectoryOnlyEngineers() {
+    const rows = this.db.prepare("SELECT login FROM engineers WHERE source = 'intraservice' AND COALESCE(last_geo_ms, 0) = 0").all();
+    if (!rows.length) return 0;
+    const delEng = this.db.prepare('DELETE FROM engineers WHERE login = ?');
+    const delTix = this.db.prepare('DELETE FROM engineer_tickets WHERE login = ?');
+    const delPref = this.db.prepare('DELETE FROM manager_engineer_prefs WHERE engineer_login = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const r of rows) {
+        delEng.run(r.login);
+        delTix.run(r.login);
+        delPref.run(canonicalizeLogin(r.login));
+      }
+      this.db.exec('COMMIT');
+      return rows.length;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  upsertDirectoryEngineers(engineersList, nowMs = Date.now(), { pruneStale = true } = {}) {
     if (!Array.isArray(engineersList) || engineersList.length === 0) return 0;
     let count = 0;
+    const syncedLogins = new Set();
     const recentTicketCheck = this.db.prepare('SELECT MAX(updated_ms) AS max_ms FROM engineer_tickets WHERE login = ?');
     for (const eng of engineersList) {
       const cleanLogin = canonicalizeLogin(eng?.login);
       if (!cleanLogin) continue;
+      syncedLogins.add(cleanLogin);
       this._upsertEngineer({
         login: cleanLogin,
         fio: eng.fio || '',
@@ -357,6 +399,22 @@ export class PortalDb {
             timestampMs: nowMs,
             skipSeenBump: true
           });
+        }
+      }
+    }
+
+    if (pruneStale && syncedLogins.size > 0) {
+      const existingRows = this.db.prepare('SELECT login, source, last_geo_ms FROM engineers').all();
+      const delEng = this.db.prepare('DELETE FROM engineers WHERE login = ?');
+      const delTix = this.db.prepare('DELETE FROM engineer_tickets WHERE login = ?');
+      const delPref = this.db.prepare('DELETE FROM manager_engineer_prefs WHERE engineer_login = ?');
+      for (const row of existingRows) {
+        const canon = canonicalizeLogin(row.login);
+        if (syncedLogins.has(canon)) continue;
+        if (row.source === 'intraservice' || Number(row.last_geo_ms || 0) === 0) {
+          delEng.run(row.login);
+          delTix.run(row.login);
+          delPref.run(canon);
         }
       }
     }

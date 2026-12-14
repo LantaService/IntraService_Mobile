@@ -2,7 +2,17 @@ import http from 'node:http';
 import https from 'node:https';
 import { canonicalizeLogin } from './auth.js';
 
-const SYSTEM_LOGIN_RE = /^(focalist|support|helpdesk|noreply|no-reply|system|robot|bot|intraservice|1c|bitrix|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|demo)([._-].*)?$/i;
+const SYSTEM_LOGIN_RE = /^(focalist|support|helpdesk|noreply|no-reply|system|robot|bot|intraservice|1c|bitrix|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|demo|api_observer|api\.o|bradmin|bradminneftm|n8n|n8n_handler|sdnotifications|ls|ls_lantaservice|metro|metrolanta|redirect_lanta|osk|usp|spirt|schet|fin)([._-].*)?$/i;
+
+const TARGET_CONTRACTOR_RE = /подряд/i;
+const TARGET_SC_WORD_RE = /(?:^|[^а-яёa-z0-9])сц(?=$|[^а-яёa-z])/i;
+const TARGET_SC_FULL_RE = /сервисн(?:ый|ого|ые|ых|ым|ыми|ом)?\s+центр/i;
+
+export function isTargetEngineerAffiliation(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  return TARGET_CONTRACTOR_RE.test(text) || TARGET_SC_WORD_RE.test(text) || TARGET_SC_FULL_RE.test(text);
+}
 
 function requestIntraJson(fullUrl, basicAuth, timeoutMs = 15000) {
   const targetUrl = new URL(fullUrl);
@@ -80,7 +90,137 @@ function getPageCount(data) {
   return 1;
 }
 
-export function isLikelyInternalEngineer(userObj, { currentCompanyId = 0, executorIds = new Set(), excludedLogins = new Set() } = {}) {
+function getTotalCount(data, fallbackLen = 0) {
+  const p = data?.Paginator || data?.paginator || {};
+  const total = Number(p.Count ?? p.TotalCount ?? p.count ?? 0);
+  if (Number.isFinite(total) && total > 0) return total;
+  return fallbackLen;
+}
+
+function parseIdsAndNames(raw) {
+  const ids = [];
+  const names = [];
+  const pushVal = (item) => {
+    if (item == null) return;
+    if (typeof item === 'number' && Number.isFinite(item) && item > 0) {
+      ids.push(item);
+    } else if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (!trimmed) return;
+      if (/^\d+(?:[,;\s]+\d+)*$/.test(trimmed)) {
+        for (const part of trimmed.split(/[,;\s]+/)) {
+          const n = Number(part.trim());
+          if (n > 0) ids.push(n);
+        }
+      } else {
+        names.push(trimmed);
+      }
+    } else if (typeof item === 'object') {
+      const id = Number(item.Id ?? item.id ?? item.UserId ?? item.UserGroupId ?? item.GroupId ?? 0) || 0;
+      if (id > 0) ids.push(id);
+      const name = String(item.Name ?? item.name ?? item.Title ?? item.DisplayName ?? '').trim();
+      if (name) names.push(name);
+    }
+  };
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) pushVal(item);
+  } else {
+    pushVal(raw);
+  }
+  return {
+    ids: Array.from(new Set(ids)),
+    names: Array.from(new Set(names))
+  };
+}
+
+function getHierarchyNames(entityMap, startId) {
+  const result = [];
+  const seen = new Set();
+  let curId = Number(startId || 0) || 0;
+  let depth = 0;
+  while (curId > 0 && !seen.has(curId) && depth < 10) {
+    seen.add(curId);
+    const node = entityMap.get(curId);
+    if (!node) break;
+    if (node.name) result.push(node.name);
+    curId = Number(node.parentId || 0) || 0;
+    depth += 1;
+  }
+  return result;
+}
+
+async function fetchPagedCollection(base, path, keys, basicAuth, requestFn, { pageSize = 500, maxPages = 10, timeoutMs = 12000 } = {}) {
+  const sep = path.includes('?') ? '&' : '?';
+  const firstRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=1`, basicAuth, timeoutMs);
+  if (!firstRes.ok || !firstRes.data) return { ok: false, items: [], total: 0, firstData: null };
+  const firstBatch = extractArray(firstRes.data, keys);
+  const items = [...firstBatch];
+  const totalPages = Math.min(maxPages, getPageCount(firstRes.data));
+  for (let page = 2; page <= totalPages; page++) {
+    if (firstBatch.length < pageSize && totalPages <= 1) break;
+    const pRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=${page}`, basicAuth, timeoutMs);
+    if (!pRes.ok || !pRes.data) break;
+    const batch = extractArray(pRes.data, keys);
+    if (batch.length === 0) break;
+    items.push(...batch);
+    if (batch.length < pageSize) break;
+  }
+  return {
+    ok: true,
+    items,
+    total: getTotalCount(firstRes.data, items.length),
+    firstData: firstRes.data
+  };
+}
+
+async function runPool(items, concurrency, worker) {
+  const list = Array.from(items || []);
+  let idx = 0;
+  const runners = Array.from({ length: Math.min(concurrency, Math.max(1, list.length)) }, async () => {
+    while (idx < list.length) {
+      const cur = list[idx++];
+      await worker(cur);
+    }
+  });
+  await Promise.all(runners);
+}
+
+function normalizeNode(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = Number(raw.Id ?? raw.id ?? 0) || 0;
+  const name = String(raw.Name ?? raw.name ?? raw.Title ?? raw.FullName ?? '').trim();
+  const parentId = Number(raw.ParentId ?? raw.parentId ?? raw.ParentCompanyId ?? raw.ParentGroupId ?? 0) || 0;
+  if (id <= 0 && !name) return null;
+  return { id, name, parentId, raw };
+}
+
+function uniqueNonEmpty(arr) {
+  const seen = new Set();
+  const out = [];
+  for (const item of arr || []) {
+    const clean = String(item || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function isLikelyInternalEngineer(
+  userObj,
+  {
+    executorIds = new Set(),
+    excludedLogins = new Set(),
+    companyById = new Map(),
+    userGroupById = new Map(),
+    departmentById = new Map(),
+    userIdToGroupNames = new Map(),
+    hasTargetDirectoryStructure = false
+  } = {}
+) {
   if (!userObj || typeof userObj !== 'object') return null;
 
   const isArchived = Boolean(
@@ -102,55 +242,95 @@ export function isLikelyInternalEngineer(userObj, { currentCompanyId = 0, execut
   if (SYSTEM_LOGIN_RE.test(login)) return null;
   if (excludedLogins.has(login)) return null;
 
+  // Gather company hierarchy names
   const companyId = Number(userObj.CompanyId ?? userObj.companyId ?? userObj.OrganizationId ?? 0) || 0;
-  const companyName = String(
-    userObj.CompanyName ?? userObj.OrganizationName ?? userObj.Company?.Name ?? ''
-  ).trim();
-  const department = String(
-    userObj.Department ?? userObj.DepartmentName ?? userObj.Division ?? userObj.Unit ?? ''
-  ).trim();
-  const position = String(
-    userObj.Post ?? userObj.Position ?? userObj.JobTitle ?? ''
-  ).trim();
+  const companyNames = uniqueNonEmpty([
+    ...getHierarchyNames(companyById, companyId),
+    userObj.CompanyName,
+    userObj.OrganizationName,
+    userObj.Company?.Name
+  ]);
 
-  const roleText = [
-    userObj.Role,
-    userObj.RoleName,
-    userObj.UserType,
-    userObj.UserTypeName,
-    userObj.TypeName,
-    Array.isArray(userObj.Roles) ? userObj.Roles.map((r) => (typeof r === 'string' ? r : r?.Name || '')).join(' ') : ''
-  ].filter(Boolean).join(' ').toLowerCase();
+  // Gather user group names (from reverse group map + user fields)
+  const parsedGroups = [
+    parseIdsAndNames(userObj.UserGroupIds),
+    parseIdsAndNames(userObj.GroupIds),
+    parseIdsAndNames(userObj.UserGroups),
+    parseIdsAndNames(userObj.Groups),
+    parseIdsAndNames(userObj.UserGroupNames),
+    parseIdsAndNames(userObj.UserGroupName),
+    parseIdsAndNames(userObj.GroupName),
+    parseIdsAndNames(userObj.UserGroup)
+  ];
+  const groupNamesRaw = [];
+  if (id > 0 && userIdToGroupNames.has(id)) {
+    for (const n of userIdToGroupNames.get(id)) groupNamesRaw.push(n);
+  }
+  for (const pg of parsedGroups) {
+    for (const gid of pg.ids) {
+      for (const hName of getHierarchyNames(userGroupById, gid)) groupNamesRaw.push(hName);
+    }
+    for (const n of pg.names) groupNamesRaw.push(n);
+  }
+  const groupNames = uniqueNonEmpty(groupNamesRaw);
 
-  const isExplicitClient = Boolean(userObj.IsClient || userObj.IsCustomer || userObj.IsApplicant) ||
-    /\b(клиент|заказчик|заявител|client|customer|applicant)\b/i.test(roleText);
-  const isExplicitExecutor = Boolean(
-    userObj.IsExecutor || userObj.CanBeExecutor || userObj.IsStaff || userObj.IsEmployee ||
-    (id > 0 && executorIds.has(id))
-  ) || /\b(исполнител|инженер|специалист|сотрудник|отс|си|executor|engineer|staff|agent)\b/i.test(roleText);
+  // Gather department names
+  const departmentId = Number(userObj.DepartmentId ?? userObj.departmentId ?? userObj.DivisionId ?? userObj.SubdivisionId ?? 0) || 0;
+  const departmentNames = uniqueNonEmpty([
+    ...getHierarchyNames(departmentById, departmentId),
+    userObj.Department,
+    userObj.DepartmentName,
+    userObj.Division,
+    userObj.Subdivision,
+    userObj.Unit
+  ]);
 
-  const isLantaEmail = /@lantaservice\.(ru|com)$/i.test(email) || /@lantaservice\.(ru|com)$/i.test(rawLogin);
-  const isLantaCompany = (currentCompanyId > 0 && companyId > 0 && companyId === currentCompanyId) ||
-    /ланта|lanta/i.test(companyName);
+  const position = String(userObj.Post ?? userObj.Position ?? userObj.JobTitle ?? '').trim();
 
-  // Exclude external customer contacts with non-Lanta email or different company unless explicitly executor
-  const hasExternalEmail = email.includes('@') && !isLantaEmail;
-  if (isExplicitClient && !isExplicitExecutor && !isLantaEmail) return null;
-  if (hasExternalEmail && !isExplicitExecutor && !isLantaCompany) return null;
-  if (currentCompanyId > 0 && companyId > 0 && companyId !== currentCompanyId && !isExplicitExecutor && !isLantaEmail) {
-    return null;
+  // Check strict affiliation with "Подрядчики" or any "СЦ (...)"
+  const matchedOrgLabels = uniqueNonEmpty([
+    ...groupNames.filter(isTargetEngineerAffiliation),
+    ...companyNames.filter(isTargetEngineerAffiliation),
+    ...departmentNames.filter(isTargetEngineerAffiliation)
+  ]);
+
+  const matchedPosition = isTargetEngineerAffiliation(position);
+  const matchedFio = isTargetEngineerAffiliation(fio);
+
+  // Strict rule: ONLY Contractors ("Подрядчики") and Service Centers ("СЦ ...")
+  let isAllowed = false;
+  let resolvedDepartment = '';
+
+  if (matchedOrgLabels.length > 0) {
+    isAllowed = true;
+    resolvedDepartment = matchedOrgLabels.slice(0, 2).join(', ');
+  } else if (matchedPosition) {
+    isAllowed = true;
+    resolvedDepartment = position;
+  } else if (!hasTargetDirectoryStructure) {
+    // Fallback ONLY when IntraService did not expose UserGroups/Companies/Departments
+    const isExternalContractorExecutor =
+      id > 0 &&
+      executorIds.has(id) &&
+      email.includes('@') &&
+      !/@lantaservice\.(ru|com)$/i.test(email);
+    if (matchedFio) {
+      isAllowed = true;
+      resolvedDepartment = fio;
+    } else if (isExternalContractorExecutor) {
+      isAllowed = true;
+      resolvedDepartment = 'Подрядчики';
+    }
   }
 
-  const matchedInternal = isExplicitExecutor || isLantaEmail || isLantaCompany ||
-    (!hasExternalEmail && companyId === 0 && !isExplicitClient && !rawLogin.includes('@'));
-  if (!matchedInternal) return null;
+  if (!isAllowed) return null;
 
   return {
     login,
     fio: fio || login,
     intraUserId: id,
     email,
-    department,
+    department: resolvedDepartment,
     position
   };
 }
@@ -166,8 +346,20 @@ export async function syncIntraServiceDirectory({
   const executorIds = new Set();
   const rawUsersByKey = new Map();
   const ticketsByUserId = new Map();
+  const userGroupById = new Map();
+  const companyById = new Map();
+  const departmentById = new Map();
+  const userIdToGroupNames = new Map();
   let rawUserCount = 0;
   let lastError = '';
+
+  const addUserGroupBinding = (userId, groupName) => {
+    const uid = Number(userId || 0) || 0;
+    const gName = String(groupName || '').trim();
+    if (uid <= 0 || !gName) return;
+    if (!userIdToGroupNames.has(uid)) userIdToGroupNames.set(uid, new Set());
+    userIdToGroupNames.get(uid).add(gName);
+  };
 
   const collectUser = (u) => {
     if (!u || typeof u !== 'object') return;
@@ -179,7 +371,73 @@ export async function syncIntraServiceDirectory({
     rawUsersByKey.set(key, prev ? { ...prev, ...u } : u);
   };
 
-  // 1. Fetch active tasks (1-3 pages) to discover active executors and their open tickets
+  const registerGroups = (items) => {
+    for (const raw of items || []) {
+      const node = normalizeNode(raw);
+      if (!node || node.id <= 0) continue;
+      const prev = userGroupById.get(node.id);
+      userGroupById.set(node.id, prev ? { ...prev, ...node, name: node.name || prev.name } : node);
+
+      // Register any inline member IDs / user objects on the group
+      const members = [
+        raw.UserIds,
+        raw.Users,
+        raw.Members,
+        raw.MemberIds
+      ];
+      for (const m of members) {
+        if (!m) continue;
+        if (Array.isArray(m)) {
+          for (const item of m) {
+            if (typeof item === 'object' && item) {
+              collectUser(item);
+              const uid = Number(item.Id ?? item.id ?? item.UserId ?? 0) || 0;
+              if (uid > 0 && node.name) addUserGroupBinding(uid, node.name);
+            } else {
+              const uid = Number(item) || 0;
+              if (uid > 0 && node.name) addUserGroupBinding(uid, node.name);
+            }
+          }
+        } else {
+          const parsed = parseIdsAndNames(m);
+          for (const uid of parsed.ids) {
+            if (node.name) addUserGroupBinding(uid, node.name);
+          }
+        }
+      }
+    }
+  };
+
+  const registerCompanies = (items) => {
+    for (const raw of items || []) {
+      const node = normalizeNode(raw);
+      if (!node || node.id <= 0) continue;
+      const prev = companyById.get(node.id);
+      companyById.set(node.id, prev ? { ...prev, ...node, name: node.name || prev.name } : node);
+    }
+  };
+
+  const registerDepartments = (items) => {
+    for (const raw of items || []) {
+      const node = normalizeNode(raw);
+      if (!node || node.id <= 0) continue;
+      const prev = departmentById.get(node.id);
+      departmentById.set(node.id, prev ? { ...prev, ...node, name: node.name || prev.name } : node);
+    }
+  };
+
+  // 1. Fetch UserGroups, Companies, and Departments in parallel
+  const [groupsRes, companiesRes, departmentsRes] = await Promise.all([
+    fetchPagedCollection(base, 'api/usergroup', ['UserGroups', 'userGroups', 'Groups', 'Items'], basicAuth, requestFn, { maxPages: 5 }),
+    fetchPagedCollection(base, 'api/company', ['Companies', 'companies', 'Organizations', 'Items'], basicAuth, requestFn, { maxPages: 12 }),
+    fetchPagedCollection(base, 'api/department', ['Departments', 'departments', 'Divisions', 'Items'], basicAuth, requestFn, { maxPages: 5 })
+  ]);
+
+  registerGroups(groupsRes.items);
+  registerCompanies(companiesRes.items);
+  registerDepartments(departmentsRes.items);
+
+  // 2. Fetch active tasks (1-3 pages) to discover active executors and their open tickets
   const maxTaskPages = 3;
   for (let page = 1; page <= maxTaskPages; page++) {
     const tRes = await requestFn(
@@ -191,6 +449,8 @@ export async function syncIntraServiceDirectory({
       if (page === 1) lastError = tRes.error || 'TASK_SYNC_FAILED';
       break;
     }
+    registerGroups(extractArray(tRes.data, ['UserGroups', 'userGroups']));
+    registerCompanies(extractArray(tRes.data, ['Companies', 'companies']));
     const taskUsers = extractArray(tRes.data, ['Users', 'users']);
     for (const u of taskUsers) collectUser(u);
 
@@ -253,23 +513,44 @@ export async function syncIntraServiceDirectory({
     if (page >= pageCount || tasks.length < 200) break;
   }
 
-  // 2. Fetch full user directory from IntraService (paginated, non-archived first)
-  let userQueryBase = `${base}/api/user?IsArchive=false&pagesize=500`;
-  let firstUserRes = await requestFn(`${userQueryBase}&page=1`, basicAuth, 15000);
-  if (!firstUserRes.ok || extractArray(firstUserRes.data, ['Users', 'users', 'Items']).length === 0) {
-    userQueryBase = `${base}/api/user?pagesize=500`;
-    firstUserRes = await requestFn(`${userQueryBase}&page=1`, basicAuth, 15000);
+  // 3. Fetch full user directory from IntraService (try with include=company,usergroup first)
+  const userBaseCandidates = [
+    `${base}/api/user?include=company,usergroup&IsArchive=false&pagesize=500`,
+    `${base}/api/user?include=company&IsArchive=false&pagesize=500`,
+    `${base}/api/user?IsArchive=false&pagesize=500`,
+    `${base}/api/user?pagesize=500`
+  ];
+  let userQueryBase = '';
+  let firstUserRes = { ok: false, data: null, error: 'USER_DIRECTORY_FAILED' };
+  for (const cand of userBaseCandidates) {
+    const res = await requestFn(`${cand}&page=1`, basicAuth, 15000);
+    if (res.ok && res.data && extractArray(res.data, ['Users', 'users', 'Items']).length > 0) {
+      userQueryBase = cand;
+      firstUserRes = res;
+      break;
+    }
+    if (!firstUserRes.ok) firstUserRes = res;
   }
 
+  let totalUnfilteredUsers = 0;
+  let totalUserPagesAvailable = 1;
   if (firstUserRes.ok && firstUserRes.data) {
+    registerGroups(extractArray(firstUserRes.data, ['UserGroups', 'userGroups', 'Groups']));
+    registerCompanies(extractArray(firstUserRes.data, ['Companies', 'companies']));
+    registerDepartments(extractArray(firstUserRes.data, ['Departments', 'departments']));
+
     const firstBatch = extractArray(firstUserRes.data, ['Users', 'users', 'Items']);
     rawUserCount += firstBatch.length;
+    totalUnfilteredUsers = getTotalCount(firstUserRes.data, firstBatch.length);
     for (const u of firstBatch) collectUser(u);
 
-    const totalPages = Math.min(8, getPageCount(firstUserRes.data));
+    totalUserPagesAvailable = getPageCount(firstUserRes.data);
+    const totalPages = Math.min(25, totalUserPagesAvailable);
     for (let page = 2; page <= totalPages; page++) {
       const pRes = await requestFn(`${userQueryBase}&page=${page}`, basicAuth, 15000);
       if (!pRes.ok || !pRes.data) break;
+      registerGroups(extractArray(pRes.data, ['UserGroups', 'userGroups', 'Groups']));
+      registerCompanies(extractArray(pRes.data, ['Companies', 'companies']));
       const batch = extractArray(pRes.data, ['Users', 'users', 'Items']);
       if (batch.length === 0) break;
       rawUserCount += batch.length;
@@ -280,13 +561,167 @@ export async function syncIntraServiceDirectory({
     lastError = firstUserRes.error || 'USER_DIRECTORY_FAILED';
   }
 
-  // 3. Filter to real internal engineers, deduplicated by canonical login
+  // 4. Identify target Groups, Companies, and Departments ("Подрядчики" and all "СЦ ...")
+  const matchingGroupEntries = [];
+  for (const [gid, node] of userGroupById.entries()) {
+    const chain = getHierarchyNames(userGroupById, gid);
+    const matched = chain.find(isTargetEngineerAffiliation);
+    if (matched) matchingGroupEntries.push({ id: gid, name: node.name || matched, matched });
+  }
+
+  const matchingCompanyEntries = [];
+  for (const [cid, node] of companyById.entries()) {
+    const chain = getHierarchyNames(companyById, cid);
+    const matched = chain.find(isTargetEngineerAffiliation);
+    if (matched) matchingCompanyEntries.push({ id: cid, name: node.name || matched, matched });
+  }
+
+  const matchingDeptEntries = [];
+  for (const [did, node] of departmentById.entries()) {
+    const chain = getHierarchyNames(departmentById, did);
+    const matched = chain.find(isTargetEngineerAffiliation);
+    if (matched) matchingDeptEntries.push({ id: did, name: node.name || matched, matched });
+  }
+
+  // 5. If matching UserGroups exist, verify whether we already have member links; if not, query group details or filtered /api/user
+  let usersHaveInlineGroupFields = false;
+  for (const u of rawUsersByKey.values()) {
+    if (u.UserGroupIds || u.GroupIds || u.UserGroups || u.Groups || u.UserGroupNames || u.UserGroupName) {
+      usersHaveInlineGroupFields = true;
+      break;
+    }
+  }
+
+  if (matchingGroupEntries.length > 0 && userIdToGroupNames.size === 0 && !usersHaveInlineGroupFields) {
+    const probeGroup = matchingGroupEntries[0];
+    let groupDetailSupported = false;
+    const probeDetail = await requestFn(`${base}/api/usergroup/${probeGroup.id}`, basicAuth, 10000);
+    if (probeDetail.ok && probeDetail.data) {
+      const gObj = probeDetail.data.UserGroup || probeDetail.data.userGroup || probeDetail.data;
+      if (gObj && typeof gObj === 'object') {
+        registerGroups([{ ...gObj, Id: gObj.Id ?? probeGroup.id, Name: gObj.Name || probeGroup.name }]);
+        if (
+          Array.isArray(gObj.Users) || Array.isArray(gObj.UserIds) ||
+          typeof gObj.UserIds === 'string' || Array.isArray(gObj.Members) ||
+          Array.isArray(probeDetail.data.Users)
+        ) {
+          groupDetailSupported = true;
+        }
+      }
+      if (Array.isArray(probeDetail.data.Users)) {
+        for (const u of probeDetail.data.Users) {
+          collectUser(u);
+          addUserGroupBinding(u.Id ?? u.id, probeGroup.name);
+        }
+      }
+    }
+
+    if (groupDetailSupported) {
+      await runPool(matchingGroupEntries.slice(1, 80), 5, async (g) => {
+        const res = await requestFn(`${base}/api/usergroup/${g.id}`, basicAuth, 10000);
+        if (!res.ok || !res.data) return;
+        const gObj = res.data.UserGroup || res.data.userGroup || res.data;
+        if (gObj && typeof gObj === 'object') {
+          registerGroups([{ ...gObj, Id: gObj.Id ?? g.id, Name: gObj.Name || g.name }]);
+        }
+        if (Array.isArray(res.data.Users)) {
+          for (const u of res.data.Users) {
+            collectUser(u);
+            addUserGroupBinding(u.Id ?? u.id, g.name);
+          }
+        }
+      });
+    } else {
+      // Probe filtered /api/user?UserGroupIds=<id> or UserGroupId=<id> across up to 3 groups (in case first is empty)
+      const paramCandidates = ['UserGroupIds', 'UserGroupId', 'GroupId'];
+      const probeSlice = matchingGroupEntries.slice(0, 3);
+      let workingParam = '';
+      const probedIds = new Set();
+      const maxAllowedSubset = totalUnfilteredUsers >= 20
+        ? Math.floor(totalUnfilteredUsers * 0.85)
+        : Math.max(0, totalUnfilteredUsers - 1);
+
+      for (const pName of paramCandidates) {
+        let paramConfirmed = false;
+        let paramIgnored = false;
+        for (const pg of probeSlice) {
+          const res = await requestFn(`${base}/api/user?${pName}=${pg.id}&IsArchive=false&pagesize=500&page=1`, basicAuth, 12000);
+          if (!res.ok || !res.data) continue;
+          const batch = extractArray(res.data, ['Users', 'users', 'Items']);
+          const cnt = getTotalCount(res.data, batch.length);
+          if (totalUnfilteredUsers > 0 && cnt > maxAllowedSubset) {
+            paramIgnored = true;
+            break;
+          }
+          if (batch.length > 0) {
+            paramConfirmed = true;
+            probedIds.add(pg.id);
+            for (const u of batch) {
+              collectUser(u);
+              addUserGroupBinding(u.Id ?? u.id, pg.name);
+            }
+          }
+        }
+        if (paramConfirmed && !paramIgnored) {
+          workingParam = pName;
+          break;
+        }
+      }
+
+      if (workingParam) {
+        const remaining = matchingGroupEntries.slice(0, 80).filter((g) => !probedIds.has(g.id));
+        await runPool(remaining, 5, async (g) => {
+          const res = await requestFn(`${base}/api/user?${workingParam}=${g.id}&IsArchive=false&pagesize=500&page=1`, basicAuth, 12000);
+          if (!res.ok || !res.data) return;
+          const batch = extractArray(res.data, ['Users', 'users', 'Items']);
+          const cnt = getTotalCount(res.data, batch.length);
+          const isStrictSubset = totalUnfilteredUsers === 0 || cnt <= maxAllowedSubset;
+          if (!isStrictSubset) return;
+          for (const u of batch) {
+            collectUser(u);
+            addUserGroupBinding(u.Id ?? u.id, g.name);
+          }
+        });
+      }
+    }
+  }
+
+  // 6. If matching Companies exist and /api/user had >25 pages (could have been truncated), fetch matching company users directly
+  if (matchingCompanyEntries.length > 0 && totalUserPagesAvailable > 25) {
+    const maxAllowedSubset = totalUnfilteredUsers >= 20
+      ? Math.floor(totalUnfilteredUsers * 0.85)
+      : Math.max(0, totalUnfilteredUsers - 1);
+    await runPool(matchingCompanyEntries.slice(0, 60), 5, async (c) => {
+      const res = await requestFn(`${base}/api/user?CompanyId=${c.id}&IsArchive=false&pagesize=500&page=1`, basicAuth, 12000);
+      if (!res.ok || !res.data) return;
+      const batch = extractArray(res.data, ['Users', 'users', 'Items']);
+      const cnt = getTotalCount(res.data, batch.length);
+      if (totalUnfilteredUsers > 0 && cnt > maxAllowedSubset) return;
+      for (const u of batch) collectUser(u);
+    });
+  }
+
+  const hasTargetDirectoryStructure =
+    matchingGroupEntries.length > 0 ||
+    matchingCompanyEntries.length > 0 ||
+    matchingDeptEntries.length > 0;
+
+  // 7. Filter strictly to Contractors ("Подрядчики") and Service Centers ("СЦ ..."), deduplicated by canonical login
   const engineersByLogin = new Map();
+  let sampleUserKeys = [];
   for (const rawUser of rawUsersByKey.values()) {
+    if (sampleUserKeys.length === 0 && rawUser && typeof rawUser === 'object') {
+      sampleUserKeys = Object.keys(rawUser).slice(0, 40);
+    }
     const eng = isLikelyInternalEngineer(rawUser, {
       currentCompanyId,
       executorIds,
-      excludedLogins
+      excludedLogins,
+      companyById,
+      userGroupById,
+      departmentById,
+      userIdToGroupNames,
+      hasTargetDirectoryStructure
     });
     if (!eng) continue;
     const prev = engineersByLogin.get(eng.login);
@@ -298,11 +733,24 @@ export async function syncIntraServiceDirectory({
     }
   }
 
+  const diagnostics = {
+    userGroupsTotal: userGroupById.size,
+    matchedGroups: matchingGroupEntries.map((g) => g.name).slice(0, 40),
+    companiesTotal: companyById.size,
+    matchedCompanies: matchingCompanyEntries.map((c) => c.name).slice(0, 40),
+    departmentsTotal: departmentById.size,
+    matchedDepartments: matchingDeptEntries.map((d) => d.name).slice(0, 20),
+    groupBindingsCount: userIdToGroupNames.size,
+    hasTargetDirectoryStructure,
+    sampleUserKeys
+  };
+
   return {
     ok: engineersByLogin.size > 0 || !lastError,
     engineers: Array.from(engineersByLogin.values()),
     rawUserCount,
     executorCount: executorIds.size,
+    diagnostics,
     error: engineersByLogin.size > 0 ? '' : lastError
   };
 }
