@@ -459,6 +459,11 @@ button:disabled {
   padding: 13px 0;
 }
 
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none !important;
+}
+
 .m3-textarea-wrap {
   background: var(--surface);
   border: 1px solid var(--subtle-border);
@@ -916,9 +921,9 @@ button:disabled {
 .kv-table {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  margin-top: 4px;
-  padding-top: 10px;
+  gap: 0;
+  margin-top: 6px;
+  padding-top: 4px;
   border-top: 1px solid var(--subtle-border);
 }
 
@@ -926,22 +931,44 @@ button:disabled {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
-  font-size: 13px;
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid #EEF2F7;
+  font-size: 13.5px;
+  line-height: 1.42;
+}
+
+.kv-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
 }
 
 .kv-key {
-  color: var(--text-tertiary);
-  width: 104px;
+  color: var(--text-primary);
+  font-weight: 700;
+  width: 210px;
   flex-shrink: 0;
+  line-height: 1.38;
 }
 
 .kv-val {
   color: var(--text-primary);
   text-align: left;
   word-break: break-word;
-  font-weight: 500;
+  font-weight: 400;
   flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .kv-row {
+    gap: 10px;
+    font-size: 13px;
+    padding: 8px 0;
+  }
+  .kv-key {
+    width: 152px;
+  }
 }
 
 .repaired-toggle-card {

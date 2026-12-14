@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
 
 export const SESSION_COOKIE_NAME = 'intra_portal_sid';
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -151,40 +153,80 @@ export async function verifyIntraServiceCredentials(login, password, upstreamUrl
   }
   const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
   const basic = Buffer.from(`${cleanLogin}:${cleanPass}`, 'utf8').toString('base64');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const resp = await fetch(`${base}/api/user?getcurrentuserinfo=true`, {
+  const targetUrl = new URL(`${base}/api/user?getcurrentuserinfo=true`);
+  const isHttps = targetUrl.protocol === 'https:';
+  const transport = isHttps ? https : http;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const reqOpts = {
+      protocol: targetUrl.protocol,
+      hostname: targetUrl.hostname,
+      port: targetUrl.port || (isHttps ? 443 : 80),
+      path: `${targetUrl.pathname}${targetUrl.search}`,
       method: 'GET',
       headers: {
         Authorization: `Basic ${basic}`,
-        Accept: 'application/json'
+        Accept: 'application/json',
+        Connection: 'close'
       },
-      signal: controller.signal
-    });
-    if (resp.status === 401 || resp.status === 403) {
-      return { ok: false, status: resp.status, error: 'Неверный логин или пароль IntraService' };
-    }
-    if (!resp.ok) {
-      return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
-    }
-    const data = await resp.json().catch(() => ({}));
-    const userObj = (Array.isArray(data?.Users) && data.Users[0]) || data?.User || data || {};
-    const displayName = String(userObj.Name || userObj.FullName || userObj.DisplayName || '').trim();
-    const resolvedLogin = String(userObj.Login || userObj.Email || cleanLogin).trim();
-    const userId = Number(userObj.Id || 0) || 0;
-    return {
-      ok: true,
-      status: 200,
-      userId,
-      login: resolvedLogin || cleanLogin,
-      displayName: displayName || resolvedLogin || cleanLogin
+      timeout: 12000
     };
-  } catch (err) {
-    return { ok: false, status: 502, error: err?.name === 'AbortError' ? 'TIMEOUT' : (err?.message || 'NETWORK_ERROR') };
-  } finally {
-    clearTimeout(timer);
-  }
+    if (isHttps) {
+      reqOpts.minVersion = 'TLSv1.2';
+      reqOpts.maxVersion = 'TLSv1.2';
+      reqOpts.ciphers = 'HIGH:!aNULL:!MD5';
+      reqOpts.servername = targetUrl.hostname;
+    }
+
+    const req = transport.request(reqOpts, (res) => {
+      const status = Number(res.statusCode || 0);
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        if (status === 401 || status === 403) {
+          done({ ok: false, status, error: 'Неверный логин или пароль IntraService' });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          done({ ok: false, status: status || 502, error: `HTTP ${status || 502}` });
+          return;
+        }
+        const rawText = Buffer.concat(chunks).toString('utf8');
+        let data = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = {};
+        }
+        const userObj = (Array.isArray(data?.Users) && data.Users[0]) || data?.User || data || {};
+        const displayName = String(userObj.Name || userObj.FullName || userObj.DisplayName || '').trim();
+        const resolvedLogin = String(userObj.Login || userObj.Email || cleanLogin).trim();
+        const userId = Number(userObj.Id || 0) || 0;
+        done({
+          ok: true,
+          status: 200,
+          userId,
+          login: resolvedLogin || cleanLogin,
+          displayName: displayName || resolvedLogin || cleanLogin
+        });
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('TIMEOUT'));
+    });
+    req.on('error', (err) => {
+      done({ ok: false, status: 502, error: err?.message || 'NETWORK_ERROR' });
+    });
+    req.end();
+  });
 }
 
 export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {

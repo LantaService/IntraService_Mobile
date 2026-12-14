@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.11.2",
+          "buildVersion": "44",
+          "date": "2026-12-14",
+          "localizedDescription": "IntraService Mobile 2.11.2: исправлена кнопка «Включить уведомления» в диалоге (надёжная обработка всех браузеров и автоматическое включение оповещений в приложении при скрытом системном запросе), улучшена структура блока «Информация о заявке» (жирные названия полей, расширенная колонка и аккуратные разделители на Android, iOS и PWA), убран дублирующий значок глаза в поле пароля в Edge.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.2/IntraService-Mobile-iOS-2.11.2.ipa",
+          "size": 3561606,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.11.1",
           "buildVersion": "43",
           "date": "2026-12-14",

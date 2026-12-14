@@ -1579,15 +1579,18 @@ private fun TicketInfoCard(
                     )
                     if (resolvedAddress.isNotBlank()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Text(
                                 text = "Адрес",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = IntraColors.TextTertiary,
-                                modifier = Modifier.width(124.dp)
+                                color = IntraColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(148.dp)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -1653,9 +1656,11 @@ private fun TicketInfoCard(
                             Text(
                                 text = "Телефон контактного лица",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = IntraColors.TextTertiary,
-                                modifier = Modifier.width(124.dp)
+                                color = IntraColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(148.dp)
                             )
+                            Spacer(modifier = Modifier.width(10.dp))
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1690,23 +1695,32 @@ private fun DetailMetaRow(
     value: String,
     valueColor: Color = IntraColors.TextPrimary
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = IntraColors.TextTertiary,
-            modifier = Modifier.width(124.dp)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = valueColor,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = IntraColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(148.dp)
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = valueColor,
+                fontWeight = FontWeight.Normal,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(top = 6.dp),
+            color = IntraColors.SubtleBorder.copy(alpha = 0.55f)
         )
     }
 }

@@ -419,26 +419,29 @@ struct TaskDetailView: View {
                     highlightRed: d.isOverdue && !d.isCurrentlyRepaired
                 )
                 if !resolvedAddress.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Text("Адрес")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textTertiary)
-                            .frame(width: 112, alignment: .leading)
-                        VStack(alignment: .trailing, spacing: 6) {
-                            Text(resolvedAddress)
-                                .font(.caption.weight(.medium))
+                    VStack(spacing: 6) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("Адрес")
+                                .font(.caption.weight(.bold))
                                 .foregroundColor(IntraColors.textPrimary)
-                                .multilineTextAlignment(.trailing)
-                            Button("На карте") {
-                                let enc = resolvedAddress.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                                if let url = URL(string: "http://maps.apple.com/?q=\(enc)") {
-                                    UIApplication.shared.open(url)
+                                .frame(width: 148, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(resolvedAddress)
+                                    .font(.caption)
+                                    .foregroundColor(IntraColors.textPrimary)
+                                    .multilineTextAlignment(.leading)
+                                Button("На карте") {
+                                    let enc = resolvedAddress.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                                    if let url = URL(string: "http://maps.apple.com/?q=\(enc)") {
+                                        UIApplication.shared.open(url)
+                                    }
                                 }
+                                .font(.caption.bold())
+                                .buttonStyle(.bordered)
                             }
-                            .font(.caption.bold())
-                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        Divider().opacity(0.45)
                     }
                 } else {
                     kvRowAlways("Адрес", "Не указан")
@@ -448,12 +451,11 @@ struct TaskDetailView: View {
                 kvRowAlways("Что сделать", cf.whatToDo.isEmpty ? "Не указано" : cf.whatToDo)
                 kvRowAlways("Контактное лицо", cf.contactName.isEmpty ? "Не указано" : cf.contactName)
                 if !cf.contactPhone.isEmpty {
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
                         Text("Телефон контактного лица")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textTertiary)
-                            .frame(width: 112, alignment: .leading)
-                        Spacer()
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(IntraColors.textPrimary)
+                            .frame(width: 148, alignment: .leading)
                         Button {
                             let clean = cf.contactPhone.filter { $0.isNumber || $0 == "+" }
                             if let url = URL(string: "tel:\(clean)") {
@@ -467,6 +469,7 @@ struct TaskDetailView: View {
                             .foregroundColor(IntraColors.brandPrimary)
                         }
                         .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
                     kvRowAlways("Телефон контактного лица", "Не указан")
@@ -477,16 +480,19 @@ struct TaskDetailView: View {
     }
 
     private func kvRowAlways(_ key: String, _ value: String, highlightRed: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(key)
-                .font(.caption)
-                .foregroundColor(IntraColors.textTertiary)
-                .frame(width: 112, alignment: .leading)
-            Spacer()
-            Text(value)
-                .font(.caption.weight(highlightRed ? .bold : .medium))
-                .foregroundColor(highlightRed ? IntraColors.errorRed : IntraColors.textPrimary)
-                .multilineTextAlignment(.trailing)
+        VStack(spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(key)
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(IntraColors.textPrimary)
+                    .frame(width: 148, alignment: .leading)
+                Text(value)
+                    .font(.caption.weight(highlightRed ? .bold : .regular))
+                    .foregroundColor(highlightRed ? IntraColors.errorRed : IntraColors.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider().opacity(0.45)
         }
     }
 

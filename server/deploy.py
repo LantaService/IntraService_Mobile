@@ -126,6 +126,7 @@ def ssh_sudo_script(cfg: dict, askpass: Path, script_text: str):
 
 
 def main():
+    sync_env = "--sync-env" in sys.argv
     env_path = Path(os.environ.get("INTRASERVICE_SERVER_ENV") or DEFAULT_ENV_PATH)
     cfg = load_kv_file(env_path)
     cfg = ensure_portal_secrets(env_path, cfg)
@@ -169,7 +170,7 @@ rmdir /opt/intraservice-mobile.staging
 chown -R root:intraservice /opt/intraservice-mobile
 chmod -R a+rX /opt/intraservice-mobile
 
-if [ ! -f /etc/intraservice-mobile/server.env ]; then
+if [ ! -f /etc/intraservice-mobile/server.env ] || [ "__SYNC_ENV__" = "1" ]; then
   mv /tmp/intraservice-runtime.env /etc/intraservice-mobile/server.env
 else
   rm -f /tmp/intraservice-runtime.env
@@ -266,7 +267,7 @@ curl -sS -i --max-time 8 http://127.0.0.1/intra-api/api/user?getcurrentuserinfo=
         scp_file(cfg, askpass, bundle_path, "/tmp/intraservice-bundle.tar.gz")
         scp_file(cfg, askpass, runtime_env_path, "/tmp/intraservice-runtime.env")
         print("Running remote installation and verification...")
-        ssh_sudo_script(cfg, askpass, remote_setup_script)
+        ssh_sudo_script(cfg, askpass, remote_setup_script.replace("__SYNC_ENV__", "1" if sync_env else "0"))
         print("DEPLOY_COMPLETE")
 
 

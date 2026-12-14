@@ -83,6 +83,11 @@ html, body {
   box-shadow: 0 0 0 3px rgba(26, 111, 181, 0.14);
 }
 
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none !important;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

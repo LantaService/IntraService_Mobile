@@ -17,7 +17,7 @@ import {
 import { PortalDb, formatLogsCsv } from './db.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.11.1';
+const SERVER_API_VERSION = '2.11.2';
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',

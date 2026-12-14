@@ -289,12 +289,32 @@ async function processWebNotificationsForTickets(userId, activeTickets) {
   StorageService.saveAlertedDeadlines(userId, Array.from(alertedSet));
 }
 
+function enableInAppAlertsFallback(reasonToast = '') {
+  state.inAppAlertsEnabled = true;
+  try {
+    localStorage.setItem('intra_pwa_inapp_alerts', '1');
+    localStorage.setItem('intra_pwa_notif_prompt_seen', '1');
+  } catch {}
+  playAlertTone();
+  if (state.modal?.kind === 'NOTIF_FIRST_PROMPT' || state.modal?.kind === 'NOTIF_RESET_HELP') {
+    state.modal = null;
+    renderModal();
+  }
+  if (reasonToast) showToast(reasonToast, 'success');
+  if (repo.session) {
+    const baseline = state.buckets.IN_WORK?.length ? state.buckets.IN_WORK : repo.getCachedTickets();
+    processWebNotificationsForTickets(repo.session.userId, baseline).catch(() => {});
+  }
+  render();
+}
+
 function handleNotifPermResult(result, interactive) {
-  state.notificationPermission = result || getNotifPermState();
+  const resolved = result || getNotifPermState();
+  state.notificationPermission = resolved;
   try {
     localStorage.setItem('intra_pwa_notif_prompt_seen', '1');
   } catch {}
-  if (state.notificationPermission === 'granted') {
+  if (resolved === 'granted') {
     if (state.modal?.kind === 'NOTIF_FIRST_PROMPT' || state.modal?.kind === 'NOTIF_RESET_HELP') {
       state.modal = null;
       renderModal();
@@ -304,24 +324,37 @@ function handleNotifPermResult(result, interactive) {
       const baseline = state.buckets.IN_WORK?.length ? state.buckets.IN_WORK : repo.getCachedTickets();
       processWebNotificationsForTickets(repo.session.userId, baseline).catch(() => {});
     }
-  } else if (interactive && state.notificationPermission === 'denied') {
+    render();
+    return;
+  }
+  if (interactive && resolved === 'denied') {
     state.modal = { kind: 'NOTIF_RESET_HELP' };
     renderModal();
+    render();
+    return;
+  }
+  if (interactive) {
+    enableInAppAlertsFallback('Оповещения в приложении включены (системный запрос браузера скрыт или недоступен)');
+    return;
   }
   render();
 }
 
 function requestNotificationPermissionSync(interactive = true) {
-  if (typeof Notification === 'undefined') {
+  if (typeof Notification === 'undefined' || typeof Notification.requestPermission !== 'function') {
     state.notificationPermission = 'unsupported';
     if (interactive) {
-      state.modal = { kind: 'NOTIF_RESET_HELP' };
-      renderModal();
+      enableInAppAlertsFallback('Звуковые и экранные оповещения о заявках включены');
+    } else {
+      render();
     }
-    render();
     return;
   }
   const current = getNotifPermState();
+  if (current === 'granted') {
+    handleNotifPermResult('granted', interactive);
+    return;
+  }
   if (current === 'denied') {
     state.notificationPermission = 'denied';
     if (interactive) {
@@ -331,17 +364,29 @@ function requestNotificationPermissionSync(interactive = true) {
     render();
     return;
   }
+
+  let settled = false;
+  const finish = (res) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(guardTimer);
+    handleNotifPermResult(res, interactive);
+  };
+  const guardTimer = setTimeout(() => {
+    finish(getNotifPermState());
+  }, 3500);
+
   try {
-    const maybePromise = Notification.requestPermission((legacyRes) => {
-      handleNotifPermResult(legacyRes, interactive);
-    });
-    if (maybePromise && typeof maybePromise.then === 'function') {
-      maybePromise
-        .then((res) => handleNotifPermResult(res, interactive))
-        .catch(() => handleNotifPermResult(getNotifPermState(), interactive));
+    const reqResult = Notification.requestPermission.length === 0
+      ? Notification.requestPermission()
+      : Notification.requestPermission((legacyRes) => finish(legacyRes));
+    if (reqResult && typeof reqResult.then === 'function') {
+      reqResult
+        .then((res) => finish(res))
+        .catch(() => finish(getNotifPermState()));
     }
   } catch {
-    handleNotifPermResult(getNotifPermState(), interactive);
+    finish(getNotifPermState());
   }
 }
 
@@ -3105,7 +3150,10 @@ function renderModal() {
       state.modal = null;
       renderModal();
     };
-    modalRoot.querySelector('#notif-prompt-allow').onclick = () => {
+    const allowBtn = modalRoot.querySelector('#notif-prompt-allow');
+    allowBtn.onclick = () => {
+      allowBtn.disabled = true;
+      allowBtn.textContent = 'Запрос...';
       requestNotificationPermissionSync(true);
     };
     return;
@@ -3128,7 +3176,7 @@ function renderModal() {
               1. Откройте на iPhone <strong>Настройки -> Уведомления -> IntraService</strong> и включите <strong>Допуск уведомлений</strong>.<br>
               2. Если открыто в Safari (не на экране «Домой»), сначала добавьте сайт: <strong>Поделиться -> На экран «Домой»</strong>.
             ` : `
-              1. Нажмите на иконку настроек сайта/замка слева от адреса <strong>lantaservice.github.io</strong>.<br>
+              1. Нажмите на иконку настроек сайта/замка слева от адреса <strong>${esc(window.location.host || 'intraservice-mobile.lantaservice.ru')}</strong>.<br>
               2. Переключите пункт <strong>«Уведомления»</strong> в положение <strong>«Разрешить»</strong> (или нажмите «Сбросить разрешения»).
             `}
           </div>
