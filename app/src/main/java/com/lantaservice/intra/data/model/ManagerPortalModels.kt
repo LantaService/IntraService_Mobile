@@ -53,6 +53,8 @@ data class ManagerLiveEngineer(
     val fio: String = "",
     val platform: String = "",
     val appVersion: String = "",
+    val department: String = "",
+    val position: String = "",
     val online: Boolean = false,
     val lastSeenMs: Long = 0L,
     val lastGeoText: String = "",
@@ -63,7 +65,22 @@ data class ManagerLiveEngineer(
     val inWorkCount: Int = 0,
     val overdueCount: Int = 0,
     val completedCount: Int = 0,
+    val isSelected: Boolean = false,
+    val isHidden: Boolean = false,
     val tickets: List<ManagerEngineerTicket> = emptyList()
+)
+
+@Immutable
+data class ManagerTeamPrefs(
+    val filterConfigured: Boolean = false,
+    val selectedLogins: Set<String> = emptySet()
+)
+
+@Immutable
+data class ManagerLiveResponse(
+    val engineers: List<ManagerLiveEngineer> = emptyList(),
+    val prefs: ManagerTeamPrefs = ManagerTeamPrefs(),
+    val canSyncDirectory: Boolean = false
 )
 
 @Immutable

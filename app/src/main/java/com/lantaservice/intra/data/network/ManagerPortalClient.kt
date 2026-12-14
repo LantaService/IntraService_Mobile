@@ -6,7 +6,9 @@ import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerEngineerTicket
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
+import com.lantaservice.intra.data.model.ManagerLiveResponse
 import com.lantaservice.intra.data.model.ManagerPortalHelper
+import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAppAuthResult
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.TicketItem
@@ -20,6 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -115,7 +118,7 @@ class ManagerPortalClient(
         }
     }
 
-    suspend fun fetchLive(baseUrl: String, token: String): List<ManagerLiveEngineer> = withContext(Dispatchers.IO) {
+    suspend fun fetchLive(baseUrl: String, token: String): ManagerLiveResponse = withContext(Dispatchers.IO) {
         val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         val req = Request.Builder()
             .url("$base/api/manager/live")
@@ -127,8 +130,8 @@ class ManagerPortalClient(
             if (resp.code == 401) throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
             if (!resp.isSuccessful) throw IllegalStateException(extractError(raw, resp.code))
             val root = json.parseToJsonElement(raw).jsonObject
-            val arr = root["engineers"] as? JsonArray ?: return@use emptyList()
-            arr.mapNotNull { el ->
+            val arr = root["engineers"] as? JsonArray ?: JsonArray(emptyList())
+            val engineers = arr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val ticketsArr = (o["tickets"] as? JsonArray).orEmpty().mapNotNull { tEl ->
                     val t = tEl as? JsonObject ?: return@mapNotNull null
@@ -142,12 +145,15 @@ class ManagerPortalClient(
                         address = t.str("address")
                     )
                 }
+                val isOnlineVal = o.boolVal("online") || o.boolVal("isOnline")
                 ManagerLiveEngineer(
                     login = o.str("login"),
                     fio = o.str("fio"),
                     platform = o.str("platform"),
                     appVersion = o.str("appVersion"),
-                    online = o.boolVal("online"),
+                    department = o.str("department"),
+                    position = o.str("position"),
+                    online = isOnlineVal,
                     lastSeenMs = o.longVal("lastSeenMs"),
                     lastGeoText = o.str("lastGeoText"),
                     lastLat = o.doubleValOrNull("lastLat"),
@@ -157,9 +163,80 @@ class ManagerPortalClient(
                     inWorkCount = o.intVal("inWorkCount"),
                     overdueCount = o.intVal("overdueCount"),
                     completedCount = o.intVal("completedCount"),
+                    isSelected = o.boolVal("isSelected"),
+                    isHidden = o.boolVal("isHidden"),
                     tickets = ticketsArr
                 )
             }
+            val prefsObj = root["managerPrefs"] as? JsonObject
+            val prefs = ManagerTeamPrefs(
+                filterConfigured = prefsObj?.boolVal("filterConfigured") ?: false,
+                selectedLogins = (prefsObj?.get("selectedLogins") as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            )
+            val metaObj = root["directoryMeta"] as? JsonObject
+            val canSync = metaObj?.boolVal("canSyncDirectory") ?: false
+            ManagerLiveResponse(engineers = engineers, prefs = prefs, canSyncDirectory = canSync)
+        }
+    }
+
+    suspend fun savePreferences(
+        baseUrl: String,
+        token: String,
+        filterConfigured: Boolean? = null,
+        selectedLogins: Set<String>? = null,
+        addLogins: List<String>? = null,
+        removeLogins: List<String>? = null
+    ): ManagerTeamPrefs = withContext(Dispatchers.IO) {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        val payload = buildJsonObject {
+            if (filterConfigured != null) put("filterConfigured", filterConfigured)
+            if (selectedLogins != null) {
+                put("selectedLogins", buildJsonArray { selectedLogins.forEach { add(JsonPrimitive(it)) } })
+            }
+            if (addLogins != null) {
+                put("addLogins", buildJsonArray { addLogins.forEach { add(JsonPrimitive(it)) } })
+            }
+            if (removeLogins != null) {
+                put("removeLogins", buildJsonArray { removeLogins.forEach { add(JsonPrimitive(it)) } })
+            }
+        }
+        val req = Request.Builder()
+            .url("$base/api/manager/preferences")
+            .header("Authorization", "Bearer $token")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
+            if (!resp.isSuccessful) throw IllegalStateException(extractError(raw, resp.code))
+            val root = json.parseToJsonElement(raw).jsonObject
+            val prefsObj = root["managerPrefs"] as? JsonObject
+            ManagerTeamPrefs(
+                filterConfigured = prefsObj?.boolVal("filterConfigured") ?: false,
+                selectedLogins = (prefsObj?.get("selectedLogins") as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            )
+        }
+    }
+
+    suspend fun syncDirectory(baseUrl: String, token: String): Int = withContext(Dispatchers.IO) {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        val req = Request.Builder()
+            .url("$base/api/manager/sync-directory")
+            .header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
+            if (!resp.isSuccessful) throw IllegalStateException(extractError(raw, resp.code))
+            val root = json.parseToJsonElement(raw).jsonObject
+            root.intVal("totalCount")
         }
     }
 

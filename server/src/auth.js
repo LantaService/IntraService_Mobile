@@ -72,6 +72,34 @@ export function buildAuthConfig(overrides = {}) {
   };
 }
 
+export function canonicalizeLogin(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.includes('\\')) s = s.split('\\').pop() || s;
+  if (s.includes('@')) s = s.split('@')[0] || s;
+  return s.trim().toLowerCase();
+}
+
+export function getExcludedManagerLogins(authCfg, currentUser = null) {
+  const excluded = new Set();
+  const add = (val) => {
+    const c = canonicalizeLogin(val);
+    if (c) excluded.add(c);
+  };
+  add(authCfg?.adminUsername);
+  for (const a of authCfg?.adminIntraLogins || []) add(a);
+  for (const m of authCfg?.managers || []) {
+    if (!m) continue;
+    add(m.username);
+    add(m.intraLogin);
+  }
+  if (currentUser) {
+    add(currentUser.username);
+    add(currentUser.login);
+  }
+  return excluded;
+}
+
 function normalizeLoginCandidates(raw) {
   const clean = String(raw || '').trim();
   if (!clean) return [];
@@ -232,10 +260,13 @@ function verifySingleIntraCandidate(candidateLogin, cleanPass, base) {
         const displayName = String(userObj.Name || userObj.FullName || userObj.DisplayName || '').trim();
         const resolvedLogin = String(userObj.Login || userObj.Email || candidateLogin).trim();
         const userId = Number(userObj.Id || 0) || 0;
+        const companyId = Number(userObj.CompanyId ?? userObj.companyId ?? userObj.OrganizationId ?? 0) || 0;
         done({
           ok: true,
           status: 200,
           userId,
+          companyId,
+          basicAuth: basic,
           login: resolvedLogin || candidateLogin,
           displayName: displayName || resolvedLogin || candidateLogin
         });

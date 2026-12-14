@@ -288,11 +288,121 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
   }
 });
 
+test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, and per-manager team preferences', async () => {
+  const app = await startTestServer({
+    managers: [
+      { username: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' }
+    ],
+    verifyIntraCredentials: async (login, password) => {
+      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+        return {
+          ok: true,
+          status: 200,
+          userId: 77,
+          companyId: 10,
+          basicAuth: Buffer.from('k.vorobeva:IntraPass!1').toString('base64'),
+          login: 'k.vorobeva',
+          displayName: 'Воробьева Ксения Константиновна'
+        };
+      }
+      return { ok: false, status: 401, error: 'Неверный логин' };
+    },
+    syncIntraDirectory: async ({ excludedLogins }) => {
+      assert.equal(excludedLogins.has('k.vorobeva'), true);
+      return {
+        ok: true,
+        rawUserCount: 4,
+        engineers: [
+          { login: 'i.ivanov', fio: 'Иванов Иван', intraUserId: 101, department: 'ОТС Москва', position: 'Инженер', tickets: [] },
+          { login: 'p.petrov', fio: 'Петров Пётр', intraUserId: 102, department: 'ОТС СПб', position: 'СИ', tickets: [] },
+          { login: 's.sidorov', fio: 'Сидоров Сергей', intraUserId: 103, department: 'ОТС Екб', position: 'Инженер', tickets: [] }
+        ]
+      };
+    }
+  });
+  try {
+    // Telemetry from manager (both short and email) must NOT create engineer rows
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva', fio: 'Воробьева Ксения', lat: 55.75, lon: 37.61 })
+    });
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', fio: '', lat: 55.76, lon: 37.62 })
+    });
+    // Engineer telemetry with email should canonicalize to short login
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'i.ivanov@lantaservice.ru', fio: 'Иванов Иван', lat: 55.75, lon: 37.61, address: 'Москва' })
+    });
+
+    // Manager logs in with corporate email -> triggers IntraService directory sync
+    const loginResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+    });
+    assert.equal(loginResp.status, 200);
+    const loginData = await loginResp.json();
+    assert.equal(loginData.role, 'manager');
+    const token = loginData.token;
+
+    // Live snapshot shows all 3 engineers (NO k.vorobeva, NO duplicates) and has both online & isOnline
+    const live1Resp = await fetch(`${app.baseUrl}/api/manager/live`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(live1Resp.status, 200);
+    const live1 = await live1Resp.json();
+    const logins1 = live1.engineers.map((e) => e.login).sort();
+    assert.deepEqual(logins1, ['i.ivanov', 'p.petrov', 's.sidorov']);
+    const ivanov = live1.engineers.find((e) => e.login === 'i.ivanov');
+    assert.equal(ivanov.online, true);
+    assert.equal(ivanov.isOnline, true);
+    assert.equal(ivanov.lastLat, 55.75);
+    assert.equal(live1.managerPrefs.filterConfigured, false);
+
+    // Manager selects i.ivanov as their own engineer and hides the rest
+    const prefResp = await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['i.ivanov'] })
+    });
+    assert.equal(prefResp.status, 200);
+    const prefData = await prefResp.json();
+    assert.equal(prefData.managerPrefs.filterConfigured, true);
+    assert.deepEqual(prefData.managerPrefs.selectedLogins, ['i.ivanov']);
+
+    // Check isSelected / isHidden flags in /api/manager/live
+    const live2 = await (await fetch(`${app.baseUrl}/api/manager/live`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })).json();
+    assert.equal(live2.engineers.find((e) => e.login === 'i.ivanov').isSelected, true);
+    assert.equal(live2.engineers.find((e) => e.login === 'i.ivanov').isHidden, false);
+    assert.equal(live2.engineers.find((e) => e.login === 'p.petrov').isHidden, true);
+
+    // Add p.petrov back from hidden via addLogins
+    const addResp = await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ addLogins: ['p.petrov'] })
+    });
+    assert.equal(addResp.status, 200);
+    const addData = await addResp.json();
+    assert.deepEqual(addData.managerPrefs.selectedLogins, ['i.ivanov', 'p.petrov']);
+  } finally {
+    await app.close();
+  }
+});
+
 test('all server backend and portal JS files pass node --check syntax validation', () => {
   const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = [
     path.join(serverDir, 'src', 'db.js'),
     path.join(serverDir, 'src', 'auth.js'),
+    path.join(serverDir, 'src', 'intraSync.js'),
     path.join(serverDir, 'src', 'server.js'),
     path.join(serverDir, 'public', 'portal.js')
   ];

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -83,6 +84,7 @@ import androidx.core.content.FileProvider
 import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
+import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.repository.IntraRepository
@@ -109,6 +111,12 @@ private enum class LiveFilterChip(val label: String) {
     OFFLINE("Офлайн")
 }
 
+private enum class ManagerTeamScope(val label: String) {
+    MINE("Мои"),
+    HIDDEN("Скрытые"),
+    ALL("Все")
+}
+
 private val mapBridgeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 @Composable
@@ -129,6 +137,13 @@ fun ManagerPortalScreen(
     var isSheetExpanded by remember { mutableStateOf(false) }
 
     var engineers by remember { mutableStateOf<List<ManagerLiveEngineer>>(emptyList()) }
+    var teamPrefs by remember { mutableStateOf(ManagerTeamPrefs()) }
+    var canSyncDirectory by remember { mutableStateOf(false) }
+    var teamScope by remember { mutableStateOf<ManagerTeamScope?>(null) }
+    var isSelectMode by remember { mutableStateOf(false) }
+    var draftSelectedLogins by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isSavingPrefs by remember { mutableStateOf(false) }
+    var isSyncingDir by remember { mutableStateOf(false) }
     var isLiveLoading by remember { mutableStateOf(false) }
     var liveError by remember { mutableStateOf<String?>(null) }
     var liveSearch by remember { mutableStateOf("") }
@@ -172,8 +187,13 @@ fun ManagerPortalScreen(
             }
             runCatching {
                 repository.portalClient.fetchLive(portalBaseUrl, portalToken)
-            }.onSuccess { list ->
-                engineers = list
+            }.onSuccess { live ->
+                engineers = live.engineers
+                teamPrefs = live.prefs
+                canSyncDirectory = live.canSyncDirectory
+                if (teamScope == null) {
+                    teamScope = if (live.prefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+                }
                 lastUpdatedText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
                 isLiveLoading = false
                 liveError = null
@@ -181,6 +201,55 @@ fun ManagerPortalScreen(
                 isLiveLoading = false
                 handleUnauthorized(err)
                 if (!silent) liveError = err.message ?: "Ошибка загрузки данных"
+            }
+        }
+    }
+
+    fun updateTeamPrefs(
+        filterConfigured: Boolean? = null,
+        selectedLogins: Set<String>? = null,
+        addLogins: List<String>? = null,
+        removeLogins: List<String>? = null,
+        toastMsg: String = ""
+    ) {
+        if (portalBaseUrl.isBlank() || portalToken.isBlank() || isSavingPrefs) return
+        scope.launch {
+            isSavingPrefs = true
+            runCatching {
+                repository.portalClient.savePreferences(
+                    baseUrl = portalBaseUrl,
+                    token = portalToken,
+                    filterConfigured = filterConfigured,
+                    selectedLogins = selectedLogins,
+                    addLogins = addLogins,
+                    removeLogins = removeLogins
+                )
+            }.onSuccess { updated ->
+                teamPrefs = updated
+                isSavingPrefs = false
+                if (toastMsg.isNotBlank()) Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                isSavingPrefs = false
+                handleUnauthorized(err)
+                Toast.makeText(context, err.message ?: "Ошибка сохранения списка", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun syncDirectoryNow() {
+        if (portalBaseUrl.isBlank() || portalToken.isBlank() || isSyncingDir) return
+        scope.launch {
+            isSyncingDir = true
+            runCatching {
+                repository.portalClient.syncDirectory(portalBaseUrl, portalToken)
+            }.onSuccess { total ->
+                isSyncingDir = false
+                Toast.makeText(context, "Синхронизировано инженеров: $total", Toast.LENGTH_SHORT).show()
+                loadLive(silent = true)
+            }.onFailure { err ->
+                isSyncingDir = false
+                handleUnauthorized(err)
+                Toast.makeText(context, err.message ?: "Ошибка синхронизации", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -468,10 +537,34 @@ fun ManagerPortalScreen(
 
             when (selectedTab) {
                 ManagerPortalTab.LIVE -> {
-                    val filtered = remember(engineers, liveSearch, liveChip) {
+                    val activeScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+                    val selectedSet = teamPrefs.selectedLogins
+                    val myCount = remember(engineers, selectedSet) {
+                        engineers.count { selectedSet.contains(it.login.lowercase()) }
+                    }
+                    val hiddenCount = (engineers.size - myCount).coerceAtLeast(0)
+                    val scopedBase = remember(engineers, activeScope, selectedSet, teamPrefs.filterConfigured, isSelectMode) {
+                        when {
+                            isSelectMode || activeScope == ManagerTeamScope.ALL -> engineers
+                            activeScope == ManagerTeamScope.MINE -> {
+                                if (!teamPrefs.filterConfigured && selectedSet.isEmpty()) engineers
+                                else engineers.filter { selectedSet.contains(it.login.lowercase()) }
+                            }
+                            else -> engineers.filter { !selectedSet.contains(it.login.lowercase()) }
+                        }
+                    }
+                    val mapBase = remember(engineers, activeScope, selectedSet, teamPrefs.filterConfigured) {
+                        if (teamPrefs.filterConfigured && activeScope != ManagerTeamScope.ALL) {
+                            engineers.filter { selectedSet.contains(it.login.lowercase()) }
+                        } else {
+                            engineers
+                        }
+                    }
+                    val filtered = remember(scopedBase, liveSearch, liveChip, isSelectMode, activeScope) {
                         val q = liveSearch.trim().lowercase()
-                        engineers.filter { e ->
-                            val chipOk = when (liveChip) {
+                        val ignoreStatus = isSelectMode || activeScope == ManagerTeamScope.HIDDEN
+                        scopedBase.filter { e ->
+                            val chipOk = ignoreStatus || when (liveChip) {
                                 LiveFilterChip.ALL -> true
                                 LiveFilterChip.ONLINE -> e.online
                                 LiveFilterChip.OVERDUE -> e.overdueCount > 0
@@ -480,13 +573,33 @@ fun ManagerPortalScreen(
                             if (!chipOk) return@filter false
                             if (q.isEmpty()) return@filter true
                             val hay = buildString {
-                                append(e.fio).append(' ').append(e.login).append(' ').append(e.lastAddress)
+                                append(e.fio).append(' ').append(e.login).append(' ')
+                                append(e.department).append(' ').append(e.position).append(' ').append(e.lastAddress)
                                 e.tickets.forEach { t -> append(" #").append(t.id).append(' ').append(t.name) }
                             }.lowercase()
                             hay.contains(q)
                         }
                     }
-                    val selectedEngineer = engineers.firstOrNull { it.login == selectedEngineerLogin }
+                    val mapEngineers = remember(mapBase, liveSearch, liveChip, selectedEngineerLogin, engineers) {
+                        val q = liveSearch.trim().lowercase()
+                        val res = mapBase.filter { e ->
+                            val chipOk = when (liveChip) {
+                                LiveFilterChip.ALL -> true
+                                LiveFilterChip.ONLINE -> e.online
+                                LiveFilterChip.OVERDUE -> e.overdueCount > 0
+                                LiveFilterChip.OFFLINE -> !e.online
+                            }
+                            if (!chipOk) return@filter false
+                            if (q.isEmpty()) return@filter true
+                            "${e.fio} ${e.login} ${e.department} ${e.lastAddress}".lowercase().contains(q)
+                        }.toMutableList()
+                        val selObj = engineers.firstOrNull { it.login == selectedEngineerLogin }
+                        if (selObj != null && res.none { it.login == selObj.login }) {
+                            res.add(selObj)
+                        }
+                        res
+                    }
+                    val selectedEngineer = if (isSelectMode) null else engineers.firstOrNull { it.login == selectedEngineerLogin }
 
                     Column(modifier = Modifier.fillMaxSize()) {
                         // Top search & chips bar
@@ -505,7 +618,7 @@ fun ManagerPortalScreen(
                                     value = liveSearch,
                                     onValueChange = { liveSearch = it },
                                     singleLine = true,
-                                    placeholder = { Text("ФИО, логин, адрес, #заявки...", fontSize = 13.sp) },
+                                    placeholder = { Text("ФИО, логин, отдел, адрес...", fontSize = 13.sp) },
                                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     trailingIcon = if (liveSearch.isNotEmpty()) {
                                         {
@@ -527,10 +640,10 @@ fun ManagerPortalScreen(
                             ) {
                                 LiveFilterChip.entries.forEach { chip ->
                                     val count = when (chip) {
-                                        LiveFilterChip.ALL -> engineers.size
-                                        LiveFilterChip.ONLINE -> engineers.count { it.online }
-                                        LiveFilterChip.OVERDUE -> engineers.count { it.overdueCount > 0 }
-                                        LiveFilterChip.OFFLINE -> engineers.count { !it.online }
+                                        LiveFilterChip.ALL -> mapBase.size
+                                        LiveFilterChip.ONLINE -> mapBase.count { it.online }
+                                        LiveFilterChip.OVERDUE -> mapBase.count { it.overdueCount > 0 }
+                                        LiveFilterChip.OFFLINE -> mapBase.count { !it.online }
                                     }
                                     FilterChipPill(
                                         label = "${chip.label} ($count)",
@@ -545,13 +658,14 @@ fun ManagerPortalScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(if (isSheetExpanded) 0.28f else 0.48f)
+                                .weight(if (isSheetExpanded || isSelectMode) 0.25f else 0.44f)
                         ) {
                             LeafletLiveMapWebView(
-                                engineers = filtered,
+                                engineers = mapEngineers,
                                 selectedLogin = selectedEngineerLogin,
                                 mapStyle = mapStyle,
                                 onSelectEngineer = { login ->
+                                    isSelectMode = false
                                     selectedEngineerLogin = login
                                 },
                                 modifier = Modifier.fillMaxSize()
@@ -565,7 +679,7 @@ fun ManagerPortalScreen(
                             shadowElevation = 8.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(if (isSheetExpanded) 0.72f else 0.52f)
+                                .weight(if (isSheetExpanded || isSelectMode) 0.75f else 0.56f)
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Column(
@@ -589,7 +703,8 @@ fun ManagerPortalScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = selectedEngineer?.let { it.fio.ifBlank { it.login } } ?: "Инженеры (${filtered.size})",
+                                            text = selectedEngineer?.let { it.fio.ifBlank { it.login } }
+                                                ?: if (isSelectMode) "Выбор своих (${draftSelectedLogins.size})" else "Инженеры (${filtered.size})",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp,
                                             color = IntraColors.TextPrimary
@@ -603,6 +718,90 @@ fun ManagerPortalScreen(
                                     }
                                 }
 
+                                if (selectedEngineer == null) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFFF8FAFC))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(
+                                                ManagerTeamScope.MINE to "Мои ($myCount)",
+                                                ManagerTeamScope.HIDDEN to "Скрытые ($hiddenCount)",
+                                                ManagerTeamScope.ALL to "Все (${engineers.size})"
+                                            ).forEach { (sc, title) ->
+                                                val isSel = !isSelectMode && activeScope == sc
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isSel) IntraColors.BrandPrimary else Color.White,
+                                                    border = BorderStroke(1.dp, if (isSel) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clickable {
+                                                            isSelectMode = false
+                                                            teamScope = sc
+                                                        }
+                                                ) {
+                                                    Text(
+                                                        text = title,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSel) Color.White else IntraColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (!isSelectMode) {
+                                                        draftSelectedLogins = selectedSet
+                                                        isSelectMode = true
+                                                        isSheetExpanded = true
+                                                    } else {
+                                                        isSelectMode = false
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isSelectMode) "Отмена выбора" else "Отметить своих",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            if (canSyncDirectory) {
+                                                OutlinedButton(
+                                                    onClick = { syncDirectoryNow() },
+                                                    enabled = !isSyncingDir,
+                                                    modifier = Modifier.height(34.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isSyncingDir) "Синхр..." else "Из Интры",
+                                                        fontSize = 12.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (selectedEngineer != null) {
                                     SelectedEngineerSheetBody(
                                         engineer = selectedEngineer,
@@ -612,7 +811,7 @@ fun ManagerPortalScreen(
                                             selectedTab = ManagerPortalTab.GEO_HISTORY
                                         }
                                     )
-                                } else if (isLiveLoading && filtered.isEmpty()) {
+                                } else if (isLiveLoading && engineers.isEmpty()) {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         CircularProgressIndicator()
                                     }
@@ -624,7 +823,11 @@ fun ManagerPortalScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = "Нет инженеров по выбранному фильтру. Как только инженеры откроют приложение, их геопозиция и заявки появятся на карте.",
+                                            text = if (activeScope == ManagerTeamScope.MINE && engineers.isNotEmpty()) {
+                                                "Отметьте своих инженеров кнопкой «Отметить своих» или добавьте из вкладки «Скрытые»."
+                                            } else {
+                                                "Инженеры по выбранному фильтру не найдены."
+                                            },
                                             fontSize = 13.sp,
                                             color = IntraColors.TextSecondary
                                         )
@@ -633,14 +836,110 @@ fun ManagerPortalScreen(
                                     LazyColumn(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         items(filtered, key = { it.login }) { eng ->
-                                            EngineerListCard(
-                                                engineer = eng,
-                                                selected = eng.login == selectedEngineerLogin,
-                                                onClick = { selectedEngineerLogin = eng.login }
-                                            )
+                                            val canon = eng.login.lowercase()
+                                            val isMine = selectedSet.contains(canon)
+                                            if (isSelectMode) {
+                                                val checked = draftSelectedLogins.contains(canon)
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (checked) Color(0xFFEFF6FF) else Color.White,
+                                                    border = BorderStroke(1.dp, if (checked) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            draftSelectedLogins = if (checked) draftSelectedLogins - canon else draftSelectedLogins + canon
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Checkbox(
+                                                            checked = checked,
+                                                            onCheckedChange = { isChk ->
+                                                                draftSelectedLogins = if (isChk) draftSelectedLogins + canon else draftSelectedLogins - canon
+                                                            }
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(eng.fio.ifBlank { eng.login }, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(
+                                                                text = "${eng.login}${if (eng.department.isNotBlank()) " - ${eng.department}" else ""}",
+                                                                fontSize = 11.sp,
+                                                                color = IntraColors.TextSecondary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                EngineerListCard(
+                                                    engineer = eng,
+                                                    selected = eng.login == selectedEngineerLogin,
+                                                    isMine = isMine,
+                                                    filterConfigured = teamPrefs.filterConfigured,
+                                                    onClick = { selectedEngineerLogin = eng.login },
+                                                    onAddMine = {
+                                                        updateTeamPrefs(
+                                                            filterConfigured = true,
+                                                            addLogins = listOf(canon),
+                                                            toastMsg = "Инженер добавлен в «Мои»"
+                                                        )
+                                                    },
+                                                    onHideEng = {
+                                                        updateTeamPrefs(
+                                                            filterConfigured = true,
+                                                            removeLogins = listOf(canon),
+                                                            toastMsg = "Инженер перемещён в «Скрытые»"
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isSelectMode) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color.White)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    val chosen = draftSelectedLogins
+                                                    isSelectMode = false
+                                                    teamScope = ManagerTeamScope.MINE
+                                                    updateTeamPrefs(
+                                                        filterConfigured = true,
+                                                        selectedLogins = chosen,
+                                                        toastMsg = "Сохранено своих: ${chosen.size}"
+                                                    )
+                                                },
+                                                enabled = !isSavingPrefs && draftSelectedLogins.isNotEmpty(),
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Text("Сохранить (${draftSelectedLogins.size}) и скрыть остальных", fontSize = 12.sp)
+                                            }
+                                            if (teamPrefs.filterConfigured) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        isSelectMode = false
+                                                        teamScope = ManagerTeamScope.ALL
+                                                        updateTeamPrefs(
+                                                            filterConfigured = false,
+                                                            selectedLogins = draftSelectedLogins,
+                                                            toastMsg = "Показаны все инженеры"
+                                                        )
+                                                    },
+                                                    enabled = !isSavingPrefs,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                ) {
+                                                    Text("Всех", fontSize = 12.sp)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1084,7 +1383,11 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
 private fun EngineerListCard(
     engineer: ManagerLiveEngineer,
     selected: Boolean,
-    onClick: () -> Unit
+    isMine: Boolean,
+    filterConfigured: Boolean,
+    onClick: () -> Unit,
+    onAddMine: () -> Unit,
+    onHideEng: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1123,17 +1426,52 @@ private fun EngineerListCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${engineer.login}${if (engineer.platform.isNotBlank()) " - ${engineer.platform}" else ""}",
+                            text = "${engineer.login}${if (engineer.department.isNotBlank()) " - ${engineer.department}" else if (engineer.platform.isNotBlank()) " - ${engineer.platform}" else ""}",
                             fontSize = 11.sp,
-                            color = IntraColors.TextSecondary
+                            color = IntraColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Text(
-                    text = engineer.lastGeoText.ifBlank { "Нет GPS" },
-                    fontSize = 11.sp,
-                    color = IntraColors.TextSecondary
-                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (!isMine) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFDCFCE7),
+                            border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                            modifier = Modifier.clickable(onClick = onAddMine)
+                        ) {
+                            Text(
+                                text = "+ Добавить",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF15803D),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (filterConfigured) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier.clickable(onClick = onHideEng)
+                        ) {
+                            Text(
+                                text = "Скрыть",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF475569),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = engineer.lastGeoText.ifBlank { "Нет GPS" },
+                        fontSize = 10.5.sp,
+                        color = IntraColors.TextSecondary
+                    )
+                }
             }
             Text(
                 text = engineer.lastAddress.ifBlank {

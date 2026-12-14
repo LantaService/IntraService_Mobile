@@ -7,17 +7,20 @@ import {
   SESSION_COOKIE_NAME,
   authenticatePortalUser,
   buildAuthConfig,
+  canonicalizeLogin,
   extractBearerToken,
   findConfiguredRoleEntry,
+  getExcludedManagerLogins,
   parseCookies,
   signSessionCookie,
   verifyIntraServiceCredentials,
   verifySessionCookie
 } from './auth.js';
-import { PortalDb, formatLogsCsv } from './db.js';
+import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
+import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.11.2';
+const SERVER_API_VERSION = '2.12.0';
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -97,7 +100,123 @@ export function createPortalServer(options = {}) {
   const verifyIntra = typeof options.verifyIntraCredentials === 'function'
     ? options.verifyIntraCredentials
     : (login, password) => verifyIntraServiceCredentials(login, password, authCfg.intraUpstreamUrl);
+  const syncIntraDirFn = typeof options.syncIntraDirectory === 'function'
+    ? options.syncIntraDirectory
+    : (params) => syncIntraServiceDirectory(params);
   const db = new PortalDb(dbPath, { tzOffsetMinutes });
+
+  // Remove any previously recorded manager/admin accounts from engineers table
+  const baseExcludedLogins = getExcludedManagerLogins(authCfg);
+  db.removeEngineersByLogins(baseExcludedLogins);
+
+  // In-memory-only IntraService Basic Auth cache per active manager session (never written to disk/DB)
+  const intraSessionCreds = new Map();
+  const envSyncUser = String(options.intraSyncUser ?? process.env.INTRA_SYNC_USERNAME ?? '').trim();
+  const envSyncPass = String(options.intraSyncPassword ?? process.env.INTRA_SYNC_PASSWORD ?? '').trim();
+  const envSyncBasicAuth = envSyncUser && envSyncPass
+    ? Buffer.from(`${envSyncUser}:${envSyncPass}`, 'utf8').toString('base64')
+    : '';
+
+  const directoryState = {
+    syncing: false,
+    lastSyncMs: 0,
+    lastSyncedCount: 0,
+    lastRawUserCount: 0,
+    lastSyncError: ''
+  };
+  let activeSyncPromise = null;
+
+  function rememberIntraSessionCreds(username, basicAuth, companyId = 0) {
+    const key = canonicalizeLogin(username);
+    if (!key || !basicAuth) return;
+    intraSessionCreds.set(key, {
+      basicAuth,
+      companyId: Number(companyId || 0) || 0,
+      expiresMs: Date.now() + MOBILE_SESSION_TTL_MS
+    });
+  }
+
+  function resolveSyncCreds(user = null) {
+    const now = Date.now();
+    const userKey = canonicalizeLogin(user?.username);
+    if (userKey) {
+      const own = intraSessionCreds.get(userKey);
+      if (own && own.expiresMs > now) return own;
+    }
+    for (const [k, v] of intraSessionCreds.entries()) {
+      if (v.expiresMs <= now) {
+        intraSessionCreds.delete(k);
+        continue;
+      }
+      return v;
+    }
+    if (envSyncBasicAuth) {
+      return { basicAuth: envSyncBasicAuth, companyId: 0, expiresMs: now + 60_000 };
+    }
+    return null;
+  }
+
+  async function triggerDirectorySync({ basicAuth, companyId = 0, force = false } = {}) {
+    if (!basicAuth) return { ok: false, skipped: true, reason: 'NO_CREDENTIALS' };
+    const now = Date.now();
+    if (!force && directoryState.lastSyncMs > 0 && (now - directoryState.lastSyncMs) < 5 * 60_000) {
+      return { ok: true, cached: true, syncedCount: directoryState.lastSyncedCount };
+    }
+    if (activeSyncPromise) return activeSyncPromise;
+    directoryState.syncing = true;
+    activeSyncPromise = (async () => {
+      try {
+        const excluded = getExcludedManagerLogins(authCfg);
+        const res = await syncIntraDirFn({
+          basicAuth,
+          upstreamUrl: authCfg.intraUpstreamUrl,
+          currentCompanyId: companyId,
+          excludedLogins: excluded
+        });
+        if (res && Array.isArray(res.engineers) && res.engineers.length > 0) {
+          const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now());
+          db.removeEngineersByLogins(excluded);
+          directoryState.lastSyncedCount = upserted;
+        }
+        directoryState.lastRawUserCount = Number(res?.rawUserCount || 0);
+        directoryState.lastSyncMs = Date.now();
+        directoryState.lastSyncError = String(res?.error || '');
+        return {
+          ok: Boolean(res?.ok),
+          syncedCount: directoryState.lastSyncedCount,
+          rawUserCount: directoryState.lastRawUserCount,
+          error: directoryState.lastSyncError
+        };
+      } catch (err) {
+        directoryState.lastSyncError = err?.message || 'SYNC_ERROR';
+        return { ok: false, syncedCount: 0, error: directoryState.lastSyncError };
+      } finally {
+        directoryState.syncing = false;
+        activeSyncPromise = null;
+      }
+    })();
+    return activeSyncPromise;
+  }
+
+  async function syncOnLoginIfPossible(username, intraRes) {
+    if (!intraRes?.basicAuth) return;
+    rememberIntraSessionCreds(username, intraRes.basicAuth, intraRes.companyId);
+    const existingCount = db.listEngineers({ excludedLogins: getExcludedManagerLogins(authCfg) }).length;
+    const syncPromise = triggerDirectorySync({
+      basicAuth: intraRes.basicAuth,
+      companyId: intraRes.companyId,
+      force: existingCount === 0
+    });
+    if (existingCount === 0) {
+      // Wait up to 6.5s on initial empty directory so the manager sees all engineers immediately
+      await Promise.race([
+        syncPromise.catch(() => null),
+        new Promise((resolve) => setTimeout(resolve, 6500))
+      ]);
+    } else {
+      syncPromise.catch(() => {});
+    }
+  }
 
   function getSessionUser(req) {
     const bearer = extractBearerToken(req.headers.authorization);
@@ -177,6 +296,7 @@ export function createPortalServer(options = {}) {
               hasIntraSession: true
             };
             const token = signSessionCookie(resolvedUser, authCfg.secret, MOBILE_SESSION_TTL_MS);
+            await syncOnLoginIfPossible(resolvedUser.username, intraRes);
             sendJson(req, res, 200, {
               ok: true,
               role: resolvedUser.role,
@@ -232,6 +352,7 @@ export function createPortalServer(options = {}) {
                 canSwitchToEngineer: configured.role === 'admin',
                 hasIntraSession: true
               };
+              await syncOnLoginIfPossible(user.username, intraRes);
             }
           }
         }
@@ -270,7 +391,9 @@ export function createPortalServer(options = {}) {
           return;
         }
         const body = await readJsonBody(req);
-        const saved = db.insertLog(body || {});
+        const excluded = getExcludedManagerLogins(authCfg);
+        const isManagerAccount = excluded.has(canonicalizeLogin(body?.login));
+        const saved = db.insertLog(body || {}, { skipEngineerUpsert: isManagerAccount });
         sendJson(req, res, 200, { ok: true, ...saved });
         return;
       }
@@ -281,6 +404,11 @@ export function createPortalServer(options = {}) {
           return;
         }
         const body = await readJsonBody(req);
+        const excluded = getExcludedManagerLogins(authCfg);
+        if (excluded.has(canonicalizeLogin(body?.login))) {
+          sendJson(req, res, 200, { ok: true, skippedManager: true });
+          return;
+        }
         const saved = db.insertGeo(body || {});
         sendJson(req, res, 200, { ok: true, ...saved });
         return;
@@ -292,6 +420,11 @@ export function createPortalServer(options = {}) {
           return;
         }
         const body = await readJsonBody(req);
+        const excluded = getExcludedManagerLogins(authCfg);
+        if (excluded.has(canonicalizeLogin(body?.login))) {
+          sendJson(req, res, 200, { ok: true, count: 0, skippedManager: true });
+          return;
+        }
         const count = db.replaceEngineerTickets(body || {});
         sendJson(req, res, 200, { ok: true, count });
         return;
@@ -304,7 +437,8 @@ export function createPortalServer(options = {}) {
           sendJson(req, res, 401, { error: 'Требуется авторизация' });
           return;
         }
-        sendJson(req, res, 200, { engineers: db.listEngineers() });
+        const excluded = getExcludedManagerLogins(authCfg, user);
+        sendJson(req, res, 200, { engineers: db.listEngineers({ excludedLogins: excluded }) });
         return;
       }
 
@@ -314,7 +448,86 @@ export function createPortalServer(options = {}) {
           sendJson(req, res, 401, { error: 'Требуется авторизация' });
           return;
         }
-        sendJson(req, res, 200, { engineers: db.getLiveSnapshot() });
+        const excluded = getExcludedManagerLogins(authCfg, user);
+        const syncCreds = resolveSyncCreds(user);
+        let engineers = db.getLiveSnapshot(Date.now(), { excludedLogins: excluded, managerLogin: user.username });
+        if (engineers.length === 0 && syncCreds && !directoryState.syncing && (Date.now() - directoryState.lastSyncMs) > 60_000) {
+          await Promise.race([
+            triggerDirectorySync({ basicAuth: syncCreds.basicAuth, companyId: syncCreds.companyId, force: true }).catch(() => null),
+            new Promise((resolve) => setTimeout(resolve, 6000))
+          ]);
+          engineers = db.getLiveSnapshot(Date.now(), { excludedLogins: excluded, managerLogin: user.username });
+        }
+        const managerPrefs = db.getManagerPrefs(user.username);
+        const selectedCount = engineers.filter((e) => e.isSelected).length;
+        const hiddenCount = engineers.filter((e) => e.isHidden).length;
+        sendJson(req, res, 200, {
+          engineers,
+          managerPrefs,
+          directoryMeta: {
+            totalCount: engineers.length,
+            selectedCount,
+            hiddenCount,
+            lastSyncMs: directoryState.lastSyncMs,
+            lastSyncText: formatRuDateTime(directoryState.lastSyncMs, tzOffsetMinutes),
+            canSyncDirectory: Boolean(syncCreds),
+            syncing: directoryState.syncing,
+            lastSyncError: directoryState.lastSyncError
+          }
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/manager/preferences') {
+        const user = getSessionUser(req);
+        if (!user) {
+          sendJson(req, res, 401, { error: 'Требуется авторизация' });
+          return;
+        }
+        sendJson(req, res, 200, { managerPrefs: db.getManagerPrefs(user.username) });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/manager/preferences') {
+        const user = getSessionUser(req);
+        if (!user) {
+          sendJson(req, res, 401, { error: 'Требуется авторизация' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const managerPrefs = db.saveManagerPrefs(user.username, body || {});
+        sendJson(req, res, 200, { ok: true, managerPrefs });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/manager/sync-directory') {
+        const user = getSessionUser(req);
+        if (!user) {
+          sendJson(req, res, 401, { error: 'Требуется авторизация' });
+          return;
+        }
+        const syncCreds = resolveSyncCreds(user);
+        if (!syncCreds) {
+          sendJson(req, res, 200, {
+            ok: false,
+            error: 'Для синхронизации списка инженеров из IntraService войдите корпоративным логином менеджера'
+          });
+          return;
+        }
+        const result = await triggerDirectorySync({
+          basicAuth: syncCreds.basicAuth,
+          companyId: syncCreds.companyId,
+          force: true
+        });
+        const excluded = getExcludedManagerLogins(authCfg, user);
+        const totalCount = db.listEngineers({ excludedLogins: excluded }).length;
+        sendJson(req, res, 200, {
+          ok: result.ok,
+          syncedCount: result.syncedCount || 0,
+          totalCount,
+          lastSyncText: formatRuDateTime(directoryState.lastSyncMs, tzOffsetMinutes),
+          error: result.error || ''
+        });
         return;
       }
 
@@ -324,11 +537,13 @@ export function createPortalServer(options = {}) {
           sendJson(req, res, 401, { error: 'Требуется авторизация' });
           return;
         }
+        const excluded = getExcludedManagerLogins(authCfg, user);
         const rows = db.queryGeoHistory({
           login: parsedUrl.searchParams.get('login') || '',
           search: parsedUrl.searchParams.get('search') || '',
           date: parsedUrl.searchParams.get('date') || '',
-          limit: parsedUrl.searchParams.get('limit') || '500'
+          limit: parsedUrl.searchParams.get('limit') || '500',
+          excludedLogins: excluded
         });
         sendJson(req, res, 200, { items: rows });
         return;

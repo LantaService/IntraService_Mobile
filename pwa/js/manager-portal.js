@@ -97,6 +97,33 @@ export const ManagerApiClient = {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` }
       },
+      15000
+    );
+    if (res.status === 401) {
+      const err = new Error('Сессия менеджера истекла');
+      err.status = 401;
+      throw err;
+    }
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    return {
+      engineers: Array.isArray(res.data?.engineers) ? res.data.engineers : [],
+      managerPrefs: res.data?.managerPrefs || { filterConfigured: false, selectedLogins: [] },
+      directoryMeta: res.data?.directoryMeta || null
+    };
+  },
+
+  async savePreferences(baseUrl, token, payload) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    const res = await fetchJsonWithTimeout(
+      `${base}/api/manager/preferences`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(payload || {})
+      },
       12000
     );
     if (res.status === 401) {
@@ -105,7 +132,30 @@ export const ManagerApiClient = {
       throw err;
     }
     if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
-    return res.data.engineers || [];
+    return res.data?.managerPrefs || { filterConfigured: false, selectedLogins: [] };
+  },
+
+  async syncDirectory(baseUrl, token) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    const res = await fetchJsonWithTimeout(
+      `${base}/api/manager/sync-directory`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: '{}'
+      },
+      25000
+    );
+    if (res.status === 401) {
+      const err = new Error('Сессия менеджера истекла');
+      err.status = 401;
+      throw err;
+    }
+    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    return res.data || { ok: false };
   },
 
   async fetchGeoHistory(baseUrl, token, { login = '', search = '', date = '', limit = 500 } = {}) {
@@ -231,6 +281,13 @@ export class ManagerPortalController {
     this.selectedEngineerLogin = '';
 
     this.engineers = [];
+    this.managerPrefs = { filterConfigured: false, selectedLogins: [] };
+    this.directoryMeta = null;
+    this.teamScope = 'AUTO'; // AUTO | MINE | HIDDEN | ALL
+    this.selectMode = false;
+    this.draftSelectedSet = new Set();
+    this.savingPrefs = false;
+    this.syncingDirectory = false;
     this.loading = false;
     this.error = null;
     this.lastUpdated = '';
@@ -330,7 +387,13 @@ export class ManagerPortalController {
       this.onRequestRender();
     }
     try {
-      this.engineers = await ManagerApiClient.fetchLive(this.session.portalBaseUrl, this.session.portalToken);
+      const live = await ManagerApiClient.fetchLive(this.session.portalBaseUrl, this.session.portalToken);
+      this.engineers = live.engineers || [];
+      this.managerPrefs = live.managerPrefs || { filterConfigured: false, selectedLogins: [] };
+      this.directoryMeta = live.directoryMeta || null;
+      if (this.teamScope === 'AUTO') {
+        this.teamScope = this.managerPrefs.filterConfigured ? 'MINE' : 'ALL';
+      }
       this.lastUpdated = this._formatNowHm();
       this.loading = false;
       this.error = null;
@@ -413,29 +476,120 @@ export class ManagerPortalController {
     }
   }
 
-  getFilteredEngineers() {
-    const q = String(this.liveSearch || '').trim().toLowerCase();
-    return (this.engineers || []).filter((e) => {
-      if (this.filterChip === 'ONLINE' && !e.online) return false;
-      if (this.filterChip === 'OFFLINE' && e.online) return false;
+  getSelectedSet() {
+    return new Set((this.managerPrefs?.selectedLogins || []).map((x) => String(x || '').toLowerCase()));
+  }
+
+  getActiveScope() {
+    if (this.teamScope === 'MINE' || this.teamScope === 'HIDDEN' || this.teamScope === 'ALL') {
+      return this.teamScope;
+    }
+    return this.managerPrefs?.filterConfigured ? 'MINE' : 'ALL';
+  }
+
+  _matchesSearchAndStatus(e, { ignoreStatus = false } = {}) {
+    const isOnline = Boolean(e.online ?? e.isOnline);
+    if (!ignoreStatus) {
+      if (this.filterChip === 'ONLINE' && !isOnline) return false;
+      if (this.filterChip === 'OFFLINE' && isOnline) return false;
       if (this.filterChip === 'OVERDUE' && !(Number(e.overdueCount) > 0)) return false;
-      if (!q) return true;
-      const hay = [
-        e.fio,
-        e.login,
-        e.lastAddress,
-        ...(Array.isArray(e.tickets) ? e.tickets.map((t) => `#${t.id} ${t.name} ${t.statusName}`) : [])
-      ].join(' ').toLowerCase();
-      return hay.includes(q);
-    });
+    }
+    const q = String(this.liveSearch || '').trim().toLowerCase();
+    if (!q) return true;
+    const hay = [
+      e.fio,
+      e.login,
+      e.department,
+      e.position,
+      e.lastAddress,
+      ...(Array.isArray(e.tickets) ? e.tickets.map((t) => `#${t.id} ${t.name} ${t.statusName}`) : [])
+    ].join(' ').toLowerCase();
+    return hay.includes(q);
+  }
+
+  getScopedEngineers(scopeOverride = null) {
+    const scope = scopeOverride || this.getActiveScope();
+    const selSet = this.getSelectedSet();
+    const all = this.engineers || [];
+    if (this.selectMode || scope === 'ALL') return all;
+    if (scope === 'MINE') {
+      if (!this.managerPrefs?.filterConfigured && selSet.size === 0) return all;
+      return all.filter((e) => selSet.has(String(e.login || '').toLowerCase()));
+    }
+    if (scope === 'HIDDEN') {
+      return all.filter((e) => !selSet.has(String(e.login || '').toLowerCase()));
+    }
+    return all;
+  }
+
+  getFilteredEngineers() {
+    const base = this.getScopedEngineers();
+    return base.filter((e) => this._matchesSearchAndStatus(e, { ignoreStatus: this.selectMode || this.getActiveScope() === 'HIDDEN' }));
+  }
+
+  getMapEngineers() {
+    const scope = this.getActiveScope();
+    const mapBase = (this.managerPrefs?.filterConfigured && scope !== 'ALL')
+      ? this.getScopedEngineers('MINE')
+      : (this.engineers || []);
+    const list = mapBase.filter((e) => this._matchesSearchAndStatus(e));
+    if (this.selectedEngineerLogin && !list.some((e) => e.login === this.selectedEngineerLogin)) {
+      const sel = (this.engineers || []).find((e) => e.login === this.selectedEngineerLogin);
+      if (sel) list.push(sel);
+    }
+    return list;
+  }
+
+  async _updateManagerPrefs(payload, successToast = '') {
+    if (!this.session?.portalBaseUrl || !this.session?.portalToken || this.savingPrefs) return;
+    this.savingPrefs = true;
+    this.onRequestRender();
+    try {
+      const nextPrefs = await ManagerApiClient.savePreferences(this.session.portalBaseUrl, this.session.portalToken, payload);
+      this.managerPrefs = nextPrefs;
+      const selSet = this.getSelectedSet();
+      this.engineers = (this.engineers || []).map((e) => {
+        const isSel = selSet.has(String(e.login || '').toLowerCase());
+        return { ...e, isSelected: isSel, isHidden: Boolean(nextPrefs.filterConfigured) && !isSel };
+      });
+      this.savingPrefs = false;
+      if (successToast) this.onToast?.(successToast);
+      this.onRequestRender();
+    } catch (err) {
+      this.savingPrefs = false;
+      this.onToast?.(err?.message || 'Не удалось сохранить список инженеров', true);
+      this.onRequestRender();
+    }
+  }
+
+  async _syncDirectoryNow() {
+    if (!this.session?.portalBaseUrl || !this.session?.portalToken || this.syncingDirectory) return;
+    this.syncingDirectory = true;
+    this.onRequestRender();
+    try {
+      const res = await ManagerApiClient.syncDirectory(this.session.portalBaseUrl, this.session.portalToken);
+      this.syncingDirectory = false;
+      if (res?.ok) {
+        this.onToast?.(`Синхронизировано инженеров из IntraService: ${res.totalCount ?? res.syncedCount ?? 0}`);
+        await this.loadLive({ silent: true });
+      } else {
+        this.onToast?.(res?.error || 'Не удалось обновить список инженеров', true);
+        this.onRequestRender();
+      }
+    } catch (err) {
+      this.syncingDirectory = false;
+      this.onToast?.(err?.message || 'Ошибка синхронизации с IntraService', true);
+      this.onRequestRender();
+    }
   }
 
   renderHtml() {
     const s = this.session || {};
     const isAdmin = isAdminRole(s);
-    const totalCount = this.engineers.length;
-    const onlineCount = this.engineers.filter((e) => e.online).length;
-    const overdueCount = this.engineers.reduce((acc, e) => acc + (Number(e.overdueCount) || 0), 0);
+    const activeTeam = this.managerPrefs?.filterConfigured ? this.getScopedEngineers('MINE') : (this.engineers || []);
+    const totalCount = activeTeam.length;
+    const onlineCount = activeTeam.filter((e) => Boolean(e.online ?? e.isOnline)).length;
+    const overdueCount = activeTeam.reduce((acc, e) => acc + (Number(e.overdueCount) || 0), 0);
     const roleLabel = isAdmin ? 'Администратор' : 'Отдел менеджера';
 
     return `
@@ -509,15 +663,24 @@ export class ManagerPortalController {
 
   _renderLiveTab() {
     const filtered = this.getFilteredEngineers();
-    const selectedEng = this.selectedEngineerLogin
+    const selectedEng = (!this.selectMode && this.selectedEngineerLogin)
       ? this.engineers.find((e) => e.login === this.selectedEngineerLogin) || null
       : null;
 
+    const selSet = this.getSelectedSet();
+    const allCount = this.engineers.length;
+    const myCount = this.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
+    const hiddenCount = Math.max(0, allCount - myCount);
+    const activeScope = this.getActiveScope();
+    const statusBase = (this.managerPrefs?.filterConfigured && activeScope !== 'ALL')
+      ? this.getScopedEngineers('MINE')
+      : this.engineers;
+
     const chips = [
-      { key: 'ALL', label: `Все (${this.engineers.length})` },
-      { key: 'ONLINE', label: `Онлайн (${this.engineers.filter((e) => e.online).length})` },
-      { key: 'OVERDUE', label: `Просрочка (${this.engineers.filter((e) => Number(e.overdueCount) > 0).length})` },
-      { key: 'OFFLINE', label: `Офлайн (${this.engineers.filter((e) => !e.online).length})` }
+      { key: 'ALL', label: `Все (${statusBase.length})` },
+      { key: 'ONLINE', label: `Онлайн (${statusBase.filter((e) => Boolean(e.online ?? e.isOnline)).length})` },
+      { key: 'OVERDUE', label: `Просрочка (${statusBase.filter((e) => Number(e.overdueCount) > 0).length})` },
+      { key: 'OFFLINE', label: `Офлайн (${statusBase.filter((e) => !Boolean(e.online ?? e.isOnline)).length})` }
     ];
 
     return `
@@ -526,7 +689,7 @@ export class ManagerPortalController {
           <div class="mgr-map-overlay-top">
             <div class="mgr-map-search-box">
               <span class="input-ico">${svgIcon('search', 16)}</span>
-              <input id="mgr-live-search" type="text" placeholder="ФИО, логин, адрес, #заявки..." value="${esc(this.liveSearch)}">
+              <input id="mgr-live-search" type="text" placeholder="ФИО, логин, отдел, адрес..." value="${esc(this.liveSearch)}">
               ${this.liveSearch ? `<button type="button" id="mgr-clear-live-search" class="mgr-clear-btn">${svgIcon('close', 14)}</button>` : ''}
             </div>
             <div class="mgr-layer-toggle">
@@ -546,53 +709,133 @@ export class ManagerPortalController {
           <div class="mgr-sheet-handle-bar" id="mgr-sheet-cycle-btn" title="Изменить высоту панели">
             <span class="mgr-sheet-grabber"></span>
             <div class="mgr-sheet-bar-row">
-              <strong>${selectedEng ? esc(selectedEng.fio || selectedEng.login) : `Инженеры (${filtered.length})`}</strong>
+              <strong>${selectedEng ? esc(selectedEng.fio || selectedEng.login) : (this.selectMode ? `Выбор своих (${this.draftSelectedSet.size})` : `Инженеры (${filtered.length})`)}</strong>
               <span class="mgr-sheet-size-hint">${this.sheetMode === 'FULL' ? 'Свернуть' : (this.sheetMode === 'PEEK' ? 'Развернуть' : 'Полный экран')}</span>
             </div>
           </div>
 
+          ${!selectedEng ? `
+            <div class="mgr-team-toolbar">
+              <div class="mgr-team-scope-tabs">
+                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'MINE' ? 'active' : ''}" data-mgr-scope="MINE">Мои (${myCount})</button>
+                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'HIDDEN' ? 'active' : ''}" data-mgr-scope="HIDDEN">Скрытые (${hiddenCount})</button>
+                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'ALL' ? 'active' : ''}" data-mgr-scope="ALL">Все (${allCount})</button>
+              </div>
+              <div class="mgr-team-actions-row">
+                <button type="button" class="mgr-team-btn ${this.selectMode ? 'active' : ''}" id="mgr-toggle-select-mode-btn">
+                  ${this.selectMode ? 'Отмена выбора' : 'Отметить своих'}
+                </button>
+                ${this.directoryMeta?.canSyncDirectory ? `
+                  <button type="button" class="mgr-team-btn subtle" id="mgr-sync-dir-btn" ${this.syncingDirectory ? 'disabled' : ''}>
+                    ${this.syncingDirectory ? 'Синхронизация...' : 'Обновить из Интры'}
+                  </button>
+                ` : ''}
+              </div>
+              ${!this.selectMode && !this.managerPrefs?.filterConfigured && allCount > 0 ? `
+                <div class="mgr-team-hint">
+                  Отметьте своих инженеров, чтобы скрыть остальных. Любого инженера всегда можно добавить обратно во вкладке «Скрытые».
+                </div>
+              ` : ''}
+              ${!this.selectMode && activeScope === 'HIDDEN' ? `
+                <div class="mgr-team-hint">
+                  Нажмите «+ Добавить» рядом с инженером, чтобы перенести его в «Мои».
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
           <div class="mgr-sheet-body">
             ${selectedEng ? this._renderSelectedEngineerDetail(selectedEng) : this._renderEngineersList(filtered)}
           </div>
+
+          ${this.selectMode ? `
+            <div class="mgr-select-footer">
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="mgr-save-team-btn" ${this.savingPrefs || this.draftSelectedSet.size === 0 ? 'disabled' : ''}>
+                ${this.savingPrefs ? 'Сохранение...' : `Сохранить моих (${this.draftSelectedSet.size}) и скрыть остальных`}
+              </button>
+              ${this.managerPrefs?.filterConfigured ? `
+                <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-show-all-team-btn" ${this.savingPrefs ? 'disabled' : ''}>Всех</button>
+              ` : ''}
+            </div>
+          ` : ''}
         </section>
       </div>
     `;
   }
 
   _renderEngineersList(list) {
-    if (this.loading && list.length === 0) {
-      return '<div class="mgr-empty-state">Загрузка позиций инженеров...</div>';
+    if (this.loading && this.engineers.length === 0) {
+      return '<div class="mgr-empty-state">Загрузка списка инженеров из IntraService...</div>';
     }
+    const activeScope = this.getActiveScope();
     if (list.length === 0) {
+      if (!this.selectMode && activeScope === 'MINE' && this.engineers.length > 0) {
+        return `
+          <div class="mgr-empty-state">
+            <div>Вы ещё не отметили своих инженеров.</div>
+            <div class="mgr-empty-sub">Нажмите «Отметить своих» или перейдите во вкладку «Скрытые» / «Все», чтобы добавить нужных сотрудников.</div>
+          </div>
+        `;
+      }
+      if (!this.selectMode && activeScope === 'HIDDEN' && this.engineers.length > 0) {
+        return '<div class="mgr-empty-state">Скрытых инженеров нет - все добавлены в «Мои».</div>';
+      }
       return `
         <div class="mgr-empty-state">
-          <div>Нет инженеров по выбранному фильтру.</div>
-          <div class="mgr-empty-sub">Как только инженеры откроют приложение, их координаты и заявки появятся здесь автоматически.</div>
+          <div>Инженеры по выбранному фильтру не найдены.</div>
+          <div class="mgr-empty-sub">${this.engineers.length === 0 ? 'Нажмите «Обновить из Интры», чтобы загрузить список всех инженеров.' : 'Попробуйте очистить строку поиска или переключить вкладку.'}</div>
         </div>
       `;
     }
+    const selSet = this.getSelectedSet();
     return `
       <div class="mgr-eng-list">
-        ${list.map((e) => `
-          <button type="button" class="mgr-eng-card ${e.login === this.selectedEngineerLogin ? 'selected' : ''}" data-select-eng="${esc(e.login)}">
-            <div class="mgr-eng-card-top">
-              <div class="mgr-eng-name-wrap">
-                <span class="mgr-status-dot ${e.online ? 'online' : 'offline'}"></span>
-                <div>
+        ${list.map((e) => {
+          const canon = String(e.login || '').toLowerCase();
+          const isOnline = Boolean(e.online ?? e.isOnline);
+          const isMine = selSet.has(canon);
+          if (this.selectMode) {
+            const checked = this.draftSelectedSet.has(canon);
+            return `
+              <label class="mgr-eng-select-row ${checked ? 'checked' : ''}" data-draft-eng="${esc(canon)}">
+                <input type="checkbox" ${checked ? 'checked' : ''} data-draft-check="${esc(canon)}">
+                <div class="mgr-eng-select-info">
                   <div class="mgr-eng-name">${esc(e.fio || e.login)}</div>
-                  <div class="mgr-eng-login">${esc(e.login)} ${e.platform ? `- ${esc(e.platform)}` : ''}</div>
+                  <div class="mgr-eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}${e.position ? ` (${esc(e.position)})` : ''}</div>
+                </div>
+                <span class="mgr-status-dot ${isOnline ? 'online' : 'offline'}"></span>
+              </label>
+            `;
+          }
+          const actionBtnHtml = (!isMine)
+            ? `<button type="button" class="mgr-card-action add" data-team-add="${esc(canon)}" title="Добавить в «Мои»">+ Добавить</button>`
+            : (this.managerPrefs?.filterConfigured
+              ? `<button type="button" class="mgr-card-action hide" data-team-hide="${esc(canon)}" title="Скрыть инженера">Скрыть</button>`
+              : `<span class="mgr-card-mine-tag">Мой</span>`);
+          return `
+            <div class="mgr-eng-card ${e.login === this.selectedEngineerLogin ? 'selected' : ''}" data-select-eng="${esc(e.login)}" role="button" tabindex="0">
+              <div class="mgr-eng-card-top">
+                <div class="mgr-eng-name-wrap">
+                  <span class="mgr-status-dot ${isOnline ? 'online' : 'offline'}"></span>
+                  <div>
+                    <div class="mgr-eng-name">${esc(e.fio || e.login)}</div>
+                    <div class="mgr-eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : (e.platform ? ` - ${esc(e.platform)}` : '')}</div>
+                  </div>
+                </div>
+                <div class="mgr-eng-right-col">
+                  ${actionBtnHtml}
+                  <div class="mgr-eng-time">${esc(e.lastGeoText || (isOnline ? 'Онлайн' : 'Нет GPS'))}</div>
                 </div>
               </div>
-              <div class="mgr-eng-time">${esc(e.lastGeoText || 'Нет GPS')}</div>
+              <div class="mgr-eng-addr">${esc(e.lastAddress || (e.lastLat != null ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'GPS ещё не передавался'))}</div>
+              <div class="mgr-eng-badges">
+                <span class="mgr-badge blue">В работе: ${Number(e.inWorkCount) || 0}</span>
+                ${Number(e.overdueCount) > 0 ? `<span class="mgr-badge red">Просрочено: ${Number(e.overdueCount)}</span>` : ''}
+                <span class="mgr-badge green">Выполнено: ${Number(e.completedCount) || 0}</span>
+              </div>
             </div>
-            <div class="mgr-eng-addr">${esc(e.lastAddress || (e.lastLat != null ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'Координаты ещё не переданы'))}</div>
-            <div class="mgr-eng-badges">
-              <span class="mgr-badge blue">В работе: ${Number(e.inWorkCount) || 0}</span>
-              ${Number(e.overdueCount) > 0 ? `<span class="mgr-badge red">Просрочено: ${Number(e.overdueCount)}</span>` : ''}
-              <span class="mgr-badge green">Выполнено: ${Number(e.completedCount) || 0}</span>
-            </div>
-          </button>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
     `;
   }
@@ -853,6 +1096,76 @@ export class ManagerPortalController {
           this.onRequestRender();
         });
       });
+      document.querySelectorAll('[data-mgr-scope]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.selectMode = false;
+          this.teamScope = btn.dataset.mgrScope;
+          this.onRequestRender();
+        });
+      });
+      document.getElementById('mgr-toggle-select-mode-btn')?.addEventListener('click', () => {
+        if (!this.selectMode) {
+          this.draftSelectedSet = this.getSelectedSet();
+          this.selectMode = true;
+          this.selectedEngineerLogin = '';
+          if (this.sheetMode === 'PEEK') this.sheetMode = 'FULL';
+        } else {
+          this.selectMode = false;
+        }
+        this.onRequestRender();
+      });
+      document.getElementById('mgr-sync-dir-btn')?.addEventListener('click', () => {
+        this._syncDirectoryNow();
+      });
+      document.querySelectorAll('[data-draft-check]').forEach((chk) => {
+        chk.addEventListener('change', (ev) => {
+          const login = String(ev.target.dataset.draftCheck || '').toLowerCase();
+          if (!login) return;
+          if (ev.target.checked) this.draftSelectedSet.add(login);
+          else this.draftSelectedSet.delete(login);
+          this.onRequestRender();
+        });
+      });
+      document.getElementById('mgr-save-team-btn')?.addEventListener('click', async () => {
+        const chosen = Array.from(this.draftSelectedSet);
+        if (chosen.length === 0) return;
+        this.selectMode = false;
+        this.teamScope = 'MINE';
+        await this._updateManagerPrefs(
+          { filterConfigured: true, selectedLogins: chosen },
+          `Сохранено своих инженеров: ${chosen.length} (остальные скрыты)`
+        );
+      });
+      document.getElementById('mgr-show-all-team-btn')?.addEventListener('click', async () => {
+        this.selectMode = false;
+        this.teamScope = 'ALL';
+        await this._updateManagerPrefs(
+          { filterConfigured: false, selectedLogins: Array.from(this.draftSelectedSet) },
+          'Отображаются все инженеры'
+        );
+      });
+      document.querySelectorAll('[data-team-add]').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const login = String(btn.dataset.teamAdd || '').toLowerCase();
+          if (!login) return;
+          await this._updateManagerPrefs(
+            { filterConfigured: true, addLogins: [login] },
+            'Инженер добавлен в «Мои»'
+          );
+        });
+      });
+      document.querySelectorAll('[data-team-hide]').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const login = String(btn.dataset.teamHide || '').toLowerCase();
+          if (!login) return;
+          await this._updateManagerPrefs(
+            { filterConfigured: true, removeLogins: [login] },
+            'Инженер перемещён в «Скрытые»'
+          );
+        });
+      });
       document.getElementById('mgr-sheet-cycle-btn')?.addEventListener('click', () => {
         const order = ['PEEK', 'HALF', 'FULL'];
         this.sheetMode = order[(order.indexOf(this.sheetMode) + 1) % order.length];
@@ -972,7 +1285,7 @@ export class ManagerPortalController {
     setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 60);
 
     this._liveLayerGroup.clearLayers();
-    const list = this.getFilteredEngineers().filter((e) => Number.isFinite(Number(e.lastLat)) && Number.isFinite(Number(e.lastLon)));
+    const list = this.getMapEngineers().filter((e) => Number.isFinite(Number(e.lastLat)) && Number.isFinite(Number(e.lastLon)));
     const bounds = [];
     for (const e of list) {
       const lat = Number(e.lastLat);

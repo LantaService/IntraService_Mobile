@@ -253,9 +253,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.11.2'));
+  assert.ok(indexHtml.includes('?v=2.12.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.11.2"));
+  assert.ok(swJs.includes("'intra-pwa-2.12.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));

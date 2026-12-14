@@ -2407,7 +2407,164 @@ input[type="password"]::-ms-clear {
   background: #EFF6FF;
 }
 
-@media (min-width: 920px) {
+.mgr-team-toolbar {
+  padding: 6px 12px 10px;
+  border-bottom: 1px solid #EEF2F7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  background: #F8FAFC;
+}
+
+.mgr-team-scope-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: #E2E8F0;
+  padding: 3px;
+  border-radius: 12px;
+}
+
+.mgr-scope-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 6px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.mgr-scope-tab.active {
+  background: #FFFFFF;
+  color: var(--brand-primary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+.mgr-team-actions-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.mgr-team-btn {
+  flex: 1;
+  border: 1px solid var(--brand-primary);
+  background: #EFF6FF;
+  color: var(--brand-primary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.mgr-team-btn.active {
+  background: var(--brand-primary);
+  color: #FFFFFF;
+}
+
+.mgr-team-btn.subtle {
+  border-color: var(--subtle-border);
+  background: #FFFFFF;
+  color: var(--text-secondary);
+}
+
+.mgr-team-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.mgr-team-hint {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #334155;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+.mgr-eng-right-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mgr-card-action {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mgr-card-action.add {
+  border: 1px solid #16A34A;
+  background: #DCFCE7;
+  color: #15803D;
+}
+
+.mgr-card-action.hide {
+  border: 1px solid #CBD5E1;
+  background: #F1F5F9;
+  color: #475569;
+}
+
+.mgr-card-mine-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-primary);
+  background: #EFF6FF;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.mgr-eng-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--subtle-border);
+  background: #FFFFFF;
+  cursor: pointer;
+}
+
+.mgr-eng-select-row.checked {
+  border-color: var(--brand-primary);
+  background: #EFF6FF;
+}
+
+.mgr-eng-select-row input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--brand-primary);
+  flex-shrink: 0;
+}
+
+.mgr-eng-select-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.mgr-select-footer {
+  flex-shrink: 0;
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--subtle-border);
+  background: #FFFFFF;
+}
+
+@media (min-width: 860px) {
   .mgr-live-layout {
     flex-direction: row-reverse;
   }
@@ -2420,7 +2577,7 @@ input[type="password"]::-ms-clear {
   .mgr-live-layout.sheet-peek .mgr-sheet,
   .mgr-live-layout.sheet-half .mgr-sheet,
   .mgr-live-layout.sheet-full .mgr-sheet {
-    flex: 0 0 380px;
+    flex: 0 0 420px;
     border-radius: 0;
     border-right: 1px solid var(--subtle-border);
     box-shadow: none;

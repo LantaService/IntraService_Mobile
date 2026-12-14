@@ -8,6 +8,10 @@ const state = {
   mapStyle: 'osm', // osm | yandex
   engineers: [],
   liveSnapshot: [],
+  managerPrefs: { filterConfigured: false, selectedLogins: [] },
+  directoryMeta: null,
+  teamScope: 'AUTO',
+  liveSearch: '',
   selectedEngineerLogin: '',
   geoHistory: [],
   geoFilterLogin: '',
@@ -110,9 +114,38 @@ async function loadLiveSnapshot() {
   const data = await apiJson('/manager/live');
   state.liveSnapshot = data.engineers || [];
   state.engineers = state.liveSnapshot;
-  if (!state.selectedEngineerLogin && state.liveSnapshot.length > 0) {
-    state.selectedEngineerLogin = state.liveSnapshot[0].login;
+  state.managerPrefs = data.managerPrefs || { filterConfigured: false, selectedLogins: [] };
+  state.directoryMeta = data.directoryMeta || null;
+  if (state.teamScope === 'AUTO') {
+    state.teamScope = state.managerPrefs.filterConfigured ? 'MINE' : 'ALL';
   }
+  const visible = getPortalFilteredEngineers();
+  if (!state.selectedEngineerLogin && visible.length > 0) {
+    state.selectedEngineerLogin = visible[0].login;
+  }
+}
+
+function getPortalSelectedSet() {
+  return new Set((state.managerPrefs?.selectedLogins || []).map((x) => String(x || '').toLowerCase()));
+}
+
+function getPortalScope() {
+  if (state.teamScope === 'MINE' || state.teamScope === 'HIDDEN' || state.teamScope === 'ALL') return state.teamScope;
+  return state.managerPrefs?.filterConfigured ? 'MINE' : 'ALL';
+}
+
+function getPortalFilteredEngineers() {
+  const scope = getPortalScope();
+  const selSet = getPortalSelectedSet();
+  const q = String(state.liveSearch || '').trim().toLowerCase();
+  return (state.liveSnapshot || []).filter((e) => {
+    const canon = String(e.login || '').toLowerCase();
+    if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
+    if (scope === 'MINE' && !state.managerPrefs?.filterConfigured && selSet.size > 0 && !selSet.has(canon)) return false;
+    if (scope === 'HIDDEN' && selSet.has(canon)) return false;
+    if (!q) return true;
+    return `${e.fio || ''} ${e.login || ''} ${e.department || ''} ${e.lastAddress || ''}`.toLowerCase().includes(q);
+  });
 }
 
 async function loadGeoHistory() {
@@ -148,19 +181,29 @@ function renderEngineerOptions(selectedVal) {
 }
 
 function renderLiveEngineersListHtml() {
-  if (state.liveSnapshot.length === 0) {
-    return '<div style="color:var(--muted);padding:16px;text-align:center;">Пока нет данных от инженеров.</div>';
+  const list = getPortalFilteredEngineers();
+  const selSet = getPortalSelectedSet();
+  if (list.length === 0) {
+    return '<div style="color:var(--muted);padding:16px;text-align:center;">Нет инженеров по выбранному фильтру.</div>';
   }
-  return state.liveSnapshot.map((e) => {
+  return list.map((e) => {
     const sel = e.login === state.selectedEngineerLogin;
+    const canon = String(e.login || '').toLowerCase();
+    const isMine = selSet.has(canon);
+    const isOnline = Boolean(e.online ?? e.isOnline);
     return `
-      <button type="button" class="eng-card ${sel ? 'selected' : ''}" data-eng-login="${esc(e.login)}">
+      <div class="eng-card ${sel ? 'selected' : ''}" data-eng-login="${esc(e.login)}" role="button" tabindex="0">
         <div class="eng-row">
           <div>
             <div class="eng-name">${esc(e.fio || e.login)}</div>
-            <div class="eng-login">${esc(e.login)} ${e.platform ? `- ${esc(e.platform)}` : ''}</div>
+            <div class="eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : (e.platform ? ` - ${esc(e.platform)}` : '')}</div>
           </div>
-          <span class="pill ${e.isOnline ? 'pill-online' : 'pill-offline'}">${e.isOnline ? 'Онлайн' : 'Офлайн'}</span>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+            <span class="pill ${isOnline ? 'pill-online' : 'pill-offline'}">${isOnline ? 'Онлайн' : 'Офлайн'}</span>
+            ${!isMine
+              ? `<button type="button" class="btn btn-outline" style="padding:2px 8px;font-size:11px;" data-portal-add="${esc(canon)}">+ Добавить</button>`
+              : `<button type="button" class="btn btn-outline" style="padding:2px 8px;font-size:11px;" data-portal-hide="${esc(canon)}">Скрыть</button>`}
+          </div>
         </div>
         <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
           <span class="pill pill-offline">В работе: ${e.inWorkCount}</span>
@@ -168,7 +211,7 @@ function renderLiveEngineersListHtml() {
           ${e.lastGeoText ? `<span class="pill pill-online">GPS: ${esc(e.lastGeoText)}</span>` : '<span class="pill pill-warn">Нет GPS</span>'}
         </div>
         ${e.lastAddress ? `<div style="margin-top:6px;font-size:12px;color:var(--muted);">${esc(e.lastAddress)}</div>` : ''}
-      </button>
+      </div>
     `;
   }).join('');
 }
@@ -279,8 +322,19 @@ function render() {
         <div class="live-grid">
           <section class="panel">
             <div class="map-toolbar">
-              <strong>Инженеры (${state.liveSnapshot.length})</strong>
-              <button type="button" class="btn btn-outline" id="refresh-live-btn">Обновить</button>
+              <strong>Инженеры (${getPortalFilteredEngineers().length})</strong>
+              <div style="display:flex;gap:6px;">
+                ${state.directoryMeta?.canSyncDirectory ? `<button type="button" class="btn btn-outline" id="sync-dir-btn">Из Интры</button>` : ''}
+                <button type="button" class="btn btn-outline" id="refresh-live-btn">Обновить</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;padding:0 12px 8px;">
+              <button type="button" class="btn ${getPortalScope() === 'MINE' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="MINE">Мои (${state.liveSnapshot.filter((e) => getPortalSelectedSet().has(String(e.login || '').toLowerCase())).length})</button>
+              <button type="button" class="btn ${getPortalScope() === 'HIDDEN' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="HIDDEN">Скрытые (${state.liveSnapshot.filter((e) => !getPortalSelectedSet().has(String(e.login || '').toLowerCase())).length})</button>
+              <button type="button" class="btn ${getPortalScope() === 'ALL' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="ALL">Все (${state.liveSnapshot.length})</button>
+            </div>
+            <div style="padding:0 12px 10px;">
+              <input class="input" id="portal-live-search" placeholder="Поиск по ФИО, логину, отделу..." value="${esc(state.liveSearch)}">
             </div>
             <div class="engineer-list" id="live-engineers-slot">${renderLiveEngineersListHtml()}</div>
           </section>
@@ -445,12 +499,60 @@ function bindLiveEngineerCardClicks() {
       const detailSlot = document.getElementById('selected-eng-slot');
       if (detailSlot) {
         detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-        bindDetailHistoryButton();
+        document.querySelectorAll('[data-portal-add]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalAdd;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
+    });
+  });
+  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalHide;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
+    });
+  });
+  bindDetailHistoryButton();
       }
       const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
       if (eng && eng.lastLat != null && eng.lastLon != null && liveMap) {
         liveMap.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
       }
+    });
+  });
+  document.querySelectorAll('[data-portal-add]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalAdd;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
+    });
+  });
+  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalHide;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
     });
   });
   bindDetailHistoryButton();
@@ -485,6 +587,27 @@ function bindPortalEvents() {
   document.getElementById('refresh-live-btn')?.addEventListener('click', async () => {
     await loadLiveSnapshot().catch(() => {});
     render();
+  });
+
+  document.getElementById('sync-dir-btn')?.addEventListener('click', async () => {
+    await apiJson('/manager/sync-directory', { method: 'POST', body: '{}' }).catch(() => {});
+    await loadLiveSnapshot().catch(() => {});
+    render();
+  });
+
+  document.querySelectorAll('[data-portal-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.teamScope = btn.dataset.portalScope;
+      render();
+    });
+  });
+
+  document.getElementById('portal-live-search')?.addEventListener('input', (ev) => {
+    state.liveSearch = ev.target.value;
+    const listEl = document.getElementById('live-engineers-slot');
+    if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
+    bindLiveEngineerCardClicks();
+    renderLiveMarkers();
   });
 
   document.getElementById('map-style-select')?.addEventListener('change', (ev) => {
@@ -559,7 +682,31 @@ function renderLiveMarkers() {
       const detailSlot = document.getElementById('selected-eng-slot');
       if (detailSlot) {
         detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-        bindDetailHistoryButton();
+        document.querySelectorAll('[data-portal-add]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalAdd;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
+    });
+  });
+  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const login = btn.dataset.portalHide;
+      await apiJson('/manager/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
+      }).catch(() => {});
+      await loadLiveSnapshot().catch(() => {});
+      render();
+    });
+  });
+  bindDetailHistoryButton();
       }
     });
     marker.addTo(liveLayerGroup);

@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.12.0",
+          "buildVersion": "45",
+          "date": "2026-12-14",
+          "localizedDescription": "IntraService Mobile 2.12.0: полная синхронизация списка всех инженеров из IntraService в «Отделе менеджера», строгое исключение самого менеджера и администраторов (без дублей по email), персональная настройка команды для каждого менеджера (вкладки «Мои / Скрытые / Все», режим «Отметить своих» с галочками и мгновенное добавление/скрытие инженеров с синхронизацией карты) на Android, iOS, PWA и веб-портале.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.0/IntraService-Mobile-iOS-2.12.0.ipa",
+          "size": 3563898,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.11.2",
           "buildVersion": "44",
           "date": "2026-12-14",

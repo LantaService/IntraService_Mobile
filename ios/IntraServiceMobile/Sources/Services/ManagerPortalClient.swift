@@ -74,6 +74,8 @@ struct ManagerLiveEngineer: Codable, Identifiable, Equatable {
     let fio: String
     let platform: String
     let appVersion: String
+    let department: String
+    let position: String
     let online: Bool
     let lastSeenMs: Int64
     let lastGeoText: String
@@ -84,12 +86,14 @@ struct ManagerLiveEngineer: Codable, Identifiable, Equatable {
     let inWorkCount: Int
     let overdueCount: Int
     let completedCount: Int
+    let isSelected: Bool
+    let isHidden: Bool
     let tickets: [ManagerEngineerTicket]
 
     enum CodingKeys: String, CodingKey {
-        case login, fio, platform, appVersion, online, lastSeenMs, lastGeoText
+        case login, fio, platform, appVersion, department, position, online, isOnline, lastSeenMs, lastGeoText
         case lastLat, lastLon, lastAccuracy, lastAddress
-        case inWorkCount, overdueCount, completedCount, tickets
+        case inWorkCount, overdueCount, completedCount, isSelected, isHidden, tickets
     }
 
     init(from decoder: Decoder) throws {
@@ -98,7 +102,11 @@ struct ManagerLiveEngineer: Codable, Identifiable, Equatable {
         fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
         platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
         appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? ""
-        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        department = try c.decodeIfPresent(String.self, forKey: .department) ?? ""
+        position = try c.decodeIfPresent(String.self, forKey: .position) ?? ""
+        let onlineVal = try c.decodeIfPresent(Bool.self, forKey: .online)
+        let isOnlineVal = try c.decodeIfPresent(Bool.self, forKey: .isOnline)
+        online = onlineVal ?? isOnlineVal ?? false
         lastSeenMs = try c.decodeIfPresent(Int64.self, forKey: .lastSeenMs) ?? 0
         lastGeoText = try c.decodeIfPresent(String.self, forKey: .lastGeoText) ?? ""
         lastLat = try c.decodeIfPresent(Double.self, forKey: .lastLat)
@@ -108,8 +116,44 @@ struct ManagerLiveEngineer: Codable, Identifiable, Equatable {
         inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount) ?? 0
         overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
         completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        isSelected = try c.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+        isHidden = try c.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
         tickets = try c.decodeIfPresent([ManagerEngineerTicket].self, forKey: .tickets) ?? []
     }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(login, forKey: .login)
+        try c.encode(fio, forKey: .fio)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(appVersion, forKey: .appVersion)
+        try c.encode(department, forKey: .department)
+        try c.encode(position, forKey: .position)
+        try c.encode(online, forKey: .online)
+        try c.encode(lastSeenMs, forKey: .lastSeenMs)
+        try c.encode(lastGeoText, forKey: .lastGeoText)
+        try c.encodeIfPresent(lastLat, forKey: .lastLat)
+        try c.encodeIfPresent(lastLon, forKey: .lastLon)
+        try c.encodeIfPresent(lastAccuracy, forKey: .lastAccuracy)
+        try c.encode(lastAddress, forKey: .lastAddress)
+        try c.encode(inWorkCount, forKey: .inWorkCount)
+        try c.encode(overdueCount, forKey: .overdueCount)
+        try c.encode(completedCount, forKey: .completedCount)
+        try c.encode(isSelected, forKey: .isSelected)
+        try c.encode(isHidden, forKey: .isHidden)
+        try c.encode(tickets, forKey: .tickets)
+    }
+}
+
+struct ManagerTeamPrefs: Equatable {
+    let filterConfigured: Bool
+    let selectedLogins: Set<String>
+}
+
+struct ManagerLivePayload {
+    let engineers: [ManagerLiveEngineer]
+    let prefs: ManagerTeamPrefs
+    let canSyncDirectory: Bool
 }
 
 struct ManagerGeoPoint: Codable, Identifiable, Equatable {
@@ -270,11 +314,28 @@ final class ManagerPortalClient {
         )
     }
 
-    private struct LiveResp: Decodable { let engineers: [ManagerLiveEngineer]? }
+    private struct PrefsDto: Decodable {
+        let filterConfigured: Bool?
+        let selectedLogins: [String]?
+    }
+    private struct DirMetaDto: Decodable {
+        let canSyncDirectory: Bool?
+    }
+    private struct LiveResp: Decodable {
+        let engineers: [ManagerLiveEngineer]?
+        let managerPrefs: PrefsDto?
+        let directoryMeta: DirMetaDto?
+    }
+    private struct PrefsResp: Decodable {
+        let managerPrefs: PrefsDto?
+    }
+    private struct SyncDirResp: Decodable {
+        let totalCount: Int?
+    }
     private struct GeoHistResp: Decodable { let items: [ManagerGeoPoint]? }
     private struct LogsResp: Decodable { let items: [AdminDiagnosticLog]? }
 
-    func fetchLive(baseUrl: String, token: String) async throws -> [ManagerLiveEngineer] {
+    func fetchLive(baseUrl: String, token: String) async throws -> ManagerLivePayload {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard let url = URL(string: "\(base)/api/manager/live") else {
             throw ManagerPortalError.server("Некорректный URL")
@@ -284,7 +345,64 @@ final class ManagerPortalClient {
         let (data, resp) = try await session.data(for: req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(LiveResp.self, from: data)
-        return decoded.engineers ?? []
+        let sel = Set((decoded.managerPrefs?.selectedLogins ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let prefs = ManagerTeamPrefs(
+            filterConfigured: decoded.managerPrefs?.filterConfigured ?? false,
+            selectedLogins: sel
+        )
+        return ManagerLivePayload(
+            engineers: decoded.engineers ?? [],
+            prefs: prefs,
+            canSyncDirectory: decoded.directoryMeta?.canSyncDirectory ?? false
+        )
+    }
+
+    func savePreferences(
+        baseUrl: String,
+        token: String,
+        filterConfigured: Bool? = nil,
+        selectedLogins: [String]? = nil,
+        addLogins: [String]? = nil,
+        removeLogins: [String]? = nil
+    ) async throws -> ManagerTeamPrefs {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard let url = URL(string: "\(base)/api/manager/preferences") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var body: [String: Any] = [:]
+        if let fc = filterConfigured { body["filterConfigured"] = fc }
+        if let sl = selectedLogins { body["selectedLogins"] = sl }
+        if let al = addLogins { body["addLogins"] = al }
+        if let rl = removeLogins { body["removeLogins"] = rl }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(PrefsResp.self, from: data)
+        let sel = Set((decoded.managerPrefs?.selectedLogins ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        return ManagerTeamPrefs(
+            filterConfigured: decoded.managerPrefs?.filterConfigured ?? false,
+            selectedLogins: sel
+        )
+    }
+
+    func syncDirectory(baseUrl: String, token: String) async throws -> Int {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard let url = URL(string: "\(base)/api/manager/sync-directory") else {
+            throw ManagerPortalError.server("Некорректный URL")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = "{}".data(using: .utf8)
+        let (data, resp) = try await session.data(for: req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(SyncDirResp.self, from: data)
+        return decoded.totalCount ?? 0
     }
 
     func fetchGeoHistory(baseUrl: String, token: String, login: String = "", date: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {

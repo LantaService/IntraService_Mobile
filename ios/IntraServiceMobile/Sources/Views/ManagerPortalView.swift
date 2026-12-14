@@ -15,6 +15,12 @@ private enum IosLiveChip: String, CaseIterable {
     case offline = "Офлайн"
 }
 
+private enum IosTeamScope: String, CaseIterable {
+    case mine = "Мои"
+    case hidden = "Скрытые"
+    case all = "Все"
+}
+
 struct ManagerPortalView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
@@ -24,6 +30,13 @@ struct ManagerPortalView: View {
     @State private var isSheetExpanded: Bool = false
 
     @State private var engineers: [ManagerLiveEngineer] = []
+    @State private var teamPrefs: ManagerTeamPrefs = ManagerTeamPrefs(filterConfigured: false, selectedLogins: [])
+    @State private var canSyncDirectory: Bool = false
+    @State private var teamScope: IosTeamScope? = nil
+    @State private var isSelectMode: Bool = false
+    @State private var draftSelectedLogins: Set<String> = []
+    @State private var isSavingPrefs: Bool = false
+    @State private var isSyncingDir: Bool = false
     @State private var isLiveLoading: Bool = false
     @State private var errorMessage: String?
     @State private var liveSearch: String = ""
@@ -59,9 +72,66 @@ struct ManagerPortalView: View {
     }
     private var portalToken: String { session?.portalToken ?? "" }
 
+    private var activeScope: IosTeamScope {
+        if let sc = teamScope { return sc }
+        return teamPrefs.filterConfigured ? .mine : .all
+    }
+
+    private var myEngineersCount: Int {
+        engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }.count
+    }
+
+    private var hiddenEngineersCount: Int {
+        max(0, engineers.count - myEngineersCount)
+    }
+
+    private var mapBaseEngineers: [ManagerLiveEngineer] {
+        if teamPrefs.filterConfigured && activeScope != .all {
+            return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        }
+        return engineers
+    }
+
     private var filteredEngineers: [ManagerLiveEngineer] {
         let q = liveSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return engineers.filter { e in
+        let base: [ManagerLiveEngineer]
+        if isSelectMode || activeScope == .all {
+            base = engineers
+        } else if activeScope == .mine {
+            if !teamPrefs.filterConfigured && teamPrefs.selectedLogins.isEmpty {
+                base = engineers
+            } else {
+                base = engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            }
+        } else {
+            base = engineers.filter { !teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        }
+        let ignoreStatus = isSelectMode || activeScope == .hidden
+        return base.filter { e in
+            let chipOk: Bool
+            if ignoreStatus {
+                chipOk = true
+            } else {
+                switch liveChip {
+                case .all: chipOk = true
+                case .online: chipOk = e.online
+                case .overdue: chipOk = e.overdueCount > 0
+                case .offline: chipOk = !e.online
+                }
+            }
+            if !chipOk { return false }
+            if q.isEmpty { return true }
+            var hay = "\(e.fio) \(e.login) \(e.department) \(e.position) \(e.lastAddress)".lowercased()
+            for t in e.tickets {
+                hay += " #\(t.id) \(t.name.lowercased())"
+            }
+            return hay.contains(q)
+        }
+    }
+
+    private var mapEngineers: [ManagerLiveEngineer] {
+        let q = liveSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var res = mapBaseEngineers.filter { e in
             let chipOk: Bool
             switch liveChip {
             case .all: chipOk = true
@@ -71,12 +141,13 @@ struct ManagerPortalView: View {
             }
             if !chipOk { return false }
             if q.isEmpty { return true }
-            var hay = "\(e.fio) \(e.login) \(e.lastAddress)".lowercased()
-            for t in e.tickets {
-                hay += " #\(t.id) \(t.name.lowercased())"
-            }
-            return hay.contains(q)
+            return "\(e.fio) \(e.login) \(e.department) \(e.lastAddress)".lowercased().contains(q)
         }
+        if let sel = selectedEngineerLogin, !res.contains(where: { $0.login == sel }),
+           let found = engineers.first(where: { $0.login == sel }) {
+            res.append(found)
+        }
+        return res
     }
 
     var body: some View {
@@ -239,14 +310,15 @@ struct ManagerPortalView: View {
 
     private var liveTabBody: some View {
         let list = filteredEngineers
-        let selectedEng = selectedEngineerLogin.flatMap { sel in engineers.first(where: { $0.login == sel }) }
+        let selectedEng: ManagerLiveEngineer? = isSelectMode ? nil : selectedEngineerLogin.flatMap { sel in engineers.first(where: { $0.login == sel }) }
+        let statusBase = mapBaseEngineers
         return GeometryReader { geo in
             VStack(spacing: 0) {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
-                            TextField("ФИО, логин, адрес, #заявки...", text: $liveSearch)
+                            TextField("ФИО, логин, отдел, адрес...", text: $liveSearch)
                                 .textInputAutocapitalization(.never)
                                 .font(.subheadline)
                             if !liveSearch.isEmpty {
@@ -267,10 +339,10 @@ struct ManagerPortalView: View {
                             ForEach(IosLiveChip.allCases, id: \.self) { chip in
                                 let cnt: Int = {
                                     switch chip {
-                                    case .all: return engineers.count
-                                    case .online: return engineers.filter(\.online).count
-                                    case .overdue: return engineers.filter { $0.overdueCount > 0 }.count
-                                    case .offline: return engineers.filter { !$0.online }.count
+                                    case .all: return statusBase.count
+                                    case .online: return statusBase.filter(\.online).count
+                                    case .overdue: return statusBase.filter { $0.overdueCount > 0 }.count
+                                    case .offline: return statusBase.filter { !$0.online }.count
                                     }
                                 }()
                                 chipPill("\(chip.rawValue) (\(cnt))", active: liveChip == chip) {
@@ -285,14 +357,15 @@ struct ManagerPortalView: View {
                 .background(Color.white)
 
                 IosLeafletLiveMapView(
-                    engineers: list,
+                    engineers: mapEngineers,
                     selectedLogin: selectedEngineerLogin ?? "",
                     mapStyle: mapStyle,
                     onSelectEngineer: { login in
+                        isSelectMode = false
                         selectedEngineerLogin = login
                     }
                 )
-                .frame(height: max(140, geo.size.height * (isSheetExpanded ? 0.24 : 0.42)))
+                .frame(height: max(130, geo.size.height * ((isSheetExpanded || isSelectMode) ? 0.22 : 0.38)))
 
                 VStack(spacing: 0) {
                     Button {
@@ -303,7 +376,7 @@ struct ManagerPortalView: View {
                                 .fill(Color.gray.opacity(0.35))
                                 .frame(width: 38, height: 4)
                             HStack {
-                                Text(selectedEng.map { $0.fio.isEmpty ? $0.login : $0.fio } ?? "Инженеры (\(list.count))")
+                                Text(selectedEng.map { $0.fio.isEmpty ? $0.login : $0.fio } ?? (isSelectMode ? "Выбор своих (\(draftSelectedLogins.count))" : "Инженеры (\(list.count))"))
                                     .font(.subheadline.bold())
                                     .foregroundColor(IntraColors.textPrimary)
                                 Spacer()
@@ -316,27 +389,41 @@ struct ManagerPortalView: View {
                         .padding(.vertical, 8)
                     }
                     .buttonStyle(.plain)
+
+                    if selectedEng == nil {
+                        teamFilterToolbar
+                    }
                     Divider()
 
                     if let eng = selectedEng {
                         selectedEngineerView(eng)
-                    } else if isLiveLoading && list.isEmpty {
-                        ProgressView("Загрузка позиций...")
+                    } else if isLiveLoading && engineers.isEmpty {
+                        ProgressView("Загрузка списка инженеров...")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if list.isEmpty {
-                        Text("Нет инженеров по выбранному фильтру.")
+                        Text(activeScope == .mine && !engineers.isEmpty
+                             ? "Нажмите «Отметить своих» или перейдите во вкладку «Скрытые», чтобы добавить инженеров."
+                             : "Инженеры по выбранному фильтру не найдены.")
                             .font(.caption)
                             .foregroundColor(IntraColors.textSecondary)
+                            .multilineTextAlignment(.center)
                             .padding(20)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 8) {
                                 ForEach(list) { eng in
-                                    engineerCard(eng)
+                                    if isSelectMode {
+                                        engineerSelectRow(eng)
+                                    } else {
+                                        engineerCard(eng)
+                                    }
                                 }
                             }
                             .padding(10)
+                        }
+                        if isSelectMode {
+                            teamSelectFooter
                         }
                     }
                 }
@@ -346,48 +433,218 @@ struct ManagerPortalView: View {
         }
     }
 
-    private func engineerCard(_ eng: ManagerLiveEngineer) -> some View {
-        Button {
-            selectedEngineerLogin = eng.login
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Circle()
-                        .fill(eng.online ? Color.green : Color.gray.opacity(0.6))
-                        .frame(width: 9, height: 9)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(eng.fio.isEmpty ? eng.login : eng.fio)
-                            .font(.subheadline.bold())
-                            .foregroundColor(IntraColors.textPrimary)
-                            .lineLimit(1)
-                        Text("\(eng.login)\(eng.platform.isEmpty ? "" : " - \(eng.platform)")")
-                            .font(.caption2)
-                            .foregroundColor(IntraColors.textSecondary)
+    private var teamFilterToolbar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                scopeTabButton(.mine, title: "Мои (\(myEngineersCount))")
+                scopeTabButton(.hidden, title: "Скрытые (\(hiddenEngineersCount))")
+                scopeTabButton(.all, title: "Все (\(engineers.count))")
+            }
+            HStack(spacing: 8) {
+                Button {
+                    if !isSelectMode {
+                        draftSelectedLogins = teamPrefs.selectedLogins
+                        isSelectMode = true
+                        isSheetExpanded = true
+                    } else {
+                        isSelectMode = false
                     }
-                    Spacer()
+                } label: {
+                    Text(isSelectMode ? "Отмена выбора" : "Отметить своих")
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(isSelectMode ? IntraColors.brandPrimary : IntraColors.skyTint)
+                        .foregroundColor(isSelectMode ? .white : IntraColors.brandPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
+                if canSyncDirectory {
+                    Button {
+                        Task { await syncDirectoryNow() }
+                    } label: {
+                        Text(isSyncingDir ? "Синхр..." : "Из Интры")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white)
+                            .foregroundColor(IntraColors.textSecondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(IntraColors.subtleBorder))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSyncingDir)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+
+    private func scopeTabButton(_ scope: IosTeamScope, title: String) -> some View {
+        let active = !isSelectMode && activeScope == scope
+        return Button {
+            isSelectMode = false
+            teamScope = scope
+        } label: {
+            Text(title)
+                .font(.caption2.bold())
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(active ? IntraColors.brandPrimary : IntraColors.surfaceMuted)
+                .foregroundColor(active ? .white : IntraColors.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func engineerSelectRow(_ eng: ManagerLiveEngineer) -> some View {
+        let canon = eng.login.lowercased()
+        let checked = draftSelectedLogins.contains(canon)
+        return Button {
+            if checked { draftSelectedLogins.remove(canon) } else { draftSelectedLogins.insert(canon) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .foregroundColor(checked ? IntraColors.brandPrimary : IntraColors.textTertiary)
+                    .font(.body)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(eng.fio.isEmpty ? eng.login : eng.fio)
+                        .font(.subheadline.bold())
+                        .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(1)
+                    Text("\(eng.login)\(eng.department.isEmpty ? "" : " - \(eng.department)")")
+                        .font(.caption2)
+                        .foregroundColor(IntraColors.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            .padding(10)
+            .background(checked ? IntraColors.skyTint : Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(checked ? IntraColors.brandPrimary : IntraColors.subtleBorder))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var teamSelectFooter: some View {
+        HStack(spacing: 8) {
+            Button {
+                let chosen = Array(draftSelectedLogins)
+                isSelectMode = false
+                teamScope = .mine
+                Task { await saveTeamPrefs(filterConfigured: true, selectedLogins: chosen) }
+            } label: {
+                Text("Сохранить (\(draftSelectedLogins.count)) и скрыть остальных")
+                    .font(.caption.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(draftSelectedLogins.isEmpty ? Color.gray.opacity(0.4) : IntraColors.brandPrimary)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSavingPrefs || draftSelectedLogins.isEmpty)
+
+            if teamPrefs.filterConfigured {
+                Button("Всех") {
+                    let chosen = Array(draftSelectedLogins)
+                    isSelectMode = false
+                    teamScope = .all
+                    Task { await saveTeamPrefs(filterConfigured: false, selectedLogins: chosen) }
+                }
+                .font(.caption.bold())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(IntraColors.surfaceMuted)
+                .foregroundColor(IntraColors.textPrimary)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .disabled(isSavingPrefs)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.white)
+        .overlay(Divider(), alignment: .top)
+    }
+
+    private func engineerCard(_ eng: ManagerLiveEngineer) -> some View {
+        let canon = eng.login.lowercased()
+        let isMine = teamPrefs.selectedLogins.contains(canon)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top) {
+                Circle()
+                    .fill(eng.online ? Color.green : Color.gray.opacity(0.6))
+                    .frame(width: 9, height: 9)
+                    .padding(.top, 5)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(eng.fio.isEmpty ? eng.login : eng.fio)
+                        .font(.subheadline.bold())
+                        .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(1)
+                    Text("\(eng.login)\(!eng.department.isEmpty ? " - \(eng.department)" : (eng.platform.isEmpty ? "" : " - \(eng.platform)"))")
+                        .font(.caption2)
+                        .foregroundColor(IntraColors.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    if !isMine {
+                        Button {
+                            Task { await saveTeamPrefs(filterConfigured: true, addLogins: [canon]) }
+                        } label: {
+                            Text("+ Добавить")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(IntraColors.emeraldTint)
+                                .foregroundColor(IntraColors.emeraldDeep)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    } else if teamPrefs.filterConfigured {
+                        Button {
+                            Task { await saveTeamPrefs(filterConfigured: true, removeLogins: [canon]) }
+                        } label: {
+                            Text("Скрыть")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(IntraColors.surfaceMuted)
+                                .foregroundColor(IntraColors.textSecondary)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Text(eng.lastGeoText.isEmpty ? "Нет GPS" : eng.lastGeoText)
                         .font(.caption2.weight(.semibold))
                         .foregroundColor(IntraColors.textSecondary)
                 }
-                Text(eng.lastAddress.isEmpty ? "Координаты ещё не переданы" : eng.lastAddress)
-                    .font(.caption)
-                    .foregroundColor(IntraColors.textSecondary)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
-                    if eng.overdueCount > 0 {
-                        IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
-                    }
-                    IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
-                }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+            Text(eng.lastAddress.isEmpty ? "GPS ещё не передавался" : eng.lastAddress)
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+                .lineLimit(2)
+            HStack(spacing: 6) {
+                IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                if eng.overdueCount > 0 {
+                    IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                }
+                IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedEngineerLogin = eng.login
+        }
     }
 
     private func selectedEngineerView(_ eng: ManagerLiveEngineer) -> some View {
@@ -749,8 +1006,13 @@ struct ManagerPortalView: View {
             errorMessage = nil
         }
         do {
-            let list = try await repository.portalClient.fetchLive(baseUrl: portalBaseUrl, token: portalToken)
-            engineers = list
+            let live = try await repository.portalClient.fetchLive(baseUrl: portalBaseUrl, token: portalToken)
+            engineers = live.engineers
+            teamPrefs = live.prefs
+            canSyncDirectory = live.canSyncDirectory
+            if teamScope == nil {
+                teamScope = live.prefs.filterConfigured ? .mine : .all
+            }
             lastUpdatedText = Self.formatTimeHms(Date())
             isLiveLoading = false
             errorMessage = nil
@@ -760,6 +1022,50 @@ struct ManagerPortalView: View {
         } catch {
             isLiveLoading = false
             if !silent { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func saveTeamPrefs(
+        filterConfigured: Bool? = nil,
+        selectedLogins: [String]? = nil,
+        addLogins: [String]? = nil,
+        removeLogins: [String]? = nil
+    ) async {
+        guard !portalBaseUrl.isEmpty, !portalToken.isEmpty, !isSavingPrefs else { return }
+        isSavingPrefs = true
+        do {
+            let updated = try await repository.portalClient.savePreferences(
+                baseUrl: portalBaseUrl,
+                token: portalToken,
+                filterConfigured: filterConfigured,
+                selectedLogins: selectedLogins,
+                addLogins: addLogins,
+                removeLogins: removeLogins
+            )
+            teamPrefs = updated
+            isSavingPrefs = false
+        } catch ManagerPortalError.unauthorized {
+            isSavingPrefs = false
+            repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
+        } catch {
+            isSavingPrefs = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func syncDirectoryNow() async {
+        guard !portalBaseUrl.isEmpty, !portalToken.isEmpty, !isSyncingDir else { return }
+        isSyncingDir = true
+        do {
+            _ = try await repository.portalClient.syncDirectory(baseUrl: portalBaseUrl, token: portalToken)
+            isSyncingDir = false
+            await loadLive(silent: true)
+        } catch ManagerPortalError.unauthorized {
+            isSyncingDir = false
+            repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
+        } catch {
+            isSyncingDir = false
+            errorMessage = error.localizedDescription
         }
     }
 
