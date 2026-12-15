@@ -232,8 +232,8 @@ enum DocumentOcrLayoutEngine {
 
         // 2. Color Counter
         let bwTotal = finalBw.flatMap { Int64($0.value) }
-        let tplColor = matchByTemplates(boxes: normalizedBoxes, templates: docTemplates.filter { $0.fieldType == fieldCounterColor }, isSerial: false)
-            .flatMap { m in
+        let tplColor: LearnedFieldMatch? = matchByTemplates(boxes: normalizedBoxes, templates: docTemplates.filter { $0.fieldType == fieldCounterColor }, isSerial: false)
+            .flatMap { (m: LearnedFieldMatch) -> LearnedFieldMatch? in
                 if let bw = bwTotal, let cv = Int64(m.value), cv > bw { return nil }
                 return m
             }
@@ -241,7 +241,7 @@ enum DocumentOcrLayoutEngine {
             locateValueInBoxes(boxes: normalizedBoxes, targetValue: m.value, isSerial: false, fallbackAnchor: m.anchorLabel) ?? m
         }
         let stackedColor: LearnedFieldMatch? = (tplColor == nil && lineColor == nil)
-            ? extractStackedCounter(boxes: normalizedBoxes, headerPattern: stackedColorHeaderPattern).flatMap { m in
+            ? extractStackedCounter(boxes: normalizedBoxes, headerPattern: stackedColorHeaderPattern).flatMap { (m: LearnedFieldMatch) -> LearnedFieldMatch? in
                 if let bw = bwTotal, let cv = Int64(m.value), cv > bw { return nil }
                 return m
             }

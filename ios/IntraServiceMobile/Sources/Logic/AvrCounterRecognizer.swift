@@ -507,7 +507,7 @@ enum AvrVisionRecognizer {
         let base = AvrCounterParser.evaluateBoxSets(boxes, imageWidth: w, imageHeight: h)
         let normBoxes = DocumentOcrLayoutEngine.normalizeBoxes(boxes, imageWidth: w, imageHeight: h)
         let clustered = AvrCounterParser.clusterBoxesIntoRows(boxes).map(\.text)
-        return (base.counter, base.serial, base.roi, normBoxes, clustered)
+        return (base.0, base.1, base.2, normBoxes, clustered)
     }
 
     static func recognizeDigitsInCropRect(image: UIImage, normalizedRect: CGRect) async -> String? {
