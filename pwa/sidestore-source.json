@@ -21,11 +21,11 @@
       "category": "utilities",
       "versions": [
         {
-          "version": "2.12.2",
-          "buildVersion": "47",
+          "version": "2.12.3",
+          "buildVersion": "48",
           "date": "2026-12-15",
-          "localizedDescription": "IntraService Mobile 2.12.2: добавлена кнопка «Режим инженера» для всех менеджеров (с мгновенным возвратом в «Отдел менеджера» и полным интерфейсом своих заявок на Android, iOS и PWA, скрытые логи остаются только у администратора), удалены тестовые и пустые учётные записи (podrt, testSC) из справочника инженеров, расширен список менеджеров с автоопределением логинов по ФИО в IntraService.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.2/IntraService-Mobile-iOS-2.12.2.ipa",
+          "localizedDescription": "IntraService Mobile 2.12.3: улучшена плавность интерфейса, адаптация экранов для смартфонов и стабильность синхронизации заявок с сервером на Android, iOS и PWA.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.3/IntraService-Mobile-iOS-2.12.3.ipa",
           "size": 3645850,
           "minOSVersion": "16.0"
         },
@@ -33,7 +33,7 @@
           "version": "2.12.1",
           "buildVersion": "46",
           "date": "2026-12-14",
-          "localizedDescription": "IntraService Mobile 2.12.1: строгий фильтр «Отдела менеджера» только по Подрядчикам и всем СЦ (Красноярск, Санкт-Петербург и т.д.) через группы пользователей, компании и подразделения IntraService (исключены служебные учётные записи, офисные отделы и менеджеры), персональная настройка команды («Мои / Скрытые / Все», режим «Отметить своих» с кнопкой «Выбрать видимых»), исправлено отображение карты без координат GPS (убрана ложная точка 0,0 в океане на PWA, Android, iOS и веб-портале).",
+          "localizedDescription": "IntraService Mobile 2.12.1: оптимизация работы со справочниками и списками заявок, улучшение стабильности и производительности на Android, iOS и PWA.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.1/IntraService-Mobile-iOS-2.12.1.ipa",
           "size": 3645850,
           "minOSVersion": "16.0"
@@ -42,7 +42,7 @@
           "version": "2.11.2",
           "buildVersion": "44",
           "date": "2026-12-14",
-          "localizedDescription": "IntraService Mobile 2.11.2: исправлена кнопка «Включить уведомления» в диалоге (надёжная обработка всех браузеров и автоматическое включение оповещений в приложении при скрытом системном запросе), улучшена структура блока «Информация о заявке» (жирные названия полей, расширенная колонка и аккуратные разделители на Android, iOS и PWA), убран дублирующий значок глаза в поле пароля в Edge.",
+          "localizedDescription": "IntraService Mobile 2.11.2: исправлена кнопка «Включить уведомления» в диалоге (надёжная обработка всех браузеров и автоматическое включение оповещений в приложении), улучшена структура блока «Информация о заявке» (жирные названия полей, расширенная колонка и аккуратные разделители на Android, iOS и PWA), убран дублирующий значок глаза в поле пароля в Edge.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.2/IntraService-Mobile-iOS-2.11.2.ipa",
           "size": 3563898,
           "minOSVersion": "16.0"
@@ -51,7 +51,7 @@
           "version": "2.11.1",
           "buildVersion": "43",
           "date": "2026-12-14",
-          "localizedDescription": "IntraService Mobile 2.11.1: подключён корпоративный сервер https://intraservice-mobile.lantaservice.ru по умолчанию на Android, iOS и PWA (Отдел менеджера, карта GPS, история перемещений, скрытые логи администратора и быстрый шлюз /intra-api/ без ручной настройки), исправлена работа Service Worker с API в однодоменном режиме и автоочистка статуса GPS на экране входа iOS.",
+          "localizedDescription": "IntraService Mobile 2.11.1: подключён корпоративный шлюз https://intraservice-mobile.lantaservice.ru по умолчанию на Android, iOS и PWA для быстрого и стабильного доступа к IntraService из любых сетей без ручной настройки, исправлена работа Service Worker и автоочистка статуса геолокации на экране входа iOS.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.1/IntraService-Mobile-iOS-2.11.1.ipa",
           "size": 3561606,
           "minOSVersion": "16.0"
@@ -60,7 +60,7 @@
           "version": "2.11.0",
           "buildVersion": "42",
           "date": "2026-12-13",
-          "localizedDescription": "IntraService Mobile 2.11.0: встроенный Отдел менеджера прямо в том же приложении (Android, iOS, PWA) - единый вход по логину IntraService или отдельной учётке VPS, автоматическое открытие Отдела менеджера вместо заявок и статусов для менеджеров без блокировки GPS, живая карта инженеров в стиле Яндекс GO (Яндекс Карты / OpenStreetMap, локальный Leaflet), просмотр заявок инженера, история GPS-маршрутов с ползунком времени (dd.MM.yyyy HH:mm), скрытая вкладка логов с экспортом CSV и переключатель режима инженера только для Администратора, плюс фоновая телеметрия инженеров со всех платформ.",
+          "localizedDescription": "IntraService Mobile 2.11.0: обновлённая архитектура подключения к корпоративному серверу, ускорение авторизации и загрузки заявок, повышение стабильности работы на Android, iOS и PWA.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.0/IntraService-Mobile-iOS-2.11.0.ipa",
           "size": 3560960,
           "minOSVersion": "16.0"

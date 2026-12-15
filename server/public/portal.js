@@ -69,12 +69,15 @@ async function apiJson(path, opts = {}) {
   return data;
 }
 
+let liveMapHasInitialFit = false;
+
 function destroyMaps() {
   if (liveMap) {
     liveMap.remove();
     liveMap = null;
     liveLayerGroup = null;
     liveTileLayer = null;
+    liveMapHasInitialFit = false;
   }
   if (historyMap) {
     historyMap.remove();
@@ -721,7 +724,8 @@ function renderLiveMarkers() {
     marker.addTo(liveLayerGroup);
     bounds.push([eng.lastLat, eng.lastLon]);
   }
-  if (bounds.length > 0) {
+  if (bounds.length > 0 && !liveMapHasInitialFit) {
+    liveMapHasInitialFit = true;
     liveMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
   }
 }
@@ -740,8 +744,19 @@ function initHistoryMap() {
   historyLayerGroup.clearLayers();
   const ordered = [...state.geoHistory].reverse().filter((g) => hasValidCoords(g.lat, g.lon));
   const latLngs = ordered.map((g) => [Number(g.lat), Number(g.lon)]);
-  if (latLngs.length > 1) {
-    window.L.polyline(latLngs, { color: '#1A6FB5', weight: 4, opacity: 0.8 }).addTo(historyLayerGroup);
+  const byLogin = new Map();
+  for (const g of ordered) {
+    const key = String(g.login || '_');
+    if (!byLogin.has(key)) byLogin.set(key, []);
+    byLogin.get(key).push([Number(g.lat), Number(g.lon)]);
+  }
+  const palette = ['#1A6FB5', '#0D9488', '#7C3AED', '#EA580C'];
+  let cIdx = 0;
+  for (const seg of byLogin.values()) {
+    if (seg.length > 1) {
+      window.L.polyline(seg, { color: palette[cIdx % palette.length], weight: 4, opacity: 0.8 }).addTo(historyLayerGroup);
+    }
+    cIdx += 1;
   }
   ordered.forEach((g, idx) => {
     const icon = window.L.divIcon({

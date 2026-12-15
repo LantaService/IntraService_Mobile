@@ -39,6 +39,10 @@
       var map = null;
       var layerGroup = null;
       var currentStyle = null;
+      var markersByLogin = {};
+      var hasInitialLiveFit = false;
+      var lastSelectedLogin = '';
+      var lastHistorySignature = '';
 
       function esc(s) {
         return String(s == null ? '' : s)
@@ -82,6 +86,9 @@
           try { map.remove(); } catch (e) {}
           map = null;
           layerGroup = null;
+          markersByLogin = {};
+          hasInitialLiveFit = false;
+          lastHistorySignature = '';
         }
         if (!map) {
           var isYandex = style === 'yandex';
@@ -111,55 +118,106 @@
 
       window.renderLiveMap = function (engineers, selectedLogin, mapStyle) {
         ensureMap(mapStyle);
-        layerGroup.clearLayers();
         var list = Array.isArray(engineers) ? engineers : [];
         var bounds = [];
         var selObj = null;
+        var seen = {};
         for (var i = 0; i < list.length; i++) {
           var e = list[i];
           if (!hasValidCoords(e.lastLat, e.lastLon)) continue;
           var lat = Number(e.lastLat);
           var lon = Number(e.lastLon);
+          var key = String(e.login || '');
+          seen[key] = true;
           bounds.push([lat, lon]);
-          var isSel = selectedLogin && e.login === selectedLogin;
+          var isSel = Boolean(selectedLogin && key === selectedLogin);
           if (isSel) selObj = { lat: lat, lon: lon };
-          var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
-            + '<span class="mgr-dot"></span>'
-            + '<span>' + esc(shortLabel(e.fio, e.login)) + '</span>'
-            + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
-            + '</div>';
-          var icon = L.divIcon({ className: 'mgr-pill-wrap', html: html, iconSize: [140, 32], iconAnchor: [70, 16] });
-          (function (loginVal) {
-            var m = L.marker([lat, lon], { icon: icon, zIndexOffset: isSel ? 900 : 100 });
-            m.on('click', function () { notifySelectEngineer(loginVal); });
-            m.addTo(layerGroup);
-          })(e.login);
+          var sig = [
+            shortLabel(e.fio, key),
+            e.online ? '1' : '0',
+            isSel ? '1' : '0',
+            Number(e.inWorkCount) || 0,
+            Number(e.overdueCount) || 0
+          ].join('|');
+          var existing = markersByLogin[key];
+          if (existing) {
+            if (Math.abs(existing.lat - lat) > 1e-7 || Math.abs(existing.lon - lon) > 1e-7) {
+              existing.marker.setLatLng([lat, lon]);
+              existing.lat = lat;
+              existing.lon = lon;
+            }
+            if (existing.sig !== sig) {
+              var updHtml = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
+                + '<span class="mgr-dot"></span>'
+                + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
+                + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
+                + '</div>';
+              existing.marker.setIcon(L.divIcon({ className: 'mgr-pill-wrap', html: updHtml, iconSize: [140, 32], iconAnchor: [70, 16] }));
+              existing.marker.setZIndexOffset(isSel ? 900 : 100);
+              existing.sig = sig;
+            }
+          } else {
+            var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
+              + '<span class="mgr-dot"></span>'
+              + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
+              + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
+              + '</div>';
+            var icon = L.divIcon({ className: 'mgr-pill-wrap', html: html, iconSize: [140, 32], iconAnchor: [70, 16] });
+            (function (loginVal) {
+              var m = L.marker([lat, lon], { icon: icon, zIndexOffset: isSel ? 900 : 100 });
+              m.on('click', function () { notifySelectEngineer(loginVal); });
+              m.addTo(layerGroup);
+              markersByLogin[loginVal] = { marker: m, lat: lat, lon: lon, sig: sig };
+            })(key);
+          }
         }
-        if (selObj) {
-          map.setView([selObj.lat, selObj.lon], Math.max(14, map.getZoom()), { animate: true });
-        } else if (bounds.length === 1) {
-          map.setView(bounds[0], 14);
-        } else if (bounds.length > 1) {
-          map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+        var existingKeys = Object.keys(markersByLogin);
+        for (var k = 0; k < existingKeys.length; k++) {
+          var ek = existingKeys[k];
+          if (!seen[ek]) {
+            layerGroup.removeLayer(markersByLogin[ek].marker);
+            delete markersByLogin[ek];
+          }
+        }
+        var selChanged = String(selectedLogin || '') !== lastSelectedLogin;
+        lastSelectedLogin = String(selectedLogin || '');
+        if (selObj && selChanged) {
+          map.panTo([selObj.lat, selObj.lon], { animate: true });
+          if (map.getZoom() < 13) map.setZoom(14);
+        } else if (!hasInitialLiveFit && bounds.length > 0) {
+          hasInitialLiveFit = true;
+          if (bounds.length === 1) {
+            map.setView(bounds[0], 14);
+          } else {
+            map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+          }
         }
       };
 
       window.renderHistoryMap = function (points, activeIdx, mapStyle) {
         ensureMap(mapStyle);
-        layerGroup.clearLayers();
+        markersByLogin = {};
         var raw = Array.isArray(points) ? points : [];
-        var coords = [];
         var valid = [];
+        var byLogin = {};
         for (var i = 0; i < raw.length; i++) {
           var p = raw[i];
           if (!hasValidCoords(p.lat, p.lon)) continue;
           var lat = Number(p.lat);
           var lon = Number(p.lon);
-          coords.push([lat, lon]);
-          valid.push({ lat: lat, lon: lon, idx: i });
+          var loginKey = String(p.login || '_');
+          if (!byLogin[loginKey]) byLogin[loginKey] = [];
+          byLogin[loginKey].push([lat, lon]);
+          valid.push({ lat: lat, lon: lon, idx: i, login: loginKey });
         }
-        if (coords.length > 1) {
-          L.polyline(coords, { color: '#1A6FB5', weight: 4, opacity: 0.85 }).addTo(layerGroup);
+        layerGroup.clearLayers();
+        var palette = ['#1A6FB5', '#0D9488', '#7C3AED', '#EA580C', '#0284C7'];
+        var loginKeys = Object.keys(byLogin);
+        for (var li = 0; li < loginKeys.length; li++) {
+          var seg = byLogin[loginKeys[li]];
+          if (seg.length > 1) {
+            L.polyline(seg, { color: palette[li % palette.length], weight: 4, opacity: 0.85 }).addTo(layerGroup);
+          }
         }
         var target = null;
         for (var j = 0; j < valid.length; j++) {
@@ -178,12 +236,16 @@
             m.addTo(layerGroup);
           })(j);
         }
-        if (target) {
-          map.setView([target.lat, target.lon], Math.max(14, map.getZoom()), { animate: true });
-        } else if (coords.length === 1) {
-          map.setView(coords[0], 14);
-        } else if (coords.length > 1) {
-          map.fitBounds(coords, { padding: [32, 32], maxZoom: 15 });
+        var sig = valid.length + ':' + activeIdx + ':' + (valid[0] ? valid[0].lat : '') + ':' + (valid[valid.length - 1] ? valid[valid.length - 1].lat : '');
+        if (sig !== lastHistorySignature) {
+          lastHistorySignature = sig;
+          if (target) {
+            map.setView([target.lat, target.lon], Math.max(13, map.getZoom()), { animate: true });
+          } else if (valid.length === 1) {
+            map.setView([valid[0].lat, valid[0].lon], 14);
+          } else if (valid.length > 1) {
+            map.fitBounds(valid.map(function (v) { return [v.lat, v.lon]; }), { padding: [32, 32], maxZoom: 15 });
+          }
         }
       };
 

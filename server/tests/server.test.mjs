@@ -393,6 +393,27 @@ test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, 
     assert.equal(addResp.status, 200);
     const addData = await addResp.json();
     assert.deepEqual(addData.managerPrefs.selectedLogins, ['i.ivanov', 'p.petrov']);
+
+    // 2.12.3: tickets with statusName "Требуется документ" sent under bucket COMPLETED must still count in inWorkCount
+    await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        login: 'i.ivanov',
+        fio: 'Иванов Иван',
+        tickets: [
+          { id: 5001, name: 'Т1', statusName: 'Требуется документ', bucket: 'COMPLETED' },
+          { id: 5002, name: 'Т2', statusName: 'Требуется документ', bucket: 'COMPLETED' },
+          { id: 5003, name: 'Т3', statusName: 'Закрыта', bucket: 'COMPLETED' }
+        ]
+      })
+    });
+    const live3 = await (await fetch(`${app.baseUrl}/api/manager/live`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })).json();
+    const ivanov3 = live3.engineers.find((e) => e.login === 'i.ivanov');
+    assert.equal(ivanov3.inWorkCount, 2);
+    assert.equal(ivanov3.completedCount, 1);
   } finally {
     await app.close();
   }

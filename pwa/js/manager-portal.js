@@ -286,6 +286,8 @@ export class ManagerPortalController {
     this.tab = 'LIVE'; // LIVE | GEO_HISTORY | ADMIN_LOGS
     this.mapStyle = 'yandex'; // yandex | osm
     this.sheetMode = 'HALF'; // PEEK | HALF | FULL
+    this.historyMapExpanded = false;
+    this.historyFiltersOpen = false;
     this.filterChip = 'ALL'; // ALL | ONLINE | OVERDUE | OFFLINE
     this.liveSearch = '';
     this.selectedEngineerLogin = '';
@@ -320,9 +322,16 @@ export class ManagerPortalController {
     this._liveMap = null;
     this._liveMapStyle = null;
     this._liveLayerGroup = null;
+    this._liveMarkersByLogin = new Map();
+    this._hasInitialLiveFit = false;
+    this._lastSelectedMapLogin = '';
+
     this._historyMap = null;
     this._historyMapStyle = null;
     this._historyLayerGroup = null;
+    this._historyMarkers = [];
+    this._lastHistoryDataSig = '';
+
     this._pollTimer = null;
     this._mounted = false;
   }
@@ -352,12 +361,17 @@ export class ManagerPortalController {
       this._liveMap = null;
       this._liveLayerGroup = null;
       this._liveMapStyle = null;
+      this._liveMarkersByLogin.clear();
+      this._hasInitialLiveFit = false;
+      this._lastSelectedMapLogin = '';
     }
     if (this._historyMap) {
       try { this._historyMap.remove(); } catch {}
       this._historyMap = null;
       this._historyLayerGroup = null;
       this._historyMapStyle = null;
+      this._historyMarkers = [];
+      this._lastHistoryDataSig = '';
     }
   }
 
@@ -375,6 +389,30 @@ export class ManagerPortalController {
     return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
+  _notifyUiUpdate({ forceFullRender = false, recenterMap = false } = {}) {
+    if (!forceFullRender && typeof document !== 'undefined') {
+      if (this.tab === 'LIVE' && this._canPatchLiveInPlace()) {
+        this._patchLiveInPlace({ recenterMap });
+        return;
+      }
+      if (this.tab === 'GEO_HISTORY' && this._canPatchHistoryInPlace()) {
+        this._patchHistoryInPlace();
+        return;
+      }
+    }
+    this.onRequestRender();
+  }
+
+  _canPatchLiveInPlace() {
+    const mapEl = document.getElementById('mgr-live-map');
+    return Boolean(mapEl && this._liveMap && this._liveMap._container === mapEl && this._liveMapStyle === this.mapStyle);
+  }
+
+  _canPatchHistoryInPlace() {
+    const mapEl = document.getElementById('mgr-history-map');
+    return Boolean(mapEl && this._historyMap && this._historyMap._container === mapEl && this._historyMapStyle === this.mapStyle);
+  }
+
   async refreshCurrentTab() {
     if (this.tab === 'LIVE') {
       await this.loadLive({ silent: false });
@@ -388,13 +426,13 @@ export class ManagerPortalController {
   async loadLive({ silent = false } = {}) {
     if (!this.session?.portalBaseUrl || !this.session?.portalToken) {
       this.error = 'Не настроен адрес сервера VPS';
-      this.onRequestRender();
+      this._notifyUiUpdate();
       return;
     }
     if (!silent) {
       this.loading = true;
       this.error = null;
-      this.onRequestRender();
+      this._notifyUiUpdate();
     }
     try {
       const live = await ManagerApiClient.fetchLive(this.session.portalBaseUrl, this.session.portalToken);
@@ -407,7 +445,7 @@ export class ManagerPortalController {
       this.lastUpdated = this._formatNowHm();
       this.loading = false;
       this.error = null;
-      this.onRequestRender();
+      this._notifyUiUpdate();
     } catch (err) {
       this.loading = false;
       if (err?.status === 401) {
@@ -417,7 +455,7 @@ export class ManagerPortalController {
       }
       if (!silent) {
         this.error = err?.message || 'Не удалось загрузить карту инженеров';
-        this.onRequestRender();
+        this._notifyUiUpdate();
       }
     }
   }
@@ -426,7 +464,7 @@ export class ManagerPortalController {
     if (!this.session?.portalBaseUrl || !this.session?.portalToken) return;
     this.geoLoading = true;
     this.error = null;
-    this.onRequestRender();
+    this._notifyUiUpdate();
     try {
       const items = await ManagerApiClient.fetchGeoHistory(
         this.session.portalBaseUrl,
@@ -441,7 +479,7 @@ export class ManagerPortalController {
       this.geoHistory = items;
       this.geoPlayIndex = items.length > 0 ? items.length - 1 : 0;
       this.geoLoading = false;
-      this.onRequestRender();
+      this._notifyUiUpdate();
     } catch (err) {
       this.geoLoading = false;
       if (err?.status === 401) {
@@ -450,7 +488,7 @@ export class ManagerPortalController {
         return;
       }
       this.error = err?.message || 'Не удалось загрузить историю геолокации';
-      this.onRequestRender();
+      this._notifyUiUpdate();
     }
   }
 
@@ -553,7 +591,7 @@ export class ManagerPortalController {
   async _updateManagerPrefs(payload, successToast = '') {
     if (!this.session?.portalBaseUrl || !this.session?.portalToken || this.savingPrefs) return;
     this.savingPrefs = true;
-    this.onRequestRender();
+    this._notifyUiUpdate();
     try {
       const nextPrefs = await ManagerApiClient.savePreferences(this.session.portalBaseUrl, this.session.portalToken, payload);
       this.managerPrefs = nextPrefs;
@@ -564,18 +602,18 @@ export class ManagerPortalController {
       });
       this.savingPrefs = false;
       if (successToast) this.onToast?.(successToast);
-      this.onRequestRender();
+      this._notifyUiUpdate();
     } catch (err) {
       this.savingPrefs = false;
       this.onToast?.(err?.message || 'Не удалось сохранить список инженеров', true);
-      this.onRequestRender();
+      this._notifyUiUpdate();
     }
   }
 
   async _syncDirectoryNow() {
     if (!this.session?.portalBaseUrl || !this.session?.portalToken || this.syncingDirectory) return;
     this.syncingDirectory = true;
-    this.onRequestRender();
+    this._notifyUiUpdate();
     try {
       const res = await ManagerApiClient.syncDirectory(this.session.portalBaseUrl, this.session.portalToken);
       this.syncingDirectory = false;
@@ -584,29 +622,47 @@ export class ManagerPortalController {
         await this.loadLive({ silent: true });
       } else {
         this.onToast?.(res?.error || 'Не удалось обновить список инженеров', true);
-        this.onRequestRender();
+        this._notifyUiUpdate();
       }
     } catch (err) {
       this.syncingDirectory = false;
       this.onToast?.(err?.message || 'Ошибка синхронизации с IntraService', true);
-      this.onRequestRender();
+      this._notifyUiUpdate();
     }
+  }
+
+  _renderHeaderPillsInner() {
+    const activeTeam = this.managerPrefs?.filterConfigured ? this.getScopedEngineers('MINE') : (this.engineers || []);
+    const totalCount = activeTeam.length;
+    const onlineCount = activeTeam.filter((e) => Boolean(e.online ?? e.isOnline)).length;
+    const overdueCount = activeTeam.reduce((acc, e) => acc + (Number(e.overdueCount) || 0), 0);
+    return `
+      <span class="mgr-live-pill">Онлайн: ${onlineCount} / ${totalCount}</span>
+      ${overdueCount > 0 ? `<span class="mgr-overdue-pill">Просрочено: ${overdueCount}</span>` : ''}
+      ${this.lastUpdated ? `<span class="mgr-time-pill">${esc(this.lastUpdated)}</span>` : ''}
+    `;
+  }
+
+  _renderErrorStripInner() {
+    if (!this.error) return '';
+    return `
+      <div class="mgr-error-strip">
+        <span>${esc(this.error)}</span>
+        <button type="button" id="mgr-retry-btn" class="btn btn-sm btn-outline-red">Повторить</button>
+      </div>
+    `;
   }
 
   renderHtml() {
     const s = this.session || {};
     const isAdmin = isAdminRole(s);
-    const activeTeam = this.managerPrefs?.filterConfigured ? this.getScopedEngineers('MINE') : (this.engineers || []);
-    const totalCount = activeTeam.length;
-    const onlineCount = activeTeam.filter((e) => Boolean(e.online ?? e.isOnline)).length;
-    const overdueCount = activeTeam.reduce((acc, e) => acc + (Number(e.overdueCount) || 0), 0);
     const roleLabel = isAdmin ? 'Администратор' : 'Отдел менеджера';
 
     return `
       <div class="mgr-shell">
         <header class="intra-header mgr-header">
           ${headerWaveRibbonSvg()}
-          <div class="header-row">
+          <div class="header-row mgr-header-row">
             <div class="header-left">
               <div class="avatar-circle mgr-avatar">
                 ${svgIcon('map', 20)}
@@ -615,17 +671,17 @@ export class ManagerPortalController {
               <div class="header-title-wrap">
                 <div class="header-title">Отдел менеджера</div>
                 <div class="header-subtitle">${esc(s.displayName || s.login || roleLabel)}</div>
-                <div class="mgr-header-pills">
-                  <span class="mgr-live-pill">Онлайн: ${onlineCount} / ${totalCount}</span>
-                  ${overdueCount > 0 ? `<span class="mgr-overdue-pill">Просрочено: ${overdueCount}</span>` : ''}
-                  ${this.lastUpdated ? `<span class="mgr-time-pill">${esc(this.lastUpdated)}</span>` : ''}
+                <div class="mgr-header-pills" id="mgr-header-pills-slot">
+                  ${this._renderHeaderPillsInner()}
                 </div>
               </div>
             </div>
-            <div class="header-actions">
+            <div class="header-actions mgr-header-actions">
               ${isManagerRole(s) ? `
                 <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
-                  ${svgIcon('build', 15)} <span>Режим инженера</span>
+                  ${svgIcon('build', 15)}
+                  <span class="mgr-switch-label-full">Режим инженера</span>
+                  <span class="mgr-switch-label-short">Инженер</span>
                 </button>
               ` : ''}
               <button type="button" class="icon-btn-header" id="mgr-refresh-btn" title="Обновить">
@@ -638,12 +694,7 @@ export class ManagerPortalController {
           </div>
         </header>
 
-        ${this.error ? `
-          <div class="mgr-error-strip">
-            <span>${esc(this.error)}</span>
-            <button type="button" id="mgr-retry-btn" class="btn btn-sm btn-outline-red">Повторить</button>
-          </div>
-        ` : ''}
+        <div id="mgr-error-slot">${this._renderErrorStripInner()}</div>
 
         <main class="mgr-main">
           ${this.tab === 'LIVE' ? this._renderLiveTab() : ''}
@@ -671,16 +722,7 @@ export class ManagerPortalController {
     `;
   }
 
-  _renderLiveTab() {
-    const filtered = this.getFilteredEngineers();
-    const selectedEng = (!this.selectMode && this.selectedEngineerLogin)
-      ? this.engineers.find((e) => e.login === this.selectedEngineerLogin) || null
-      : null;
-
-    const selSet = this.getSelectedSet();
-    const allCount = this.engineers.length;
-    const myCount = this.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
-    const hiddenCount = Math.max(0, allCount - myCount);
+  _renderLiveChipsInner() {
     const activeScope = this.getActiveScope();
     const statusBase = (this.managerPrefs?.filterConfigured && activeScope !== 'ALL')
       ? this.getScopedEngineers('MINE')
@@ -692,25 +734,95 @@ export class ManagerPortalController {
       { key: 'OVERDUE', label: `Просрочка (${statusBase.filter((e) => Number(e.overdueCount) > 0).length})` },
       { key: 'OFFLINE', label: `Офлайн (${statusBase.filter((e) => !Boolean(e.online ?? e.isOnline)).length})` }
     ];
+    return chips.map((c) => `
+      <button type="button" class="mgr-chip ${this.filterChip === c.key ? 'active' : ''}" data-mgr-chip="${c.key}">${esc(c.label)}</button>
+    `).join('');
+  }
+
+  _renderLiveTeamToolbarHtml(selectedEng) {
+    if (selectedEng) return '';
+    const selSet = this.getSelectedSet();
+    const allCount = this.engineers.length;
+    const myCount = this.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
+    const hiddenCount = Math.max(0, allCount - myCount);
+    const activeScope = this.getActiveScope();
 
     return `
-      <div class="mgr-live-layout sheet-${this.sheetMode.toLowerCase()}">
+      <div class="mgr-team-toolbar">
+        <div class="mgr-team-scope-tabs">
+          <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'MINE' ? 'active' : ''}" data-mgr-scope="MINE">Мои (${myCount})</button>
+          <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'HIDDEN' ? 'active' : ''}" data-mgr-scope="HIDDEN">Скрытые (${hiddenCount})</button>
+          <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'ALL' ? 'active' : ''}" data-mgr-scope="ALL">Все (${allCount})</button>
+        </div>
+        <div class="mgr-team-actions-row">
+          <button type="button" class="mgr-team-btn ${this.selectMode ? 'active' : ''}" id="mgr-toggle-select-mode-btn">
+            ${this.selectMode ? 'Отмена выбора' : 'Отметить своих'}
+          </button>
+          ${this.directoryMeta?.canSyncDirectory ? `
+            <button type="button" class="mgr-team-btn subtle" id="mgr-sync-dir-btn" ${this.syncingDirectory ? 'disabled' : ''}>
+              ${this.syncingDirectory ? 'Синхронизация...' : 'Обновить из Интры'}
+            </button>
+          ` : ''}
+        </div>
+        ${!this.selectMode && !this.managerPrefs?.filterConfigured && allCount > 0 ? `
+          <div class="mgr-team-hint">
+            Отметьте своих инженеров, чтобы скрыть остальных. Любого инженера всегда можно добавить обратно во вкладке «Скрытые».
+          </div>
+        ` : ''}
+        ${!this.selectMode && activeScope === 'HIDDEN' ? `
+          <div class="mgr-team-hint">
+            Нажмите «+ Добавить» рядом с инженером, чтобы перенести его в «Мои».
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  _renderLiveSelectFooterHtml(filtered) {
+    if (!this.selectMode) return '';
+    return `
+      <div class="mgr-select-footer">
+        <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-select-visible-btn" ${this.savingPrefs || filtered.length === 0 ? 'disabled' : ''}>Выбрать видимых (${filtered.length})</button>
+        <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="mgr-save-team-btn" ${this.savingPrefs || this.draftSelectedSet.size === 0 ? 'disabled' : ''}>
+          ${this.savingPrefs ? 'Сохранение...' : `Сохранить (${this.draftSelectedSet.size}) и скрыть остальных`}
+        </button>
+        ${this.managerPrefs?.filterConfigured ? `
+          <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-show-all-team-btn" ${this.savingPrefs ? 'disabled' : ''}>Всех</button>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  _renderLiveTab() {
+    const filtered = this.getFilteredEngineers();
+    const selectedEng = (!this.selectMode && this.selectedEngineerLogin)
+      ? this.engineers.find((e) => e.login === this.selectedEngineerLogin) || null
+      : null;
+
+    return `
+      <div class="mgr-live-layout sheet-${this.sheetMode.toLowerCase()}" id="mgr-live-layout">
         <div class="mgr-map-pane">
           <div class="mgr-map-overlay-top">
             <div class="mgr-map-search-box">
               <span class="input-ico">${svgIcon('search', 16)}</span>
               <input id="mgr-live-search" type="text" placeholder="ФИО, логин, СЦ, подрядчик, адрес..." value="${esc(this.liveSearch)}">
-              ${this.liveSearch ? `<button type="button" id="mgr-clear-live-search" class="mgr-clear-btn">${svgIcon('close', 14)}</button>` : ''}
+              <span id="mgr-live-clear-slot">${this.liveSearch ? `<button type="button" id="mgr-clear-live-search" class="mgr-clear-btn">${svgIcon('close', 14)}</button>` : ''}</span>
             </div>
             <div class="mgr-layer-toggle">
               <button type="button" class="${this.mapStyle === 'yandex' ? 'active' : ''}" data-map-style="yandex">Яндекс</button>
               <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OSM</button>
             </div>
           </div>
-          <div class="mgr-chips-overlay">
-            ${chips.map((c) => `
-              <button type="button" class="mgr-chip ${this.filterChip === c.key ? 'active' : ''}" data-mgr-chip="${c.key}">${esc(c.label)}</button>
-            `).join('')}
+          <div class="mgr-chips-overlay" id="mgr-chips-slot">
+            ${this._renderLiveChipsInner()}
+          </div>
+          <div class="mgr-map-fab-row">
+            <button type="button" class="mgr-map-fab" id="mgr-fit-all-btn" title="Показать всех инженеров на карте">
+              ${svgIcon('location', 15)} <span>Показать всех</span>
+            </button>
+            <button type="button" class="mgr-map-fab mgr-mobile-only" id="mgr-mobile-sheet-toggle-btn">
+              <span id="mgr-mobile-sheet-toggle-label">${this.sheetMode === 'PEEK' ? `Список (${filtered.length})` : 'На всю карту'}</span>
+            </button>
           </div>
           <div id="mgr-live-map" class="mgr-leaflet-canvas"></div>
         </div>
@@ -719,59 +831,109 @@ export class ManagerPortalController {
           <div class="mgr-sheet-handle-bar" id="mgr-sheet-cycle-btn" title="Изменить высоту панели">
             <span class="mgr-sheet-grabber"></span>
             <div class="mgr-sheet-bar-row">
-              <strong>${selectedEng ? esc(selectedEng.fio || selectedEng.login) : (this.selectMode ? `Выбор своих (${this.draftSelectedSet.size})` : `Инженеры (${filtered.length})`)}</strong>
-              <span class="mgr-sheet-size-hint">${this.sheetMode === 'FULL' ? 'Свернуть' : (this.sheetMode === 'PEEK' ? 'Развернуть' : 'Полный экран')}</span>
+              <strong id="mgr-sheet-title-slot">${selectedEng ? esc(selectedEng.fio || selectedEng.login) : (this.selectMode ? `Выбор своих (${this.draftSelectedSet.size})` : `Инженеры (${filtered.length})`)}</strong>
+              <span class="mgr-sheet-size-hint" id="mgr-sheet-hint-slot">${this.sheetMode === 'FULL' ? 'Свернуть' : (this.sheetMode === 'PEEK' ? 'Развернуть' : 'Полный экран')}</span>
             </div>
           </div>
 
-          ${!selectedEng ? `
-            <div class="mgr-team-toolbar">
-              <div class="mgr-team-scope-tabs">
-                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'MINE' ? 'active' : ''}" data-mgr-scope="MINE">Мои (${myCount})</button>
-                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'HIDDEN' ? 'active' : ''}" data-mgr-scope="HIDDEN">Скрытые (${hiddenCount})</button>
-                <button type="button" class="mgr-scope-tab ${!this.selectMode && activeScope === 'ALL' ? 'active' : ''}" data-mgr-scope="ALL">Все (${allCount})</button>
-              </div>
-              <div class="mgr-team-actions-row">
-                <button type="button" class="mgr-team-btn ${this.selectMode ? 'active' : ''}" id="mgr-toggle-select-mode-btn">
-                  ${this.selectMode ? 'Отмена выбора' : 'Отметить своих'}
-                </button>
-                ${this.directoryMeta?.canSyncDirectory ? `
-                  <button type="button" class="mgr-team-btn subtle" id="mgr-sync-dir-btn" ${this.syncingDirectory ? 'disabled' : ''}>
-                    ${this.syncingDirectory ? 'Синхронизация...' : 'Обновить из Интры'}
-                  </button>
-                ` : ''}
-              </div>
-              ${!this.selectMode && !this.managerPrefs?.filterConfigured && allCount > 0 ? `
-                <div class="mgr-team-hint">
-                  Отметьте своих инженеров, чтобы скрыть остальных. Любого инженера всегда можно добавить обратно во вкладке «Скрытые».
-                </div>
-              ` : ''}
-              ${!this.selectMode && activeScope === 'HIDDEN' ? `
-                <div class="mgr-team-hint">
-                  Нажмите «+ Добавить» рядом с инженером, чтобы перенести его в «Мои».
-                </div>
-              ` : ''}
-            </div>
-          ` : ''}
+          <div id="mgr-team-toolbar-slot">${this._renderLiveTeamToolbarHtml(selectedEng)}</div>
 
-          <div class="mgr-sheet-body">
+          <div class="mgr-sheet-body" id="mgr-sheet-body-slot">
             ${selectedEng ? this._renderSelectedEngineerDetail(selectedEng) : this._renderEngineersList(filtered)}
           </div>
 
-          ${this.selectMode ? `
-            <div class="mgr-select-footer">
-              <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-select-visible-btn" ${this.savingPrefs || filtered.length === 0 ? 'disabled' : ''}>Выбрать видимых (${filtered.length})</button>
-              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="mgr-save-team-btn" ${this.savingPrefs || this.draftSelectedSet.size === 0 ? 'disabled' : ''}>
-                ${this.savingPrefs ? 'Сохранение...' : `Сохранить (${this.draftSelectedSet.size}) и скрыть остальных`}
-              </button>
-              ${this.managerPrefs?.filterConfigured ? `
-                <button type="button" class="btn btn-outline-neutral btn-sm" id="mgr-show-all-team-btn" ${this.savingPrefs ? 'disabled' : ''}>Всех</button>
-              ` : ''}
-            </div>
-          ` : ''}
+          <div id="mgr-select-footer-slot">${this._renderLiveSelectFooterHtml(filtered)}</div>
         </section>
       </div>
     `;
+  }
+
+  _patchLiveInPlace({ recenterMap = false } = {}) {
+    const filtered = this.getFilteredEngineers();
+    const selectedEng = (!this.selectMode && this.selectedEngineerLogin)
+      ? this.engineers.find((e) => e.login === this.selectedEngineerLogin) || null
+      : null;
+
+    const pillsEl = document.getElementById('mgr-header-pills-slot');
+    if (pillsEl) pillsEl.innerHTML = this._renderHeaderPillsInner();
+
+    const refreshBtn = document.getElementById('mgr-refresh-btn');
+    if (refreshBtn) {
+      refreshBtn.innerHTML = svgIcon('refresh', 20, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '');
+    }
+
+    const errSlot = document.getElementById('mgr-error-slot');
+    if (errSlot) {
+      errSlot.innerHTML = this._renderErrorStripInner();
+      document.getElementById('mgr-retry-btn')?.addEventListener('click', () => this.refreshCurrentTab());
+    }
+
+    const clearSlot = document.getElementById('mgr-live-clear-slot');
+    if (clearSlot) {
+      clearSlot.innerHTML = this.liveSearch ? `<button type="button" id="mgr-clear-live-search" class="mgr-clear-btn">${svgIcon('close', 14)}</button>` : '';
+      document.getElementById('mgr-clear-live-search')?.addEventListener('click', () => {
+        this.liveSearch = '';
+        const inp = document.getElementById('mgr-live-search');
+        if (inp) inp.value = '';
+        this._notifyUiUpdate();
+      });
+    }
+
+    const layoutEl = document.getElementById('mgr-live-layout');
+    if (layoutEl) {
+      const targetCls = `mgr-live-layout sheet-${this.sheetMode.toLowerCase()}`;
+      if (layoutEl.className !== targetCls) {
+        layoutEl.className = targetCls;
+        setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 180);
+      }
+    }
+
+    const mobToggleLbl = document.getElementById('mgr-mobile-sheet-toggle-label');
+    if (mobToggleLbl) {
+      mobToggleLbl.textContent = this.sheetMode === 'PEEK' ? `Список (${filtered.length})` : 'На всю карту';
+    }
+
+    const chipsSlot = document.getElementById('mgr-chips-slot');
+    if (chipsSlot) {
+      chipsSlot.innerHTML = this._renderLiveChipsInner();
+      chipsSlot.querySelectorAll('[data-mgr-chip]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.filterChip = btn.dataset.mgrChip;
+          this._notifyUiUpdate();
+        });
+      });
+    }
+
+    const titleSlot = document.getElementById('mgr-sheet-title-slot');
+    if (titleSlot) {
+      titleSlot.textContent = selectedEng
+        ? (selectedEng.fio || selectedEng.login)
+        : (this.selectMode ? `Выбор своих (${this.draftSelectedSet.size})` : `Инженеры (${filtered.length})`);
+    }
+    const hintSlot = document.getElementById('mgr-sheet-hint-slot');
+    if (hintSlot) {
+      hintSlot.textContent = this.sheetMode === 'FULL' ? 'Свернуть' : (this.sheetMode === 'PEEK' ? 'Развернуть' : 'Полный экран');
+    }
+
+    const toolbarSlot = document.getElementById('mgr-team-toolbar-slot');
+    if (toolbarSlot) {
+      toolbarSlot.innerHTML = this._renderLiveTeamToolbarHtml(selectedEng);
+    }
+
+    const bodySlot = document.getElementById('mgr-sheet-body-slot');
+    if (bodySlot) {
+      const prevScroll = bodySlot.scrollTop;
+      bodySlot.innerHTML = selectedEng ? this._renderSelectedEngineerDetail(selectedEng) : this._renderEngineersList(filtered);
+      bodySlot.scrollTop = prevScroll;
+    }
+
+    const footerSlot = document.getElementById('mgr-select-footer-slot');
+    if (footerSlot) {
+      footerSlot.innerHTML = this._renderLiveSelectFooterHtml(filtered);
+    }
+
+    this._bindLiveDynamicEvents();
+    this._mountOrUpdateLiveMap({ recenterMap });
   }
 
   _renderEngineersList(list) {
@@ -876,14 +1038,14 @@ export class ManagerPortalController {
           </div>
           <div class="mgr-geo-addr">${esc(e.lastAddress || 'Адрес не определён')}</div>
           <div class="mgr-geo-meta">
-            ${e.lastLat != null ? `<span>GPS: ${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}</span>` : '<span>Координат нет</span>'}
+            ${hasValidCoords(e.lastLat, e.lastLon) ? `<span>GPS: ${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}</span>` : '<span>Координат нет</span>'}
             ${e.lastAccuracy != null ? `<span>Точность: ±${Math.round(Number(e.lastAccuracy))} м</span>` : ''}
           </div>
         </div>
 
         <div class="mgr-tickets-head">
           <span>Заявки инженера (${tickets.length})</span>
-          <span class="mgr-tickets-sub">Только просмотр</span>
+          <span class="mgr-tickets-sub">В работе: ${Number(e.inWorkCount) || 0}</span>
         </div>
 
         ${tickets.length === 0
@@ -909,17 +1071,22 @@ export class ManagerPortalController {
     `;
   }
 
-  _renderGeoHistoryTab() {
-    const items = this.geoHistory || [];
-    const chronological = [...items].reverse();
-    const safeIdx = chronological.length > 0 ? Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1) : 0;
-    const activePoint = chronological[safeIdx] || null;
+  _renderHistoryFiltersHtml() {
     const today = todayRuDate();
     const yesterday = yesterdayRuDate();
+    const selEng = this.engineers.find((e) => e.login === this.geoFilterLogin);
+    const activeSummary = [
+      selEng ? (selEng.fio || selEng.login) : (this.geoFilterLogin || 'Все инженеры'),
+      this.geoFilterDate || 'Все даты'
+    ].join(' - ');
 
     return `
-      <div class="mgr-history-layout">
-        <div class="mgr-filters-card">
+      <div class="mgr-filters-card mgr-history-filters-card ${this.historyFiltersOpen ? 'open' : 'collapsed'}">
+        <button type="button" class="mgr-filter-collapse-btn" id="mgr-toggle-geo-filters-btn">
+          <span><strong>Фильтр маршрута:</strong> ${esc(activeSummary)}</span>
+          <span class="mgr-sheet-size-hint">${this.historyFiltersOpen ? 'Скрыть' : 'Изменить'}</span>
+        </button>
+        <div class="mgr-filter-collapse-body">
           <div class="mgr-filter-row">
             <select id="mgr-geo-login-sel" class="mgr-select">
               <option value="">Все инженеры</option>
@@ -940,56 +1107,119 @@ export class ManagerPortalController {
             <button type="button" class="btn btn-sm btn-primary" id="mgr-geo-apply-btn">Показать</button>
           </div>
         </div>
+      </div>
+    `;
+  }
 
-        <div class="mgr-history-map-wrap">
+  _renderHistoryTimelineHtml() {
+    const items = this.geoHistory || [];
+    const chronological = [...items].reverse();
+    if (chronological.length === 0) return '';
+    const safeIdx = Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1);
+    const activePoint = chronological[safeIdx] || null;
+    return `
+      <div class="mgr-timeline-card">
+        <div class="mgr-timeline-head">
+          <strong>Точка ${safeIdx + 1} из ${chronological.length}</strong>
+          <span class="mgr-timeline-time">${esc(activePoint?.createdText || '')}</span>
+        </div>
+        <input id="mgr-geo-slider" type="range" min="0" max="${Math.max(0, chronological.length - 1)}" value="${safeIdx}" class="mgr-slider">
+        <div class="mgr-timeline-callout">
+          <div><strong>${esc(activePoint?.fio || activePoint?.login || '')}</strong> - ${esc(activePoint?.eventType || 'GPS')}</div>
+          <div>${esc(activePoint?.address || `${Number(activePoint?.lat || 0).toFixed(5)}, ${Number(activePoint?.lon || 0).toFixed(5)}`)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  _renderHistoryPointsHtml() {
+    const items = this.geoHistory || [];
+    const chronological = [...items].reverse();
+    const safeIdx = chronological.length > 0 ? Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1) : 0;
+
+    if (this.geoLoading) {
+      return '<div class="mgr-empty-state">Загрузка истории маршрута...</div>';
+    }
+    if (items.length === 0) {
+      return '<div class="mgr-empty-state">Точек геолокации за выбранный период не найдено.</div>';
+    }
+    return items.map((pt, idx) => {
+      const chronoIdx = chronological.length - 1 - idx;
+      const isCur = chronoIdx === safeIdx;
+      return `
+        <button type="button" class="mgr-point-row ${isCur ? 'active' : ''}" data-geo-point-idx="${chronoIdx}">
+          <div class="mgr-point-top">
+            <span class="mgr-point-time">${esc(pt.createdText || '')}</span>
+            <span class="mgr-point-evt">${esc(pt.eventType || 'GPS')}</span>
+          </div>
+          <div class="mgr-point-eng">${esc(pt.fio ? `${pt.fio} (${pt.login})` : pt.login)}</div>
+          <div class="mgr-point-addr">${esc(pt.address || `${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}`)}</div>
+          <div class="mgr-point-meta">
+            <span>${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}</span>
+            ${pt.accuracy != null ? `<span>±${Math.round(Number(pt.accuracy))} м</span>` : ''}
+            ${pt.ticketId ? `<span>Заявка #${esc(pt.ticketId)}</span>` : ''}
+          </div>
+        </button>
+      `;
+    }).join('');
+  }
+
+  _renderGeoHistoryTab() {
+    return `
+      <div class="mgr-history-split ${this.historyMapExpanded ? 'map-expanded' : ''}" id="mgr-history-split">
+        <div class="mgr-history-map-pane">
           <div class="mgr-layer-toggle mgr-layer-toggle-floating">
             <button type="button" class="${this.mapStyle === 'yandex' ? 'active' : ''}" data-map-style="yandex">Яндекс</button>
             <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OSM</button>
           </div>
+          <div class="mgr-map-fab-row">
+            <button type="button" class="mgr-map-fab mgr-mobile-only" id="mgr-history-map-expand-btn">
+              <span id="mgr-history-map-expand-lbl">${this.historyMapExpanded ? 'Показать список' : 'Большая карта'}</span>
+            </button>
+          </div>
           <div id="mgr-history-map" class="mgr-leaflet-canvas"></div>
         </div>
 
-        ${chronological.length > 0 ? `
-          <div class="mgr-timeline-card">
-            <div class="mgr-timeline-head">
-              <strong>Точка ${safeIdx + 1} из ${chronological.length}</strong>
-              <span class="mgr-timeline-time">${esc(activePoint?.createdText || '')}</span>
-            </div>
-            <input id="mgr-geo-slider" type="range" min="0" max="${Math.max(0, chronological.length - 1)}" value="${safeIdx}" class="mgr-slider">
-            <div class="mgr-timeline-callout">
-              <div><strong>${esc(activePoint?.fio || activePoint?.login || '')}</strong> - ${esc(activePoint?.eventType || 'GPS')}</div>
-              <div>${esc(activePoint?.address || `${Number(activePoint?.lat || 0).toFixed(5)}, ${Number(activePoint?.lon || 0).toFixed(5)}`)}</div>
+        <section class="mgr-history-sidebar">
+          <div id="mgr-history-filters-slot">${this._renderHistoryFiltersHtml()}</div>
+          <div id="mgr-history-timeline-slot">${this._renderHistoryTimelineHtml()}</div>
+          <div class="mgr-history-points-scroll">
+            <div class="mgr-points-list" id="mgr-history-points-slot">
+              ${this._renderHistoryPointsHtml()}
             </div>
           </div>
-        ` : ''}
-
-        <div class="mgr-points-list">
-          ${this.geoLoading
-            ? '<div class="mgr-empty-state">Загрузка истории маршрута...</div>'
-            : (items.length === 0
-              ? '<div class="mgr-empty-state">Точек геолокации за выбранный период не найдено.</div>'
-              : items.map((pt, idx) => {
-                const chronoIdx = chronological.length - 1 - idx;
-                const isCur = chronoIdx === safeIdx;
-                return `
-                  <button type="button" class="mgr-point-row ${isCur ? 'active' : ''}" data-geo-point-idx="${chronoIdx}">
-                    <div class="mgr-point-top">
-                      <span class="mgr-point-time">${esc(pt.createdText || '')}</span>
-                      <span class="mgr-point-evt">${esc(pt.eventType || 'GPS')}</span>
-                    </div>
-                    <div class="mgr-point-eng">${esc(pt.fio ? `${pt.fio} (${pt.login})` : pt.login)}</div>
-                    <div class="mgr-point-addr">${esc(pt.address || `${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}`)}</div>
-                    <div class="mgr-point-meta">
-                      <span>${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}</span>
-                      ${pt.accuracy != null ? `<span>±${Math.round(Number(pt.accuracy))} м</span>` : ''}
-                      ${pt.ticketId ? `<span>Заявка #${esc(pt.ticketId)}</span>` : ''}
-                    </div>
-                  </button>
-                `;
-              }).join(''))}
-        </div>
+        </section>
       </div>
     `;
+  }
+
+  _patchHistoryInPlace() {
+    const refreshBtn = document.getElementById('mgr-refresh-btn');
+    if (refreshBtn) {
+      refreshBtn.innerHTML = svgIcon('refresh', 20, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '');
+    }
+    const splitEl = document.getElementById('mgr-history-split');
+    if (splitEl) {
+      const nextCls = `mgr-history-split ${this.historyMapExpanded ? 'map-expanded' : ''}`;
+      if (splitEl.className !== nextCls) {
+        splitEl.className = nextCls;
+        setTimeout(() => { try { this._historyMap?.invalidateSize(); } catch {} }, 180);
+      }
+    }
+    const expLbl = document.getElementById('mgr-history-map-expand-lbl');
+    if (expLbl) expLbl.textContent = this.historyMapExpanded ? 'Показать список' : 'Большая карта';
+
+    const filtersSlot = document.getElementById('mgr-history-filters-slot');
+    if (filtersSlot) filtersSlot.innerHTML = this._renderHistoryFiltersHtml();
+
+    const timelineSlot = document.getElementById('mgr-history-timeline-slot');
+    if (timelineSlot) timelineSlot.innerHTML = this._renderHistoryTimelineHtml();
+
+    const pointsSlot = document.getElementById('mgr-history-points-slot');
+    if (pointsSlot) pointsSlot.innerHTML = this._renderHistoryPointsHtml();
+
+    this._bindHistoryDynamicEvents();
+    this._mountOrUpdateHistoryMap();
   }
 
   _renderAdminLogsTab() {
@@ -1059,6 +1289,140 @@ export class ManagerPortalController {
     `;
   }
 
+  _bindLiveDynamicEvents() {
+    document.querySelectorAll('[data-mgr-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectMode = false;
+        this.teamScope = btn.dataset.mgrScope;
+        this._notifyUiUpdate();
+      });
+    });
+    document.getElementById('mgr-toggle-select-mode-btn')?.addEventListener('click', () => {
+      if (!this.selectMode) {
+        this.draftSelectedSet = this.getSelectedSet();
+        this.selectMode = true;
+        this.selectedEngineerLogin = '';
+        if (this.sheetMode === 'PEEK') this.sheetMode = 'FULL';
+      } else {
+        this.selectMode = false;
+      }
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-sync-dir-btn')?.addEventListener('click', () => {
+      this._syncDirectoryNow();
+    });
+    document.querySelectorAll('[data-draft-check]').forEach((chk) => {
+      chk.addEventListener('change', (ev) => {
+        const login = String(ev.target.dataset.draftCheck || '').toLowerCase();
+        if (!login) return;
+        if (ev.target.checked) this.draftSelectedSet.add(login);
+        else this.draftSelectedSet.delete(login);
+        this._notifyUiUpdate();
+      });
+    });
+    document.getElementById('mgr-select-visible-btn')?.addEventListener('click', () => {
+      const visible = this.getFilteredEngineers();
+      for (const e of visible) {
+        const canon = String(e.login || '').toLowerCase();
+        if (canon) this.draftSelectedSet.add(canon);
+      }
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-save-team-btn')?.addEventListener('click', async () => {
+      const chosen = Array.from(this.draftSelectedSet);
+      if (chosen.length === 0) return;
+      this.selectMode = false;
+      this.teamScope = 'MINE';
+      await this._updateManagerPrefs(
+        { filterConfigured: true, selectedLogins: chosen },
+        `Сохранено своих инженеров: ${chosen.length} (остальные скрыты)`
+      );
+    });
+    document.getElementById('mgr-show-all-team-btn')?.addEventListener('click', async () => {
+      this.selectMode = false;
+      this.teamScope = 'ALL';
+      await this._updateManagerPrefs(
+        { filterConfigured: false, selectedLogins: Array.from(this.draftSelectedSet) },
+        'Отображаются все инженеры'
+      );
+    });
+    document.querySelectorAll('[data-team-add]').forEach((btn) => {
+      btn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const login = String(btn.dataset.teamAdd || '').toLowerCase();
+        if (!login) return;
+        await this._updateManagerPrefs(
+          { filterConfigured: true, addLogins: [login] },
+          'Инженер добавлен в «Мои»'
+        );
+      });
+    });
+    document.querySelectorAll('[data-team-hide]').forEach((btn) => {
+      btn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const login = String(btn.dataset.teamHide || '').toLowerCase();
+        if (!login) return;
+        await this._updateManagerPrefs(
+          { filterConfigured: true, removeLogins: [login] },
+          'Инженер перемещён в «Скрытые»'
+        );
+      });
+    });
+    document.querySelectorAll('[data-select-eng]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedEngineerLogin = btn.dataset.selectEng;
+        if (this.sheetMode === 'PEEK') this.sheetMode = 'HALF';
+        this._notifyUiUpdate();
+      });
+    });
+    document.getElementById('mgr-back-to-list-btn')?.addEventListener('click', () => {
+      this.selectedEngineerLogin = '';
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-open-route-btn')?.addEventListener('click', (ev) => {
+      const login = ev.currentTarget.dataset.routeLogin || '';
+      this._destroyMaps();
+      this.geoFilterLogin = login;
+      this.tab = 'GEO_HISTORY';
+      this.onRequestRender();
+      this.loadGeoHistory();
+    });
+  }
+
+  _bindHistoryDynamicEvents() {
+    document.getElementById('mgr-toggle-geo-filters-btn')?.addEventListener('click', () => {
+      this.historyFiltersOpen = !this.historyFiltersOpen;
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-geo-login-sel')?.addEventListener('change', (ev) => {
+      this.geoFilterLogin = ev.target.value;
+      this.loadGeoHistory();
+    });
+    document.getElementById('mgr-geo-date-inp')?.addEventListener('input', (ev) => {
+      this.geoFilterDate = ev.target.value;
+    });
+    document.querySelectorAll('[data-geo-date]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.geoFilterDate = btn.dataset.geoDate || '';
+        this.loadGeoHistory();
+      });
+    });
+    document.getElementById('mgr-geo-apply-btn')?.addEventListener('click', () => {
+      this.historyFiltersOpen = false;
+      this.loadGeoHistory();
+    });
+    document.getElementById('mgr-geo-slider')?.addEventListener('input', (ev) => {
+      this.geoPlayIndex = Number(ev.target.value) || 0;
+      this._notifyUiUpdate();
+    });
+    document.querySelectorAll('[data-geo-point-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.geoPlayIndex = Number(btn.dataset.geoPointIdx) || 0;
+        this._notifyUiUpdate();
+      });
+    });
+  }
+
   bindEvents() {
     document.getElementById('mgr-refresh-btn')?.addEventListener('click', () => this.refreshCurrentTab());
     document.getElementById('mgr-retry-btn')?.addEventListener('click', () => this.refreshCurrentTab());
@@ -1094,153 +1458,41 @@ export class ManagerPortalController {
       const searchInp = document.getElementById('mgr-live-search');
       searchInp?.addEventListener('input', (ev) => {
         this.liveSearch = ev.target.value;
-        this.onRequestRender();
-        const fresh = document.getElementById('mgr-live-search');
-        if (fresh) {
-          fresh.focus();
-          fresh.setSelectionRange(fresh.value.length, fresh.value.length);
-        }
+        this._notifyUiUpdate();
       });
       document.getElementById('mgr-clear-live-search')?.addEventListener('click', () => {
         this.liveSearch = '';
-        this.onRequestRender();
+        if (searchInp) searchInp.value = '';
+        this._notifyUiUpdate();
       });
       document.querySelectorAll('[data-mgr-chip]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.filterChip = btn.dataset.mgrChip;
-          this.onRequestRender();
-        });
-      });
-      document.querySelectorAll('[data-mgr-scope]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.selectMode = false;
-          this.teamScope = btn.dataset.mgrScope;
-          this.onRequestRender();
-        });
-      });
-      document.getElementById('mgr-toggle-select-mode-btn')?.addEventListener('click', () => {
-        if (!this.selectMode) {
-          this.draftSelectedSet = this.getSelectedSet();
-          this.selectMode = true;
-          this.selectedEngineerLogin = '';
-          if (this.sheetMode === 'PEEK') this.sheetMode = 'FULL';
-        } else {
-          this.selectMode = false;
-        }
-        this.onRequestRender();
-      });
-      document.getElementById('mgr-sync-dir-btn')?.addEventListener('click', () => {
-        this._syncDirectoryNow();
-      });
-      document.querySelectorAll('[data-draft-check]').forEach((chk) => {
-        chk.addEventListener('change', (ev) => {
-          const login = String(ev.target.dataset.draftCheck || '').toLowerCase();
-          if (!login) return;
-          if (ev.target.checked) this.draftSelectedSet.add(login);
-          else this.draftSelectedSet.delete(login);
-          this.onRequestRender();
-        });
-      });
-      document.getElementById('mgr-select-visible-btn')?.addEventListener('click', () => {
-        const visible = this.getFilteredEngineers();
-        for (const e of visible) {
-          const canon = String(e.login || '').toLowerCase();
-          if (canon) this.draftSelectedSet.add(canon);
-        }
-        this.onRequestRender();
-      });
-      document.getElementById('mgr-save-team-btn')?.addEventListener('click', async () => {
-        const chosen = Array.from(this.draftSelectedSet);
-        if (chosen.length === 0) return;
-        this.selectMode = false;
-        this.teamScope = 'MINE';
-        await this._updateManagerPrefs(
-          { filterConfigured: true, selectedLogins: chosen },
-          `Сохранено своих инженеров: ${chosen.length} (остальные скрыты)`
-        );
-      });
-      document.getElementById('mgr-show-all-team-btn')?.addEventListener('click', async () => {
-        this.selectMode = false;
-        this.teamScope = 'ALL';
-        await this._updateManagerPrefs(
-          { filterConfigured: false, selectedLogins: Array.from(this.draftSelectedSet) },
-          'Отображаются все инженеры'
-        );
-      });
-      document.querySelectorAll('[data-team-add]').forEach((btn) => {
-        btn.addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          const login = String(btn.dataset.teamAdd || '').toLowerCase();
-          if (!login) return;
-          await this._updateManagerPrefs(
-            { filterConfigured: true, addLogins: [login] },
-            'Инженер добавлен в «Мои»'
-          );
-        });
-      });
-      document.querySelectorAll('[data-team-hide]').forEach((btn) => {
-        btn.addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          const login = String(btn.dataset.teamHide || '').toLowerCase();
-          if (!login) return;
-          await this._updateManagerPrefs(
-            { filterConfigured: true, removeLogins: [login] },
-            'Инженер перемещён в «Скрытые»'
-          );
+          this._notifyUiUpdate();
         });
       });
       document.getElementById('mgr-sheet-cycle-btn')?.addEventListener('click', () => {
         const order = ['PEEK', 'HALF', 'FULL'];
         this.sheetMode = order[(order.indexOf(this.sheetMode) + 1) % order.length];
-        this.onRequestRender();
+        this._notifyUiUpdate();
       });
-      document.querySelectorAll('[data-select-eng]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.selectedEngineerLogin = btn.dataset.selectEng;
-          if (this.sheetMode === 'PEEK') this.sheetMode = 'HALF';
-          this.onRequestRender();
-        });
+      document.getElementById('mgr-mobile-sheet-toggle-btn')?.addEventListener('click', () => {
+        this.sheetMode = this.sheetMode === 'PEEK' ? 'HALF' : 'PEEK';
+        this._notifyUiUpdate();
       });
-      document.getElementById('mgr-back-to-list-btn')?.addEventListener('click', () => {
+      document.getElementById('mgr-fit-all-btn')?.addEventListener('click', () => {
         this.selectedEngineerLogin = '';
-        this.onRequestRender();
+        this._hasInitialLiveFit = false;
+        this._notifyUiUpdate({ recenterMap: true });
       });
-      document.getElementById('mgr-open-route-btn')?.addEventListener('click', (ev) => {
-        const login = ev.currentTarget.dataset.routeLogin || '';
-        this._destroyMaps();
-        this.geoFilterLogin = login;
-        this.tab = 'GEO_HISTORY';
-        this.onRequestRender();
-        this.loadGeoHistory();
-      });
+      this._bindLiveDynamicEvents();
       this._mountOrUpdateLiveMap();
     } else if (this.tab === 'GEO_HISTORY') {
-      document.getElementById('mgr-geo-login-sel')?.addEventListener('change', (ev) => {
-        this.geoFilterLogin = ev.target.value;
-        this.loadGeoHistory();
+      document.getElementById('mgr-history-map-expand-btn')?.addEventListener('click', () => {
+        this.historyMapExpanded = !this.historyMapExpanded;
+        this._notifyUiUpdate();
       });
-      document.getElementById('mgr-geo-date-inp')?.addEventListener('input', (ev) => {
-        this.geoFilterDate = ev.target.value;
-      });
-      document.querySelectorAll('[data-geo-date]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.geoFilterDate = btn.dataset.geoDate || '';
-          this.loadGeoHistory();
-        });
-      });
-      document.getElementById('mgr-geo-apply-btn')?.addEventListener('click', () => this.loadGeoHistory());
-      document.getElementById('mgr-geo-slider')?.addEventListener('input', (ev) => {
-        this.geoPlayIndex = Number(ev.target.value) || 0;
-        this._focusHistoryPointOnMap();
-        this.onRequestRender();
-      });
-      document.querySelectorAll('[data-geo-point-idx]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.geoPlayIndex = Number(btn.dataset.geoPointIdx) || 0;
-          this.onRequestRender();
-          this._focusHistoryPointOnMap();
-        });
-      });
+      this._bindHistoryDynamicEvents();
       this._mountOrUpdateHistoryMap();
     } else if (this.tab === 'ADMIN_LOGS' && isAdminRole(this.session)) {
       document.getElementById('mgr-log-login-sel')?.addEventListener('change', (ev) => {
@@ -1285,7 +1537,26 @@ export class ManagerPortalController {
     }
   }
 
-  _mountOrUpdateLiveMap() {
+  _buildEngineerPillIcon(L, e, selected) {
+    const inWork = Number(e.inWorkCount) || 0;
+    const overdue = Number(e.overdueCount) || 0;
+    const titleTip = `${e.fio || e.login} - активных заявок в работе: ${inWork}${overdue > 0 ? `, просрочено: ${overdue}` : ''}`;
+    const pillHtml = `
+      <div class="mgr-map-pill ${e.online ? 'online' : 'offline'} ${selected ? 'selected' : ''}" title="${esc(titleTip)}">
+        <span class="mgr-map-pill-dot"></span>
+        <span class="mgr-map-pill-name">${esc(shortSurnameLabel(e.fio, e.login))}</span>
+        <span class="mgr-map-pill-cnt ${overdue > 0 ? 'overdue' : ''}" title="Активных заявок в работе: ${inWork}">${inWork}</span>
+      </div>
+    `;
+    return L.divIcon({
+      className: 'mgr-map-pill-wrap',
+      html: pillHtml,
+      iconSize: [140, 32],
+      iconAnchor: [70, 16]
+    });
+  }
+
+  _mountOrUpdateLiveMap({ recenterMap = false } = {}) {
     const el = document.getElementById('mgr-live-map');
     if (!el || typeof window === 'undefined' || !window.L) return;
     const L = window.L;
@@ -1293,6 +1564,9 @@ export class ManagerPortalController {
       try { this._liveMap.remove(); } catch {}
       this._liveMap = null;
       this._liveLayerGroup = null;
+      this._liveMarkersByLogin.clear();
+      this._hasInitialLiveFit = false;
+      this._lastSelectedMapLogin = '';
     }
     if (!this._liveMap) {
       const cfg = getLeafletTileConfig(this.mapStyle);
@@ -1304,46 +1578,67 @@ export class ManagerPortalController {
       L.tileLayer(cfg.url, { maxZoom: 19, attribution: cfg.attribution }).addTo(this._liveMap);
       this._liveLayerGroup = L.layerGroup().addTo(this._liveMap);
       this._liveMapStyle = this.mapStyle;
+      setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 60);
     }
-    setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 60);
 
-    this._liveLayerGroup.clearLayers();
     const list = this.getMapEngineers().filter((e) => hasValidCoords(e.lastLat, e.lastLon));
     const bounds = [];
+    const seen = new Set();
+
     for (const e of list) {
       const lat = Number(e.lastLat);
       const lon = Number(e.lastLon);
+      const loginKey = String(e.login || '');
+      seen.add(loginKey);
       bounds.push([lat, lon]);
-      const selected = e.login === this.selectedEngineerLogin;
-      const pillHtml = `
-        <div class="mgr-map-pill ${e.online ? 'online' : 'offline'} ${selected ? 'selected' : ''}">
-          <span class="mgr-map-pill-dot"></span>
-          <span class="mgr-map-pill-name">${esc(shortSurnameLabel(e.fio, e.login))}</span>
-          <span class="mgr-map-pill-cnt ${Number(e.overdueCount) > 0 ? 'overdue' : ''}">${Number(e.inWorkCount) || 0}</span>
-        </div>
-      `;
-      const icon = L.divIcon({
-        className: 'mgr-map-pill-wrap',
-        html: pillHtml,
-        iconSize: [140, 32],
-        iconAnchor: [70, 16]
-      });
-      const marker = L.marker([lat, lon], { icon });
-      marker.on('click', () => {
-        this.selectedEngineerLogin = e.login;
-        if (this.sheetMode === 'PEEK') this.sheetMode = 'HALF';
-        this.onRequestRender();
-      });
-      marker.addTo(this._liveLayerGroup);
+      const selected = loginKey === this.selectedEngineerLogin;
+      const sig = `${shortSurnameLabel(e.fio, loginKey)}|${e.online ? 1 : 0}|${selected ? 1 : 0}|${Number(e.inWorkCount) || 0}|${Number(e.overdueCount) || 0}`;
+      const existing = this._liveMarkersByLogin.get(loginKey);
+
+      if (existing) {
+        if (Math.abs(existing.lat - lat) > 1e-7 || Math.abs(existing.lon - lon) > 1e-7) {
+          existing.marker.setLatLng([lat, lon]);
+          existing.lat = lat;
+          existing.lon = lon;
+        }
+        if (existing.sig !== sig) {
+          existing.marker.setIcon(this._buildEngineerPillIcon(L, e, selected));
+          existing.marker.setZIndexOffset(selected ? 900 : 100);
+          existing.sig = sig;
+        }
+      } else {
+        const icon = this._buildEngineerPillIcon(L, e, selected);
+        const marker = L.marker([lat, lon], { icon, zIndexOffset: selected ? 900 : 100 });
+        marker.on('click', () => {
+          this.selectedEngineerLogin = loginKey;
+          if (this.sheetMode === 'PEEK') this.sheetMode = 'HALF';
+          this._notifyUiUpdate();
+        });
+        marker.addTo(this._liveLayerGroup);
+        this._liveMarkersByLogin.set(loginKey, { marker, lat, lon, sig });
+      }
+    }
+
+    for (const [k, rec] of this._liveMarkersByLogin.entries()) {
+      if (!seen.has(k)) {
+        this._liveLayerGroup.removeLayer(rec.marker);
+        this._liveMarkersByLogin.delete(k);
+      }
     }
 
     const sel = list.find((e) => e.login === this.selectedEngineerLogin);
-    if (sel) {
+    const selChanged = String(this.selectedEngineerLogin || '') !== this._lastSelectedMapLogin;
+    this._lastSelectedMapLogin = String(this.selectedEngineerLogin || '');
+
+    if (sel && (selChanged || recenterMap)) {
       this._liveMap.setView([Number(sel.lastLat), Number(sel.lastLon)], Math.max(14, this._liveMap.getZoom()), { animate: true });
-    } else if (bounds.length === 1) {
-      this._liveMap.setView(bounds[0], 14);
-    } else if (bounds.length > 1) {
-      this._liveMap.fitBounds(bounds, { padding: [44, 44], maxZoom: 15 });
+    } else if ((!this._hasInitialLiveFit || recenterMap) && bounds.length > 0) {
+      this._hasInitialLiveFit = true;
+      if (bounds.length === 1) {
+        this._liveMap.setView(bounds[0], 14);
+      } else {
+        this._liveMap.fitBounds(bounds, { padding: [44, 44], maxZoom: 15 });
+      }
     }
   }
 
@@ -1355,6 +1650,8 @@ export class ManagerPortalController {
       try { this._historyMap.remove(); } catch {}
       this._historyMap = null;
       this._historyLayerGroup = null;
+      this._historyMarkers = [];
+      this._lastHistoryDataSig = '';
     }
     if (!this._historyMap) {
       const cfg = getLeafletTileConfig(this.mapStyle);
@@ -1366,36 +1663,79 @@ export class ManagerPortalController {
       L.tileLayer(cfg.url, { maxZoom: 19, attribution: cfg.attribution }).addTo(this._historyMap);
       this._historyLayerGroup = L.layerGroup().addTo(this._historyMap);
       this._historyMapStyle = this.mapStyle;
+      setTimeout(() => { try { this._historyMap?.invalidateSize(); } catch {} }, 60);
     }
-    setTimeout(() => { try { this._historyMap?.invalidateSize(); } catch {} }, 60);
 
-    this._historyLayerGroup.clearLayers();
     const chrono = [...(this.geoHistory || [])].reverse()
       .filter((pt) => hasValidCoords(pt.lat, pt.lon));
-    if (chrono.length === 0) return;
+    const dataSig = chrono.map((pt) => `${pt.id || pt.createdMs || ''}:${pt.lat}:${pt.lon}`).join(';');
+    const activeIdx = chrono.length > 0 ? Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1) : 0;
 
-    const coords = chrono.map((pt) => [Number(pt.lat), Number(pt.lon)]);
-    if (coords.length > 1) {
-      L.polyline(coords, { color: '#1A6FB5', weight: 4, opacity: 0.85 }).addTo(this._historyLayerGroup);
+    if (dataSig !== this._lastHistoryDataSig) {
+      this._lastHistoryDataSig = dataSig;
+      this._historyLayerGroup.clearLayers();
+      this._historyMarkers = [];
+
+      if (chrono.length === 0) return;
+
+      // Group polyline segments strictly per engineer login so we never connect two different engineers
+      const byLogin = new Map();
+      for (const pt of chrono) {
+        const key = String(pt.login || '_');
+        if (!byLogin.has(key)) byLogin.set(key, []);
+        byLogin.get(key).push([Number(pt.lat), Number(pt.lon)]);
+      }
+      const palette = ['#1A6FB5', '#0D9488', '#7C3AED', '#EA580C', '#0284C7'];
+      let colorIdx = 0;
+      for (const seg of byLogin.values()) {
+        if (seg.length > 1) {
+          L.polyline(seg, { color: palette[colorIdx % palette.length], weight: 4, opacity: 0.85 }).addTo(this._historyLayerGroup);
+        }
+        colorIdx += 1;
+      }
+
+      chrono.forEach((pt, idx) => {
+        const isCur = idx === activeIdx;
+        const icon = L.divIcon({
+          className: 'mgr-route-pin-wrap',
+          html: `<div class="mgr-route-pin ${isCur ? 'active' : ''}">${idx + 1}</div>`,
+          iconSize: isCur ? [30, 30] : [22, 22],
+          iconAnchor: isCur ? [15, 15] : [11, 11]
+        });
+        const marker = L.marker([Number(pt.lat), Number(pt.lon)], { icon, zIndexOffset: isCur ? 1000 : idx });
+        marker.on('click', () => {
+          this.geoPlayIndex = idx;
+          this._notifyUiUpdate();
+        });
+        marker.addTo(this._historyLayerGroup);
+        this._historyMarkers.push({ marker, idx, isCur });
+      });
+
+      const activePt = chrono[activeIdx];
+      if (chrono.length === 1 && activePt) {
+        this._historyMap.setView([Number(activePt.lat), Number(activePt.lon)], 14);
+      } else if (byLogin.size === 1) {
+        this._historyMap.fitBounds(chrono.map((p) => [Number(p.lat), Number(p.lon)]), { padding: [36, 36], maxZoom: 15 });
+      } else if (activePt) {
+        this._historyMap.setView([Number(activePt.lat), Number(activePt.lon)], 13);
+      }
+      return;
     }
 
-    const activeIdx = Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1);
-    chrono.forEach((pt, idx) => {
-      const isCur = idx === activeIdx;
-      const icon = L.divIcon({
-        className: 'mgr-route-pin-wrap',
-        html: `<div class="mgr-route-pin ${isCur ? 'active' : ''}">${idx + 1}</div>`,
-        iconSize: isCur ? [30, 30] : [22, 22],
-        iconAnchor: isCur ? [15, 15] : [11, 11]
-      });
-      const marker = L.marker([Number(pt.lat), Number(pt.lon)], { icon, zIndexOffset: isCur ? 1000 : idx });
-      marker.on('click', () => {
-        this.geoPlayIndex = idx;
-        this.onRequestRender();
-      });
-      marker.addTo(this._historyLayerGroup);
-    });
-
+    // Same dataset: just smoothly update active pin style and pan without clearing layers!
+    for (const rec of this._historyMarkers) {
+      const nextCur = rec.idx === activeIdx;
+      if (rec.isCur !== nextCur) {
+        rec.isCur = nextCur;
+        rec.marker.setIcon(L.divIcon({
+          className: 'mgr-route-pin-wrap',
+          html: `<div class="mgr-route-pin ${nextCur ? 'active' : ''}">${rec.idx + 1}</div>`,
+          iconSize: nextCur ? [30, 30] : [22, 22],
+          iconAnchor: nextCur ? [15, 15] : [11, 11]
+        }));
+        rec.marker.setZIndexOffset(nextCur ? 1000 : rec.idx);
+      }
+    }
     this._focusHistoryPointOnMap();
   }
 
@@ -1407,7 +1747,10 @@ export class ManagerPortalController {
     const activeIdx = Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1);
     const pt = chrono[activeIdx];
     if (pt) {
-      this._historyMap.setView([Number(pt.lat), Number(pt.lon)], Math.max(14, this._historyMap.getZoom()), { animate: true });
+      this._historyMap.panTo([Number(pt.lat), Number(pt.lon)], { animate: true });
+      if (this._historyMap.getZoom() < 12) {
+        this._historyMap.setZoom(14);
+      }
     }
   }
 }

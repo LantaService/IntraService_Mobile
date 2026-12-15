@@ -958,6 +958,7 @@ fun ManagerPortalScreen(
                         SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(System.currentTimeMillis() - 86_400_000L))
                     }
                     var engMenuOpen by remember { mutableStateOf(false) }
+                    var geoFiltersOpen by remember { mutableStateOf(false) }
 
                     LazyColumn(
                         contentPadding = PaddingValues(12.dp),
@@ -965,6 +966,9 @@ fun ManagerPortalScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         item {
+                            val selLabel = engineers.firstOrNull { it.login == geoFilterLogin }
+                                ?.let { it.fio.ifBlank { it.login } } ?: "Все инженеры"
+                            val dateLabel = geoFilterDate.ifBlank { "Все даты" }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color.White,
@@ -975,58 +979,81 @@ fun ManagerPortalScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { geoFiltersOpen = !geoFiltersOpen },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            OutlinedButton(
-                                                onClick = { engMenuOpen = true },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(10.dp)
-                                            ) {
-                                                val selLabel = engineers.firstOrNull { it.login == geoFilterLogin }
-                                                    ?.let { it.fio.ifBlank { it.login } } ?: "Все инженеры"
-                                                Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
-                                            }
-                                            DropdownMenu(expanded = engMenuOpen, onDismissRequest = { engMenuOpen = false }) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Все инженеры") },
-                                                    onClick = {
-                                                        engMenuOpen = false
-                                                        geoFilterLogin = ""
-                                                        loadGeoHistory()
-                                                    }
-                                                )
-                                                engineers.forEach { e ->
+                                        Text(
+                                            text = "Фильтр: $selLabel - $dateLabel",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = IntraColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (geoFiltersOpen) "Скрыть" else "Изменить",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IntraColors.BrandPrimary
+                                        )
+                                    }
+                                    if (geoFiltersOpen) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                OutlinedButton(
+                                                    onClick = { engMenuOpen = true },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                                }
+                                                DropdownMenu(expanded = engMenuOpen, onDismissRequest = { engMenuOpen = false }) {
                                                     DropdownMenuItem(
-                                                        text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
+                                                        text = { Text("Все инженеры") },
                                                         onClick = {
                                                             engMenuOpen = false
-                                                            geoFilterLogin = e.login
+                                                            geoFilterLogin = ""
                                                             loadGeoHistory()
                                                         }
                                                     )
+                                                    engineers.forEach { e ->
+                                                        DropdownMenuItem(
+                                                            text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
+                                                            onClick = {
+                                                                engMenuOpen = false
+                                                                geoFilterLogin = e.login
+                                                                loadGeoHistory()
+                                                            }
+                                                        )
+                                                    }
                                                 }
                                             }
+                                            MapStyleToggle(mapStyle = mapStyle, onStyleChange = { mapStyle = it })
                                         }
-                                        MapStyleToggle(mapStyle = mapStyle, onStyleChange = { mapStyle = it })
-                                    }
 
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        FilterChipPill("Сегодня", geoFilterDate == todayStr) {
-                                            geoFilterDate = todayStr
-                                            loadGeoHistory()
-                                        }
-                                        FilterChipPill("Вчера", geoFilterDate == yesterdayStr) {
-                                            geoFilterDate = yesterdayStr
-                                            loadGeoHistory()
-                                        }
-                                        FilterChipPill("Все даты", geoFilterDate.isBlank()) {
-                                            geoFilterDate = ""
-                                            loadGeoHistory()
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FilterChipPill("Сегодня", geoFilterDate == todayStr) {
+                                                geoFilterDate = todayStr
+                                                loadGeoHistory()
+                                            }
+                                            FilterChipPill("Вчера", geoFilterDate == yesterdayStr) {
+                                                geoFilterDate = yesterdayStr
+                                                loadGeoHistory()
+                                            }
+                                            FilterChipPill("Все даты", geoFilterDate.isBlank()) {
+                                                geoFilterDate = ""
+                                                loadGeoHistory()
+                                            }
                                         }
                                     }
                                 }
@@ -1039,7 +1066,7 @@ fun ManagerPortalScreen(
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(230.dp)
+                                    .height(330.dp)
                             ) {
                                 LeafletHistoryMapWebView(
                                     points = chronological,

@@ -1,7 +1,7 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = 'https://intraservice-mobile.lantaservice.ru';
-export const APP_VERSION = '2.12.2';
+export const APP_VERSION = '2.12.3';
 export const APP_BUILD = 45;
 
 const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';

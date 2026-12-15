@@ -48,6 +48,7 @@ struct ManagerPortalView: View {
     @State private var geoFilterLogin: String = ""
     @State private var geoFilterDate: String = ""
     @State private var geoPlayIndex: Int = 0
+    @State private var isGeoFiltersExpanded: Bool = false
     @State private var isGeoLoading: Bool = false
 
     @State private var adminLogs: [AdminDiagnosticLog] = []
@@ -731,35 +732,61 @@ struct ManagerPortalView: View {
         let todayStr = Self.formatRuDate(Date())
         let yestStr = Self.formatRuDate(Date(timeIntervalSinceNow: -86400))
 
+        let selLabel: String = {
+            if let e = engineers.first(where: { $0.login == geoFilterLogin }) {
+                return e.fio.isEmpty ? e.login : e.fio
+            }
+            return "Все инженеры"
+        }()
+        let dateLabel = geoFilterDate.isEmpty ? "Все даты" : geoFilterDate
+
         return ScrollView {
             VStack(spacing: 10) {
                 VStack(spacing: 8) {
-                    HStack {
-                        Picker("Инженер", selection: $geoFilterLogin) {
-                            Text("Все инженеры").tag("")
-                            ForEach(engineers) { e in
-                                Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
-                            }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isGeoFiltersExpanded.toggle()
                         }
-                        .pickerStyle(.menu)
-                        .onChange(of: geoFilterLogin) { _ in Task { await loadGeoHistory() } }
-                        Spacer()
-                        mapStyleToggle
+                    } label: {
+                        HStack {
+                            Text("Фильтр: \(selLabel) - \(dateLabel)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(isGeoFiltersExpanded ? "Скрыть" : "Изменить")
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.brandPrimary)
+                        }
                     }
-                    HStack(spacing: 6) {
-                        chipPill("Сегодня", active: geoFilterDate == todayStr) {
-                            geoFilterDate = todayStr
-                            Task { await loadGeoHistory() }
+                    if isGeoFiltersExpanded {
+                        HStack {
+                            Picker("Инженер", selection: $geoFilterLogin) {
+                                Text("Все инженеры").tag("")
+                                ForEach(engineers) { e in
+                                    Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .onChange(of: geoFilterLogin) { _ in Task { await loadGeoHistory() } }
+                            Spacer()
+                            mapStyleToggle
                         }
-                        chipPill("Вчера", active: geoFilterDate == yestStr) {
-                            geoFilterDate = yestStr
-                            Task { await loadGeoHistory() }
+                        HStack(spacing: 6) {
+                            chipPill("Сегодня", active: geoFilterDate == todayStr) {
+                                geoFilterDate = todayStr
+                                Task { await loadGeoHistory() }
+                            }
+                            chipPill("Вчера", active: geoFilterDate == yestStr) {
+                                geoFilterDate = yestStr
+                                Task { await loadGeoHistory() }
+                            }
+                            chipPill("Все даты", active: geoFilterDate.isEmpty) {
+                                geoFilterDate = ""
+                                Task { await loadGeoHistory() }
+                            }
+                            Spacer()
                         }
-                        chipPill("Все даты", active: geoFilterDate.isEmpty) {
-                            geoFilterDate = ""
-                            Task { await loadGeoHistory() }
-                        }
-                        Spacer()
                     }
                 }
                 .padding(10)
@@ -772,7 +799,7 @@ struct ManagerPortalView: View {
                     mapStyle: mapStyle,
                     onSelectPoint: { idx in geoPlayIndex = idx }
                 )
-                .frame(height: 220)
+                .frame(height: 320)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
 
                 if !chronological.isEmpty {

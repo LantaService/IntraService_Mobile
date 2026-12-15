@@ -690,8 +690,9 @@ export class PortalDb {
     return engineers.map((eng) => {
       const cLogin = canonicalizeLogin(eng.login);
       const tickets = ticketsByLogin.get(cLogin) || [];
-      const inWorkCount = tickets.filter((t) => t.bucket === 'IN_WORK' || t.bucket === 'REQUIRES_DOCUMENT').length;
-      const completedCount = tickets.filter((t) => t.bucket === 'COMPLETED').length;
+      const isReqDoc = (t) => t.bucket === 'REQUIRES_DOCUMENT' || /требуетс.*документ/i.test(String(t.statusName || ''));
+      const inWorkCount = tickets.filter((t) => t.bucket === 'IN_WORK' || isReqDoc(t)).length;
+      const completedCount = tickets.filter((t) => t.bucket === 'COMPLETED' && !isReqDoc(t)).length;
       const overdueCount = tickets.filter((t) => t.isOverdue).length;
       const ageMs = eng.lastSeenMs ? (nowMs - eng.lastSeenMs) : Number.POSITIVE_INFINITY;
       const isOnline = ageMs <= 15 * 60_000;

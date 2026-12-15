@@ -1853,11 +1853,40 @@ input[type="password"]::-ms-clear {
   flex: 1;
   min-height: 170px;
   background: #DCE8F5;
+  transition: flex-basis 0.2s ease;
 }
 
-.mgr-live-layout.sheet-peek .mgr-map-pane { flex: 1 1 78%; }
-.mgr-live-layout.sheet-half .mgr-map-pane { flex: 1 1 48%; }
-.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 120px; }
+.mgr-live-layout.sheet-peek .mgr-map-pane { flex: 1 1 82%; }
+.mgr-live-layout.sheet-half .mgr-map-pane { flex: 1 1 52%; }
+.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 110px; }
+
+.mgr-map-fab-row {
+  position: absolute;
+  bottom: 12px;
+  right: 10px;
+  z-index: 400;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.mgr-map-fab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--brand-primary);
+  border: 1px solid rgba(26, 111, 181, 0.22);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mgr-switch-label-short { display: none; }
 
 .mgr-leaflet-canvas {
   width: 100%;
@@ -2208,7 +2237,72 @@ input[type="password"]::-ms-clear {
   font-size: 12px;
 }
 
-/* History & Logs Tabs */
+/* History Split Layout (Phone + Desktop) & Logs Tab */
+.mgr-history-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-ice);
+}
+
+.mgr-history-map-pane {
+  position: relative;
+  flex: 0 0 50%;
+  min-height: 220px;
+  background: #DCE8F5;
+  border-bottom: 1px solid var(--subtle-border);
+  transition: flex-basis 0.2s ease;
+}
+
+.mgr-history-split.map-expanded .mgr-history-map-pane {
+  flex: 0 0 74%;
+}
+
+.mgr-history-sidebar {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  overflow: hidden;
+  background: var(--bg-ice);
+}
+
+.mgr-history-points-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 8px;
+}
+
+.mgr-history-filters-card.collapsed .mgr-filter-collapse-body {
+  display: none;
+}
+
+.mgr-filter-collapse-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.mgr-filter-collapse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #EEF2F7;
+}
+
 .mgr-history-layout,
 .mgr-logs-layout {
   flex: 1;
@@ -2564,7 +2658,22 @@ input[type="password"]::-ms-clear {
   background: #FFFFFF;
 }
 
+@media (max-width: 540px) {
+  .mgr-switch-label-full { display: none; }
+  .mgr-switch-label-short { display: inline; }
+  .mgr-header .header-title { font-size: 16px; }
+  .mgr-header .header-subtitle { font-size: 12px; }
+  .mgr-header-pills { gap: 4px; flex-wrap: wrap; }
+  .mgr-header-actions { gap: 4px; }
+  .mgr-switch-eng-btn { padding: 6px 8px; font-size: 11px; }
+  .mgr-card-action { padding: 6px 11px; font-size: 12px; }
+  .mgr-team-btn { padding: 9px 10px; font-size: 12.5px; }
+  .mgr-scope-tab { padding: 8px 4px; font-size: 11.5px; }
+  .mgr-select-footer { flex-wrap: wrap; padding-bottom: calc(10px + var(--safe-bottom)); }
+}
+
 @media (min-width: 860px) {
+  .mgr-mobile-only { display: none !important; }
   .mgr-live-layout {
     flex-direction: row-reverse;
   }
@@ -2585,5 +2694,31 @@ input[type="password"]::-ms-clear {
   .mgr-sheet-grabber,
   .mgr-sheet-size-hint {
     display: none;
+  }
+  .mgr-history-split,
+  .mgr-history-split.map-expanded {
+    flex-direction: row-reverse;
+  }
+  .mgr-history-map-pane,
+  .mgr-history-split.map-expanded .mgr-history-map-pane {
+    flex: 1;
+    height: 100%;
+    border-bottom: none;
+  }
+  .mgr-history-sidebar {
+    flex: 0 0 400px;
+    height: 100%;
+    border-right: 1px solid var(--subtle-border);
+    padding: 10px 12px;
+  }
+  .mgr-history-filters-card.collapsed .mgr-filter-collapse-body {
+    display: flex;
+  }
+  .mgr-filter-collapse-btn {
+    display: none;
+  }
+  .mgr-filter-collapse-body {
+    padding-top: 0;
+    border-top: none;
   }
 }
