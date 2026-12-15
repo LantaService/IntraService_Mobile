@@ -20,7 +20,7 @@
 ## Пошаговый запуск на сервере
 
 ```bash
-git clone https://github.com/ReiKatari/IntraService_Mobile.git
+git clone https://github.com/LantaService/IntraService_Mobile.git
 cd IntraService_Mobile/server
 
 cp .env.example .env

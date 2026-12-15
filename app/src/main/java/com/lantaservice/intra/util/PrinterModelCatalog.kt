@@ -171,7 +171,7 @@ object PrinterModelCatalogEngine {
 object PrinterModelCatalog {
 
     private const val REMOTE_CATALOG_URL =
-        "https://raw.githubusercontent.com/ReiKatari/IntraService_Mobile/main/app/src/main/assets/printer_models_catalog.json"
+        "https://raw.githubusercontent.com/LantaService/IntraService_Mobile/main/app/src/main/assets/printer_models_catalog.json"
     private const val PREFS_NAME = "intra_printer_catalog_prefs"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
     private const val CACHE_FILE_NAME = "printer_models_catalog_cache.json"

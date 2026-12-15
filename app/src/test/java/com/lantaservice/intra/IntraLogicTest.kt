@@ -325,7 +325,7 @@ class IntraLogicTest {
             {
               "tag_name": "v1.3.0",
               "name": "IntraService Mobile 1.3.0",
-              "html_url": "https://github.com/ReiKatari/IntraService_Mobile/releases/tag/v1.3.0",
+              "html_url": "https://github.com/LantaService/IntraService_Mobile/releases/tag/v1.3.0",
               "published_at": "2026-11-25T14:18:41Z",
               "draft": false,
               "body": "Улучшена стабильность",
@@ -333,7 +333,7 @@ class IntraLogicTest {
                 {
                   "name": "IntraService-Mobile-1.3.0.apk",
                   "size": 3145728,
-                  "browser_download_url": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v1.3.0/IntraService-Mobile-1.3.0.apk"
+                  "browser_download_url": "https://github.com/LantaService/IntraService_Mobile/releases/download/v1.3.0/IntraService-Mobile-1.3.0.apk"
                 }
               ]
             }
@@ -346,7 +346,7 @@ class IntraLogicTest {
         assertEquals("Улучшена стабильность", info?.changelog)
         assertEquals(3145728L, info?.sizeBytes)
         assertEquals("25.11.2026", info?.publishedDateText)
-        assertEquals("https://github.com/ReiKatari/IntraService_Mobile/releases/tag/v1.3.0", info?.releasePageUrl)
+        assertEquals("https://github.com/LantaService/IntraService_Mobile/releases/tag/v1.3.0", info?.releasePageUrl)
         assertTrue(info?.downloadUrl?.endsWith(".apk") == true)
     }
 
@@ -375,7 +375,7 @@ class IntraLogicTest {
     fun expandedAssetsHtmlFallbackExtractsApkUrl() {
         val html = """
             <li>
-              <a href="/ReiKatari/IntraService_Mobile/releases/download/v1.2.5/IntraService-Mobile-1.2.5.apk" rel="nofollow">
+              <a href="/LantaService/IntraService_Mobile/releases/download/v1.2.5/IntraService-Mobile-1.2.5.apk" rel="nofollow">
                 IntraService-Mobile-1.2.5.apk
               </a>
             </li>
@@ -383,12 +383,12 @@ class IntraLogicTest {
         val info = AppUpdateManager.parseExpandedAssetsHtml(
             html = html,
             tagName = "v1.2.5",
-            repo = "ReiKatari/IntraService_Mobile"
+            repo = "LantaService/IntraService_Mobile"
         )
         assertNotNull(info)
         assertEquals("1.2.5", info?.versionName)
         assertEquals(
-            "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v1.2.5/IntraService-Mobile-1.2.5.apk",
+            "https://github.com/LantaService/IntraService_Mobile/releases/download/v1.2.5/IntraService-Mobile-1.2.5.apk",
             info?.downloadUrl
         )
     }

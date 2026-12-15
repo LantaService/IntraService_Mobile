@@ -4,7 +4,7 @@
   "description": "Официальная iOS-сборка IntraService Mobile для выездных инженеров: заявки, геолокация на объекте, скан АВР, счётчик копий и серийный номер.",
   "iconURL": "https://lantaservice.github.io/IntraService_Mobile/icons/icon-512.png",
   "headerURL": "https://lantaservice.github.io/IntraService_Mobile/icons/icon-512.png",
-  "website": "https://github.com/ReiKatari/IntraService_Mobile",
+  "website": "https://github.com/LantaService/IntraService_Mobile",
   "tintColor": "#1E7EC8",
   "featuredApps": [
     "com.lantaservice.intra"
@@ -25,7 +25,7 @@
           "buildVersion": "48",
           "date": "2026-12-15",
           "localizedDescription": "IntraService Mobile 2.12.3: улучшена плавность интерфейса, адаптация экранов для смартфонов и стабильность синхронизации заявок с сервером на Android, iOS и PWA.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.3/IntraService-Mobile-iOS-2.12.3.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.12.3/IntraService-Mobile-iOS-2.12.3.ipa",
           "size": 3658330,
           "minOSVersion": "16.0"
         },
@@ -34,7 +34,7 @@
           "buildVersion": "46",
           "date": "2026-12-14",
           "localizedDescription": "IntraService Mobile 2.12.1: оптимизация работы со справочниками и списками заявок, улучшение стабильности и производительности на Android, iOS и PWA.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.1/IntraService-Mobile-iOS-2.12.1.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.12.1/IntraService-Mobile-iOS-2.12.1.ipa",
           "size": 3645850,
           "minOSVersion": "16.0"
         },
@@ -43,7 +43,7 @@
           "buildVersion": "44",
           "date": "2026-12-14",
           "localizedDescription": "IntraService Mobile 2.11.2: исправлена кнопка «Включить уведомления» в диалоге (надёжная обработка всех браузеров и автоматическое включение оповещений в приложении), улучшена структура блока «Информация о заявке» (жирные названия полей, расширенная колонка и аккуратные разделители на Android, iOS и PWA), убран дублирующий значок глаза в поле пароля в Edge.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.2/IntraService-Mobile-iOS-2.11.2.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.11.2/IntraService-Mobile-iOS-2.11.2.ipa",
           "size": 3563898,
           "minOSVersion": "16.0"
         },
@@ -52,7 +52,7 @@
           "buildVersion": "43",
           "date": "2026-12-14",
           "localizedDescription": "IntraService Mobile 2.11.1: подключён корпоративный шлюз https://intraservice-mobile.lantaservice.ru по умолчанию на Android, iOS и PWA для быстрого и стабильного доступа к IntraService из любых сетей без ручной настройки, исправлена работа Service Worker и автоочистка статуса геолокации на экране входа iOS.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.1/IntraService-Mobile-iOS-2.11.1.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.11.1/IntraService-Mobile-iOS-2.11.1.ipa",
           "size": 3561606,
           "minOSVersion": "16.0"
         },
@@ -61,7 +61,7 @@
           "buildVersion": "42",
           "date": "2026-12-13",
           "localizedDescription": "IntraService Mobile 2.11.0: обновлённая архитектура подключения к корпоративному серверу, ускорение авторизации и загрузки заявок, повышение стабильности работы на Android, iOS и PWA.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.11.0/IntraService-Mobile-iOS-2.11.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.11.0/IntraService-Mobile-iOS-2.11.0.ipa",
           "size": 3560960,
           "minOSVersion": "16.0"
         },
@@ -70,7 +70,7 @@
           "buildVersion": "41",
           "date": "2026-12-13",
           "localizedDescription": "IntraService Mobile 2.10.2: глубокая оптимизация скорости (мгновенное открытие карточки заявки за 0 мс из дискового кэша и фонового предзагрузчика топ-10 заявок, пропуск тяжёлого include=tasktype на ~85-90% трафика, устранение повторного api/tasktype и кэш OCR серверных вложений), скрыт UI-блок «Геолокация на объекте» с сохранением координат и адреса в заявку, а нижняя иконка «Товары» показывается только при незаполненных полях в строках товаров.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.2/IntraService-Mobile-iOS-2.10.2.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.10.2/IntraService-Mobile-iOS-2.10.2.ipa",
           "size": 3178072,
           "minOSVersion": "16.0"
         },
@@ -79,7 +79,7 @@
           "buildVersion": "40",
           "date": "2026-12-13",
           "localizedDescription": "IntraService Mobile 2.10.1: исправлено чтение полей заявки (XML-атрибуты, CDATA, FieldValues, справочники, Users и резервные значения), автозаполнение счётчика и S/N из заявки и серверных вложений (Тест-лист/ЛК/АВР), убран блок статуса «Починил» уже установлен, Комментарий перенесён под Склад (Инженер ОТС), кнопка всегда «Починил», компактные иконки и нижняя панель.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.1/IntraService-Mobile-iOS-2.10.1.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.10.1/IntraService-Mobile-iOS-2.10.1.ipa",
           "size": 3139282,
           "minOSVersion": "16.0"
         },
@@ -88,7 +88,7 @@
           "buildVersion": "39",
           "date": "2026-12-13",
           "localizedDescription": "IntraService Mobile 2.10.0: 8 ключевых полей заявки из Интры (Клиент, Срок, Адрес, Модель, Серийный номер, Что сделать, Контактное лицо и Телефон), нижняя кнопка Починил вместо чекбокса, Комментарий под фотоотчётом, АВР ниже Тест-листа и ЛК с ранним OCR, удалена История, стилизованные иконки статусов с подсказками по нажатию.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.10.0/IntraService-Mobile-iOS-2.10.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.10.0/IntraService-Mobile-iOS-2.10.0.ipa",
           "size": 3111183,
           "minOSVersion": "16.0"
         },
@@ -97,7 +97,7 @@
           "buildVersion": "36",
           "date": "2026-12-04",
           "localizedDescription": "IntraService Mobile 2.9.2: активные заявки больше не пропадают из В работе если сервер оставил их в текущем статусе (добавлена проверка GET после PUT и дожим статуса), а добавление товаров в блок Товары заявки требует заполнения всех 3 полей (Парт-номер, УТ, Количество > 0).",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.9.2/IntraService-Mobile-iOS-2.9.2.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.9.2/IntraService-Mobile-iOS-2.9.2.ipa",
           "size": 3099153,
           "minOSVersion": "16.0"
         },
@@ -106,7 +106,7 @@
           "buildVersion": "35",
           "date": "2026-12-04",
           "localizedDescription": "IntraService Mobile 2.9.1: кнопка Сохранить активируется только после выбора статуса Починил, исправлено сохранение заявок на Android с прямым JSON RequestBody для R8 и убрано пустое поле над клавиатурой.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.9.1/IntraService-Mobile-iOS-2.9.1.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.9.1/IntraService-Mobile-iOS-2.9.1.ipa",
           "size": 3067671,
           "minOSVersion": "16.0"
         },
@@ -115,7 +115,7 @@
           "buildVersion": "34",
           "date": "2026-12-04",
           "localizedDescription": "IntraService Mobile 2.9.0: исправлено закрытие заявок в IntraService с подробным выводом ошибок сервера, кнопка Область перенесена под Изменить без переноса символов, добавлен второй Цветной счётчик по кнопке Добавить цветной счётчик для цветных МФУ.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.9.0/IntraService-Mobile-iOS-2.9.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.9.0/IntraService-Mobile-iOS-2.9.0.ipa",
           "size": 3060264,
           "minOSVersion": "16.0"
         },
@@ -124,7 +124,7 @@
           "buildVersion": "33",
           "date": "2026-12-03",
           "localizedDescription": "IntraService Mobile 2.8.0: мгновенное отображение списка заявок и счётчиков всех 6 вкладок сразу после авторизации (кэш разделов + двухволновая прогрессивная загрузка и оптимизация плавности), а также обязательный тест-лист и счётчик по умолчанию для всех заявок, включая категорию Картриджи (необязательны только при флаге Нет доступа).",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.8.0/IntraService-Mobile-iOS-2.8.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.8.0/IntraService-Mobile-iOS-2.8.0.ipa",
           "size": 3008520,
           "minOSVersion": "16.0"
         },
@@ -133,7 +133,7 @@
           "buildVersion": "32",
           "date": "2026-12-03",
           "localizedDescription": "IntraService Mobile 2.7.0: 6 единых крупных переключателей со счётчиками сразу (В работе, Выполнено, Требуется документ, В наблюдателях, Закрытые, Отклонена), отдельный раздел Отклонена без смешивания с наблюдателями/закрытыми, сквозной поиск по всем переключателям и улучшенный запрос системных уведомлений.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.7.0/IntraService-Mobile-iOS-2.7.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.7.0/IntraService-Mobile-iOS-2.7.0.ipa",
           "size": 2990375,
           "minOSVersion": "16.0"
         },
@@ -142,7 +142,7 @@
           "buildVersion": "31",
           "date": "2026-12-03",
           "localizedDescription": "IntraService Mobile 2.6.0: постоянные вкладки В работе/Выполнено с автопереключением при фильтрах, отображение выполненных и закрытых заявок за последние 30 дней, блок Товары заявки (Парт-номер, УТ, Количество) со строками и умный выбор склада (Инженер ОТС) с автофильтрацией и флагом Другой склад.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.6.0/IntraService-Mobile-iOS-2.6.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.6.0/IntraService-Mobile-iOS-2.6.0.ipa",
           "size": 2979241,
           "minOSVersion": "16.0"
         },
@@ -151,7 +151,7 @@
           "buildVersion": "30",
           "date": "2026-12-03",
           "localizedDescription": "IntraService Mobile 2.5.0: уведомления о новых заявках и за 1 час до просрока с запросом при первом запуске, компактные фильтры («Все», «Требуется документ», «В наблюдателях», «Закрытые»), исправление закрытия заявок по картриджам без тест-листа и счётчика и чекбокс «Нет доступа».",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.5.0/IntraService-Mobile-iOS-2.5.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.5.0/IntraService-Mobile-iOS-2.5.0.ipa",
           "size": 2815565,
           "minOSVersion": "16.0"
         },
@@ -160,7 +160,7 @@
           "buildVersion": "28",
           "date": "2026-12-02",
           "localizedDescription": "IntraService Mobile 2.4.1: TLSv1.2 обход VPN без фрагментации, гарантированный поиск статуса «Починил» для 4 статусов и мгновенный показ поля «Исполнители».",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.4.1/IntraService-Mobile-iOS-2.4.1.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.4.1/IntraService-Mobile-iOS-2.4.1.ipa",
           "size": 2709122,
           "minOSVersion": "16.0"
         },
@@ -169,7 +169,7 @@
           "buildVersion": "27",
           "date": "2026-12-02",
           "localizedDescription": "IntraService Mobile 2.4.0: перевод в «Починил» из статусов «Направлен СИ» и «В работе», многоуровневый обход VPN и 100% нативное оформление.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.4.0/IntraService-Mobile-iOS-2.4.0.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.4.0/IntraService-Mobile-iOS-2.4.0.ipa",
           "size": 2674098,
           "minOSVersion": "16.0"
         },
@@ -178,7 +178,7 @@
           "buildVersion": "26",
           "date": "2026-12-02",
           "localizedDescription": "IntraService Mobile 2.3.9: сворачивание всех блоков в заявке, переводы в промежуточный статус до «Починил», усиленный обход и оптимизация VPN.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.3.9/IntraService-Mobile-iOS-2.3.9.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.3.9/IntraService-Mobile-iOS-2.3.9.ipa",
           "size": 2664347,
           "minOSVersion": "16.0"
         },
@@ -187,7 +187,7 @@
           "buildVersion": "25",
           "date": "2026-12-02",
           "localizedDescription": "Нативное iOS-приложение IntraService Mobile 2.3.8.",
-          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.3.8/IntraService-Mobile-iOS-2.3.8.ipa",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.3.8/IntraService-Mobile-iOS-2.3.8.ipa",
           "size": 2617774,
           "minOSVersion": "16.0"
         }

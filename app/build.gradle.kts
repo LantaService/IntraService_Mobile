@@ -39,7 +39,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "FIXED_BASE_URL", "\"https://intra.lantaservice.com\"")
         buildConfigField("String", "DEFAULT_PORTAL_BASE_URL", "\"https://intraservice-mobile.lantaservice.ru\"")
-        buildConfigField("String", "GITHUB_REPO", "\"ReiKatari/IntraService_Mobile\"")
+        buildConfigField("String", "GITHUB_REPO", "\"LantaService/IntraService_Mobile\"")
     }
 
     androidResources {
