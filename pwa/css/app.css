@@ -642,9 +642,12 @@ input[type="password"]::-ms-clear {
   border: 1px solid var(--subtle-border);
   padding: 5px;
   border-radius: 15px;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
 }
 
-.tab-icon-btn {
+.tab-btn.tab-icon-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -654,6 +657,7 @@ input[type="password"]::-ms-clear {
   min-width: 0;
   padding: 6px 8px;
   border-radius: 11px;
+  text-align: center;
   transition: background 0.16s, border-color 0.16s, color 0.16s, box-shadow 0.16s;
 }
 
