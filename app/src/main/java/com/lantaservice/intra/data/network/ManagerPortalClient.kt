@@ -246,6 +246,7 @@ class ManagerPortalClient(
         login: String = "",
         search: String = "",
         date: String = "",
+        scope: String = "",
         limit: Int = 500
     ): List<ManagerGeoPoint> = withContext(Dispatchers.IO) {
         val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
@@ -254,6 +255,7 @@ class ManagerPortalClient(
         if (login.isNotBlank()) urlBuilder.addQueryParameter("login", login.trim())
         if (search.isNotBlank()) urlBuilder.addQueryParameter("search", search.trim())
         if (date.isNotBlank()) urlBuilder.addQueryParameter("date", date.trim())
+        if (scope.isNotBlank()) urlBuilder.addQueryParameter("scope", scope.trim().lowercase())
         urlBuilder.addQueryParameter("limit", limit.toString())
 
         val req = Request.Builder()

@@ -20,7 +20,7 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.13.0';
+const SERVER_API_VERSION = '2.13.1';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const TEST_DUMMY_LOGINS = ['podrt', 'testsc'];
 
@@ -584,12 +584,23 @@ export function createPortalServer(options = {}) {
           return;
         }
         const excluded = getExcludedManagerLogins(authCfg, user);
+        const scope = String(parsedUrl.searchParams.get('scope') || '').trim().toLowerCase();
+        let allowedLogins = null;
+        if (scope === 'mine') {
+          const prefs = db.getManagerPrefs(user.username);
+          allowedLogins = Array.isArray(prefs?.selectedLogins) ? prefs.selectedLogins : [];
+          if (allowedLogins.length === 0) {
+            sendJson(req, res, 200, { items: [], scope: 'mine', teamCount: 0 });
+            return;
+          }
+        }
         const rows = db.queryGeoHistory({
           login: parsedUrl.searchParams.get('login') || '',
           search: parsedUrl.searchParams.get('search') || '',
           date: parsedUrl.searchParams.get('date') || '',
           limit: parsedUrl.searchParams.get('limit') || '500',
-          excludedLogins: excluded
+          excludedLogins: excluded,
+          allowedLogins
         });
         sendJson(req, res, 200, { items: rows });
         return;

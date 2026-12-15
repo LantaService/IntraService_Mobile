@@ -80,91 +80,103 @@ struct TaskListView: View {
 
     private var headerBanner: some View {
         let user = repository.currentSession
-        return HStack(spacing: 10) {
+        return HStack(alignment: .center, spacing: 7) {
             Circle()
                 .fill(Color.white.opacity(0.22))
-                .frame(width: 40, height: 40)
-                .overlay(Text(initials(user?.displayName)).font(.subheadline.bold()).foregroundColor(.white))
+                .frame(width: 36, height: 36)
+                .overlay(Text(initials(user?.displayName)).font(.caption.bold()).foregroundColor(.white))
                 .overlay(
                     Circle()
                         .fill(Color.green)
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(IntraColors.brandBlueDeep, lineWidth: 2)),
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(IntraColors.brandBlueDeep, lineWidth: 1.5)),
                     alignment: .bottomTrailing
                 )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(user?.displayName ?? "Инженер")
-                    .font(.headline)
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
-                    .lineLimit(1)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(user?.position ?? user?.login ?? "")
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
             }
-
-            Spacer()
-
-            HStack(spacing: 3) {
-                Image(systemName: "location.fill").font(.system(size: 10))
-                Text("GPS").font(.caption2.bold())
-            }
-            .foregroundColor(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
-            .clipShape(Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if user?.isManagerRole == true {
-                Button {
-                    Task {
-                        try? await repository.switchAdminWorkspaceMode(toEngineer: false)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "map.fill").font(.caption2)
-                        Text("Менеджер").font(.caption2.bold())
+                VStack(spacing: 3) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "location.fill").font(.system(size: 9))
+                        Text("GPS").font(.system(size: 10, weight: .bold))
                     }
                     .foregroundColor(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.22))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
+                    .clipShape(Capsule())
+
+                    Button {
+                        Task {
+                            try? await repository.switchAdminWorkspaceMode(toEngineer: false)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "map.fill").font(.system(size: 10))
+                            Text("Менеджер").font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.22))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                    }
                 }
+            } else {
+                HStack(spacing: 3) {
+                    Image(systemName: "location.fill").font(.system(size: 10))
+                    Text("GPS").font(.caption2.bold())
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
+                .clipShape(Capsule())
             }
 
             Button {
                 refresh()
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.body.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 33, height: 33)
                     .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
             }
 
             Button {
                 showLogoutConfirm = true
             } label: {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.body.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 33, height: 33)
                     .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
 
     private var controlsSection: some View {
         let stats = filteredTickets
         let hasSearch = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 10) {
+        return VStack(spacing: 7) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
                 TextField("Поиск по всем разделам...", text: $searchQuery)
@@ -183,22 +195,22 @@ struct TaskListView: View {
             .onChange(of: searchQuery) { _ in
                 searchScopedToTab = false
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
+            .padding(.horizontal, 10)
+            .frame(height: 38)
             .background(IntraColors.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(IntraColors.subtleBorder))
 
-            HStack(spacing: 7) {
+            HStack(spacing: 4) {
                 ForEach(Self.visibleEngineerTabs) { tab in
                     tabButton(tab: tab, count: stats.counts[tab] ?? 0)
                 }
             }
-            .padding(5)
+            .padding(3)
             .background(IntraColors.backgroundIce)
-            .clipShape(RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(IntraColors.subtleBorder))
-            .frame(maxWidth: 352)
+            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(IntraColors.subtleBorder))
+            .frame(maxWidth: 268)
             .frame(maxWidth: .infinity, alignment: .center)
 
             if hasSearch {
@@ -230,7 +242,8 @@ struct TaskListView: View {
             .font(.caption2)
             .foregroundColor(IntraColors.textTertiary)
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(IntraColors.surfaceWhite)
         .overlay(Divider(), alignment: .bottom)
     }
@@ -290,23 +303,23 @@ struct TaskListView: View {
                 searchScopedToTab = true
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Image(systemName: tabIconName(tab))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 14.5, weight: .semibold))
                     .foregroundColor(active ? .white : tabInactiveIconColor(tab))
                 Text(formatted)
-                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .font(.system(size: 13.5, weight: .bold).monospacedDigit())
                     .foregroundColor(active ? .white : IntraColors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: 34)
             .background(active ? accent : IntraColors.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
-                RoundedRectangle(cornerRadius: 11)
+                RoundedRectangle(cornerRadius: 8)
                     .stroke(active ? accent : IntraColors.subtleBorder, lineWidth: 1)
             )
         }

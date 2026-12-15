@@ -56,6 +56,7 @@ struct ManagerPortalView: View {
     @State private var geoFilterDate: String = ""
     @State private var geoPlayIndex: Int = 0
     @State private var isGeoFiltersExpanded: Bool = false
+    @State private var isGeoMapExpanded: Bool = false
     @State private var isGeoLoading: Bool = false
 
     @State private var adminLogs: [AdminDiagnosticLog] = []
@@ -867,44 +868,102 @@ struct ManagerPortalView: View {
     }
 
     private var geoHistoryTabBody: some View {
-        let chronological = Array(geoPoints.reversed())
+        let isMineScope = activeScope != .all
+        let scopedGeoEngineers: [ManagerLiveEngineer] = isMineScope
+            ? engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            : engineers
+        let visibleGeoPoints: [ManagerGeoPoint] = {
+            if !isMineScope { return geoPoints }
+            if teamPrefs.selectedLogins.isEmpty { return [] }
+            return geoPoints.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        }()
+        let chronological = Array(visibleGeoPoints.reversed())
         let safeIdx = chronological.isEmpty ? 0 : min(max(0, geoPlayIndex), chronological.count - 1)
         let activePt = chronological.isEmpty ? nil : chronological[safeIdx]
         let todayStr = Self.formatRuDate(Date())
         let yestStr = Self.formatRuDate(Date(timeIntervalSinceNow: -86400))
 
+        let defaultEngLabel = isMineScope ? "Мои инженеры (\(myEngineersCount))" : "Все инженеры"
         let selLabel: String = {
-            if let e = engineers.first(where: { $0.login == geoFilterLogin }) {
+            if let e = scopedGeoEngineers.first(where: { $0.login == geoFilterLogin }) {
                 return e.fio.isEmpty ? e.login : e.fio
             }
-            return "Все инженеры"
+            return defaultEngLabel
         }()
-        let dateLabel = geoFilterDate.isEmpty ? "Все даты" : geoFilterDate
+        let hasActiveFilter = !geoFilterLogin.isEmpty || !geoFilterDate.isEmpty
 
         return ScrollView {
-            VStack(spacing: 10) {
-                VStack(spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isGeoFiltersExpanded.toggle()
+            VStack(spacing: 7) {
+                VStack(spacing: 7) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 2) {
+                            Button {
+                                teamScope = .mine
+                                if !geoFilterLogin.isEmpty && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercased()) {
+                                    geoFilterLogin = ""
+                                }
+                                Task { await loadGeoHistory(scopeOverride: .mine) }
+                            } label: {
+                                Text("Мои (\(myEngineersCount))")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(isMineScope ? .white : IntraColors.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(isMineScope ? IntraColors.brandPrimary : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                teamScope = .all
+                                Task { await loadGeoHistory(scopeOverride: .all) }
+                            } label: {
+                                Text("Все (\(engineers.count))")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(!isMineScope ? .white : IntraColors.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(!isMineScope ? IntraColors.brandPrimary : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                            }
+                            .buttonStyle(.plain)
                         }
-                    } label: {
-                        HStack {
-                            Text("Фильтр: \(selLabel) - \(dateLabel)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(isGeoFiltersExpanded ? "Скрыть" : "Изменить")
-                                .font(.caption.bold())
-                                .foregroundColor(IntraColors.brandPrimary)
+                        .padding(2)
+                        .background(IntraColors.backgroundIce)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.subtleBorder))
+
+                        Spacer()
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                isGeoFiltersExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "slider.horizontal.3").font(.system(size: 11, weight: .bold))
+                                Text(isGeoFiltersExpanded ? "Скрыть" : (geoFilterDate.isEmpty ? "Фильтр" : geoFilterDate))
+                                    .font(.system(size: 11, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(IntraColors.brandPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.skyTint : IntraColors.backgroundIce)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9)
+                                    .stroke((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary : IntraColors.subtleBorder)
+                            )
                         }
+                        .buttonStyle(.plain)
                     }
+
                     if isGeoFiltersExpanded {
-                        HStack {
-                            Picker("Инженер", selection: $geoFilterLogin) {
-                                Text("Все инженеры").tag("")
-                                ForEach(engineers) { e in
+                        HStack(spacing: 6) {
+                            Picker(selLabel, selection: $geoFilterLogin) {
+                                Text(defaultEngLabel).tag("")
+                                ForEach(scopedGeoEngineers) { e in
                                     Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
                                 }
                             }
@@ -913,7 +972,7 @@ struct ManagerPortalView: View {
                             Spacer()
                             mapStyleToggle
                         }
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             chipPill("Сегодня", active: geoFilterDate == todayStr) {
                                 geoFilterDate = todayStr
                                 Task { await loadGeoHistory() }
@@ -930,87 +989,242 @@ struct ManagerPortalView: View {
                         }
                     }
                 }
-                .padding(10)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
 
-                IosLeafletHistoryMapView(
-                    points: chronological,
-                    activeIndex: safeIdx,
-                    mapStyle: mapStyle,
-                    onSelectPoint: { idx in geoPlayIndex = idx }
-                )
-                .frame(height: 320)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                ZStack(alignment: .bottomTrailing) {
+                    IosLeafletHistoryMapView(
+                        points: chronological,
+                        activeIndex: safeIdx,
+                        mapStyle: mapStyle,
+                        onSelectPoint: { idx in geoPlayIndex = idx }
+                    )
+                    .frame(height: isGeoMapExpanded ? 370 : 205)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
 
-                if !chronological.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("Точка \(safeIdx + 1) из \(chronological.count)").font(.caption.bold())
-                            Spacer()
-                            Text(activePt?.createdText ?? "").font(.caption.bold()).foregroundColor(IntraColors.brandPrimary)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isGeoMapExpanded.toggle()
                         }
-                        if chronological.count > 1 {
-                            Slider(
-                                value: Binding(
-                                    get: { Double(safeIdx) },
-                                    set: { geoPlayIndex = Int($0.rounded()) }
-                                ),
-                                in: 0...Double(chronological.count - 1),
-                                step: 1
-                            )
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isGeoMapExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(IntraColors.brandPrimary)
+                            Text(isGeoMapExpanded ? "Свернуть" : "Вся карта")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(IntraColors.textPrimary)
                         }
-                        if let pt = activePt {
-                            Text("\(pt.fio.isEmpty ? pt.login : pt.fio) - \(pt.eventType.isEmpty ? "GPS" : pt.eventType)")
-                                .font(.caption.weight(.semibold))
-                            Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
-                                .font(.caption)
-                                .foregroundColor(IntraColors.textSecondary)
-                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.94))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(IntraColors.subtleBorder))
+                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                     }
-                    .padding(10)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .buttonStyle(.plain)
+                    .padding(7)
                 }
 
-                if isGeoLoading && geoPoints.isEmpty {
-                    ProgressView("Загрузка маршрута...").padding(20)
-                } else if geoPoints.isEmpty {
+                if !chronological.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("\(safeIdx + 1)/\(chronological.count)")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(IntraColors.brandPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            if let pt = activePt {
+                                Text(pt.fio.isEmpty ? pt.login : pt.fio)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(IntraColors.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(activePt?.createdText ?? "")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(IntraColors.brandPrimary)
+                                .lineLimit(1)
+                        }
+                        if chronological.count > 1 {
+                            HStack(spacing: 6) {
+                                Button {
+                                    geoPlayIndex = max(0, safeIdx - 1)
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(safeIdx > 0 ? IntraColors.brandPrimary : IntraColors.textTertiary)
+                                        .frame(width: 22, height: 22)
+                                        .background(safeIdx > 0 ? IntraColors.skyTint : IntraColors.backgroundIce)
+                                        .clipShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(safeIdx <= 0)
+
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(safeIdx) },
+                                        set: { geoPlayIndex = Int($0.rounded()) }
+                                    ),
+                                    in: 0...Double(chronological.count - 1),
+                                    step: 1
+                                )
+                                .controlSize(.mini)
+
+                                Button {
+                                    geoPlayIndex = min(chronological.count - 1, safeIdx + 1)
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(safeIdx < chronological.count - 1 ? IntraColors.brandPrimary : IntraColors.textTertiary)
+                                        .frame(width: 22, height: 22)
+                                        .background(safeIdx < chronological.count - 1 ? IntraColors.skyTint : IntraColors.backgroundIce)
+                                        .clipShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(safeIdx >= chronological.count - 1)
+                            }
+                        }
+                        if let pt = activePt {
+                            HStack(spacing: 6) {
+                                Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(IntraColors.textSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(pt.eventType.isEmpty ? "GPS" : pt.eventType)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(IntraColors.textSecondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(IntraColors.backgroundIce)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                }
+
+                if isMineScope && teamPrefs.selectedLogins.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("В списке «Мои» пока нет инженеров")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(IntraColors.textPrimary)
+                            .multilineTextAlignment(.center)
+                        Text("Добавьте инженеров в «Мои» на вкладке «Карта» или выберите «Все», чтобы просматривать историю GPS.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(IntraColors.textSecondary)
+                            .multilineTextAlignment(.center)
+                        HStack(spacing: 8) {
+                            Button("К карте") {
+                                selectedTab = .live
+                            }
+                            .font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(IntraColors.backgroundIce)
+                            .foregroundColor(IntraColors.brandPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.brandPrimary))
+
+                            Button("Показать всех (\(engineers.count))") {
+                                teamScope = .all
+                                Task { await loadGeoHistory(scopeOverride: .all) }
+                            }
+                            .font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(IntraColors.brandPrimary)
+                            .foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(14)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                } else if isGeoLoading && visibleGeoPoints.isEmpty {
+                    ProgressView("Загрузка маршрута...").padding(16)
+                } else if visibleGeoPoints.isEmpty {
                     Text("Точек геолокации за выбранный период не найдено.")
                         .font(.caption)
                         .foregroundColor(IntraColors.textSecondary)
-                        .padding(16)
+                        .frame(maxWidth: .infinity)
+                        .padding(14)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
                 } else {
-                    LazyVStack(spacing: 8) {
-                        ForEach(Array(geoPoints.enumerated()), id: \.offset) { idx, pt in
+                    LazyVStack(spacing: 6) {
+                        ForEach(Array(visibleGeoPoints.enumerated()), id: \.offset) { idx, pt in
                             let chronoIdx = chronological.count - 1 - idx
                             let isCur = chronoIdx == safeIdx
                             Button {
                                 geoPlayIndex = chronoIdx
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(pt.createdText).font(.caption.bold()).foregroundColor(IntraColors.brandPrimary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text("\(chronoIdx + 1)")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundColor(isCur ? .white : IntraColors.textPrimary)
+                                            .frame(width: 18, height: 18)
+                                            .background(isCur ? IntraColors.brandPrimary : Color(red: 0.89, green: 0.91, blue: 0.94))
+                                            .clipShape(Circle())
+                                        Text(pt.fio.isEmpty ? pt.login : pt.fio)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(IntraColors.textPrimary)
+                                            .lineLimit(1)
                                         Spacer()
-                                        Text(pt.eventType.isEmpty ? "GPS" : pt.eventType).font(.caption2).foregroundColor(IntraColors.textSecondary)
+                                        Text(pt.createdText)
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(IntraColors.brandPrimary)
+                                            .lineLimit(1)
                                     }
-                                    Text(pt.fio.isEmpty ? pt.login : pt.fio).font(.caption.weight(.semibold)).foregroundColor(IntraColors.textPrimary)
-                                    Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
-                                        .font(.caption)
-                                        .foregroundColor(IntraColors.textSecondary)
+                                    HStack(spacing: 6) {
+                                        Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
+                                            .font(.system(size: 11))
+                                            .foregroundColor(IntraColors.textSecondary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if let tid = pt.ticketId {
+                                            Text("#\(tid)")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(IntraColors.brandPrimary)
+                                        }
+                                        Text(pt.eventType.isEmpty ? "GPS" : pt.eventType)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundColor(IntraColors.textSecondary)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(IntraColors.backgroundIce)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    }
                                 }
-                                .padding(10)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(isCur ? IntraColors.skyTint : Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isCur ? IntraColors.brandPrimary : IntraColors.subtleBorder))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(isCur ? IntraColors.brandPrimary : IntraColors.subtleBorder))
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
     }
 
@@ -1241,8 +1455,19 @@ struct ManagerPortalView: View {
         }
     }
 
-    private func loadGeoHistory() async {
+    private func loadGeoHistory(scopeOverride: IosTeamScope? = nil) async {
         guard !portalBaseUrl.isEmpty, !portalToken.isEmpty else { return }
+        let effScope = scopeOverride ?? activeScope
+        let isMineOnly = effScope != .all
+        if isMineOnly && teamPrefs.selectedLogins.isEmpty {
+            geoPoints = []
+            geoPlayIndex = 0
+            isGeoLoading = false
+            return
+        }
+        if isMineOnly && !geoFilterLogin.isEmpty && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercased()) {
+            geoFilterLogin = ""
+        }
         isGeoLoading = true
         errorMessage = nil
         do {
@@ -1250,10 +1475,14 @@ struct ManagerPortalView: View {
                 baseUrl: portalBaseUrl,
                 token: portalToken,
                 login: geoFilterLogin,
-                date: geoFilterDate
+                date: geoFilterDate,
+                scope: isMineOnly ? "mine" : "all"
             )
-            geoPoints = list
-            geoPlayIndex = list.isEmpty ? 0 : list.count - 1
+            let scopedList: [ManagerGeoPoint] = isMineOnly
+                ? (teamPrefs.selectedLogins.isEmpty ? [] : list.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) })
+                : list
+            geoPoints = scopedList
+            geoPlayIndex = scopedList.isEmpty ? 0 : scopedList.count - 1
             isGeoLoading = false
         } catch ManagerPortalError.unauthorized {
             isGeoLoading = false

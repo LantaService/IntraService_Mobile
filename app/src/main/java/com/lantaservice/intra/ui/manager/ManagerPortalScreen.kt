@@ -14,6 +14,8 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +43,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,15 +91,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 import androidx.core.content.FileProvider
 import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
@@ -276,8 +287,22 @@ fun ManagerPortalScreen(
         }
     }
 
-    fun loadGeoHistory() {
+    fun loadGeoHistory(scopeOverride: ManagerTeamScope? = null) {
         if (portalBaseUrl.isBlank() || portalToken.isBlank()) return
+        val effScope = scopeOverride ?: (teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL)
+        val isMineOnly = effScope != ManagerTeamScope.ALL
+        if (isMineOnly && teamPrefs.selectedLogins.isEmpty()) {
+            geoPoints = emptyList()
+            geoPlayIndex = 0
+            isGeoLoading = false
+            return
+        }
+        if (isMineOnly && geoFilterLogin.isNotBlank() && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercase())) {
+            geoFilterLogin = ""
+        }
+        val queryLogin = geoFilterLogin
+        val queryDate = geoFilterDate
+        val queryScope = if (isMineOnly) "mine" else "all"
         scope.launch {
             isGeoLoading = true
             liveError = null
@@ -285,13 +310,20 @@ fun ManagerPortalScreen(
                 repository.portalClient.fetchGeoHistory(
                     baseUrl = portalBaseUrl,
                     token = portalToken,
-                    login = geoFilterLogin,
-                    date = geoFilterDate,
+                    login = queryLogin,
+                    date = queryDate,
+                    scope = queryScope,
                     limit = 500
                 )
             }.onSuccess { list ->
-                geoPoints = list
-                geoPlayIndex = if (list.isNotEmpty()) list.size - 1 else 0
+                val scopedList = if (isMineOnly) {
+                    if (teamPrefs.selectedLogins.isEmpty()) emptyList()
+                    else list.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                } else {
+                    list
+                }
+                geoPoints = scopedList
+                geoPlayIndex = if (scopedList.isNotEmpty()) scopedList.size - 1 else 0
                 isGeoLoading = false
             }.onFailure { err ->
                 isGeoLoading = false
@@ -1177,7 +1209,20 @@ fun ManagerPortalScreen(
                 }
 
                 ManagerPortalTab.GEO_HISTORY -> {
-                    val chronological = remember(geoPoints) { geoPoints.reversed() }
+                    val isMineScope = resolvedTeamScope != ManagerTeamScope.ALL
+                    val myCount = remember(engineers, teamPrefs) {
+                        engineers.count { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                    }
+                    val scopedGeoEngineers = remember(engineers, teamPrefs, isMineScope) {
+                        if (!isMineScope) engineers
+                        else engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                    }
+                    val visibleGeoPoints = remember(geoPoints, teamPrefs, isMineScope) {
+                        if (!isMineScope) geoPoints
+                        else if (teamPrefs.selectedLogins.isEmpty()) emptyList()
+                        else geoPoints.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                    }
+                    val chronological = remember(visibleGeoPoints) { visibleGeoPoints.reversed() }
                     val safeIdx = if (chronological.isNotEmpty()) geoPlayIndex.coerceIn(0, chronological.lastIndex) else 0
                     val activePoint = chronological.getOrNull(safeIdx)
                     val todayStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date()) }
@@ -1186,71 +1231,119 @@ fun ManagerPortalScreen(
                     }
                     var engMenuOpen by remember { mutableStateOf(false) }
                     var geoFiltersOpen by remember { mutableStateOf(false) }
+                    var geoMapExpanded by remember { mutableStateOf(false) }
 
                     LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         item {
-                            val selLabel = engineers.firstOrNull { it.login == geoFilterLogin }
-                                ?.let { it.fio.ifBlank { it.login } } ?: "Все инженеры"
+                            val defaultEngLabel = if (isMineScope) "Мои инженеры ($myCount)" else "Все инженеры"
+                            val selLabel = scopedGeoEngineers.firstOrNull { it.login == geoFilterLogin }
+                                ?.let { it.fio.ifBlank { it.login } } ?: defaultEngLabel
                             val dateLabel = geoFilterDate.ifBlank { "Все даты" }
+                            val hasActiveFilter = geoFilterLogin.isNotBlank() || geoFilterDate.isNotBlank()
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = Color.White,
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { geoFiltersOpen = !geoFiltersOpen },
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = "Фильтр: $selLabel - $dateLabel",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = IntraColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = if (geoFiltersOpen) "Скрыть" else "Изменить",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = IntraColors.BrandPrimary
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = IntraColors.BackgroundIce,
+                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(2.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                GeoScopeMiniPill(
+                                                    label = "Мои ($myCount)",
+                                                    active = isMineScope,
+                                                    onClick = {
+                                                        teamScope = ManagerTeamScope.MINE
+                                                        if (geoFilterLogin.isNotBlank() && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercase())) {
+                                                            geoFilterLogin = ""
+                                                        }
+                                                        loadGeoHistory(ManagerTeamScope.MINE)
+                                                    }
+                                                )
+                                                GeoScopeMiniPill(
+                                                    label = "Все (${engineers.size})",
+                                                    active = !isMineScope,
+                                                    onClick = {
+                                                        teamScope = ManagerTeamScope.ALL
+                                                        loadGeoHistory(ManagerTeamScope.ALL)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Surface(
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = if (geoFiltersOpen || hasActiveFilter) Color(0xFFEFF6FF) else IntraColors.BackgroundIce,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (geoFiltersOpen || hasActiveFilter) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                            ),
+                                            modifier = Modifier.clickable { geoFiltersOpen = !geoFiltersOpen }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Tune,
+                                                    contentDescription = null,
+                                                    tint = IntraColors.BrandPrimary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = if (geoFiltersOpen) "Скрыть" else (if (geoFilterDate.isNotBlank()) geoFilterDate else "Фильтр"),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.BrandPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
                                     }
                                     if (geoFiltersOpen) {
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(modifier = Modifier.weight(1f)) {
                                                 OutlinedButton(
                                                     onClick = { engMenuOpen = true },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    shape = RoundedCornerShape(10.dp)
+                                                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                    shape = RoundedCornerShape(9.dp)
                                                 ) {
-                                                    Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                                    Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp)
                                                 }
                                                 DropdownMenu(expanded = engMenuOpen, onDismissRequest = { engMenuOpen = false }) {
                                                     DropdownMenuItem(
-                                                        text = { Text("Все инженеры") },
+                                                        text = { Text(defaultEngLabel) },
                                                         onClick = {
                                                             engMenuOpen = false
                                                             geoFilterLogin = ""
                                                             loadGeoHistory()
                                                         }
                                                     )
-                                                    engineers.forEach { e ->
+                                                    scopedGeoEngineers.forEach { e ->
                                                         DropdownMenuItem(
                                                             text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
                                                             onClick = {
@@ -1267,7 +1360,8 @@ fun ManagerPortalScreen(
 
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             FilterChipPill("Сегодня", geoFilterDate == todayStr) {
                                                 geoFilterDate = todayStr
@@ -1281,6 +1375,13 @@ fun ManagerPortalScreen(
                                                 geoFilterDate = ""
                                                 loadGeoHistory()
                                             }
+                                            if (hasActiveFilter) {
+                                                Text(
+                                                    text = "($dateLabel)",
+                                                    fontSize = 10.5.sp,
+                                                    color = IntraColors.TextTertiary
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1289,85 +1390,225 @@ fun ManagerPortalScreen(
 
                         item {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(330.dp)
+                                    .height(if (geoMapExpanded) 380.dp else 205.dp)
                             ) {
-                                LeafletHistoryMapWebView(
-                                    points = chronological,
-                                    activeIndex = safeIdx,
-                                    mapStyle = mapStyle,
-                                    onSelectPoint = { idx -> geoPlayIndex = idx },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    LeafletHistoryMapWebView(
+                                        points = chronological,
+                                        activeIndex = safeIdx,
+                                        mapStyle = mapStyle,
+                                        onSelectPoint = { idx -> geoPlayIndex = idx },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(7.dp)
+                                            .clickable { geoMapExpanded = !geoMapExpanded }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (geoMapExpanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                                contentDescription = null,
+                                                tint = IntraColors.BrandPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (geoMapExpanded) "Свернуть" else "Вся карта",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.TextPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
                         if (chronological.isNotEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = Color.White,
                                     border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Text("Точка ${safeIdx + 1} из ${chronological.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text(activePoint?.createdText.orEmpty(), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = IntraColors.BrandPrimary)
-                                        }
-                                        if (chronological.size > 1) {
-                                            Slider(
-                                                value = safeIdx.toFloat(),
-                                                onValueChange = { geoPlayIndex = it.toInt() },
-                                                valueRange = 0f..chronological.lastIndex.toFloat()
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = IntraColors.BrandPrimary
+                                            ) {
+                                                Text(
+                                                    text = "${safeIdx + 1}/${chronological.size}",
+                                                    color = Color.White,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = activePoint?.fio.orEmpty().ifBlank { activePoint?.login.orEmpty() },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = IntraColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = activePoint?.createdText.orEmpty(),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = IntraColors.BrandPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
-                                        Text(
-                                            text = "${activePoint?.fio.orEmpty().ifBlank { activePoint?.login.orEmpty() }} - ${activePoint?.eventType.orEmpty().ifBlank { "GPS" }}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = activePoint?.address.orEmpty().ifBlank {
-                                                "${"%.5f".format(Locale.US, activePoint?.lat ?: 0.0)}, ${"%.5f".format(Locale.US, activePoint?.lon ?: 0.0)}"
-                                            },
-                                            fontSize = 12.sp,
-                                            color = IntraColors.TextSecondary
-                                        )
+                                        if (chronological.size > 1) {
+                                            CompactRouteScrubber(
+                                                currentIndex = safeIdx,
+                                                totalCount = chronological.size,
+                                                onIndexChange = { geoPlayIndex = it }
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = activePoint?.address.orEmpty().ifBlank {
+                                                    "${"%.5f".format(Locale.US, activePoint?.lat ?: 0.0)}, ${"%.5f".format(Locale.US, activePoint?.lon ?: 0.0)}"
+                                                },
+                                                fontSize = 11.sp,
+                                                color = IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = Color(0xFFF1F5F9)
+                                            ) {
+                                                Text(
+                                                    text = activePoint?.eventType.orEmpty().ifBlank { "GPS" },
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.TextSecondary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (isGeoLoading && geoPoints.isEmpty()) {
+                        if (isMineScope && teamPrefs.selectedLogins.isEmpty()) {
                             item {
-                                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "В списке «Мои» пока нет инженеров",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IntraColors.TextPrimary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Добавьте инженеров в «Мои» на вкладке «Карта» или выберите «Все», чтобы просматривать историю GPS.",
+                                            fontSize = 11.5.sp,
+                                            color = IntraColors.TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = { selectedTab = ManagerPortalTab.LIVE },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                shape = RoundedCornerShape(9.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Text("К карте", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    teamScope = ManagerTeamScope.ALL
+                                                    loadGeoHistory(ManagerTeamScope.ALL)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                shape = RoundedCornerShape(9.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Text("Показать всех (${engineers.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        } else if (geoPoints.isEmpty()) {
+                        } else if (isGeoLoading && visibleGeoPoints.isEmpty()) {
                             item {
-                                Text(
-                                    text = "Точек геолокации за выбранный период не найдено.",
-                                    color = IntraColors.TextSecondary,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(16.dp)
-                                )
+                                Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                }
+                            }
+                        } else if (visibleGeoPoints.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Точек геолокации за выбранный период не найдено.",
+                                        color = IntraColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                                    )
+                                }
                             }
                         } else {
-                            itemsIndexed(geoPoints, key = { idx, p -> "${p.id}_$idx" }) { idx, pt ->
+                            itemsIndexed(visibleGeoPoints, key = { idx, p -> "${p.id}_$idx" }) { idx, pt ->
                                 val chronoIdx = chronological.size - 1 - idx
                                 val isActive = chronoIdx == safeIdx
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = if (isActive) Color(0xFFEFF6FF) else Color.White,
                                     border = BorderStroke(1.dp, if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
                                     modifier = Modifier
@@ -1375,30 +1616,83 @@ fun ManagerPortalScreen(
                                         .clickable { geoPlayIndex = chronoIdx }
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Text(pt.createdText, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.BrandPrimary)
-                                            Text(pt.eventType.ifBlank { "GPS" }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = IntraColors.TextSecondary)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isActive) IntraColors.BrandPrimary else Color(0xFFE2E8F0)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${chronoIdx + 1}",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isActive) Color.White else IntraColors.TextPrimary
+                                                )
+                                            }
+                                            Text(
+                                                text = pt.fio.ifBlank { pt.login },
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = IntraColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = pt.createdText,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = IntraColors.BrandPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
-                                        Text(
-                                            text = pt.fio.ifBlank { pt.login },
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = pt.address.ifBlank { "${"%.5f".format(Locale.US, pt.lat)}, ${"%.5f".format(Locale.US, pt.lon)}" },
-                                            fontSize = 12.sp,
-                                            color = IntraColors.TextSecondary
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Text("${"%.5f".format(Locale.US, pt.lat)}, ${"%.5f".format(Locale.US, pt.lon)}", fontSize = 11.sp, color = IntraColors.TextTertiary)
-                                            pt.accuracy?.let { Text("±${it.toInt()} м", fontSize = 11.sp, color = IntraColors.TextTertiary) }
-                                            pt.ticketId?.let { Text("Заявка #$it", fontSize = 11.sp, color = IntraColors.BrandPrimary) }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = pt.address.ifBlank { "${"%.5f".format(Locale.US, pt.lat)}, ${"%.5f".format(Locale.US, pt.lon)}" },
+                                                fontSize = 11.sp,
+                                                color = IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            pt.ticketId?.let {
+                                                Text(
+                                                    text = "#$it",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.BrandPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = Color(0xFFF1F5F9)
+                                            ) {
+                                                Text(
+                                                    text = pt.eventType.ifBlank { "GPS" },
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = IntraColors.TextSecondary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2209,6 +2503,130 @@ private fun LeafletLiveMapWebView(
             ).also { webViewRef.value = it }
         }
     )
+}
+
+@Composable
+private fun GeoScopeMiniPill(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = if (active) IntraColors.BrandPrimary else Color.Transparent,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else IntraColors.TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun CompactRouteScrubber(
+    currentIndex: Int,
+    totalCount: Int,
+    onIndexChange: (Int) -> Unit
+) {
+    val maxIdx = (totalCount - 1).coerceAtLeast(1)
+    val safeIdx = currentIndex.coerceIn(0, maxIdx)
+    val fraction = safeIdx.toFloat() / maxIdx.toFloat()
+    var trackWidthPx by remember { mutableIntStateOf(1) }
+    val density = LocalDensity.current
+    val thumbPx = with(density) { 14.dp.toPx() }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (safeIdx > 0) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .clickable(enabled = safeIdx > 0) { onIndexChange((safeIdx - 1).coerceAtLeast(0)) }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "Назад",
+                    tint = if (safeIdx > 0) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(26.dp)
+                .onSizeChanged { sz -> trackWidthPx = sz.width.coerceAtLeast(1) }
+                .pointerInput(maxIdx, trackWidthPx) {
+                    detectTapGestures { pos ->
+                        val ratio = (pos.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                        onIndexChange((ratio * maxIdx).roundToInt().coerceIn(0, maxIdx))
+                    }
+                }
+                .pointerInput(maxIdx, trackWidthPx) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val ratio = (change.position.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                        onIndexChange((ratio * maxIdx).roundToInt().coerceIn(0, maxIdx))
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFFDDE7F3))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(IntraColors.BrandPrimary)
+            )
+            val usablePx = (trackWidthPx - thumbPx).coerceAtLeast(0f)
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((usablePx * fraction).roundToInt(), 0) }
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(IntraColors.BrandPrimary)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        }
+        Surface(
+            shape = CircleShape,
+            color = if (safeIdx < maxIdx) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .clickable(enabled = safeIdx < maxIdx) { onIndexChange((safeIdx + 1).coerceAtMost(maxIdx)) }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Вперёд",
+                    tint = if (safeIdx < maxIdx) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable

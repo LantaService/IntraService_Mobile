@@ -2342,15 +2342,15 @@ input[type="password"]::-ms-clear {
 
 .mgr-history-map-pane {
   position: relative;
-  flex: 0 0 50%;
-  min-height: 220px;
+  flex: 0 0 35%;
+  min-height: 185px;
   background: #DCE8F5;
   border-bottom: 1px solid var(--subtle-border);
   transition: flex-basis 0.2s ease;
 }
 
 .mgr-history-split.map-expanded .mgr-history-map-pane {
-  flex: 0 0 74%;
+  flex: 0 0 65%;
 }
 
 .mgr-history-sidebar {
@@ -2358,10 +2358,254 @@ input[type="password"]::-ms-clear {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px 10px;
+  gap: 6px;
+  padding: 6px 8px 8px;
   overflow: hidden;
   background: var(--bg-ice);
+}
+
+.mgr-history-top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mgr-geo-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-ice);
+  border: 1px solid var(--subtle-border);
+}
+
+.mgr-geo-scope-btn {
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mgr-geo-scope-btn.active {
+  background: var(--brand-primary);
+  color: #fff;
+}
+
+.mgr-geo-filter-pill {
+  padding: 4px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--subtle-border);
+  background: var(--bg-ice);
+  color: var(--brand-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mgr-geo-filter-pill.active {
+  background: #EFF6FF;
+  border-color: var(--brand-primary);
+}
+
+.mgr-history-filters-card.mgr-filters-card {
+  padding: 6px 8px;
+  gap: 6px;
+  border-radius: 12px;
+}
+
+.mgr-timeline-card.mgr-timeline-compact {
+  padding: 7px 10px;
+  gap: 4px;
+  border-radius: 12px;
+}
+
+.mgr-timeline-card.mgr-timeline-compact .mgr-timeline-head {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mgr-timeline-card.mgr-timeline-compact .mgr-timeline-time {
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-timeline-badge {
+  background: var(--brand-primary);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-timeline-fio {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mgr-timeline-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mgr-step-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #EFF6FF;
+  color: var(--brand-primary);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mgr-step-btn:disabled {
+  background: #F1F5F9;
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.mgr-timeline-addr-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mgr-timeline-addr {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mgr-point-row.mgr-point-compact {
+  padding: 7px 9px;
+  gap: 2px;
+  border-radius: 10px;
+}
+
+.mgr-point-line1,
+.mgr-point-line2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mgr-point-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #E2E8F0;
+  color: var(--text-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mgr-point-num.active {
+  background: var(--brand-primary);
+  color: #fff;
+}
+
+.mgr-point-compact .mgr-point-eng {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mgr-point-compact .mgr-point-time {
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-point-compact .mgr-point-addr {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mgr-point-ticket {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--brand-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-point-evt-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: #F1F5F9;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mgr-empty-mine-card {
+  background: #fff;
+  border: 1px solid var(--subtle-border);
+  border-radius: 12px;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mgr-empty-mine-card strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.mgr-empty-mine-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .mgr-history-points-scroll {
@@ -2833,7 +3077,8 @@ input[type="password"]::-ms-clear {
   .mgr-history-filters-card.collapsed .mgr-filter-collapse-body {
     display: flex;
   }
-  .mgr-filter-collapse-btn {
+  .mgr-filter-collapse-btn,
+  .mgr-geo-filter-pill {
     display: none;
   }
   .mgr-filter-collapse-body {
@@ -2893,6 +3138,14 @@ input[type="password"]::-ms-clear {
   gap: 8px;
 }
 
+.header-mode-stack {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .header-gps-inline {
   margin: 0;
   padding: 5px 10px;
@@ -2901,6 +3154,98 @@ input[type="password"]::-ms-clear {
   white-space: nowrap;
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+/* 2.13.1 Compact mobile header (full FIO, GPS stacked above Manager) & compact 3-icon filters */
+@media (max-width: 639px) {
+  .list-header-row {
+    gap: 6px;
+  }
+  .list-header-row .avatar-circle {
+    width: 36px;
+    height: 36px;
+    font-size: 13px;
+  }
+  .list-header-row .header-left {
+    gap: 8px;
+  }
+  .list-header-row .header-title {
+    font-size: 14px;
+    line-height: 1.18;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+  }
+  .list-header-row .header-subtitle {
+    font-size: 11px;
+  }
+  .list-header-actions {
+    gap: 5px;
+  }
+  .list-header-actions .icon-btn-header {
+    width: 34px;
+    height: 34px;
+  }
+  .header-mode-stack.has-mgr-btn {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+  .header-mode-stack.has-mgr-btn .header-gps-inline {
+    padding: 2px 7px;
+    font-size: 10px;
+    line-height: 1.2;
+    justify-content: center;
+  }
+  .header-mode-stack.has-mgr-btn .mgr-switch-eng-btn {
+    padding: 4px 8px;
+    font-size: 10.5px;
+    line-height: 1.2;
+    justify-content: center;
+    border-radius: 9px;
+  }
+  .list-header-row .mgr-switch-label-full {
+    display: none;
+  }
+  .list-header-row .mgr-switch-label-short {
+    display: inline;
+  }
+}
+
+@media (max-width: 679px) {
+  .controls-panel {
+    padding: 7px 12px;
+  }
+  .controls-inner {
+    gap: 6px;
+  }
+  .controls-panel .input-box {
+    min-height: 38px;
+    padding: 0 10px;
+    border-radius: 11px;
+  }
+  .tabs-grid-3 {
+    max-width: 268px;
+    padding: 3px;
+    gap: 4px;
+    border-radius: 11px;
+  }
+  .tab-btn.tab-icon-btn {
+    min-height: 34px;
+    padding: 4px 5px;
+    gap: 4px;
+    border-radius: 8px;
+  }
+  .tab-btn.tab-icon-btn .tab-btn-ico svg {
+    width: 16px;
+    height: 16px;
+  }
+  .tab-count-val {
+    font-size: 13.5px;
+  }
 }
 
 /* 2.13.0 Highlighted "Перенос срока" (СПВ) checkbox above CTA */

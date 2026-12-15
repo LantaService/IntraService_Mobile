@@ -2018,14 +2018,16 @@ function renderList() {
           </div>
         </div>
         <div class="header-actions list-header-actions">
-          <span class="gps-header-pill header-gps-inline ${state.locationStatus === 'READY' ? '' : 'warn'}" title="Статус геолокации">
-            ${svgIcon('location', 12)} GPS
-          </span>
-          ${isManagerRole(user) ? `
-            <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
-              ${svgIcon('map', 15)} <span>Отдел менеджера</span>
-            </button>
-          ` : ''}
+          <div class="header-mode-stack ${isManagerRole(user) ? 'has-mgr-btn' : ''}">
+            <span class="gps-header-pill header-gps-inline ${state.locationStatus === 'READY' ? '' : 'warn'}" title="Статус геолокации">
+              ${svgIcon('location', 12)} GPS
+            </span>
+            ${isManagerRole(user) ? `
+              <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
+                ${svgIcon('map', 14)} <span class="mgr-switch-label-full">Отдел менеджера</span><span class="mgr-switch-label-short">Менеджер</span>
+              </button>
+            ` : ''}
+          </div>
           <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить">
             ${svgIcon('refresh', 20)}
           </button>

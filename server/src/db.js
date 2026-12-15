@@ -712,11 +712,30 @@ export class PortalDb {
     });
   }
 
-  queryGeoHistory({ login = '', search = '', date = '', limit = 500, excludedLogins = null } = {}) {
+  queryGeoHistory({ login = '', search = '', date = '', limit = 500, excludedLogins = null, allowedLogins = null } = {}) {
     const clauses = [];
     const params = [];
+    let allowedSet = null;
+    if (allowedLogins != null) {
+      const normalized = Array.from(allowedLogins)
+        .map((x) => canonicalizeLogin(x))
+        .filter(Boolean);
+      allowedSet = new Set(normalized);
+      if (allowedSet.size === 0) {
+        return [];
+      }
+      const uniqueList = Array.from(allowedSet);
+      if (uniqueList.length <= 500) {
+        const placeholders = uniqueList.map(() => '?').join(', ');
+        clauses.push(`LOWER(login) IN (${placeholders})`);
+        params.push(...uniqueList);
+      }
+    }
     if (login) {
       const canon = canonicalizeLogin(login);
+      if (allowedSet && !allowedSet.has(canon)) {
+        return [];
+      }
       clauses.push('(LOWER(login) = LOWER(?) OR LOWER(login) = LOWER(?))');
       params.push(login.trim(), canon);
     }
@@ -751,9 +770,12 @@ export class PortalDb {
       createdText: r.created_text,
       isoDate: formatRuDateIso(r.created_ms, this.tzOffsetMinutes)
     }));
-    const filtered = (excludedLogins && excludedLogins.size > 0)
+    let filtered = (excludedLogins && excludedLogins.size > 0)
       ? mapped.filter((r) => !excludedLogins.has(canonicalizeLogin(r.login)))
       : mapped;
+    if (allowedSet) {
+      filtered = filtered.filter((r) => allowedSet.has(canonicalizeLogin(r.login)));
+    }
     if (date) {
       return filtered.filter((r) => r.isoDate === date.trim());
     }

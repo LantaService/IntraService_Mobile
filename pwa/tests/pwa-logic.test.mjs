@@ -257,9 +257,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.13.0'));
+  assert.ok(indexHtml.includes('?v=2.13.1'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.13.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.13.1"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1074,4 +1074,23 @@ test('2.13.0 SPV (Сервис печати восстановлен) target mat
   // Manager portal MINE scope never falls back to all engineers when empty
   const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
   assert.ok(!mpJs.includes('!this.managerPrefs?.filterConfigured && selSet.size === 0'));
+});
+
+test('2.13.1 strict MINE(0) GPS history scoping, full mobile FIO header, and compact phone filters', () => {
+  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
+  const appJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/app.js'), 'utf8');
+  const appCss = fs.readFileSync(path.resolve(process.cwd(), 'pwa/css/app.css'), 'utf8');
+
+  // Strict MINE scope enforcement in GPS History (both request & visibility helpers)
+  assert.ok(mpJs.includes('getVisibleGeoHistory()'));
+  assert.ok(mpJs.includes('getScopedHistoryEngineers()'));
+  assert.ok(mpJs.includes("scope: isMineOnly ? 'mine' : 'all'"));
+  assert.ok(mpJs.includes('В списке «Мои» пока нет инженеров'));
+
+  // Mobile header stacks GPS above Manager button and prevents FIO truncation
+  assert.ok(appJs.includes('header-mode-stack'));
+  assert.ok(appCss.includes('.header-mode-stack.has-mgr-btn'));
+  assert.ok(appCss.includes('white-space: normal;'));
+  assert.ok(appCss.includes('max-width: 268px;'));
+  assert.ok(appCss.includes('min-height: 34px;'));
 });

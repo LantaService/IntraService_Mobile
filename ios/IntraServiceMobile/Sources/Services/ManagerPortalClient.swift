@@ -405,7 +405,7 @@ final class ManagerPortalClient {
         return decoded.totalCount ?? 0
     }
 
-    func fetchGeoHistory(baseUrl: String, token: String, login: String = "", date: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
+    func fetchGeoHistory(baseUrl: String, token: String, login: String = "", date: String = "", scope: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard var comps = URLComponents(string: "\(base)/api/manager/geo-history") else {
             throw ManagerPortalError.server("Некорректный URL")
@@ -416,6 +416,9 @@ final class ManagerPortalClient {
         }
         if !date.trimmingCharacters(in: .whitespaces).isEmpty {
             query.append(URLQueryItem(name: "date", value: date.trimmingCharacters(in: .whitespaces)))
+        }
+        if !scope.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(URLQueryItem(name: "scope", value: scope.trimmingCharacters(in: .whitespaces).lowercased()))
         }
         comps.queryItems = query
         guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }

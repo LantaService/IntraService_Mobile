@@ -172,20 +172,20 @@ fun TaskListScreen(
                     .fillMaxWidth()
                     .intraHeaderInsetsPadding()
                     .padding(
-                        horizontal = if (isLandscape) 14.dp else 16.dp,
-                        vertical = if (isLandscape) 5.dp else 12.dp
+                        horizontal = if (isLandscape) 14.dp else 12.dp,
+                        vertical = if (isLandscape) 5.dp else 8.dp
                     )
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 6.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        val avatarSize = if (isLandscape) 32.dp else 42.dp
+                        val avatarSize = if (isLandscape) 32.dp else 36.dp
                         Box(contentAlignment = Alignment.BottomEnd) {
                             Box(
                                 modifier = Modifier
@@ -200,98 +200,165 @@ fun TaskListScreen(
                                     style = if (isLandscape) {
                                         MaterialTheme.typography.labelLarge
                                     } else {
-                                        MaterialTheme.typography.titleMedium
+                                        MaterialTheme.typography.titleSmall
                                     },
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(if (isLandscape) 10.dp else 13.dp)
+                                    .size(if (isLandscape) 9.dp else 10.dp)
                                     .clip(CircleShape)
                                     .background(IntraColors.EmeraldSuccess)
                                     .padding(2.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(if (isLandscape) 10.dp else 12.dp))
+                        Spacer(modifier = Modifier.width(if (isLandscape) 10.dp else 8.dp))
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             Text(
                                 text = session.displayName,
                                 color = Color.White,
-                                style = if (isLandscape) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                fontSize = if (isLandscape) 14.sp else 14.sp,
+                                lineHeight = if (isLandscape) 17.sp else 16.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = if (isLandscape) 1 else 2,
+                                maxLines = if (isLandscape) 1 else 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = session.position?.takeIf { it.isNotBlank() } ?: session.login,
                                 color = Color.White.copy(alpha = 0.88f),
-                                style = if (isLandscape) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    val btnSize = if (isLandscape) 34.dp else 38.dp
-                    val iconSize = if (isLandscape) 18.dp else 20.dp
+                    val btnSize = 34.dp
+                    val iconSize = 18.dp
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        if (canSwitchToManager && !isLandscape) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = Color(0xFF9AF5C6),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "GPS",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.2f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color(0xFF9AF5C6),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "GPS",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                    modifier = Modifier.clickable(onClick = onSwitchToManager)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Map,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Менеджер",
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
-                        }
-                        if (canSwitchToManager) {
+                        } else {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                modifier = Modifier.clickable(onClick = onSwitchToManager)
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Map,
+                                        imageVector = Icons.Rounded.LocationOn,
                                         contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = Color(0xFF9AF5C6),
+                                        modifier = Modifier.size(12.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = "Менеджер",
+                                        text = "GPS",
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
+                                }
+                            }
+                            if (canSwitchToManager) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                    modifier = Modifier.clickable(onClick = onSwitchToManager)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Map,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Менеджер",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -352,10 +419,10 @@ fun TaskListScreen(
                 .fillMaxWidth()
                 .background(IntraColors.SurfaceWhite)
                 .padding(
-                    horizontal = if (isLandscape) 14.dp else 16.dp,
-                    vertical = if (isLandscape) 6.dp else 10.dp
+                    horizontal = if (isLandscape) 14.dp else 12.dp,
+                    vertical = if (isLandscape) 5.dp else 7.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 10.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 6.dp)
         ) {
             CompactSearchField(
                 query = state.searchQuery,
@@ -401,7 +468,7 @@ fun TaskListScreen(
                         columns = 3,
                         compact = true,
                         onSelectTab = viewModel::selectTab,
-                        modifier = Modifier.widthIn(max = 336.dp)
+                        modifier = Modifier.widthIn(max = 268.dp)
                     )
                     Box(
                         modifier = Modifier.weight(1f),
@@ -425,10 +492,10 @@ fun TaskListScreen(
                         selectedTab = state.selectedTab,
                         countOf = state::countOf,
                         columns = 3,
-                        compact = false,
+                        compact = true,
                         onSelectTab = viewModel::selectTab,
                         modifier = Modifier
-                            .widthIn(max = 352.dp)
+                            .widthIn(max = 268.dp)
                             .fillMaxWidth()
                     )
                 }
@@ -849,11 +916,11 @@ private fun CompactSearchField(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val height = if (compact) 38.dp else 46.dp
+    val height = if (compact) 36.dp else 40.dp
 
     Surface(
         modifier = modifier.height(height),
-        shape = RoundedCornerShape(if (compact) 12.dp else 14.dp),
+        shape = RoundedCornerShape(11.dp),
         color = IntraColors.SurfaceMuted,
         border = BorderStroke(
             width = 1.dp,
@@ -947,15 +1014,15 @@ private fun TicketTabSwitcher(
     val activeTab = if (selectedTab in VISIBLE_ENGINEER_TABS) selectedTab else TicketTab.IN_WORK
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(if (compact) 12.dp else 15.dp),
+        shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (compact) 4.dp else 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)
+                .padding(if (compact) 3.dp else 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
         ) {
             VISIBLE_ENGINEER_TABS.forEach { tab ->
                 val (icon, activeColor, inactiveIconTint) = when (tab) {
@@ -1015,30 +1082,30 @@ private fun TabSegmentItem(
 
     Surface(
         modifier = modifier
-            .height(if (compact) 40.dp else 44.dp)
-            .clip(RoundedCornerShape(if (compact) 10.dp else 11.dp))
+            .height(if (compact) 34.dp else 40.dp)
+            .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(if (compact) 10.dp else 11.dp),
+        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                .padding(horizontal = if (compact) 4.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = iconColor,
-                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                modifier = Modifier.size(if (compact) 16.dp else 18.dp)
             )
             Text(
                 text = formatCountSpaced(count),
                 color = contentColor,
-                fontSize = if (compact) 14.sp else 15.sp,
+                fontSize = if (compact) 13.5.sp else 14.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 softWrap = false,

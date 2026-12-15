@@ -152,13 +152,27 @@ function getPortalFilteredEngineers() {
 }
 
 async function loadGeoHistory() {
+  const isMineOnly = getPortalScope() !== 'ALL';
+  const selSet = getPortalSelectedSet();
+  if (isMineOnly && selSet.size === 0) {
+    state.geoHistory = [];
+    state.geoPlayIndex = 0;
+    return;
+  }
+  if (isMineOnly && state.geoFilterLogin && !selSet.has(String(state.geoFilterLogin).toLowerCase())) {
+    state.geoFilterLogin = '';
+  }
   const qs = new URLSearchParams();
   if (state.geoFilterLogin) qs.set('login', state.geoFilterLogin);
   if (state.geoFilterSearch) qs.set('search', state.geoFilterSearch);
   if (state.geoFilterDate) qs.set('date', state.geoFilterDate);
+  qs.set('scope', isMineOnly ? 'mine' : 'all');
   qs.set('limit', '500');
   const data = await apiJson(`/manager/geo-history?${qs.toString()}`);
-  state.geoHistory = data.items || [];
+  const items = data.items || [];
+  state.geoHistory = isMineOnly
+    ? items.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()))
+    : items;
   state.geoPlayIndex = state.geoHistory.length > 0 ? state.geoHistory.length - 1 : 0;
 }
 
@@ -174,9 +188,14 @@ async function loadAdminLogs() {
   state.logs = data.items || [];
 }
 
-function renderEngineerOptions(selectedVal) {
-  const opts = ['<option value="">Все инженеры</option>'];
-  for (const e of state.engineers) {
+function renderEngineerOptions(selectedVal, scopedOnly = false) {
+  const isMineOnly = scopedOnly && getPortalScope() !== 'ALL';
+  const selSet = getPortalSelectedSet();
+  const list = isMineOnly
+    ? state.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase()))
+    : state.engineers;
+  const opts = [`<option value="">${isMineOnly ? `Мои инженеры (${list.length})` : 'Все инженеры'}</option>`];
+  for (const e of list) {
     const label = e.fio ? `${e.fio} (${e.login})` : e.login;
     opts.push(`<option value="${esc(e.login)}" ${selectedVal === e.login ? 'selected' : ''}>${esc(label)}</option>`);
   }
@@ -361,9 +380,16 @@ function render() {
       ${state.tab === 'GEO_HISTORY' ? `
         <section class="panel">
           <div class="filter-bar">
+            <div class="filter-item" style="max-width:210px;">
+              <label class="field-label">Группа</label>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn ${getPortalScope() !== 'ALL' ? 'btn-primary' : ''}" data-geo-portal-scope="MINE">Мои (${getPortalSelectedSet().size})</button>
+                <button type="button" class="btn ${getPortalScope() === 'ALL' ? 'btn-primary' : ''}" data-geo-portal-scope="ALL">Все (${state.engineers.length})</button>
+              </div>
+            </div>
             <div class="filter-item">
               <label class="field-label">Инженер (логин / ФИО)</label>
-              <select class="select" id="geo-eng-select">${renderEngineerOptions(state.geoFilterLogin)}</select>
+              <select class="select" id="geo-eng-select">${renderEngineerOptions(state.geoFilterLogin, true)}</select>
             </div>
             <div class="filter-item">
               <label class="field-label">Поиск по ФИО / логину / адресу</label>
@@ -404,7 +430,7 @@ function render() {
                 </tr>
               </thead>
               <tbody>
-                ${state.geoHistory.length === 0 ? '<tr><td colspan="7" style="color:var(--muted);text-align:center;">Нет записей геолокации за выбранный фильтр.</td></tr>' : ''}
+                ${state.geoHistory.length === 0 ? `<tr><td colspan="7" style="color:var(--muted);text-align:center;">${getPortalScope() !== 'ALL' && getPortalSelectedSet().size === 0 ? 'В списке «Мои» нет инженеров. Добавьте их на вкладке «Карта» или выберите «Все».' : 'Нет записей геолокации за выбранный фильтр.'}</td></tr>` : ''}
                 ${state.geoHistory.map((g) => `
                   <tr>
                     <td><strong>${esc(g.createdText)}</strong></td>
@@ -620,6 +646,14 @@ function bindPortalEvents() {
   });
 
   bindLiveEngineerCardClicks();
+
+  document.querySelectorAll('[data-geo-portal-scope]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.teamScope = btn.dataset.geoPortalScope;
+      await loadGeoHistory().catch(() => {});
+      render();
+    });
+  });
 
   document.getElementById('geo-apply-btn')?.addEventListener('click', async () => {
     state.geoFilterLogin = document.getElementById('geo-eng-select')?.value || '';

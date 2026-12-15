@@ -558,6 +558,83 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
   assert.equal(syncRes.diagnostics.matchedCompanies.length, 3);
 });
 
+test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty team returns 0 points)', async () => {
+  const app = await startTestServer({
+    managers: [{ username: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' }],
+    verifyIntraCredentials: async (login, password) => {
+      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+        return {
+          ok: true,
+          status: 200,
+          userId: 77,
+          companyId: 10,
+          basicAuth: Buffer.from('k.vorobeva:IntraPass!1').toString('base64'),
+          login: 'k.vorobeva',
+          displayName: 'Воробьева Ксения Константиновна'
+        };
+      }
+      return { ok: false, status: 401, error: 'Неверный логин' };
+    },
+    syncIntraDirectory: async () => ({
+      ok: true,
+      rawUserCount: 2,
+      engineers: [
+        { login: 'eng.alpha', fio: 'Альфа Инженер', intraUserId: 101, department: 'Подрядчики', position: '', tickets: [] },
+        { login: 'eng.beta', fio: 'Бета Инженер', intraUserId: 102, department: 'Подрядчики', position: '', tickets: [] }
+      ]
+    })
+  });
+  try {
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'eng.alpha', fio: 'Альфа Инженер', lat: 55.75, lon: 37.61, address: 'Москва' })
+    });
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'eng.beta', fio: 'Бета Инженер', lat: 56.01, lon: 92.85, address: 'Красноярск' })
+    });
+
+    const authResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'k.vorobeva', password: 'IntraPass!1' })
+    });
+    const { token } = await authResp.json();
+
+    // 1. No engineers in Мои -> scope=mine MUST return 0 points
+    const mineEmptyResp = await fetch(`${app.baseUrl}/api/manager/geo-history?scope=mine`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(mineEmptyResp.status, 200);
+    const mineEmpty = await mineEmptyResp.json();
+    assert.equal(mineEmpty.items.length, 0);
+
+    // 2. scope=all returns both engineers' GPS history
+    const allResp = await fetch(`${app.baseUrl}/api/manager/geo-history?scope=all`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const allData = await allResp.json();
+    assert.equal(allData.items.length, 2);
+
+    // 3. Add eng.alpha to Мои -> scope=mine returns ONLY eng.alpha
+    await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng.alpha'] })
+    });
+    const mineAlphaResp = await fetch(`${app.baseUrl}/api/manager/geo-history?scope=mine`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const mineAlpha = await mineAlphaResp.json();
+    assert.equal(mineAlpha.items.length, 1);
+    assert.equal(mineAlpha.items[0].login, 'eng.alpha');
+  } finally {
+    await app.close();
+  }
+});
+
 test('all server backend and portal JS files pass node --check syntax validation', () => {
   const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = [

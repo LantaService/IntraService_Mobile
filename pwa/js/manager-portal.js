@@ -168,12 +168,13 @@ export const ManagerApiClient = {
     return res.data || { ok: false };
   },
 
-  async fetchGeoHistory(baseUrl, token, { login = '', search = '', date = '', limit = 500 } = {}) {
+  async fetchGeoHistory(baseUrl, token, { login = '', search = '', date = '', scope = '', limit = 500 } = {}) {
     const base = normalizePortalBaseUrl(baseUrl);
     const qs = new URLSearchParams();
     if (login) qs.set('login', login);
     if (search) qs.set('search', search);
     if (date) qs.set('date', date);
+    if (scope) qs.set('scope', String(scope).toLowerCase());
     qs.set('limit', String(limit));
     const res = await fetchJsonWithTimeout(
       `${base}/api/manager/geo-history?${qs.toString()}`,
@@ -475,6 +476,19 @@ export class ManagerPortalController {
 
   async loadGeoHistory() {
     if (!this.session?.portalBaseUrl || !this.session?.portalToken) return;
+    const isMineOnly = this.getActiveScope() !== 'ALL';
+    const selSet = this.getSelectedSet();
+    if (isMineOnly && selSet.size === 0) {
+      this.geoHistory = [];
+      this.geoPlayIndex = 0;
+      this.geoLoading = false;
+      this.error = null;
+      this._notifyUiUpdate();
+      return;
+    }
+    if (isMineOnly && this.geoFilterLogin && !selSet.has(String(this.geoFilterLogin).toLowerCase())) {
+      this.geoFilterLogin = '';
+    }
     this.geoLoading = true;
     this.error = null;
     this._notifyUiUpdate();
@@ -486,11 +500,15 @@ export class ManagerPortalController {
           login: this.geoFilterLogin,
           date: this.geoFilterDate,
           search: this.geoFilterSearch,
+          scope: isMineOnly ? 'mine' : 'all',
           limit: 500
         }
       );
-      this.geoHistory = items;
-      this.geoPlayIndex = items.length > 0 ? items.length - 1 : 0;
+      const scoped = isMineOnly
+        ? items.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()))
+        : items;
+      this.geoHistory = scoped;
+      this.geoPlayIndex = scoped.length > 0 ? scoped.length - 1 : 0;
       this.geoLoading = false;
       this._notifyUiUpdate();
     } catch (err) {
@@ -598,6 +616,20 @@ export class ManagerPortalController {
       if (sel) list.push(sel);
     }
     return list;
+  }
+
+  getScopedHistoryEngineers() {
+    if (this.getActiveScope() === 'ALL') return this.engineers || [];
+    const selSet = this.getSelectedSet();
+    return (this.engineers || []).filter((e) => selSet.has(String(e.login || '').toLowerCase()));
+  }
+
+  getVisibleGeoHistory() {
+    const raw = this.geoHistory || [];
+    if (this.getActiveScope() === 'ALL') return raw;
+    const selSet = this.getSelectedSet();
+    if (selSet.size === 0) return [];
+    return raw.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()));
   }
 
   async _updateManagerPrefs(payload, successToast = '') {
@@ -1083,23 +1115,30 @@ export class ManagerPortalController {
   _renderHistoryFiltersHtml() {
     const today = todayRuDate();
     const yesterday = yesterdayRuDate();
-    const selEng = this.engineers.find((e) => e.login === this.geoFilterLogin);
-    const activeSummary = [
-      selEng ? (selEng.fio || selEng.login) : (this.geoFilterLogin || 'Все инженеры'),
-      this.geoFilterDate || 'Все даты'
-    ].join(' - ');
+    const isMineScope = this.getActiveScope() !== 'ALL';
+    const selSet = this.getSelectedSet();
+    const myCount = (this.engineers || []).filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
+    const totalCount = (this.engineers || []).length;
+    const scopedEngineers = this.getScopedHistoryEngineers();
+    const defaultLabel = isMineScope ? `Мои инженеры (${myCount})` : 'Все инженеры';
+    const hasFilter = Boolean(this.geoFilterLogin || this.geoFilterDate);
 
     return `
       <div class="mgr-filters-card mgr-history-filters-card ${this.historyFiltersOpen ? 'open' : 'collapsed'}">
-        <button type="button" class="mgr-filter-collapse-btn" id="mgr-toggle-geo-filters-btn">
-          <span><strong>Фильтр маршрута:</strong> ${esc(activeSummary)}</span>
-          <span class="mgr-sheet-size-hint">${this.historyFiltersOpen ? 'Скрыть' : 'Изменить'}</span>
-        </button>
+        <div class="mgr-history-top-strip">
+          <div class="mgr-geo-scope-toggle">
+            <button type="button" class="mgr-geo-scope-btn ${isMineScope ? 'active' : ''}" data-geo-scope="MINE">Мои (${myCount})</button>
+            <button type="button" class="mgr-geo-scope-btn ${!isMineScope ? 'active' : ''}" data-geo-scope="ALL">Все (${totalCount})</button>
+          </div>
+          <button type="button" class="mgr-geo-filter-pill ${this.historyFiltersOpen || hasFilter ? 'active' : ''}" id="mgr-toggle-geo-filters-btn">
+            <span>${this.historyFiltersOpen ? 'Скрыть' : (this.geoFilterDate || 'Фильтр')}</span>
+          </button>
+        </div>
         <div class="mgr-filter-collapse-body">
           <div class="mgr-filter-row">
             <select id="mgr-geo-login-sel" class="mgr-select">
-              <option value="">Все инженеры</option>
-              ${this.engineers.map((e) => `
+              <option value="">${esc(defaultLabel)}</option>
+              ${scopedEngineers.map((e) => `
                 <option value="${esc(e.login)}" ${this.geoFilterLogin === e.login ? 'selected' : ''}>
                   ${esc(e.fio ? `${e.fio} (${e.login})` : e.login)}
                 </option>
@@ -1121,31 +1160,53 @@ export class ManagerPortalController {
   }
 
   _renderHistoryTimelineHtml() {
-    const items = this.geoHistory || [];
+    const items = this.getVisibleGeoHistory();
     const chronological = [...items].reverse();
     if (chronological.length === 0) return '';
     const safeIdx = Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1);
     const activePoint = chronological[safeIdx] || null;
+    const addr = activePoint?.address || `${Number(activePoint?.lat || 0).toFixed(5)}, ${Number(activePoint?.lon || 0).toFixed(5)}`;
     return `
-      <div class="mgr-timeline-card">
+      <div class="mgr-timeline-card mgr-timeline-compact">
         <div class="mgr-timeline-head">
-          <strong>Точка ${safeIdx + 1} из ${chronological.length}</strong>
+          <span class="mgr-timeline-badge">${safeIdx + 1}/${chronological.length}</span>
+          <strong class="mgr-timeline-fio">${esc(activePoint?.fio || activePoint?.login || '')}</strong>
           <span class="mgr-timeline-time">${esc(activePoint?.createdText || '')}</span>
         </div>
-        <input id="mgr-geo-slider" type="range" min="0" max="${Math.max(0, chronological.length - 1)}" value="${safeIdx}" class="mgr-slider">
-        <div class="mgr-timeline-callout">
-          <div><strong>${esc(activePoint?.fio || activePoint?.login || '')}</strong> - ${esc(activePoint?.eventType || 'GPS')}</div>
-          <div>${esc(activePoint?.address || `${Number(activePoint?.lat || 0).toFixed(5)}, ${Number(activePoint?.lon || 0).toFixed(5)}`)}</div>
+        ${chronological.length > 1 ? `
+          <div class="mgr-timeline-slider-row">
+            <button type="button" class="mgr-step-btn" id="mgr-geo-prev-btn" ${safeIdx <= 0 ? 'disabled' : ''} title="Предыдущая точка">&lsaquo;</button>
+            <input id="mgr-geo-slider" type="range" min="0" max="${Math.max(0, chronological.length - 1)}" value="${safeIdx}" class="mgr-slider">
+            <button type="button" class="mgr-step-btn" id="mgr-geo-next-btn" ${safeIdx >= chronological.length - 1 ? 'disabled' : ''} title="Следующая точка">&rsaquo;</button>
+          </div>
+        ` : ''}
+        <div class="mgr-timeline-addr-row">
+          <span class="mgr-timeline-addr">${esc(addr)}</span>
+          <span class="mgr-point-evt-badge">${esc(activePoint?.eventType || 'GPS')}</span>
         </div>
       </div>
     `;
   }
 
   _renderHistoryPointsHtml() {
-    const items = this.geoHistory || [];
+    const isMineScope = this.getActiveScope() !== 'ALL';
+    const selSet = this.getSelectedSet();
+    const items = this.getVisibleGeoHistory();
     const chronological = [...items].reverse();
     const safeIdx = chronological.length > 0 ? Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1) : 0;
 
+    if (isMineScope && selSet.size === 0) {
+      return `
+        <div class="mgr-empty-state mgr-empty-mine-card">
+          <strong>В списке «Мои» пока нет инженеров</strong>
+          <div>Добавьте инженеров в «Мои» на вкладке «Карта» или выберите «Все», чтобы просматривать историю GPS.</div>
+          <div class="mgr-empty-mine-actions">
+            <button type="button" class="mgr-team-btn" id="mgr-geo-goto-live-btn">К карте</button>
+            <button type="button" class="btn btn-sm btn-primary" id="mgr-geo-show-all-btn">Показать всех (${(this.engineers || []).length})</button>
+          </div>
+        </div>
+      `;
+    }
     if (this.geoLoading) {
       return '<div class="mgr-empty-state">Загрузка истории маршрута...</div>';
     }
@@ -1155,18 +1216,18 @@ export class ManagerPortalController {
     return items.map((pt, idx) => {
       const chronoIdx = chronological.length - 1 - idx;
       const isCur = chronoIdx === safeIdx;
+      const addr = pt.address || `${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}`;
       return `
-        <button type="button" class="mgr-point-row ${isCur ? 'active' : ''}" data-geo-point-idx="${chronoIdx}">
-          <div class="mgr-point-top">
+        <button type="button" class="mgr-point-row mgr-point-compact ${isCur ? 'active' : ''}" data-geo-point-idx="${chronoIdx}">
+          <div class="mgr-point-line1">
+            <span class="mgr-point-num ${isCur ? 'active' : ''}">${chronoIdx + 1}</span>
+            <span class="mgr-point-eng">${esc(pt.fio || pt.login)}</span>
             <span class="mgr-point-time">${esc(pt.createdText || '')}</span>
-            <span class="mgr-point-evt">${esc(pt.eventType || 'GPS')}</span>
           </div>
-          <div class="mgr-point-eng">${esc(pt.fio ? `${pt.fio} (${pt.login})` : pt.login)}</div>
-          <div class="mgr-point-addr">${esc(pt.address || `${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}`)}</div>
-          <div class="mgr-point-meta">
-            <span>${Number(pt.lat).toFixed(5)}, ${Number(pt.lon).toFixed(5)}</span>
-            ${pt.accuracy != null ? `<span>±${Math.round(Number(pt.accuracy))} м</span>` : ''}
-            ${pt.ticketId ? `<span>Заявка #${esc(pt.ticketId)}</span>` : ''}
+          <div class="mgr-point-line2">
+            <span class="mgr-point-addr">${esc(addr)}</span>
+            ${pt.ticketId ? `<span class="mgr-point-ticket">#${esc(pt.ticketId)}</span>` : ''}
+            <span class="mgr-point-evt-badge">${esc(pt.eventType || 'GPS')}</span>
           </div>
         </button>
       `;
@@ -1399,6 +1460,27 @@ export class ManagerPortalController {
   }
 
   _bindHistoryDynamicEvents() {
+    document.querySelectorAll('[data-geo-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextScope = btn.dataset.geoScope;
+        if (!nextScope) return;
+        this.teamScope = nextScope;
+        if (nextScope !== 'ALL' && this.geoFilterLogin && !this.getSelectedSet().has(String(this.geoFilterLogin).toLowerCase())) {
+          this.geoFilterLogin = '';
+        }
+        this.loadGeoHistory();
+      });
+    });
+    document.getElementById('mgr-geo-goto-live-btn')?.addEventListener('click', () => {
+      this._destroyMaps();
+      this.tab = 'LIVE';
+      this.onRequestRender();
+      this.refreshCurrentTab();
+    });
+    document.getElementById('mgr-geo-show-all-btn')?.addEventListener('click', () => {
+      this.teamScope = 'ALL';
+      this.loadGeoHistory();
+    });
     document.getElementById('mgr-toggle-geo-filters-btn')?.addEventListener('click', () => {
       this.historyFiltersOpen = !this.historyFiltersOpen;
       this._notifyUiUpdate();
@@ -1422,6 +1504,15 @@ export class ManagerPortalController {
     });
     document.getElementById('mgr-geo-slider')?.addEventListener('input', (ev) => {
       this.geoPlayIndex = Number(ev.target.value) || 0;
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-geo-prev-btn')?.addEventListener('click', () => {
+      this.geoPlayIndex = Math.max(0, (Number(this.geoPlayIndex) || 0) - 1);
+      this._notifyUiUpdate();
+    });
+    document.getElementById('mgr-geo-next-btn')?.addEventListener('click', () => {
+      const total = this.getVisibleGeoHistory().length;
+      this.geoPlayIndex = Math.min(Math.max(0, total - 1), (Number(this.geoPlayIndex) || 0) + 1);
       this._notifyUiUpdate();
     });
     document.querySelectorAll('[data-geo-point-idx]').forEach((btn) => {
@@ -1675,7 +1766,7 @@ export class ManagerPortalController {
       setTimeout(() => { try { this._historyMap?.invalidateSize(); } catch {} }, 60);
     }
 
-    const chrono = [...(this.geoHistory || [])].reverse()
+    const chrono = [...this.getVisibleGeoHistory()].reverse()
       .filter((pt) => hasValidCoords(pt.lat, pt.lon));
     const dataSig = chrono.map((pt) => `${pt.id || pt.createdMs || ''}:${pt.lat}:${pt.lon}`).join(';');
     const activeIdx = chrono.length > 0 ? Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1) : 0;
@@ -1750,7 +1841,7 @@ export class ManagerPortalController {
 
   _focusHistoryPointOnMap() {
     if (!this._historyMap) return;
-    const chrono = [...(this.geoHistory || [])].reverse()
+    const chrono = [...this.getVisibleGeoHistory()].reverse()
       .filter((pt) => hasValidCoords(pt.lat, pt.lon));
     if (chrono.length === 0) return;
     const activeIdx = Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1);
