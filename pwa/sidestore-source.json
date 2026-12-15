@@ -26,7 +26,7 @@
           "date": "2026-12-15",
           "localizedDescription": "IntraService Mobile 2.12.3: улучшена плавность интерфейса, адаптация экранов для смартфонов и стабильность синхронизации заявок с сервером на Android, iOS и PWA.",
           "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.3/IntraService-Mobile-iOS-2.12.3.ipa",
-          "size": 3645850,
+          "size": 3658330,
           "minOSVersion": "16.0"
         },
         {
