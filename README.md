@@ -4,7 +4,7 @@
 
 Построено на современном стеке (**Kotlin + Jetpack Compose + Material 3 + CameraX + ML Kit**) с акцентом на минимальный вес APK, плавные анимации, защищённое хранение учётных данных и надёжную работу на мобильных и Wi-Fi сетях.
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.13.2`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.13.3`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
 - **Основной корпоративный сайт (PWA + шлюз `/intra-api/`)**: [https://intraservice-mobile.lantaservice.ru/](https://intraservice-mobile.lantaservice.ru/)
 - **Зеркало PWA на GitHub Pages**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 
@@ -27,15 +27,18 @@
 ### 2. Нативное iOS-приложение `.ipa` (SwiftUI + Apple Vision + облачная сборка macOS-15)
 Исходники на **SwiftUI / VisionKit / Apple Vision** находятся в каталоге [`ios/`](ios/) и автоматически компилируются на облачном Mac (`macos-15`) через workflow [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml):
 - **Бесплатная установка без Mac (SideStore / AltStore / Sideloadly)**:
-  - Скачайте `IntraService-Mobile-iOS-2.13.2.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
+  - Скачайте `IntraService-Mobile-iOS-2.13.3.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
   - При установке с бесплатным Apple ID переподпись выполняется раз в 7 дней прямо на iPhone по Wi-Fi через SideStore.
 - **Корпоративная подпись Ad Hoc / TestFlight ($99/год Apple Developer)**:
   - Добавьте секреты репозитория `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` и запустите workflow `Build IntraService Mobile iOS (.ipa)` с параметром `signing_mode = adhoc` или `appstore`.
 
 ---
 
-## Возможности (версия 2.13.2)
+## Возможности (версия 2.13.3)
 
+- **Приоритетное распознавание счётчика и S/N и база шаблонов расположения (`2.13.3`, Android, iOS, PWA)**:
+  - Строгая цепочка автозаполнения ЧБ/цветного счётчика и серийного номера: **Тест-лист -> Лист конфигурации -> АВР -> ручной ввод** с независимым дополнением по каждому полю и отображением источника.
+  - Распознавание произвольного расположения полей на тест-листах и листах конфигурации (строчные, табличные и вертикальные блоки) с автоматическим сохранением шаблонов по модели аппарата в базу данных.
 - **Улучшенная карточка заявки и фильтры разделов (`2.13.2`, Android, iOS, PWA)**:
   - Блок «Перенос срока» (СПВ) перенесён в прокручиваемую область карточки заявки - под «Информация о заявке» и над «Документы и фотоотчёт».
   - Восстановлены дополнительные вкладки фильтрации («В наблюдателях», «Закрытые», «Отклонена») для расширенных ролей.

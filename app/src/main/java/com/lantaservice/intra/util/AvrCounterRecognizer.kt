@@ -44,7 +44,9 @@ data class CounterParseResult(
 data class AvrDocumentOcrResult(
     val counter: CounterParseResult,
     val serialNumber: String? = null,
-    val counterBoxNormalized: NormalizedRect? = null
+    val counterBoxNormalized: NormalizedRect? = null,
+    val normalizedBoxes: List<NormalizedOcrBox> = emptyList(),
+    val clusteredLines: List<String> = emptyList()
 )
 
 data class OcrBoxLine(
@@ -462,6 +464,8 @@ object AvrCounterRecognizer {
         var bestCounter = CounterParseResult(null, CounterConfidence.NONE)
         var bestCounterBox: NormalizedRect? = null
         var bestSerial: String? = null
+        var bestNormalizedBoxes: List<NormalizedOcrBox> = emptyList()
+        var bestClusteredLines: List<String> = emptyList()
 
         // Pass 1: Standard OCR on prepared/flattened document image
         val inputImage = runCatching {
@@ -471,7 +475,11 @@ object AvrCounterRecognizer {
         val visionText = processInputImageOcr(inputImage)
         if (visionText != null) {
             val pass1 = extractDocumentFieldsFromBoxedLines(visionText.toOcrBoxLines(), imgW, imgH)
-            if (pass1.counter.confidence == CounterConfidence.HIGH) {
+            if (pass1.normalizedBoxes.isNotEmpty()) bestNormalizedBoxes = pass1.normalizedBoxes
+            if (pass1.clusteredLines.isNotEmpty()) bestClusteredLines = pass1.clusteredLines
+            if (pass1.counter.confidence == CounterConfidence.HIGH ||
+                (bestCounter.confidence == CounterConfidence.NONE && pass1.counter.confidence == CounterConfidence.MEDIUM)
+            ) {
                 bestCounter = pass1.counter
                 bestCounterBox = pass1.counterBoxNormalized
             }
@@ -479,7 +487,13 @@ object AvrCounterRecognizer {
                 bestSerial = pass1.serialNumber
             }
             if (bestCounter.confidence == CounterConfidence.HIGH && !bestSerial.isNullOrBlank()) {
-                return@withContext AvrDocumentOcrResult(bestCounter, bestSerial, bestCounterBox)
+                return@withContext AvrDocumentOcrResult(
+                    counter = bestCounter,
+                    serialNumber = bestSerial,
+                    counterBoxNormalized = bestCounterBox,
+                    normalizedBoxes = bestNormalizedBoxes,
+                    clusteredLines = bestClusteredLines
+                )
             }
         }
 
@@ -528,8 +542,12 @@ object AvrCounterRecognizer {
                             oriented.width,
                             oriented.height
                         )
-                        if (bestCounter.confidence != CounterConfidence.HIGH &&
-                            pass3.counter.confidence == CounterConfidence.HIGH
+                        if (pass3.normalizedBoxes.size >= bestNormalizedBoxes.size) {
+                            bestNormalizedBoxes = pass3.normalizedBoxes
+                            bestClusteredLines = pass3.clusteredLines
+                        }
+                        if ((bestCounter.confidence != CounterConfidence.HIGH && pass3.counter.confidence == CounterConfidence.HIGH) ||
+                            (bestCounter.confidence == CounterConfidence.NONE && pass3.counter.confidence == CounterConfidence.MEDIUM)
                         ) {
                             bestCounter = pass3.counter
                             bestCounterBox = pass3.counterBoxNormalized
@@ -544,7 +562,13 @@ object AvrCounterRecognizer {
             }
         }
 
-        AvrDocumentOcrResult(bestCounter, bestSerial, bestCounterBox)
+        AvrDocumentOcrResult(
+            counter = bestCounter,
+            serialNumber = bestSerial,
+            counterBoxNormalized = bestCounterBox,
+            normalizedBoxes = bestNormalizedBoxes,
+            clusteredLines = bestClusteredLines
+        )
     }
 
     private fun Text.toOcrBoxLines(): List<OcrBoxLine> {
@@ -642,6 +666,13 @@ object AvrCounterRecognizer {
                 }
                 break
             }
+            if (matchedCounter.confidence == CounterConfidence.NONE && parsed.confidence == CounterConfidence.MEDIUM) {
+                matchedCounter = parsed
+                val rowIdx = parsed.matchedRowIndex
+                if (rowIdx != null && rowIdx in rows.indices) {
+                    matchedRowBox = rows[rowIdx]
+                }
+            }
         }
 
         val counterBoxNormalized = if (matchedRowBox != null && imageWidth > 0 && imageHeight > 0) {
@@ -659,7 +690,15 @@ object AvrCounterRecognizer {
         val serial = rowSets.firstNotNullOfOrNull { rows ->
             EquipmentScanParser.extractLabeledSerialFromOcrLines(rows.map { it.text })
         }
-        return AvrDocumentOcrResult(matchedCounter, serial, counterBoxNormalized)
+        val normalizedBoxes = DocumentOcrLayoutEngine.normalizeBoxes(items, imageWidth, imageHeight)
+        val clusteredLines = (rowSets.firstOrNull() ?: fullRows).map { it.text }
+        return AvrDocumentOcrResult(
+            counter = matchedCounter,
+            serialNumber = serial,
+            counterBoxNormalized = counterBoxNormalized,
+            normalizedBoxes = normalizedBoxes,
+            clusteredLines = clusteredLines
+        )
     }
 
     /**

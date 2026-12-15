@@ -12,6 +12,8 @@ import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAppAuthResult
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.TicketItem
+import com.lantaservice.intra.util.OcrLayoutTemplate
+import com.lantaservice.intra.util.OcrLearningItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -473,6 +475,94 @@ class ManagerPortalClient(
                 })
             }.toString()
             postTelemetry(base, telemetryKey, "/api/telemetry/tickets", body)
+        }
+    }
+
+    suspend fun fetchOcrTemplates(
+        baseUrl: String,
+        telemetryKey: String,
+        printerModel: String,
+        docType: String = ""
+    ): List<OcrLayoutTemplate> = withContext(Dispatchers.IO) {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        if (base.isEmpty()) return@withContext emptyList()
+        runCatching {
+            val urlBuilder = "$base/api/ocr/templates".toHttpUrlOrNull()?.newBuilder()
+                ?: return@withContext emptyList()
+            if (printerModel.isNotBlank()) urlBuilder.addQueryParameter("model", printerModel.trim().take(160))
+            if (docType.isNotBlank()) urlBuilder.addQueryParameter("docType", docType.trim().uppercase())
+            urlBuilder.addQueryParameter("limit", "60")
+            val reqBuilder = Request.Builder().url(urlBuilder.build()).get()
+            if (telemetryKey.isNotBlank()) {
+                reqBuilder.header("X-Telemetry-Key", telemetryKey.trim())
+            }
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body?.string().orEmpty()
+                val root = json.parseToJsonElement(raw).jsonObject
+                val arr = root["templates"] as? JsonArray ?: return@use emptyList()
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val box = o["bbox"] as? JsonObject
+                    OcrLayoutTemplate(
+                        id = o.longVal("id"),
+                        modelKey = o.str("modelKey"),
+                        brandKey = o.str("brandKey"),
+                        docType = o.str("docType"),
+                        fieldType = o.str("fieldType"),
+                        anchorLabel = o.str("anchorLabel"),
+                        labelRel = o.str("labelRel").ifBlank { "INLINE" },
+                        bboxX = (box?.doubleValOrNull("x") ?: 0.0).toFloat(),
+                        bboxY = (box?.doubleValOrNull("y") ?: 0.0).toFloat(),
+                        bboxW = (box?.doubleValOrNull("w") ?: 0.0).toFloat(),
+                        bboxH = (box?.doubleValOrNull("h") ?: 0.0).toFloat(),
+                        confirmCount = o.intVal("confirmCount").coerceAtLeast(1),
+                        matchKind = o.str("matchKind").ifBlank { "global" }
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun sendOcrLearningBatch(
+        baseUrl: String,
+        telemetryKey: String,
+        login: String,
+        ticketId: Int,
+        printerModel: String,
+        items: List<OcrLearningItem>
+    ) = withContext(Dispatchers.IO) {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        if (base.isEmpty() || items.isEmpty()) return@withContext
+        runCatching {
+            val body = buildJsonObject {
+                put("login", login.trim().take(120))
+                put("ticketId", ticketId)
+                put("printerModel", printerModel.trim().take(160))
+                put("platform", "android")
+                put("appVersion", BuildConfig.VERSION_NAME)
+                put("items", buildJsonArray {
+                    items.take(24).forEach { it ->
+                        add(buildJsonObject {
+                            put("docType", it.docType)
+                            put("fieldType", it.fieldType)
+                            put("value", it.value.take(64))
+                            put("source", it.source.take(32))
+                            put("anchorLabel", it.anchorLabel.take(120))
+                            put("labelRel", it.labelRel.take(24))
+                            it.bbox?.let { b ->
+                                put("bbox", buildJsonObject {
+                                    put("x", b.left.toDouble())
+                                    put("y", b.top.toDouble())
+                                    put("w", (b.right - b.left).coerceAtLeast(0f).toDouble())
+                                    put("h", (b.bottom - b.top).coerceAtLeast(0f).toDouble())
+                                })
+                            }
+                        })
+                    }
+                })
+            }.toString()
+            postTelemetry(base, telemetryKey, "/api/ocr/learn", body)
         }
     }
 

@@ -540,6 +540,92 @@ final class ManagerPortalClient {
         await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
     }
 
+    func fetchOcrTemplates(baseUrl: String, telemetryKey: String, printerModel: String, docType: String = "") async -> [OcrLayoutTemplate] {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/ocr/templates") else { return [] }
+        var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: "60")]
+        let cleanModel = printerModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanModel.isEmpty {
+            query.append(URLQueryItem(name: "model", value: String(cleanModel.prefix(160))))
+        }
+        let cleanDoc = docType.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !cleanDoc.isEmpty {
+            query.append(URLQueryItem(name: "docType", value: cleanDoc))
+        }
+        comps.queryItems = query
+        guard let url = comps.url else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        if !telemetryKey.isEmpty {
+            req.setValue(telemetryKey, forHTTPHeaderField: "X-Telemetry-Key")
+        }
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = root["templates"] as? [[String: Any]] else {
+            return []
+        }
+        return arr.map { o in
+            let box = o["bbox"] as? [String: Any]
+            return OcrLayoutTemplate(
+                id: (o["id"] as? NSNumber)?.int64Value ?? 0,
+                modelKey: (o["modelKey"] as? String) ?? "",
+                brandKey: (o["brandKey"] as? String) ?? "",
+                docType: (o["docType"] as? String) ?? "",
+                fieldType: (o["fieldType"] as? String) ?? "",
+                anchorLabel: (o["anchorLabel"] as? String) ?? "",
+                labelRel: (o["labelRel"] as? String) ?? "INLINE",
+                bboxX: (box?["x"] as? NSNumber)?.doubleValue ?? 0,
+                bboxY: (box?["y"] as? NSNumber)?.doubleValue ?? 0,
+                bboxW: (box?["w"] as? NSNumber)?.doubleValue ?? 0,
+                bboxH: (box?["h"] as? NSNumber)?.doubleValue ?? 0,
+                confirmCount: max(1, (o["confirmCount"] as? NSNumber)?.intValue ?? 1),
+                matchKind: (o["matchKind"] as? String) ?? "global"
+            )
+        }
+    }
+
+    func sendOcrLearningBatch(
+        baseUrl: String,
+        telemetryKey: String,
+        login: String,
+        ticketId: Int,
+        printerModel: String,
+        items: [OcrLearningItem]
+    ) async {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, !items.isEmpty, let url = URL(string: "\(base)/api/ocr/learn") else { return }
+        let encodedItems: [[String: Any]] = items.prefix(24).map { it in
+            var dict: [String: Any] = [
+                "docType": it.docType,
+                "fieldType": it.fieldType,
+                "value": String(it.value.prefix(64)),
+                "source": String(it.source.prefix(32)),
+                "anchorLabel": String(it.anchorLabel.prefix(120)),
+                "labelRel": String(it.labelRel.prefix(24))
+            ]
+            if let b = it.bbox {
+                dict["bbox"] = [
+                    "x": b.left,
+                    "y": b.top,
+                    "w": max(0, b.right - b.left),
+                    "h": max(0, b.bottom - b.top)
+                ]
+            }
+            return dict
+        }
+        let payload: [String: Any] = [
+            "login": String(login.prefix(120)),
+            "ticketId": ticketId,
+            "printerModel": String(printerModel.prefix(160)),
+            "platform": "ios",
+            "appVersion": IntraConfig.appVersion,
+            "items": encodedItems
+        ]
+        await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
+    }
+
     private func postTelemetry(url: URL, telemetryKey: String, payload: [String: Any]) async {
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
         var req = URLRequest(url: url)

@@ -41,7 +41,14 @@ import {
   priorityDotClass,
   statusPillVariant
 } from './formatters.js';
-import { extractSerialFromLines, normalizePrinterSerial } from './ocrParsers.js';
+import {
+  OCR_DOC_PRIORITY,
+  buildOcrLearningItemsOnSave,
+  extractEnhancedOcrFields,
+  extractSerialFromLines,
+  normalizePrinterSerial,
+  resolvePriorityOcrFields
+} from './ocrParsers.js';
 import { StorageService } from './storage.js';
 import { TelemetryClient } from './telemetry.js';
 import {
@@ -153,6 +160,10 @@ const state = {
   serialSourceLabel: '',
   serialMatchesTicket: null,
   serialMatchNote: '',
+  ocrSnapshotsByKey: {},
+  ocrTemplates: [],
+  ocrAttemptedNoCounter: false,
+  lastManualCrop: null,
   noAccess: false,
   postponeDeadline: false,
   geoSnapshot: StorageService.loadLastGoodGeo(),
@@ -407,6 +418,7 @@ function showToast(text, kind = 'info') {
 
 const serverImageThumbCache = new Map();
 const serverOcrResultCache = new Map();
+const ocrTemplatesModelCache = new Map();
 
 function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
   const clean = normalizePrinterSerial(rawSerial || '');
@@ -819,6 +831,10 @@ async function openTicketDetail(taskId) {
   state.serverOcrSignature = '';
   state.serverOcrRunning = false;
   state.serverOcrCropTarget = null;
+  state.ocrSnapshotsByKey = {};
+  state.ocrTemplates = [];
+  state.ocrAttemptedNoCounter = false;
+  state.lastManualCrop = null;
   state.noAccess = false;
   state.postponeDeadline = false;
   state.isInfoExpanded = true;
@@ -923,8 +939,100 @@ async function reloadDetailPreservingEdits({ forceRefresh = false } = {}) {
       state.detailLoading = false;
       render();
       if (state.detail) {
+        prefetchOcrTemplatesForModel(state.detail?.customFieldsMeta?.deviceModel || '');
         runServerAttachmentsOcrIfNeeded(state.detail);
       }
+    }
+  }
+}
+
+async function prefetchOcrTemplatesForModel(rawModel) {
+  const model = String(rawModel || '').trim();
+  const key = model.toLowerCase() || '_generic_';
+  if (ocrTemplatesModelCache.has(key)) {
+    state.ocrTemplates = ocrTemplatesModelCache.get(key) || [];
+    return state.ocrTemplates;
+  }
+  const loaded = await TelemetryClient.fetchOcrTemplates({ printerModel: model });
+  if (loaded.length > 0) {
+    ocrTemplatesModelCache.set(key, loaded);
+    state.ocrTemplates = loaded;
+  }
+  return loaded;
+}
+
+async function ensureOcrTemplatesLoaded() {
+  if (Array.isArray(state.ocrTemplates) && state.ocrTemplates.length > 0) return state.ocrTemplates;
+  return prefetchOcrTemplatesForModel(state.detail?.customFieldsMeta?.deviceModel || '');
+}
+
+function ocrPriorityOf(docType) {
+  const idx = OCR_DOC_PRIORITY.indexOf(String(docType || '').toUpperCase());
+  return idx >= 0 ? idx : OCR_DOC_PRIORITY.length;
+}
+
+function shouldScanDocumentForPriority(docType) {
+  const dt = String(docType || '').toUpperCase();
+  if (dt === 'TEST_LIST') return true;
+  const resolved = resolvePriorityOcrFields(Object.values(state.ocrSnapshotsByKey || {}));
+  const myPrio = ocrPriorityOf(dt);
+  const bwNeed = !state.counterEditedByUser && (!resolved.bwCounter || ocrPriorityOf(resolved.bwCounter.docType) > myPrio);
+  const colorNeed = !state.colorCounterEditedByUser && (!resolved.colorCounter || ocrPriorityOf(resolved.colorCounter.docType) > myPrio);
+  const serialNeed = !state.serialEditedByUser && (!resolved.serialNumber || ocrPriorityOf(resolved.serialNumber.docType) > myPrio);
+  return bwNeed || colorNeed || serialNeed || dt === 'AVR';
+}
+
+function docSourceCode(docType) {
+  if (docType === 'TEST_LIST') return 'AUTO_TEST_LIST';
+  if (docType === 'CONFIG_LIST') return 'AUTO_CONFIG_LIST';
+  return 'AUTO_AVR';
+}
+
+function reconcileDocumentOcrFields() {
+  const snaps = Object.values(state.ocrSnapshotsByKey || {});
+  const resolved = resolvePriorityOcrFields(snaps);
+  const anyScanned = snaps.length > 0;
+
+  if (!state.counterEditedByUser) {
+    if (resolved.bwCounter?.match?.value) {
+      state.counterValue = TaskSaveValidator.normalizeCounterDigits(resolved.bwCounter.match.value);
+      state.counterSourceLabel = docSourceCode(resolved.bwCounter.docType);
+    } else {
+      const initBw = TaskSaveValidator.normalizeCounterDigits(state.detail?.customFieldsMeta?.initialBwCounter || '');
+      if (TaskSaveValidator.isValidCounter(initBw)) {
+        state.counterValue = initBw;
+        state.counterSourceLabel = 'SERVER_FIELD';
+      } else {
+        state.counterValue = '';
+        state.counterSourceLabel = '';
+      }
+    }
+  }
+  state.ocrAttemptedNoCounter = anyScanned && !TaskSaveValidator.isValidCounter(state.counterValue);
+
+  if (!state.colorCounterEditedByUser) {
+    if (resolved.colorCounter?.match?.value) {
+      state.colorCounterValue = TaskSaveValidator.normalizeCounterDigits(resolved.colorCounter.match.value);
+      state.showColorCounter = true;
+    } else {
+      const initCol = TaskSaveValidator.normalizeCounterDigits(state.detail?.customFieldsMeta?.initialColorCounter || '');
+      if (TaskSaveValidator.isValidCounter(initCol)) {
+        state.colorCounterValue = initCol;
+        state.showColorCounter = true;
+      } else {
+        state.colorCounterValue = '';
+      }
+    }
+  }
+
+  if (!state.serialEditedByUser) {
+    if (resolved.serialNumber?.match?.value) {
+      updateSerialWithTicketCheck(resolved.serialNumber.match.value, docSourceCode(resolved.serialNumber.docType));
+    } else {
+      state.serialNumber = '';
+      state.serialSourceLabel = '';
+      state.serialMatchesTicket = null;
+      state.serialMatchNote = '';
     }
   }
 }
@@ -952,13 +1060,10 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
 
   if (serverOcrResultCache.has(sig)) {
     const cached = serverOcrResultCache.get(sig);
-    if (cached?.counter && !state.counterValue && !state.counterEditedByUser) {
-      state.counterValue = cached.counter;
-      state.counterSourceLabel = cached.counterSource || 'AUTO';
+    for (const snap of (cached?.snapshots || [])) {
+      state.ocrSnapshotsByKey[snap.key] = snap;
     }
-    if (cached?.serial && !state.serialNumber && !state.serialEditedByUser) {
-      updateSerialWithTicketCheck(cached.serial, cached.serialSource || 'AUTO_AVR');
-    }
+    reconcileDocumentOcrFields();
     if (cached?.cropTarget && !state.serverOcrCropTarget) {
       state.serverOcrCropTarget = cached.cropTarget;
     }
@@ -969,16 +1074,12 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
   state.serverOcrRunning = true;
   render();
 
-  let bestCounter = '';
-  let bestCounterSource = '';
-  let bestSerial = '';
-  let bestSerialSource = '';
+  const collectedSnaps = [];
   try {
+    const templates = await ensureOcrTemplatesLoaded();
     for (const { docType, att } of orderedDocs) {
       if (state.currentTaskId !== detail.id) break;
-      const stillNeedCounter = !state.counterValue && !state.counterEditedByUser;
-      const stillNeedSerial = !state.serialNumber && !state.serialEditedByUser;
-      if (!stillNeedCounter && !stillNeedSerial) break;
+      if (!shouldScanDocumentForPriority(docType) && state.serverOcrCropTarget) continue;
 
       let blob;
       try {
@@ -998,29 +1099,22 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
       const res = await runAvrOcrAnalysis(blob);
       if (state.currentTaskId !== detail.id) break;
 
-      const sourceCode = docType === 'TEST_LIST'
-        ? 'AUTO_TEST_LIST'
-        : (docType === 'CONFIG_LIST' ? 'AUTO_CONFIG_LIST' : 'AUTO');
-
-      if (res?.counter?.value && !state.counterValue && !state.counterEditedByUser) {
-        state.counterValue = TaskSaveValidator.normalizeCounterDigits(res.counter.value);
-        state.counterSourceLabel = sourceCode;
-        bestCounter = state.counterValue;
-        bestCounterSource = sourceCode;
-      }
-      if (res?.serial?.serialNumber && !state.serialNumber && !state.serialEditedByUser) {
-        const sSrc = sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode;
-        updateSerialWithTicketCheck(res.serial.serialNumber, sSrc);
-        bestSerial = state.serialNumber;
-        bestSerialSource = sSrc;
-      }
+      const snap = extractEnhancedOcrFields({
+        key: `srv_${att.id}`,
+        normalizedBoxes: res?.normalizedBoxes || [],
+        clusteredLines: res?.lines || [],
+        baseCounter: res?.counter || null,
+        baseSerial: res?.serial || null,
+        docType,
+        templates
+      });
+      state.ocrSnapshotsByKey[snap.key] = snap;
+      collectedSnaps.push(snap);
+      reconcileDocumentOcrFields();
     }
-    if (bestCounter || bestSerial || state.serverOcrCropTarget) {
+    if (collectedSnaps.length > 0 || state.serverOcrCropTarget) {
       serverOcrResultCache.set(sig, {
-        counter: bestCounter,
-        counterSource: bestCounterSource,
-        serial: bestSerial,
-        serialSource: bestSerialSource,
+        snapshots: collectedSnaps,
         cropTarget: state.serverOcrCropTarget
       });
     }
@@ -1086,7 +1180,7 @@ function triggerPhotoInput({ preferCamera = true, preselectedType = null }) {
     if (files.length > 1 && preselectedType) {
       showToast(`Обработка фото (${files.length})...`, 'info');
       const meta = PHOTO_DOC_TYPES[preselectedType];
-      const needOcr = preselectedType === 'AVR' || !state.counterValue || !state.serialNumber;
+      const needOcr = shouldScanDocumentForPriority(preselectedType);
       let firstOcrId = null;
       for (const file of files) {
         try {
@@ -1166,7 +1260,7 @@ async function confirmPhotoReviewModal() {
 
   const meta = PHOTO_DOC_TYPES[docType];
   const photoId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const shouldRunOcr = docType === 'AVR' || !state.counterValue || !state.serialNumber;
+  const shouldRunOcr = shouldScanDocumentForPriority(docType);
   const entry = {
     id: photoId,
     blob,
@@ -1214,28 +1308,40 @@ async function runOcrForDocumentPhoto(photoId, { promptManualIfMissing = false }
   if (promptManualIfMissing) {
     showToast('Распознавание счётчика и S/N...', 'info');
   }
+  const templates = await ensureOcrTemplatesLoaded();
   const res = await runAvrOcrAnalysis(photo.blob);
   const target = state.pendingPhotos.find((p) => p.id === photoId);
   if (target) target.ocrRunning = false;
 
-  const sourceCode = photo.documentType === 'TEST_LIST'
-    ? 'AUTO_TEST_LIST'
-    : (photo.documentType === 'CONFIG_LIST' ? 'AUTO_CONFIG_LIST' : 'AUTO');
+  const prevBw = state.counterValue;
+  const prevColor = state.colorCounterValue;
+  const prevSn = state.serialNumber;
+  const snap = extractEnhancedOcrFields({
+    key: photoId,
+    normalizedBoxes: res?.normalizedBoxes || [],
+    clusteredLines: res?.lines || [],
+    baseCounter: res?.counter || null,
+    baseSerial: res?.serial || null,
+    docType: photo.documentType,
+    templates
+  });
+  state.ocrSnapshotsByKey[photoId] = snap;
+  reconcileDocumentOcrFields();
 
-  if (res.counter?.value && !state.counterValue) {
-    state.counterValue = TaskSaveValidator.normalizeCounterDigits(res.counter.value);
-    state.counterSourceLabel = sourceCode;
+  if (state.counterValue && state.counterValue !== prevBw) {
     showToast(`Распознан счётчик (${docLabel}): ${groupThousands(state.counterValue)}`, 'success');
   }
-  if (res.serial?.serialNumber && !state.serialNumber) {
-    updateSerialWithTicketCheck(res.serial.serialNumber, sourceCode === 'AUTO' ? 'AUTO_AVR' : sourceCode);
+  if (state.colorCounterValue && state.colorCounterValue !== prevColor) {
+    showToast(`Распознан цветной счётчик (${docLabel}): ${groupThousands(state.colorCounterValue)}`, 'success');
+  }
+  if (state.serialNumber && state.serialNumber !== prevSn) {
     showToast(`Распознан S/N (${docLabel}): ${state.serialNumber}`, 'success');
   }
   render();
 
   if (promptManualIfMissing && !state.counterValue && !isSkipTestAndCounter()) {
     if (!res.offline) {
-      openManualCounterModal('Автоматически не найден счётчик. Введите вручную или выделите область.');
+      openManualCounterModal('Не удалось автоматически распознать счётчик по тест-листу, листу конфигурации и АВР. Введите вручную или выделите область.');
     } else {
       openManualCounterModal('Офлайн-режим: введите счётчик копий вручную.');
     }
@@ -1516,6 +1622,24 @@ async function handleSaveTicket() {
     });
 
     await refreshOutboxState();
+    const learnedOcrItems = buildOcrLearningItemsOnSave({
+      snapshots: Object.values(state.ocrSnapshotsByKey || {}),
+      finalBwCounter: state.counterValue,
+      finalColorCounter: state.colorCounterValue,
+      finalSerial: state.serialNumber,
+      manualCropRect: state.lastManualCrop?.rect || null,
+      manualCropDocType: state.lastManualCrop?.docType || null
+    });
+    if (learnedOcrItems.length > 0) {
+      const modelStr = detail?.customFieldsMeta?.deviceModel || '';
+      TelemetryClient.learnOcrLayouts({
+        login: repo.session?.login || '',
+        ticketId: detail.id,
+        printerModel: modelStr,
+        items: learnedOcrItems
+      });
+      ocrTemplatesModelCache.delete(modelStr.trim().toLowerCase() || '_generic_');
+    }
     TelemetryClient.logEvent({
       eventType: result.deferred ? 'TICKET_DEFERRED' : 'TICKET_SAVE',
       login: repo.session?.login || '',
@@ -2129,12 +2253,14 @@ function renderPhotoCategoryBlock(docKey, d) {
       : state.counterSourceLabel === 'SERVER_FIELD'
         ? 'Загружен из заявки'
         : state.counterSourceLabel === 'AUTO_TEST_LIST'
-          ? 'Распознан на тест-листе'
+          ? 'Распознан по тест-листу'
           : state.counterSourceLabel === 'AUTO_CONFIG_LIST'
-            ? 'Распознан на листе конфигурации'
-            : state.counterSourceLabel === 'AUTO'
-              ? 'Автоматически распознан по документам'
-              : 'Указано инженером вручную';
+            ? 'Распознан по листу конфигурации'
+            : (state.counterSourceLabel === 'AUTO_AVR' || state.counterSourceLabel === 'AUTO')
+              ? 'Распознан по АВР'
+              : state.counterSourceLabel === 'CROP'
+                ? 'Распознан по выделенной области'
+                : 'Указано инженером вручную';
     extrasHtml = `
       <div class="avr-metric-banner ${hasCounter ? 'ok' : 'warn'}" id="avr-counter-banner" role="button" tabindex="0">
         <div class="avr-metric-top">
@@ -2142,7 +2268,11 @@ function renderPhotoCategoryBlock(docKey, d) {
             <span class="avr-metric-label">${state.showColorCounter ? 'Чёрно-белый счётчик' : 'Счётчик копий'}</span>
             <div class="avr-metric-value">${state.serverOcrRunning && !hasCounter ? 'Поиск...' : (hasCounter ? esc(groupThousands(state.counterValue)) : 'Не указан')}</div>
             <div class="avr-metric-sub">
-              ${hasCounter || state.serverOcrRunning ? counterSourceSub : 'Определится по тест-листу, ЛК или АВР, либо нажмите для ввода'}
+              ${hasCounter || state.serverOcrRunning
+                ? counterSourceSub
+                : (state.ocrAttemptedNoCounter
+                    ? 'Не распознан по тест-листу, ЛК и АВР - введите вручную'
+                    : 'Проверка: Тест-лист -> Лист конфигурации -> АВР (или вручную)')}
             </div>
           </div>
           <div class="avr-metric-actions">
@@ -3014,8 +3144,11 @@ function renderModal() {
       const recognized = await recognizeCounterInCropRect(m.photoBlob, m.rect);
       m.recognizing = false;
       if (recognized) {
+        state.counterEditedByUser = true;
         state.counterValue = TaskSaveValidator.normalizeCounterDigits(recognized);
         state.counterSourceLabel = 'CROP';
+        state.ocrAttemptedNoCounter = false;
+        state.lastManualCrop = { rect: { ...m.rect }, docType: m.docType || 'AVR' };
         state.modal = null;
         renderModal();
         render();
@@ -3556,6 +3689,8 @@ function bindEvents() {
         if (idx >= 0) {
           URL.revokeObjectURL(state.pendingPhotos[idx].url);
           state.pendingPhotos.splice(idx, 1);
+          delete state.ocrSnapshotsByKey[id];
+          reconcileDocumentOcrFields();
           render();
         }
       });
@@ -3591,8 +3726,12 @@ function bindEvents() {
         const nextType = order[(order.indexOf(p.documentType) + 1) % order.length];
         p.documentType = nextType;
         p.nameWithoutExt = PhotoDocumentTypeLock.renamePrefix(p.nameWithoutExt, nextType);
+        if (state.ocrSnapshotsByKey[p.id]) {
+          state.ocrSnapshotsByKey[p.id] = { ...state.ocrSnapshotsByKey[p.id], docType: nextType };
+          reconcileDocumentOcrFields();
+        }
         render();
-        if (nextType === 'AVR' || !state.counterValue || !state.serialNumber) {
+        if (shouldScanDocumentForPriority(nextType)) {
           runOcrForDocumentPhoto(p.id, { promptManualIfMissing: nextType === 'AVR' });
         }
       });

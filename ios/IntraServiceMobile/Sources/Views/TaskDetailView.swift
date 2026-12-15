@@ -12,14 +12,12 @@ struct TaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     private struct CachedServerOcrResult {
-        let counter: String
-        let counterSource: String
-        let serial: String
-        let roi: NormalizedCounterRect?
+        let snapshots: [DocumentOcrSnapshot]
         let cropImage: UIImage?
     }
 
     @MainActor private static var serverOcrCache: [String: CachedServerOcrResult] = [:]
+    @MainActor private static var ocrTemplatesCache: [String: [OcrLayoutTemplate]] = [:]
 
     @State private var detail: TicketDetail?
     @State private var isLoading = true
@@ -40,6 +38,9 @@ struct TaskDetailView: View {
     @State private var serverOcrSignature = ""
     @State private var isServerOcrRunning = false
     @State private var serverOcrCropImage: UIImage? = nil
+    @State private var ocrSnapshotsByKey: [String: DocumentOcrSnapshot] = [:]
+    @State private var ocrTemplates: [OcrLayoutTemplate] = []
+    @State private var ocrAttemptedNoCounter = false
     @State private var noAccess = false
     @State private var postponeDeadline = false
     @State private var geoSnapshot: GeoAddressSnapshot?
@@ -1055,6 +1056,8 @@ struct TaskDetailView: View {
                                     }
                                     Button {
                                         pendingPhotos.removeAll { $0.id == p.id }
+                                        ocrSnapshotsByKey.removeValue(forKey: p.id)
+                                        reconcileDocumentOcrFields()
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .foregroundColor(IntraColors.errorRed)
@@ -1132,13 +1135,17 @@ struct TaskDetailView: View {
             if valid {
                 switch counterSourceLabel {
                 case "SERVER_FIELD": return "Загружен из заявки"
-                case "AUTO_TEST_LIST": return "Распознан на тест-листе"
-                case "AUTO_CONFIG_LIST": return "Распознан на листе конфигурации"
-                case "AUTO": return "Автоматически распознан по документам"
+                case "AUTO_TEST_LIST": return "Распознан по тест-листу"
+                case "AUTO_CONFIG_LIST": return "Распознан по листу конфигурации"
+                case "AUTO_AVR", "AUTO": return "Распознан по АВР"
+                case "CROP": return "Распознан по выделенной области"
                 default: return "Указано инженером"
                 }
             }
-            return isOptional ? "Необязательно (нет доступа)" : "Определится по тест-листу, ЛК или АВР, либо нажмите для ввода"
+            if isOptional { return "Необязательно (нет доступа)" }
+            return ocrAttemptedNoCounter
+                ? "Не распознан по тест-листу, ЛК и АВР - введите вручную"
+                : "Проверка: Тест-лист -> Лист конфигурации -> АВР (или вручную)"
         }()
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -1590,6 +1597,7 @@ struct TaskDetailView: View {
                 }
             }
             isLoading = false
+            Task { await prefetchOcrTemplates(for: loaded.customFieldsMeta.deviceModel) }
             runServerAttachmentsOcrIfNeeded(for: loaded)
         } catch {
             loadError = error.localizedDescription
@@ -1618,32 +1626,115 @@ struct TaskDetailView: View {
             createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
         )
         pendingPhotos.append(entry)
-        if docType == .avr || counterValue.isEmpty || serialNumber.isEmpty {
-            runDocumentOcr(on: image, docType: docType, promptManualIfMissing: docType == .avr)
+        if shouldScanDocumentForPriority(docType) {
+            runDocumentOcr(on: image, photoKey: entry.id, docType: docType, promptManualIfMissing: docType == .avr)
         }
     }
 
-    private func runDocumentOcr(on image: UIImage, docType: PhotoDocumentType, promptManualIfMissing: Bool) {
-        let sourceLabel: String = {
-            switch docType {
-            case .testList: return "AUTO_TEST_LIST"
-            case .configList: return "AUTO_CONFIG_LIST"
-            case .avr: return "AUTO"
-            }
-        }()
-        Task {
-            let res = await AvrVisionRecognizer.recognizeAvrDocument(image: image)
+    private func prefetchOcrTemplates(for rawModel: String) async {
+        let model = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheKey = model.lowercased().isEmpty ? "_generic_" : model.lowercased()
+        let cached: [OcrLayoutTemplate]? = await MainActor.run { Self.ocrTemplatesCache[cacheKey] }
+        if let cached, !cached.isEmpty {
+            await MainActor.run { ocrTemplates = cached }
+            return
+        }
+        let portalUrl = repository.getPortalBaseUrl()
+        guard !portalUrl.isEmpty else { return }
+        let loaded = await repository.portalClient.fetchOcrTemplates(
+            baseUrl: portalUrl,
+            telemetryKey: repository.getTelemetryKey(),
+            printerModel: model
+        )
+        if !loaded.isEmpty {
             await MainActor.run {
-                if docType == .avr {
-                    detectedCounterRoi = res.roi
+                Self.ocrTemplatesCache[cacheKey] = loaded
+                ocrTemplates = loaded
+            }
+        }
+    }
+
+    private func ensureOcrTemplatesLoaded() async -> [OcrLayoutTemplate] {
+        let existing = await MainActor.run { ocrTemplates }
+        if !existing.isEmpty { return existing }
+        let model = await MainActor.run { detail?.customFieldsMeta.deviceModel ?? "" }
+        await prefetchOcrTemplates(for: model)
+        return await MainActor.run { ocrTemplates }
+    }
+
+    private func shouldScanDocumentForPriority(_ docType: PhotoDocumentType) -> Bool {
+        if docType == .testList { return true }
+        let resolved = DocumentOcrLayoutEngine.resolvePriorityFields(Array(ocrSnapshotsByKey.values))
+        let myPrio = DocumentOcrLayoutEngine.priorityOf(docType)
+        let bwNeed = !counterEditedByUser && (resolved.bwCounter == nil || DocumentOcrLayoutEngine.priorityOf(resolved.bwCounter!.0) > myPrio)
+        let colorNeed = !colorCounterEditedByUser && (resolved.colorCounter == nil || DocumentOcrLayoutEngine.priorityOf(resolved.colorCounter!.0) > myPrio)
+        let serialNeed = !serialEditedByUser && (resolved.serialNumber == nil || DocumentOcrLayoutEngine.priorityOf(resolved.serialNumber!.0) > myPrio)
+        return bwNeed || colorNeed || serialNeed || docType == .avr
+    }
+
+    @MainActor
+    private func reconcileDocumentOcrFields() {
+        let resolved = DocumentOcrLayoutEngine.resolvePriorityFields(Array(ocrSnapshotsByKey.values))
+        let anyScanned = !ocrSnapshotsByKey.isEmpty
+
+        if !counterEditedByUser {
+            if let bw = resolved.bwCounter {
+                counterValue = bw.1.value
+                counterSourceLabel = DocumentOcrLayoutEngine.sourceLabelKey(bw.0)
+                if let box = bw.1.bbox { detectedCounterRoi = box }
+            } else if let initBw = detail?.customFieldsMeta.initialBwCounter,
+                      TaskSaveValidator.isValidCounter(TaskSaveValidator.normalizeCounterDigits(initBw)) {
+                counterValue = TaskSaveValidator.normalizeCounterDigits(initBw)
+                counterSourceLabel = "SERVER_FIELD"
+            } else {
+                counterValue = ""
+                counterSourceLabel = ""
+            }
+        }
+        ocrAttemptedNoCounter = anyScanned && counterValue.isEmpty
+
+        if !colorCounterEditedByUser {
+            if let col = resolved.colorCounter {
+                colorCounterValue = col.1.value
+                showColorCounter = true
+            } else if let initCol = detail?.customFieldsMeta.initialColorCounter,
+                      TaskSaveValidator.isValidCounter(TaskSaveValidator.normalizeCounterDigits(initCol)) {
+                colorCounterValue = TaskSaveValidator.normalizeCounterDigits(initCol)
+                showColorCounter = true
+            } else {
+                colorCounterValue = ""
+            }
+        }
+
+        if !serialEditedByUser {
+            if let sn = resolved.serialNumber {
+                serialNumber = sn.1.value
+            } else {
+                serialNumber = ""
+            }
+        }
+    }
+
+    private func runDocumentOcr(on image: UIImage, photoKey: String, docType: PhotoDocumentType, promptManualIfMissing: Bool) {
+        Task {
+            let templates = await ensureOcrTemplatesLoaded()
+            let res = await AvrVisionRecognizer.recognizeDocumentFull(image: image)
+            let snap = DocumentOcrLayoutEngine.extractEnhancedFields(
+                key: photoKey,
+                normalizedBoxes: res.normalizedBoxes,
+                clusteredLines: res.clusteredLines,
+                baseCounter: res.counter,
+                baseCounterBox: res.roi,
+                baseSerial: res.serial?.serialNumber,
+                docType: docType,
+                templates: templates
+            )
+            await MainActor.run {
+                if docType == .avr, let roi = res.roi {
+                    detectedCounterRoi = roi
                 }
-                if let val = res.counter.value, counterValue.isEmpty {
-                    counterValue = TaskSaveValidator.normalizeCounterDigits(val)
-                    counterSourceLabel = sourceLabel
-                }
-                if let sn = res.serial?.serialNumber, serialNumber.isEmpty {
-                    serialNumber = sn
-                }
+                ocrSnapshotsByKey[photoKey] = snap
+                reconcileDocumentOcrFields()
                 if promptManualIfMissing && counterValue.isEmpty && !isSkipTestListAndCounter(detail) {
                     manualCounterDraft = ""
                     showManualCounterAlert = true
@@ -1659,9 +1750,20 @@ struct TaskDetailView: View {
         let nextType = all[(curIdx + 1) % all.count]
         pendingPhotos[idx].documentType = nextType
         pendingPhotos[idx].nameWithoutExt = PhotoDocumentTypeLock.renamePrefix(pendingPhotos[idx].nameWithoutExt, to: nextType)
-        if (nextType == .avr || counterValue.isEmpty || serialNumber.isEmpty),
+        if let existing = ocrSnapshotsByKey[photoId] {
+            ocrSnapshotsByKey[photoId] = DocumentOcrSnapshot(
+                key: existing.key,
+                docType: nextType,
+                bwCounter: existing.bwCounter,
+                colorCounter: existing.colorCounter,
+                serialNumber: existing.serialNumber,
+                normalizedBoxes: existing.normalizedBoxes
+            )
+            reconcileDocumentOcrFields()
+        }
+        if shouldScanDocumentForPriority(nextType),
            let img = UIImage(contentsOfFile: pendingPhotos[idx].fileURL.path) {
-            runDocumentOcr(on: img, docType: nextType, promptManualIfMissing: nextType == .avr)
+            runDocumentOcr(on: img, photoKey: photoId, docType: nextType, promptManualIfMissing: nextType == .avr)
         }
     }
 
@@ -1757,6 +1859,37 @@ struct TaskDetailView: View {
                     numericCustomFieldKeys: cfPayload.numericFieldKeys,
                     extraCustomFieldsCommentLines: cfPayload.humanFallbackLines
                 )
+                let learnedSnaps = await MainActor.run { Array(ocrSnapshotsByKey.values) }
+                let learnedBw = await MainActor.run { counterValue }
+                let learnedColor = await MainActor.run { colorCounterValue }
+                let learnedSn = await MainActor.run { serialNumber }
+                let learningItems = DocumentOcrLayoutEngine.buildLearningItemsOnSave(
+                    snapshots: learnedSnaps,
+                    finalBwCounter: learnedBw,
+                    finalColorCounter: learnedColor,
+                    finalSerial: learnedSn
+                )
+                if !learningItems.isEmpty {
+                    let portalUrl = repository.getPortalBaseUrl()
+                    let telKey = repository.getTelemetryKey()
+                    let login = repository.currentSession?.login ?? ""
+                    let model = d.customFieldsMeta.deviceModel
+                    let tid = taskId
+                    Task.detached(priority: .utility) {
+                        await repository.portalClient.sendOcrLearningBatch(
+                            baseUrl: portalUrl,
+                            telemetryKey: telKey,
+                            login: login,
+                            ticketId: tid,
+                            printerModel: model,
+                            items: learningItems
+                        )
+                    }
+                    let ck = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    await MainActor.run {
+                        Self.ocrTemplatesCache.removeValue(forKey: ck.isEmpty ? "_generic_" : ck)
+                    }
+                }
                 await MainActor.run {
                     isSaving = false
                     onSavedSwitchToCompleted(res.movedToRepairedTab)
@@ -1834,14 +1967,10 @@ struct TaskDetailView: View {
         let sig = "\(loaded.id)|\(orderedDocs.map { $0.1.id }.joined(separator: ","))"
         if let cached = Self.serverOcrCache[sig] {
             serverOcrSignature = sig
-            if !cached.counter.isEmpty && counterValue.isEmpty && !counterEditedByUser {
-                counterValue = cached.counter
-                counterSourceLabel = cached.counterSource
-                if detectedCounterRoi == nil { detectedCounterRoi = cached.roi }
+            for snap in cached.snapshots {
+                ocrSnapshotsByKey[snap.key] = snap
             }
-            if !cached.serial.isEmpty && serialNumber.isEmpty && !serialEditedByUser {
-                serialNumber = cached.serial
-            }
+            reconcileDocumentOcrFields()
             if serverOcrCropImage == nil, let crop = cached.cropImage {
                 serverOcrCropImage = crop
             }
@@ -1852,10 +1981,8 @@ struct TaskDetailView: View {
         isServerOcrRunning = true
 
         Task {
-            var foundCounter = ""
-            var foundCounterSource = ""
-            var foundSerial = ""
-            var foundRoi: NormalizedCounterRect? = nil
+            let templates = await ensureOcrTemplatesLoaded()
+            var collectedSnaps: [DocumentOcrSnapshot] = []
             var foundCrop: UIImage? = nil
             defer {
                 Task { @MainActor in
@@ -1863,10 +1990,8 @@ struct TaskDetailView: View {
                 }
             }
             for (dt, att) in orderedDocs {
-                let shouldContinue = await MainActor.run {
-                    (counterValue.isEmpty && !counterEditedByUser) || (serialNumber.isEmpty && !serialEditedByUser)
-                }
-                if !shouldContinue { break }
+                let shouldScan = await MainActor.run { shouldScanDocumentForPriority(dt) }
+                if !shouldScan && foundCrop != nil { continue }
 
                 guard let data = try? await repository.api.downloadTaskFile(fileId: att.id),
                       let img = UIImage(data: data) else { continue }
@@ -1880,39 +2005,26 @@ struct TaskDetailView: View {
                     }
                 }
 
-                let res = await AvrVisionRecognizer.recognizeAvrDocument(image: img)
-                let srcLabel: String = {
-                    switch dt {
-                    case .testList: return "AUTO_TEST_LIST"
-                    case .configList: return "AUTO_CONFIG_LIST"
-                    case .avr: return "AUTO"
-                    }
-                }()
-                if let val = res.counter.value, foundCounter.isEmpty {
-                    foundCounter = TaskSaveValidator.normalizeCounterDigits(val)
-                    foundCounterSource = srcLabel
-                    foundRoi = res.roi
-                }
-                if let sn = res.serial?.serialNumber, foundSerial.isEmpty {
-                    foundSerial = sn
-                }
+                let res = await AvrVisionRecognizer.recognizeDocumentFull(image: img)
+                let snap = DocumentOcrLayoutEngine.extractEnhancedFields(
+                    key: "srv_\(att.id)",
+                    normalizedBoxes: res.normalizedBoxes,
+                    clusteredLines: res.clusteredLines,
+                    baseCounter: res.counter,
+                    baseCounterBox: res.roi,
+                    baseSerial: res.serial?.serialNumber,
+                    docType: dt,
+                    templates: templates
+                )
+                collectedSnaps.append(snap)
                 await MainActor.run {
-                    if let val = res.counter.value, counterValue.isEmpty && !counterEditedByUser {
-                        counterValue = TaskSaveValidator.normalizeCounterDigits(val)
-                        counterSourceLabel = srcLabel
-                        detectedCounterRoi = res.roi
-                    }
-                    if let sn = res.serial?.serialNumber, serialNumber.isEmpty && !serialEditedByUser {
-                        serialNumber = sn
-                    }
+                    ocrSnapshotsByKey[snap.key] = snap
+                    reconcileDocumentOcrFields()
                 }
             }
-            if !foundCounter.isEmpty || !foundSerial.isEmpty || foundCrop != nil {
+            if !collectedSnaps.isEmpty || foundCrop != nil {
                 let cachedEntry = CachedServerOcrResult(
-                    counter: foundCounter,
-                    counterSource: foundCounterSource,
-                    serial: foundSerial,
-                    roi: foundRoi,
+                    snapshots: collectedSnaps,
                     cropImage: foundCrop
                 )
                 await MainActor.run {

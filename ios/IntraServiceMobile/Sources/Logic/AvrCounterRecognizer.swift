@@ -487,11 +487,27 @@ enum AvrCounterParser {
 
 enum AvrVisionRecognizer {
     static func recognizeAvrDocument(image: UIImage) async -> (counter: CounterParseResult, serial: SerialScanResult?, roi: NormalizedCounterRect?) {
+        let full = await recognizeDocumentFull(image: image)
+        return (full.counter, full.serial, full.roi)
+    }
+
+    static func recognizeDocumentFull(image: UIImage) async -> (
+        counter: CounterParseResult,
+        serial: SerialScanResult?,
+        roi: NormalizedCounterRect?,
+        normalizedBoxes: [NormalizedOcrBox],
+        clusteredLines: [String]
+    ) {
         guard let cgImage = image.cgImage else {
-            return (CounterParseResult(value: nil, confidence: .none, matchedLine: nil, matchedRowIndex: nil), nil, nil)
+            return (CounterParseResult(value: nil, confidence: .none, matchedLine: nil, matchedRowIndex: nil), nil, nil, [], [])
         }
         let boxes = await runVisionTextRecognition(cgImage: cgImage, orientation: cgImagePropertyOrientation(from: image.imageOrientation))
-        return AvrCounterParser.evaluateBoxSets(boxes, imageWidth: CGFloat(cgImage.width), imageHeight: CGFloat(cgImage.height))
+        let w = CGFloat(cgImage.width)
+        let h = CGFloat(cgImage.height)
+        let base = AvrCounterParser.evaluateBoxSets(boxes, imageWidth: w, imageHeight: h)
+        let normBoxes = DocumentOcrLayoutEngine.normalizeBoxes(boxes, imageWidth: w, imageHeight: h)
+        let clustered = AvrCounterParser.clusterBoxesIntoRows(boxes).map(\.text)
+        return (base.counter, base.serial, base.roi, normBoxes, clustered)
     }
 
     static func recognizeDigitsInCropRect(image: UIImage, normalizedRect: CGRect) async -> String? {

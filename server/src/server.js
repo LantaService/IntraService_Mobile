@@ -20,7 +20,7 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.13.2';
+const SERVER_API_VERSION = '2.13.3';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const TEST_DUMMY_LOGINS = ['podrt', 'testsc'];
 
@@ -472,6 +472,32 @@ export function createPortalServer(options = {}) {
         }
         const count = db.replaceEngineerTickets(body || {});
         sendJson(req, res, 200, { ok: true, count });
+        return;
+      }
+
+      // Self-learning OCR layout templates & extraction persistence (Test-List / Config-List / AVR)
+      if (method === 'GET' && pathname === '/api/ocr/templates') {
+        if (!checkTelemetryKey(req)) {
+          sendJson(req, res, 403, { error: 'Invalid telemetry key' });
+          return;
+        }
+        const result = db.queryOcrTemplates({
+          model: parsedUrl.searchParams.get('model') || '',
+          docType: parsedUrl.searchParams.get('docType') || '',
+          limit: parsedUrl.searchParams.get('limit') || '60'
+        });
+        sendJson(req, res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/ocr/learn') {
+        if (!checkTelemetryKey(req)) {
+          sendJson(req, res, 403, { error: 'Invalid telemetry key' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const saved = db.saveOcrLearningBatch(body || {});
+        sendJson(req, res, 200, { ok: true, ...saved });
         return;
       }
 

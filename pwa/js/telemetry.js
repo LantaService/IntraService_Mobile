@@ -146,6 +146,42 @@ class TelemetryClientImpl {
       tickets: compact
     });
   }
+
+  async fetchOcrTemplates({ printerModel = '', docType = '' } = {}) {
+    const baseUrl = resolveTelemetryBaseUrl();
+    if (!baseUrl || typeof fetch !== 'function') return [];
+    try {
+      const qs = new URLSearchParams();
+      if (printerModel) qs.set('model', String(printerModel).trim().slice(0, 160));
+      if (docType) qs.set('docType', String(docType).trim().toUpperCase());
+      qs.set('limit', '60');
+      const headers = {};
+      const tk = resolveTelemetryKey();
+      if (tk) headers['X-Telemetry-Key'] = tk;
+      const resp = await fetch(`${baseUrl}/api/ocr/templates?${qs.toString()}`, {
+        method: 'GET',
+        headers
+      });
+      if (!resp || !resp.ok) return [];
+      const data = await resp.json();
+      return Array.isArray(data?.templates) ? data.templates : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async learnOcrLayouts({ login = '', ticketId = null, printerModel = '', items = [] } = {}) {
+    const baseUrl = resolveTelemetryBaseUrl();
+    if (!baseUrl || !Array.isArray(items) || items.length === 0) return false;
+    return this._postJson('/api/ocr/learn', {
+      login: String(login || '').trim().slice(0, 120),
+      ticketId: ticketId != null ? Number(ticketId) : null,
+      printerModel: String(printerModel || '').trim().slice(0, 160),
+      platform: detectClientPlatform(),
+      appVersion: APP_VERSION,
+      items: items.slice(0, 24)
+    });
+  }
 }
 
 export const TelemetryClient = new TelemetryClientImpl();

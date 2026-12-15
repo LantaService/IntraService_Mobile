@@ -19,15 +19,19 @@ import com.lantaservice.intra.data.model.TicketDetail
 import com.lantaservice.intra.data.model.TicketPartItemRow
 import com.lantaservice.intra.data.model.TicketSaveResult
 import com.lantaservice.intra.data.model.WarehouseSelectionState
+import com.lantaservice.intra.data.repository.AuthState
 import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.data.storage.PendingOutboxEntry
 import com.lantaservice.intra.ui.components.ViewerPhoto
 import com.lantaservice.intra.util.AvrCounterRecognizer
+import com.lantaservice.intra.util.DocumentOcrLayoutEngine
+import com.lantaservice.intra.util.DocumentOcrSnapshot
 import com.lantaservice.intra.util.EnhanceMode
 import com.lantaservice.intra.util.EquipmentScanParser
 import com.lantaservice.intra.util.EquipmentScanResult
 import com.lantaservice.intra.util.ImageCompressor
 import com.lantaservice.intra.util.NormalizedRect
+import com.lantaservice.intra.util.OcrLayoutTemplate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -56,6 +60,9 @@ data class TaskDetailUiState(
     val showColorCounter: Boolean = false,
     val counterAutoDetected: Boolean = false,
     val counterFromServerField: Boolean = false,
+    val counterSourceLabel: String = "",
+    val colorCounterSourceLabel: String = "",
+    val ocrAttemptedNoCounter: Boolean = false,
     val detectedCounterRoi: NormalizedRect? = null,
     val serverOcrPhoto: PendingPhoto? = null,
     val isRecognizingCounter: Boolean = false,
@@ -151,6 +158,11 @@ class TaskDetailViewModel(
     private var serialEditedByUser = initialOutbox?.equipmentScan != null
     private var scannedServerAttachmentsKey: String? = null
     private var isServerOcrRunning = false
+    private val ocrSnapshotsByKey = LinkedHashMap<String, DocumentOcrSnapshot>()
+    @Volatile
+    private var ocrTemplates: List<OcrLayoutTemplate> = emptyList()
+    private var lastTemplatesModelKey: String = ""
+    private var lastManualCropInfo: Pair<PhotoDocumentType, NormalizedRect>? = null
 
     private val _uiState = MutableStateFlow(
         run {
@@ -259,6 +271,7 @@ class TaskDetailViewModel(
                         detail = detail
                     )
                 }
+                prefetchOcrTemplatesForModel(detail.customFieldsMeta.deviceModel)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -463,9 +476,158 @@ class TaskDetailViewModel(
         )
     }
 
+    private fun prefetchOcrTemplatesForModel(rawModel: String) {
+        val model = rawModel.trim()
+        val cacheKey = model.lowercase().ifBlank { "_generic_" }
+        ocrTemplatesCache[cacheKey]?.let {
+            ocrTemplates = it
+            lastTemplatesModelKey = cacheKey
+            return
+        }
+        if (lastTemplatesModelKey == cacheKey && ocrTemplates.isNotEmpty()) return
+        lastTemplatesModelKey = cacheKey
+        val portalUrl = repository.getPortalBaseUrl()
+        if (portalUrl.isBlank()) return
+        viewModelScope.launch {
+            val loaded = repository.portalClient.fetchOcrTemplates(
+                baseUrl = portalUrl,
+                telemetryKey = repository.getTelemetryKey(),
+                printerModel = model
+            )
+            if (loaded.isNotEmpty()) {
+                ocrTemplatesCache[cacheKey] = loaded
+                ocrTemplates = loaded
+            }
+        }
+    }
+
+    private suspend fun ensureOcrTemplatesLoaded(): List<OcrLayoutTemplate> {
+        if (ocrTemplates.isNotEmpty()) return ocrTemplates
+        val model = _uiState.value.detail?.customFieldsMeta?.deviceModel.orEmpty().trim()
+        val cacheKey = model.lowercase().ifBlank { "_generic_" }
+        ocrTemplatesCache[cacheKey]?.let {
+            ocrTemplates = it
+            return it
+        }
+        val portalUrl = repository.getPortalBaseUrl()
+        if (portalUrl.isBlank()) return emptyList()
+        val loaded = repository.portalClient.fetchOcrTemplates(
+            baseUrl = portalUrl,
+            telemetryKey = repository.getTelemetryKey(),
+            printerModel = model
+        )
+        if (loaded.isNotEmpty()) {
+            ocrTemplatesCache[cacheKey] = loaded
+            ocrTemplates = loaded
+        }
+        return loaded
+    }
+
+    private fun reconcileDocumentOcrFields() {
+        val resolved = DocumentOcrLayoutEngine.resolvePriorityFields(ocrSnapshotsByKey.values.toList())
+        val anyDocScanned = ocrSnapshotsByKey.isNotEmpty()
+        _uiState.update { st ->
+            val bwPair = resolved.bwCounter
+            val nextCounterValue: String
+            val nextCounterAuto: Boolean
+            val nextCounterFromServer: Boolean
+            val nextCounterSource: String
+            val nextCounterRoi: NormalizedRect?
+            if (counterEditedByUser) {
+                nextCounterValue = st.counterValue
+                nextCounterAuto = st.counterAutoDetected
+                nextCounterFromServer = st.counterFromServerField
+                nextCounterSource = st.counterSourceLabel
+                nextCounterRoi = st.detectedCounterRoi
+            } else if (bwPair != null) {
+                nextCounterValue = bwPair.second.value
+                nextCounterAuto = true
+                nextCounterFromServer = false
+                nextCounterSource = DocumentOcrLayoutEngine.sourceDisplayLabel(bwPair.first)
+                nextCounterRoi = bwPair.second.bbox ?: st.detectedCounterRoi
+            } else {
+                val initBw = st.detail?.customFieldsMeta?.initialBwCounter.orEmpty()
+                    .let(TaskSaveValidator::normalizeCounterDigits)
+                    .takeIf(TaskSaveValidator::isValidCounter)
+                if (initBw != null) {
+                    nextCounterValue = initBw
+                    nextCounterAuto = false
+                    nextCounterFromServer = true
+                    nextCounterSource = "Загружен из заявки"
+                    nextCounterRoi = st.detectedCounterRoi
+                } else {
+                    nextCounterValue = ""
+                    nextCounterAuto = false
+                    nextCounterFromServer = false
+                    nextCounterSource = ""
+                    nextCounterRoi = null
+                }
+            }
+
+            val colorPair = resolved.colorCounter
+            val nextColorValue: String
+            val nextShowColor: Boolean
+            val nextColorSource: String
+            if (colorCounterEditedByUser) {
+                nextColorValue = st.colorCounterValue
+                nextShowColor = st.showColorCounter
+                nextColorSource = st.colorCounterSourceLabel
+            } else if (colorPair != null) {
+                nextColorValue = colorPair.second.value
+                nextShowColor = true
+                nextColorSource = DocumentOcrLayoutEngine.sourceDisplayLabel(colorPair.first)
+            } else {
+                val initColor = st.detail?.customFieldsMeta?.initialColorCounter.orEmpty()
+                    .let(TaskSaveValidator::normalizeCounterDigits)
+                    .takeIf(TaskSaveValidator::isValidCounter)
+                nextColorValue = initColor.orEmpty()
+                nextShowColor = st.showColorCounter || !initColor.isNullOrBlank()
+                nextColorSource = if (!initColor.isNullOrBlank()) "Загружен из заявки" else ""
+            }
+
+            val serialPair = resolved.serialNumber
+            val nextSerial = if (serialEditedByUser) {
+                st.equipmentScan
+            } else if (serialPair != null) {
+                EquipmentScanParser.buildManualResult(
+                    modelName = "",
+                    serialNumber = serialPair.second.value,
+                    inventoryNumber = "",
+                    ticketText = st.detail?.serialSearchText().orEmpty(),
+                    rawSource = "${DocumentOcrLayoutEngine.shortSourceName(serialPair.first)} (OCR)"
+                ) ?: st.equipmentScan
+            } else {
+                null
+            }
+
+            st.copy(
+                counterValue = nextCounterValue,
+                counterAutoDetected = nextCounterAuto,
+                counterFromServerField = nextCounterFromServer,
+                counterSourceLabel = nextCounterSource,
+                ocrAttemptedNoCounter = anyDocScanned && nextCounterValue.isBlank(),
+                detectedCounterRoi = nextCounterRoi,
+                colorCounterValue = nextColorValue,
+                showColorCounter = nextShowColor,
+                colorCounterSourceLabel = nextColorSource,
+                equipmentScan = nextSerial
+            )
+        }
+    }
+
+    private fun shouldScanDocumentForPriority(docType: PhotoDocumentType): Boolean {
+        if (docType == PhotoDocumentType.TEST_LIST) return true
+        val resolved = DocumentOcrLayoutEngine.resolvePriorityFields(ocrSnapshotsByKey.values.toList())
+        val myPrio = DocumentOcrLayoutEngine.priorityOf(docType)
+        val bwNeed = !counterEditedByUser && (resolved.bwCounter == null || DocumentOcrLayoutEngine.priorityOf(resolved.bwCounter.first) > myPrio)
+        val colorNeed = !colorCounterEditedByUser && (resolved.colorCounter == null || DocumentOcrLayoutEngine.priorityOf(resolved.colorCounter.first) > myPrio)
+        val serialNeed = !serialEditedByUser && (resolved.serialNumber == null || DocumentOcrLayoutEngine.priorityOf(resolved.serialNumber.first) > myPrio)
+        return bwNeed || colorNeed || serialNeed || docType == PhotoDocumentType.AVR
+    }
+
     /**
      * Automatically downloads and runs OCR on existing server document images
-     * (priority: TEST_LIST -> CONFIG_LIST -> AVR) when counter or serial is still empty.
+     * in strict priority: TEST_LIST -> CONFIG_LIST -> AVR.
      */
     fun runServerAttachmentsOcrIfNeeded(context: Context) {
         val state = _uiState.value
@@ -491,28 +653,12 @@ class TaskDetailViewModel(
         if (scannedServerAttachmentsKey == sig || isServerOcrRunning) return
         scannedServerAttachmentsKey = sig
 
-        serverOcrCache[sig]?.let { cached ->
+        serverOcrSnapshotsCache[sig]?.let { cachedSnaps ->
+            cachedSnaps.forEach { ocrSnapshotsByKey[it.key] = it }
             val cachedCrop = serverCropPhotoCache[sig]
-            _uiState.update { st ->
-                val nextSerial = if (!cached.second.isNullOrBlank() && st.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser) {
-                    EquipmentScanParser.buildManualResult(
-                        modelName = "",
-                        serialNumber = cached.second!!,
-                        inventoryNumber = "",
-                        ticketText = st.detail?.serialSearchText().orEmpty(),
-                        rawSource = "Документ с сервера (OCR)"
-                    ) ?: st.equipmentScan
-                } else {
-                    st.equipmentScan
-                }
-                val didFillCounter = !cached.first.isNullOrBlank() && st.counterValue.isBlank() && !counterEditedByUser
-                st.copy(
-                    counterValue = if (didFillCounter) cached.first!! else st.counterValue,
-                    counterAutoDetected = if (didFillCounter) true else st.counterAutoDetected,
-                    counterFromServerField = if (didFillCounter) false else st.counterFromServerField,
-                    equipmentScan = nextSerial,
-                    serverOcrPhoto = cachedCrop?.takeIf { it.file.exists() } ?: st.serverOcrPhoto
-                )
+            reconcileDocumentOcrFields()
+            if (cachedCrop != null && cachedCrop.file.exists()) {
+                _uiState.update { st -> st.copy(serverOcrPhoto = st.serverOcrPhoto ?: cachedCrop) }
             }
             return
         }
@@ -522,14 +668,11 @@ class TaskDetailViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isRecognizingCounter = true) }
             try {
+                val templates = ensureOcrTemplatesLoaded()
                 var firstCropCandidate: PendingPhoto? = null
-                var bestCounter: String? = null
-                var bestSerial: String? = null
+                val collectedSnaps = mutableListOf<DocumentOcrSnapshot>()
                 for ((docType, att) in orderedDocs) {
-                    val cur = _uiState.value
-                    val stillNeedCounter = cur.counterValue.isBlank() && !counterEditedByUser
-                    val stillNeedSerial = cur.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser
-                    if (!stillNeedCounter && !stillNeedSerial) break
+                    if (!shouldScanDocumentForPriority(docType) && firstCropCandidate != null) continue
 
                     val file = repository.downloadAttachmentToCacheFile(att).getOrNull() ?: continue
                     if (firstCropCandidate == null || docType == PhotoDocumentType.AVR) {
@@ -546,54 +689,27 @@ class TaskDetailViewModel(
                         AvrCounterRecognizer.recognizeDocumentFieldsFromFile(context, file)
                     }.getOrNull() ?: continue
 
-                    val recognizedDigits = if (docResult.counter.confidence == com.lantaservice.intra.util.CounterConfidence.HIGH) {
-                        docResult.counter.value
-                            ?.let { TaskSaveValidator.normalizeCounterDigits(it) }
-                            ?.takeIf { TaskSaveValidator.isValidCounter(it) }
-                    } else {
-                        null
-                    }
-                    val detectedSerial = docResult.serialNumber?.takeIf { it.isNotBlank() }
-                    if (bestCounter == null && recognizedDigits != null) bestCounter = recognizedDigits
-                    if (bestSerial == null && detectedSerial != null) bestSerial = detectedSerial
+                    val snap = DocumentOcrLayoutEngine.extractEnhancedFields(
+                        normalizedBoxes = docResult.normalizedBoxes,
+                        clusteredLines = docResult.clusteredLines,
+                        baseCounter = docResult.counter,
+                        baseCounterBox = docResult.counterBoxNormalized,
+                        baseSerial = docResult.serialNumber,
+                        docType = docType,
+                        templates = templates
+                    ).copy(key = "srv_${att.id}")
 
-                    _uiState.update { st ->
-                        val nextSerial = if (detectedSerial != null && st.equipmentScan?.serialNumber.isNullOrBlank() && !serialEditedByUser) {
-                            val ticketText = st.detail?.serialSearchText().orEmpty()
-                            EquipmentScanParser.buildManualResult(
-                                modelName = "",
-                                serialNumber = detectedSerial,
-                                inventoryNumber = "",
-                                ticketText = ticketText,
-                                rawSource = "${docType.shortTitle} с сервера (OCR)"
-                            ) ?: st.equipmentScan
-                        } else {
-                            st.equipmentScan
-                        }
-                        val nextCounter = if (recognizedDigits != null && st.counterValue.isBlank() && !counterEditedByUser) {
-                            recognizedDigits
-                        } else {
-                            st.counterValue
-                        }
-                        val didFillCounter = recognizedDigits != null && st.counterValue.isBlank() && !counterEditedByUser
-                        st.copy(
-                            counterValue = nextCounter,
-                            counterAutoDetected = if (didFillCounter) true else st.counterAutoDetected,
-                            counterFromServerField = if (didFillCounter) false else st.counterFromServerField,
-                            detectedCounterRoi = if (didFillCounter) (docResult.counterBoxNormalized ?: st.detectedCounterRoi) else st.detectedCounterRoi,
-                            equipmentScan = nextSerial,
-                            serverOcrPhoto = firstCropCandidate
-                        )
-                    }
+                    ocrSnapshotsByKey[snap.key] = snap
+                    collectedSnaps += snap
+                    reconcileDocumentOcrFields()
+                    _uiState.update { st -> st.copy(serverOcrPhoto = firstCropCandidate ?: st.serverOcrPhoto) }
                 }
                 if (firstCropCandidate != null) {
                     serverCropPhotoCache[sig] = firstCropCandidate
-                    _uiState.update { st ->
-                        st.copy(serverOcrPhoto = st.serverOcrPhoto ?: firstCropCandidate)
-                    }
+                    _uiState.update { st -> st.copy(serverOcrPhoto = st.serverOcrPhoto ?: firstCropCandidate) }
                 }
-                if (bestCounter != null || bestSerial != null) {
-                    serverOcrCache[sig] = bestCounter to bestSerial
+                if (collectedSnaps.isNotEmpty()) {
+                    serverOcrSnapshotsCache[sig] = collectedSnaps
                 }
             } finally {
                 isServerOcrRunning = false
@@ -669,6 +785,8 @@ class TaskDetailViewModel(
                 counterValue = normalized,
                 counterAutoDetected = false,
                 counterFromServerField = false,
+                counterSourceLabel = "Указано инженером вручную",
+                ocrAttemptedNoCounter = false,
                 showManualCounterPrompt = false,
                 counterPromptReason = null,
                 actionMessage = null
@@ -735,6 +853,7 @@ class TaskDetailViewModel(
         _uiState.update {
             it.copy(
                 colorCounterValue = normalized,
+                colorCounterSourceLabel = "Указано инженером вручную",
                 showColorCounter = true,
                 showManualColorCounterPrompt = false,
                 colorCounterPromptReason = null,
@@ -821,11 +940,18 @@ class TaskDetailViewModel(
                 ?.takeIf { TaskSaveValidator.isValidCounter(it) }
 
             if (normalized != null) {
+                val cropDocType = _uiState.value.pendingPhotos.firstOrNull { it.file == photoFile }?.documentType
+                    ?: _uiState.value.serverOcrPhoto?.documentType
+                    ?: PhotoDocumentType.AVR
+                lastManualCropInfo = cropDocType to roi
+                counterEditedByUser = true
                 _uiState.update {
                     it.copy(
                         isRecognizingRoiCrop = false,
                         counterValue = normalized,
                         counterAutoDetected = true,
+                        counterSourceLabel = "Распознан по выделенной области",
+                        ocrAttemptedNoCounter = false,
                         detectedCounterRoi = roi,
                         showManualCounterPrompt = false,
                         counterPromptReason = null
@@ -856,14 +982,13 @@ class TaskDetailViewModel(
         if (_uiState.value.geoSnapshot == null) {
             refreshGeolocation()
         }
-        if (stampedPhoto.documentType == PhotoDocumentType.AVR) {
-            recognizeDocumentFields(context, stampedPhoto.file, promptManualCounterIfMissing = true, sourceLabel = "АВР (OCR)")
-        } else if (_uiState.value.counterValue.isBlank() || _uiState.value.equipmentScan?.serialNumber.isNullOrBlank()) {
+        if (shouldScanDocumentForPriority(stampedPhoto.documentType)) {
             recognizeDocumentFields(
-                context,
-                stampedPhoto.file,
-                promptManualCounterIfMissing = false,
-                sourceLabel = "${stampedPhoto.documentType.shortTitle} (OCR)"
+                context = context,
+                photoKey = stampedPhoto.id,
+                imageFile = stampedPhoto.file,
+                docType = stampedPhoto.documentType,
+                promptManualCounterIfMissing = stampedPhoto.documentType == PhotoDocumentType.AVR
             )
         }
     }
@@ -933,16 +1058,15 @@ class TaskDetailViewModel(
                 refreshGeolocation(exifHint = exifHint)
             }
 
-            if (added.isNotEmpty()) {
-                val isAvr = documentType == PhotoDocumentType.AVR
-                if (isAvr || _uiState.value.counterValue.isBlank() || _uiState.value.equipmentScan?.serialNumber.isNullOrBlank()) {
-                    recognizeDocumentFields(
-                        context,
-                        added.last().file,
-                        promptManualCounterIfMissing = isAvr,
-                        sourceLabel = "${documentType.shortTitle} (OCR)"
-                    )
-                }
+            if (added.isNotEmpty() && shouldScanDocumentForPriority(documentType)) {
+                val target = added.last()
+                recognizeDocumentFields(
+                    context = context,
+                    photoKey = target.id,
+                    imageFile = target.file,
+                    docType = documentType,
+                    promptManualCounterIfMissing = documentType == PhotoDocumentType.AVR
+                )
             }
         }
     }
@@ -972,75 +1096,62 @@ class TaskDetailViewModel(
                 actionMessage = null
             )
         }
-        if (newType == PhotoDocumentType.AVR) {
-            recognizeDocumentFields(context, updatedPhoto.file, promptManualCounterIfMissing = true)
-        } else if (_uiState.value.counterValue.isBlank() || _uiState.value.equipmentScan?.serialNumber.isNullOrBlank()) {
-            recognizeDocumentFields(context, updatedPhoto.file, promptManualCounterIfMissing = false)
+        ocrSnapshotsByKey[photoId]?.let { existingSnap ->
+            ocrSnapshotsByKey[photoId] = existingSnap.copy(docType = newType)
+            reconcileDocumentOcrFields()
+        }
+        if (shouldScanDocumentForPriority(newType)) {
+            recognizeDocumentFields(
+                context = context,
+                photoKey = photoId,
+                imageFile = updatedPhoto.file,
+                docType = newType,
+                promptManualCounterIfMissing = newType == PhotoDocumentType.AVR
+            )
         }
     }
 
     private fun recognizeDocumentFields(
         context: Context,
+        photoKey: String,
         imageFile: File,
-        promptManualCounterIfMissing: Boolean,
-        sourceLabel: String = "Фото документа (OCR)"
+        docType: PhotoDocumentType,
+        promptManualCounterIfMissing: Boolean
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRecognizingCounter = true) }
+            val templates = ensureOcrTemplatesLoaded()
             val docResult = runCatching {
                 AvrCounterRecognizer.recognizeDocumentFieldsFromFile(context, imageFile)
             }.getOrNull()
 
-            val counterRes = docResult?.counter
-            val recognizedDigits = if (counterRes?.confidence == com.lantaservice.intra.util.CounterConfidence.HIGH) {
-                counterRes.value
-                    ?.let { TaskSaveValidator.normalizeCounterDigits(it) }
-                    ?.takeIf { TaskSaveValidator.isValidCounter(it) }
-            } else {
-                null
+            if (docResult != null) {
+                val snap = DocumentOcrLayoutEngine.extractEnhancedFields(
+                    normalizedBoxes = docResult.normalizedBoxes,
+                    clusteredLines = docResult.clusteredLines,
+                    baseCounter = docResult.counter,
+                    baseCounterBox = docResult.counterBoxNormalized,
+                    baseSerial = docResult.serialNumber,
+                    docType = docType,
+                    templates = templates
+                ).copy(key = photoKey)
+                ocrSnapshotsByKey[photoKey] = snap
+                reconcileDocumentOcrFields()
             }
-            val detectedSerial = docResult?.serialNumber?.takeIf { it.isNotBlank() }
 
             _uiState.update { state ->
-                val updatedSerialScan = if (detectedSerial != null && state.equipmentScan?.serialNumber.isNullOrBlank()) {
-                    val ticketText = state.detail?.serialSearchText().orEmpty()
-                    EquipmentScanParser.buildManualResult(
-                        modelName = "",
-                        serialNumber = detectedSerial,
-                        inventoryNumber = "",
-                        ticketText = ticketText,
-                        rawSource = sourceLabel
-                    ) ?: state.equipmentScan
-                } else {
-                    state.equipmentScan
-                }
-
-                if (recognizedDigits != null && state.counterValue.isBlank()) {
-                    state.copy(
-                        isRecognizingCounter = false,
-                        counterValue = recognizedDigits,
-                        counterAutoDetected = true,
-                        detectedCounterRoi = docResult?.counterBoxNormalized ?: state.detectedCounterRoi,
-                        showManualCounterPrompt = false,
-                        counterPromptReason = null,
-                        equipmentScan = updatedSerialScan,
-                        actionMessage = null
-                    )
-                } else {
-                    val shouldPrompt = promptManualCounterIfMissing &&
-                        state.counterValue.isBlank() &&
-                        !state.skipTestListAndCounter
-                    state.copy(
-                        isRecognizingCounter = false,
-                        equipmentScan = updatedSerialScan,
-                        showManualCounterPrompt = shouldPrompt,
-                        counterPromptReason = if (shouldPrompt) {
-                            "Не удалось автоматически распознать счётчик копий на фото АВР (плохое качество или почерк). Пожалуйста, введите счётчик вручную."
-                        } else {
-                            state.counterPromptReason
-                        }
-                    )
-                }
+                val shouldPrompt = promptManualCounterIfMissing &&
+                    state.counterValue.isBlank() &&
+                    !state.skipTestListAndCounter
+                state.copy(
+                    isRecognizingCounter = false,
+                    showManualCounterPrompt = shouldPrompt,
+                    counterPromptReason = if (shouldPrompt) {
+                        "Не удалось автоматически распознать счётчик по тест-листу, листу конфигурации и АВР. Пожалуйста, введите счётчик вручную."
+                    } else {
+                        state.counterPromptReason
+                    }
+                )
             }
         }
     }
@@ -1051,9 +1162,11 @@ class TaskDetailViewModel(
         if (target != null && repository.isTemporaryPhotoFile(target.file)) {
             runCatching { target.file.delete() }
         }
+        ocrSnapshotsByKey.remove(photoId)
         _uiState.update { state ->
             state.copy(pendingPhotos = state.pendingPhotos.filterNot { it.id == photoId })
         }
+        reconcileDocumentOcrFields()
     }
 
     fun cancelDeferredSend() {
@@ -1210,6 +1323,10 @@ class TaskDetailViewModel(
                 }
             )
             result.onSuccess { saveResult ->
+                persistConfirmedOcrLayouts(
+                    state = state,
+                    detail = detail
+                )
                 if (saveResult.deferred) {
                     val freshOutbox = repository.getOutboxEntry(taskId)
                     val refreshedPhotos = freshOutbox?.let(::outboxEntryToPendingPhotos).orEmpty()
@@ -1259,6 +1376,34 @@ class TaskDetailViewModel(
         }
     }
 
+    private fun persistConfirmedOcrLayouts(state: TaskDetailUiState, detail: TicketDetail) {
+        val portalUrl = repository.getPortalBaseUrl()
+        if (portalUrl.isBlank()) return
+        val learningItems = DocumentOcrLayoutEngine.buildLearningItemsOnSave(
+            snapshots = ocrSnapshotsByKey.values.toList(),
+            finalBwCounter = state.counterValue,
+            finalColorCounter = state.colorCounterValue,
+            finalSerial = state.equipmentScan?.serialNumber.orEmpty(),
+            manualCropRect = lastManualCropInfo?.second,
+            manualCropDocType = lastManualCropInfo?.first
+        )
+        if (learningItems.isEmpty()) return
+        val model = detail.customFieldsMeta.deviceModel
+        val login = (repository.authState.value as? AuthState.Authenticated)?.session?.login.orEmpty()
+        viewModelScope.launch {
+            repository.portalClient.sendOcrLearningBatch(
+                baseUrl = portalUrl,
+                telemetryKey = repository.getTelemetryKey(),
+                login = login,
+                ticketId = taskId,
+                printerModel = model,
+                items = learningItems
+            )
+            // Refresh model cache on next ticket open
+            ocrTemplatesCache.remove(model.trim().lowercase().ifBlank { "_generic_" })
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         repository.cleanupTemporaryPhotos(_uiState.value.pendingPhotos)
@@ -1294,8 +1439,9 @@ class TaskDetailViewModel(
     }
 
     companion object {
-        private val serverOcrCache = ConcurrentHashMap<String, Pair<String?, String?>>()
+        private val serverOcrSnapshotsCache = ConcurrentHashMap<String, List<DocumentOcrSnapshot>>()
         private val serverCropPhotoCache = ConcurrentHashMap<String, PendingPhoto>()
+        private val ocrTemplatesCache = ConcurrentHashMap<String, List<OcrLayoutTemplate>>()
     }
 }
 

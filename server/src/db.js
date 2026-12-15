@@ -162,6 +162,53 @@ export class PortalDb {
         value TEXT NOT NULL DEFAULT '',
         updated_ms INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS ocr_field_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_key TEXT NOT NULL,
+        brand_key TEXT NOT NULL DEFAULT '',
+        doc_type TEXT NOT NULL,
+        field_type TEXT NOT NULL,
+        anchor_label TEXT NOT NULL DEFAULT '',
+        label_rel TEXT NOT NULL DEFAULT 'INLINE',
+        bbox_x REAL NOT NULL DEFAULT 0,
+        bbox_y REAL NOT NULL DEFAULT 0,
+        bbox_w REAL NOT NULL DEFAULT 0,
+        bbox_h REAL NOT NULL DEFAULT 0,
+        value_pattern TEXT NOT NULL DEFAULT '',
+        sample_value TEXT NOT NULL DEFAULT '',
+        confirm_count INTEGER NOT NULL DEFAULT 1,
+        last_source TEXT NOT NULL DEFAULT 'auto',
+        updated_ms INTEGER NOT NULL DEFAULT 0,
+        updated_text TEXT NOT NULL DEFAULT '',
+        UNIQUE(model_key, doc_type, field_type, anchor_label)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ocr_tpl_model ON ocr_field_templates(model_key, doc_type);
+      CREATE INDEX IF NOT EXISTS idx_ocr_tpl_brand ON ocr_field_templates(brand_key, doc_type);
+
+      CREATE TABLE IF NOT EXISTS ocr_extractions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id INTEGER,
+        login TEXT NOT NULL DEFAULT '',
+        printer_model TEXT NOT NULL DEFAULT '',
+        model_key TEXT NOT NULL DEFAULT '',
+        doc_type TEXT NOT NULL,
+        field_type TEXT NOT NULL,
+        value TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'auto',
+        anchor_label TEXT NOT NULL DEFAULT '',
+        label_rel TEXT NOT NULL DEFAULT 'INLINE',
+        bbox_x REAL NOT NULL DEFAULT 0,
+        bbox_y REAL NOT NULL DEFAULT 0,
+        bbox_w REAL NOT NULL DEFAULT 0,
+        bbox_h REAL NOT NULL DEFAULT 0,
+        platform TEXT NOT NULL DEFAULT '',
+        app_version TEXT NOT NULL DEFAULT '',
+        created_ms INTEGER NOT NULL,
+        created_text TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ocr_ext_model_time ON ocr_extractions(model_key, created_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_ocr_ext_ticket ON ocr_extractions(ticket_id);
     `);
 
     // Safe idempotent migrations for existing databases
@@ -833,4 +880,239 @@ export class PortalDb {
     }
     return mapped;
   }
+
+  saveOcrLearningBatch({ login = '', ticketId = null, printerModel = '', platform = '', appVersion = '', items = [] } = {}) {
+    const cleanItems = Array.isArray(items) ? items : [];
+    const { modelKey, brandKey } = normalizePrinterModelKey(printerModel);
+    const cleanLogin = canonicalizeLogin(login);
+    const cleanModel = String(printerModel || '').trim().slice(0, 160);
+    const cleanPlatform = String(platform || '').trim().slice(0, 32);
+    const cleanVer = String(appVersion || '').trim().slice(0, 32);
+    const tid = (ticketId != null && Number.isFinite(Number(ticketId)) && Number(ticketId) > 0) ? Math.trunc(Number(ticketId)) : null;
+    const nowMs = Date.now();
+    const nowText = formatRuDateTime(nowMs, this.tzOffsetMinutes);
+
+    const allowedDocs = new Set(['TEST_LIST', 'CONFIG_LIST', 'AVR']);
+    const allowedFields = new Set(['COUNTER_BW', 'COUNTER_COLOR', 'SERIAL_NUMBER']);
+    const allowedRels = new Set(['INLINE', 'LEFT', 'ABOVE', 'ZONE_ONLY']);
+    const clamp01 = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 0;
+      return Math.max(0, Math.min(1, n));
+    };
+
+    const insertExt = this.db.prepare(`
+      INSERT INTO ocr_extractions (
+        ticket_id, login, printer_model, model_key, doc_type, field_type, value, source,
+        anchor_label, label_rel, bbox_x, bbox_y, bbox_w, bbox_h, platform, app_version, created_ms, created_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const selectTpl = this.db.prepare(`
+      SELECT id, bbox_x, bbox_y, bbox_w, bbox_h, confirm_count, label_rel
+      FROM ocr_field_templates
+      WHERE model_key = ? AND doc_type = ? AND field_type = ? AND anchor_label = ?
+    `);
+
+    const insertTpl = this.db.prepare(`
+      INSERT INTO ocr_field_templates (
+        model_key, brand_key, doc_type, field_type, anchor_label, label_rel,
+        bbox_x, bbox_y, bbox_w, bbox_h, value_pattern, sample_value, confirm_count, last_source, updated_ms, updated_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `);
+
+    const updateTpl = this.db.prepare(`
+      UPDATE ocr_field_templates
+      SET brand_key = ?, label_rel = ?, bbox_x = ?, bbox_y = ?, bbox_w = ?, bbox_h = ?,
+          value_pattern = ?, sample_value = ?, confirm_count = ?, last_source = ?, updated_ms = ?, updated_text = ?
+      WHERE id = ?
+    `);
+
+    let saved = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const raw of cleanItems.slice(0, 24)) {
+        const docType = String(raw?.docType || '').trim().toUpperCase();
+        const fieldType = String(raw?.fieldType || '').trim().toUpperCase();
+        if (!allowedDocs.has(docType) || !allowedFields.has(fieldType)) continue;
+
+        const value = String(raw?.value || '').trim().slice(0, 64);
+        if (!value) continue;
+
+        const source = String(raw?.source || 'auto').trim().toLowerCase().slice(0, 32) || 'auto';
+        const anchorLabel = String(raw?.anchorLabel || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const rawRel = String(raw?.labelRel || 'INLINE').trim().toUpperCase();
+        const labelRel = allowedRels.has(rawRel) ? rawRel : 'INLINE';
+
+        const box = raw?.bbox && typeof raw.bbox === 'object' ? raw.bbox : {};
+        const bx = clamp01(box.x ?? raw?.bboxX ?? 0);
+        const by = clamp01(box.y ?? raw?.bboxY ?? 0);
+        const bw = clamp01(box.w ?? raw?.bboxW ?? 0);
+        const bh = clamp01(box.h ?? raw?.bboxH ?? 0);
+        const hasBbox = bw > 0.002 && bh > 0.002;
+        const valuePattern = fieldType === 'SERIAL_NUMBER'
+          ? `serial:${value.length}`
+          : `digits:${value.replace(/\D+/g, '').length}`;
+
+        insertExt.run(
+          tid, cleanLogin, cleanModel, modelKey, docType, fieldType, value, source,
+          anchorLabel, labelRel, bx, by, bw, bh, cleanPlatform, cleanVer, nowMs, nowText
+        );
+
+        // Save reusable template whenever we know either the anchor label OR spatial coordinates
+        if (anchorLabel || hasBbox) {
+          const tplModelKey = modelKey || 'generic';
+          const existing = selectTpl.get(tplModelKey, docType, fieldType, anchorLabel);
+          if (existing) {
+            const cnt = Number(existing.confirm_count || 1);
+            const nextCnt = cnt + 1;
+            const prevHasBbox = Number(existing.bbox_w) > 0.002 && Number(existing.bbox_h) > 0.002;
+            const avgX = hasBbox ? (prevHasBbox ? (existing.bbox_x * cnt + bx) / nextCnt : bx) : existing.bbox_x;
+            const avgY = hasBbox ? (prevHasBbox ? (existing.bbox_y * cnt + by) / nextCnt : by) : existing.bbox_y;
+            const avgW = hasBbox ? (prevHasBbox ? (existing.bbox_w * cnt + bw) / nextCnt : bw) : existing.bbox_w;
+            const avgH = hasBbox ? (prevHasBbox ? (existing.bbox_h * cnt + bh) / nextCnt : bh) : existing.bbox_h;
+            updateTpl.run(
+              brandKey || '',
+              hasBbox ? labelRel : (existing.label_rel || labelRel),
+              Number(avgX.toFixed(4)),
+              Number(avgY.toFixed(4)),
+              Number(avgW.toFixed(4)),
+              Number(avgH.toFixed(4)),
+              valuePattern,
+              value,
+              nextCnt,
+              source,
+              nowMs,
+              nowText,
+              existing.id
+            );
+          } else {
+            insertTpl.run(
+              tplModelKey,
+              brandKey || '',
+              docType,
+              fieldType,
+              anchorLabel,
+              labelRel,
+              Number(bx.toFixed(4)),
+              Number(by.toFixed(4)),
+              Number(bw.toFixed(4)),
+              Number(bh.toFixed(4)),
+              valuePattern,
+              value,
+              source,
+              nowMs,
+              nowText
+            );
+          }
+        }
+        saved += 1;
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    const totalTemplates = this.db.prepare('SELECT COUNT(*) AS cnt FROM ocr_field_templates').get()?.cnt || 0;
+    return { saved, modelKey, brandKey, totalTemplates };
+  }
+
+  queryOcrTemplates({ model = '', docType = '', limit = 60 } = {}) {
+    const { modelKey, brandKey } = normalizePrinterModelKey(model);
+    const cleanDoc = String(docType || '').trim().toUpperCase();
+    const maxRows = Math.min(150, Math.max(1, Number(limit) || 60));
+
+    const clauses = [];
+    const params = [];
+    if (cleanDoc && ['TEST_LIST', 'CONFIG_LIST', 'AVR'].includes(cleanDoc)) {
+      clauses.push('doc_type = ?');
+      params.push(cleanDoc);
+    }
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db.prepare(`
+      SELECT id, model_key, brand_key, doc_type, field_type, anchor_label, label_rel,
+             bbox_x, bbox_y, bbox_w, bbox_h, value_pattern, sample_value, confirm_count, last_source, updated_ms
+      FROM ocr_field_templates
+      ${whereSql}
+      ORDER BY confirm_count DESC, updated_ms DESC
+      LIMIT 400
+    `).all(...params);
+
+    const modelTokens = modelKey ? modelKey.split(/\s+/).filter((t) => t.length >= 2) : [];
+    const scored = [];
+    for (const r of rows) {
+      let matchRank = 4;
+      let matchKind = 'global';
+      if (modelKey && r.model_key === modelKey) {
+        matchRank = 1;
+        matchKind = 'exact_model';
+      } else if (modelKey && r.model_key && r.model_key !== 'generic' && (
+        r.model_key.includes(modelKey) ||
+        modelKey.includes(r.model_key) ||
+        (modelTokens.length >= 2 && modelTokens.filter((t) => r.model_key.includes(t)).length >= 2)
+      )) {
+        matchRank = 2;
+        matchKind = 'similar_model';
+      } else if (brandKey && r.brand_key === brandKey) {
+        matchRank = 3;
+        matchKind = 'brand';
+      } else if (!r.anchor_label && Number(r.confirm_count || 0) < 2) {
+        // Pure coordinate-only templates from unrelated printer models should NOT leak globally
+        continue;
+      }
+      scored.push({
+        id: r.id,
+        modelKey: r.model_key,
+        brandKey: r.brand_key,
+        docType: r.doc_type,
+        fieldType: r.field_type,
+        anchorLabel: r.anchor_label,
+        labelRel: r.label_rel,
+        bbox: { x: r.bbox_x, y: r.bbox_y, w: r.bbox_w, h: r.bbox_h },
+        valuePattern: r.value_pattern,
+        confirmCount: r.confirm_count,
+        matchKind,
+        matchRank,
+        updatedMs: r.updated_ms
+      });
+    }
+
+    scored.sort((a, b) => (
+      a.matchRank - b.matchRank ||
+      b.confirmCount - a.confirmCount ||
+      b.updatedMs - a.updatedMs
+    ));
+
+    return {
+      modelKey,
+      brandKey,
+      templates: scored.slice(0, maxRows).map(({ matchRank, updatedMs, ...rest }) => rest)
+    };
+  }
+}
+
+const KNOWN_PRINTER_BRANDS = [
+  'kyocera', 'hp', 'canon', 'xerox', 'ricoh', 'brother', 'konica', 'minolta',
+  'lexmark', 'pantum', 'epson', 'samsung', 'sharp', 'toshiba', 'oki', 'sindoh',
+  'katyusha', 'катюша', 'avision', 'develop', 'utax', 'triumph'
+];
+
+export function normalizePrinterModelKey(rawModel) {
+  const cleaned = String(rawModel || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-z0-9а-я]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+  if (!cleaned) return { modelKey: '', brandKey: '' };
+  let brandKey = '';
+  for (const b of KNOWN_PRINTER_BRANDS) {
+    if (cleaned === b || cleaned.startsWith(`${b} `) || cleaned.includes(` ${b} `)) {
+      brandKey = b === 'minolta' ? 'konica' : (b === 'катюша' ? 'katyusha' : b);
+      break;
+    }
+  }
+  return { modelKey: cleaned, brandKey };
 }

@@ -664,6 +664,8 @@ fun TaskDetailScreen(
                                 counterValue = state.counterValue,
                                 counterAutoDetected = state.counterAutoDetected,
                                 counterFromServerField = state.counterFromServerField,
+                                counterSourceLabel = state.counterSourceLabel,
+                                ocrAttemptedNoCounter = state.ocrAttemptedNoCounter,
                                 hasCropSource = latestPendingAvr != null,
                                 isRecognizingCounter = state.isRecognizingCounter,
                                 colorCounterValue = state.colorCounterValue,
@@ -1897,6 +1899,8 @@ private fun AttachmentsCard(
     counterValue: String,
     counterAutoDetected: Boolean,
     counterFromServerField: Boolean = false,
+    counterSourceLabel: String = "",
+    ocrAttemptedNoCounter: Boolean = false,
     hasCropSource: Boolean = false,
     isRecognizingCounter: Boolean,
     colorCounterValue: String = "",
@@ -2118,6 +2122,8 @@ private fun AttachmentsCard(
                                 counterValue = counterValue,
                                 counterAutoDetected = counterAutoDetected,
                                 counterFromServerField = counterFromServerField,
+                                counterSourceLabel = counterSourceLabel,
+                                ocrAttemptedNoCounter = ocrAttemptedNoCounter,
                                 isRecognizing = isRecognizingCounter,
                                 isSaving = isSaving,
                                 hasAvrPhoto = hasCropSource || catPending.isNotEmpty(),
@@ -2566,6 +2572,8 @@ private fun AvrCounterBanner(
     counterValue: String,
     counterAutoDetected: Boolean,
     counterFromServerField: Boolean = false,
+    counterSourceLabel: String = "",
+    ocrAttemptedNoCounter: Boolean = false,
     isRecognizing: Boolean,
     isSaving: Boolean,
     hasAvrPhoto: Boolean = false,
@@ -2646,6 +2654,7 @@ private fun AvrCounterBanner(
                             )
                             Text(
                                 text = when {
+                                    counterSourceLabel.isNotBlank() -> counterSourceLabel
                                     counterAutoDetected -> "Автоматически распознан по документам"
                                     counterFromServerField -> "Загружен из заявки"
                                     else -> "Указано инженером вручную"
@@ -2661,7 +2670,11 @@ private fun AvrCounterBanner(
                                 color = IntraColors.WarningAmber
                             )
                             Text(
-                                text = "Определится по тест-листу, ЛК или АВР, либо нажмите для ввода",
+                                text = if (ocrAttemptedNoCounter) {
+                                    "Не распознан по тест-листу, ЛК и АВР - введите вручную"
+                                } else {
+                                    "Проверка: Тест-лист -> Лист конфигурации -> АВР (или вручную)"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = IntraColors.TextSecondary
                             )

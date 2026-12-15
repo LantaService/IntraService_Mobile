@@ -53,11 +53,14 @@ import {
   thirtyDaysAgoIsoDate
 } from '../js/formatters.js';
 import {
+  buildOcrLearningItemsOnSave,
   clusterBoxesIntoRows,
   extractCounterFromLines,
+  extractEnhancedOcrFields,
   extractSerialFromLines,
   isNonSerialLabelCode,
-  normalizePrinterSerial
+  normalizePrinterSerial,
+  resolvePriorityOcrFields
 } from '../js/ocrParsers.js';
 import { IntraRepository } from '../js/api.js';
 import {
@@ -258,9 +261,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.13.2'));
+  assert.ok(indexHtml.includes('?v=2.13.3'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.13.2"));
+  assert.ok(swJs.includes("'intra-pwa-2.13.3"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1108,4 +1111,101 @@ test('2.13.2 managers see all 6 tabs while engineers see 3, and Перенос �
   const stickyIdx = appJs.indexOf('class="sticky-save-bar"');
   assert.ok(infoIdx > 0 && spvIdx > infoIdx && docsIdx > spvIdx && stickyIdx > docsIdx,
     'spv-postpone-cb must sit between Ticket Info and AttachmentsCard, NOT inside sticky-save-bar');
+});
+
+test('2.13.3 strict OCR fallback priority TEST_LIST -> CONFIG_LIST -> AVR, variable stacked layouts, and DB learning', () => {
+  // 1. Strict priority TEST_LIST -> CONFIG_LIST -> AVR with independent per-field fallback
+  const avrSnap = {
+    key: 'p_avr',
+    docType: 'AVR',
+    bwCounter: { value: '11111', anchorLabel: 'Счетчик', labelRel: 'INLINE', bbox: null },
+    colorCounter: null,
+    serialNumber: { value: 'AVR000001', anchorLabel: 'S/N', labelRel: 'INLINE', bbox: null },
+    normalizedBoxes: []
+  };
+  const cfgSnap = {
+    key: 'p_cfg',
+    docType: 'CONFIG_LIST',
+    bwCounter: { value: '22222', anchorLabel: 'Total', labelRel: 'LEFT', bbox: null },
+    colorCounter: null,
+    serialNumber: { value: 'CFG9X88776', anchorLabel: 'Serial Number', labelRel: 'ABOVE', bbox: null },
+    normalizedBoxes: []
+  };
+  const testSnap = {
+    key: 'p_test',
+    docType: 'TEST_LIST',
+    bwCounter: { value: '33333', anchorLabel: 'Total Impressions', labelRel: 'ABOVE', bbox: null },
+    colorCounter: { value: '4500', anchorLabel: 'Full Color', labelRel: 'ABOVE', bbox: null },
+    serialNumber: null,
+    normalizedBoxes: []
+  };
+  const resolved = resolvePriorityOcrFields([avrSnap, cfgSnap, testSnap]);
+  assert.equal(resolved.bwCounter.docType, 'TEST_LIST');
+  assert.equal(resolved.bwCounter.match.value, '33333');
+  assert.equal(resolved.colorCounter.docType, 'TEST_LIST');
+  assert.equal(resolved.colorCounter.match.value, '4500');
+  assert.equal(resolved.serialNumber.docType, 'CONFIG_LIST');
+  assert.equal(resolved.serialNumber.match.value, 'CFG9X88776');
+
+  // 2. Variable stacked header-above-value positions across Test-List / Config-List
+  const boxes = [
+    { text: 'Machine Serial Number', x: 0.08, y: 0.72, w: 0.28, h: 0.03 },
+    { text: 'VCS8X54321', x: 0.09, y: 0.76, w: 0.20, h: 0.03 },
+    { text: 'Total Impressions', x: 0.60, y: 0.20, w: 0.22, h: 0.03 },
+    { text: '48215', x: 0.62, y: 0.24, w: 0.12, h: 0.03 },
+    { text: 'Full Color', x: 0.78, y: 0.20, w: 0.16, h: 0.03 },
+    { text: '12340', x: 0.79, y: 0.24, w: 0.12, h: 0.03 }
+  ];
+  const enhanced = extractEnhancedOcrFields({
+    key: 'k1',
+    normalizedBoxes: boxes,
+    clusteredLines: [],
+    baseCounter: null,
+    baseSerial: null,
+    docType: 'CONFIG_LIST',
+    templates: []
+  });
+  assert.equal(enhanced.bwCounter?.value, '48215');
+  assert.equal(enhanced.colorCounter?.value, '12340');
+  assert.equal(enhanced.serialNumber?.value, 'VCS8X54321');
+
+  // 3. Learned DB template matches non-standard label & spatial bbox on future scans
+  const customBoxes = [
+    { text: 'Код счетчика:', x: 0.10, y: 0.85, w: 0.18, h: 0.03 },
+    { text: '77412', x: 0.30, y: 0.85, w: 0.10, h: 0.03 }
+  ];
+  const learned = buildOcrLearningItemsOnSave({
+    snapshots: [{ key: 'p_raw', docType: 'TEST_LIST', bwCounter: null, colorCounter: null, serialNumber: null, normalizedBoxes: customBoxes }],
+    finalBwCounter: '77412',
+    finalColorCounter: '',
+    finalSerial: ''
+  });
+  assert.equal(learned.length, 1);
+  assert.equal(learned[0].docType, 'TEST_LIST');
+  assert.equal(learned[0].fieldType, 'COUNTER_BW');
+  assert.equal(learned[0].source, 'manual_matched');
+  assert.equal(learned[0].anchorLabel, 'Код счетчика');
+  assert.equal(learned[0].labelRel, 'LEFT');
+
+  const reused = extractEnhancedOcrFields({
+    key: 'k2',
+    normalizedBoxes: [
+      { text: 'Код счетчика:', x: 0.10, y: 0.85, w: 0.18, h: 0.03 },
+      { text: '81905', x: 0.30, y: 0.85, w: 0.10, h: 0.03 }
+    ],
+    clusteredLines: [],
+    baseCounter: null,
+    baseSerial: null,
+    docType: 'TEST_LIST',
+    templates: [{
+      docType: 'TEST_LIST',
+      fieldType: 'COUNTER_BW',
+      anchorLabel: learned[0].anchorLabel,
+      labelRel: learned[0].labelRel,
+      bbox: learned[0].bbox,
+      matchKind: 'exact_model'
+    }]
+  });
+  assert.equal(reused.bwCounter?.value, '81905');
+  assert.equal(reused.bwCounter?.source, 'template_anchor');
 });

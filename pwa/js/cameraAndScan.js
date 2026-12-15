@@ -1,4 +1,4 @@
-import { clusterBoxesIntoRows, extractCounterFromLines, extractSerialFromLines } from './ocrParsers.js';
+import { clusterBoxesIntoRows, extractCounterFromLines, extractSerialFromLines, normalizeOcrBoxes } from './ocrParsers.js';
 
 let tesseractWorkerPromise = null;
 let zxingModulePromise = null;
@@ -148,8 +148,17 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
 
 export async function runAvrOcrAnalysis(blob) {
   const worker = await getOcrWorker();
-  if (!worker) return { counter: null, serial: null, offline: true };
+  if (!worker) return { counter: null, serial: null, normalizedBoxes: [], lines: [], offline: true };
   try {
+    let imgW = 0;
+    let imgH = 0;
+    try {
+      const img = await loadImageFromFileOrBlob(blob);
+      imgW = img.naturalWidth || img.width || 0;
+      imgH = img.naturalHeight || img.height || 0;
+    } catch {
+      // Fallback to bbox extent below
+    }
     const result = await worker.recognize(blob);
     const words = (result?.data?.words || []).map((w) => ({
       text: w.text,
@@ -158,6 +167,17 @@ export async function runAvrOcrAnalysis(blob) {
       right: w.bbox?.x1 ?? 0,
       bottom: w.bbox?.y1 ?? 0
     }));
+    const lineItems = (result?.data?.lines || []).map((ln) => ({
+      text: String(ln.text || '').trim(),
+      left: ln.bbox?.x0 ?? 0,
+      top: ln.bbox?.y0 ?? 0,
+      right: ln.bbox?.x1 ?? 0,
+      bottom: ln.bbox?.y1 ?? 0
+    })).filter((ln) => ln.text);
+    const boxSource = lineItems.length > 0 ? lineItems : words;
+    if (!imgW && boxSource.length > 0) imgW = Math.max(1, ...boxSource.map((b) => b.right));
+    if (!imgH && boxSource.length > 0) imgH = Math.max(1, ...boxSource.map((b) => b.bottom));
+    const normalizedBoxes = normalizeOcrBoxes(boxSource, imgW, imgH);
     const clusteredLines = clusterBoxesIntoRows(words);
     const rawLines = (result?.data?.text || '')
       .split(/\r?\n/)
@@ -166,9 +186,9 @@ export async function runAvrOcrAnalysis(blob) {
     const lines = clusteredLines.length > 0 ? clusteredLines : rawLines;
     const counter = extractCounterFromLines(lines) || extractCounterFromLines(rawLines);
     const serial = extractSerialFromLines(lines) || extractSerialFromLines(rawLines);
-    return { counter, serial, lines, offline: false };
+    return { counter, serial, normalizedBoxes, lines, offline: false };
   } catch {
-    return { counter: null, serial: null, offline: false };
+    return { counter: null, serial: null, normalizedBoxes: [], lines: [], offline: false };
   }
 }
 

@@ -635,6 +635,95 @@ test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty te
   }
 });
 
+test('2.13.3 OCR layout learning DB saves variable positions for Test-List/Config-List/AVR and ranks by model/brand', async () => {
+  const app = await startTestServer();
+  try {
+    // 1. Learn Kyocera ECOSYS M2040dn TEST_LIST + CONFIG_LIST variable layouts
+    const learn1 = await fetch(`${app.baseUrl}/api/ocr/learn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        login: 'm.petukhov',
+        ticketId: 742332,
+        printerModel: 'Kyocera ECOSYS M2040dn',
+        platform: 'android',
+        appVersion: '2.13.3',
+        items: [
+          {
+            docType: 'TEST_LIST',
+            fieldType: 'COUNTER_BW',
+            value: '48215',
+            source: 'manual_matched',
+            anchorLabel: 'Total Impressions',
+            labelRel: 'LEFT',
+            bbox: { x: 0.62, y: 0.34, w: 0.14, h: 0.03 }
+          },
+          {
+            docType: 'CONFIG_LIST',
+            fieldType: 'SERIAL_NUMBER',
+            value: 'VCS8X12345',
+            source: 'auto',
+            anchorLabel: 'Machine Serial Number',
+            labelRel: 'ABOVE',
+            bbox: { x: 0.12, y: 0.78, w: 0.22, h: 0.03 }
+          }
+        ]
+      })
+    });
+    assert.equal(learn1.status, 200);
+    const l1 = await learn1.json();
+    assert.equal(l1.ok, true);
+    assert.equal(l1.saved, 2);
+    assert.equal(l1.modelKey, 'kyocera ecosys m2040dn');
+    assert.equal(l1.brandKey, 'kyocera');
+
+    // 2. Second confirmation averages bbox and increments confirmCount
+    const learn2 = await fetch(`${app.baseUrl}/api/ocr/learn`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        login: 'i.ivanov',
+        ticketId: 742400,
+        printerModel: 'Kyocera ECOSYS M2040dn',
+        platform: 'ios',
+        appVersion: '2.13.3',
+        items: [
+          {
+            docType: 'TEST_LIST',
+            fieldType: 'COUNTER_BW',
+            value: '49100',
+            source: 'auto',
+            anchorLabel: 'Total Impressions',
+            labelRel: 'LEFT',
+            bbox: { x: 0.66, y: 0.36, w: 0.14, h: 0.03 }
+          }
+        ]
+      })
+    });
+    assert.equal(learn2.status, 200);
+
+    // 3. Query exact model -> returns exact_model with confirmCount=2 and averaged bbox
+    const qExact = await fetch(`${app.baseUrl}/api/ocr/templates?model=${encodeURIComponent('Kyocera ECOSYS M2040dn')}`);
+    assert.equal(qExact.status, 200);
+    const dExact = await qExact.json();
+    assert.equal(dExact.ok, true);
+    assert.equal(dExact.templates.length, 2);
+    const bwTpl = dExact.templates.find((t) => t.docType === 'TEST_LIST' && t.fieldType === 'COUNTER_BW');
+    assert.equal(bwTpl.matchKind, 'exact_model');
+    assert.equal(bwTpl.confirmCount, 2);
+    assert.ok(Math.abs(bwTpl.bbox.x - 0.64) < 0.005);
+
+    // 4. Query another Kyocera model -> falls back to brand match
+    const qBrand = await fetch(`${app.baseUrl}/api/ocr/templates?model=${encodeURIComponent('Kyocera TASKalfa 2553ci')}&docType=CONFIG_LIST`);
+    const dBrand = await qBrand.json();
+    assert.equal(dBrand.templates.length, 1);
+    assert.equal(dBrand.templates[0].matchKind, 'brand');
+    assert.equal(dBrand.templates[0].anchorLabel, 'Machine Serial Number');
+  } finally {
+    await app.close();
+  }
+});
+
 test('all server backend and portal JS files pass node --check syntax validation', () => {
   const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const files = [

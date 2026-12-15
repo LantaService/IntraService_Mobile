@@ -3021,4 +3021,82 @@ class IntraLogicTest {
         assertEquals("2920", meta.initialBwCounter)
         assertEquals("145", meta.initialColorCounter)
     }
+
+    @Test
+    fun documentOcrPriorityChainSpatialStackedAndDbLearning() {
+        // 1. Strict priority TEST_LIST -> CONFIG_LIST -> AVR with independent per-field fallback
+        val avrSnap = com.lantaservice.intra.util.DocumentOcrSnapshot(
+            key = "p_avr",
+            docType = PhotoDocumentType.AVR,
+            bwCounter = com.lantaservice.intra.util.LearnedFieldMatch(value = "11111"),
+            serialNumber = com.lantaservice.intra.util.LearnedFieldMatch(value = "AVR000001")
+        )
+        val cfgSnap = com.lantaservice.intra.util.DocumentOcrSnapshot(
+            key = "p_cfg",
+            docType = PhotoDocumentType.CONFIG_LIST,
+            bwCounter = com.lantaservice.intra.util.LearnedFieldMatch(value = "22222"),
+            serialNumber = com.lantaservice.intra.util.LearnedFieldMatch(value = "CFG9X88776")
+        )
+        val testSnap = com.lantaservice.intra.util.DocumentOcrSnapshot(
+            key = "p_test",
+            docType = PhotoDocumentType.TEST_LIST,
+            bwCounter = com.lantaservice.intra.util.LearnedFieldMatch(value = "33333"),
+            colorCounter = com.lantaservice.intra.util.LearnedFieldMatch(value = "4500"),
+            serialNumber = null // missing on test-list -> must fall back to CONFIG_LIST!
+        )
+        val resolved = com.lantaservice.intra.util.DocumentOcrLayoutEngine.resolvePriorityFields(
+            listOf(avrSnap, cfgSnap, testSnap)
+        )
+        assertEquals(PhotoDocumentType.TEST_LIST, resolved.bwCounter?.first)
+        assertEquals("33333", resolved.bwCounter?.second?.value)
+        assertEquals(PhotoDocumentType.TEST_LIST, resolved.colorCounter?.first)
+        assertEquals("4500", resolved.colorCounter?.second?.value)
+        assertEquals(PhotoDocumentType.CONFIG_LIST, resolved.serialNumber?.first)
+        assertEquals("CFG9X88776", resolved.serialNumber?.second?.value)
+
+        // 2. Variable stacked header-above-value positions + learned template matching
+        val boxes = listOf(
+            com.lantaservice.intra.util.NormalizedOcrBox("Machine Serial Number", 0.08f, 0.72f, 0.28f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("VCS8X54321", 0.09f, 0.76f, 0.20f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("Total Impressions", 0.60f, 0.20f, 0.22f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("48215", 0.62f, 0.24f, 0.12f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("Full Color", 0.78f, 0.20f, 0.16f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("12340", 0.79f, 0.24f, 0.12f, 0.03f)
+        )
+        val enhanced = com.lantaservice.intra.util.DocumentOcrLayoutEngine.extractEnhancedFields(
+            normalizedBoxes = boxes,
+            clusteredLines = emptyList(),
+            baseCounter = com.lantaservice.intra.util.CounterParseResult(null, com.lantaservice.intra.util.CounterConfidence.NONE),
+            baseCounterBox = null,
+            baseSerial = null,
+            docType = PhotoDocumentType.CONFIG_LIST,
+            templates = emptyList()
+        )
+        assertEquals("48215", enhanced.bwCounter?.value)
+        assertEquals("12340", enhanced.colorCounter?.value)
+        assertEquals("VCS8X54321", enhanced.serialNumber?.value)
+
+        // 3. Reverse learning locates manually entered value anywhere on sheet for DB persistence
+        val manualBoxes = listOf(
+            com.lantaservice.intra.util.NormalizedOcrBox("Код счетчика:", 0.10f, 0.85f, 0.18f, 0.03f),
+            com.lantaservice.intra.util.NormalizedOcrBox("77412", 0.30f, 0.85f, 0.10f, 0.03f)
+        )
+        val rawSnap = com.lantaservice.intra.util.DocumentOcrSnapshot(
+            key = "p_raw",
+            docType = PhotoDocumentType.TEST_LIST,
+            normalizedBoxes = manualBoxes
+        )
+        val learned = com.lantaservice.intra.util.DocumentOcrLayoutEngine.buildLearningItemsOnSave(
+            snapshots = listOf(rawSnap),
+            finalBwCounter = "77412",
+            finalColorCounter = "",
+            finalSerial = ""
+        )
+        assertEquals(1, learned.size)
+        assertEquals("TEST_LIST", learned[0].docType)
+        assertEquals("COUNTER_BW", learned[0].fieldType)
+        assertEquals("manual_matched", learned[0].source)
+        assertEquals("Код счетчика", learned[0].anchorLabel)
+        assertEquals("LEFT", learned[0].labelRel)
+    }
 }

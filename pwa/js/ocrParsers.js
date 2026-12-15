@@ -471,3 +471,474 @@ export function extractSerialFromLines(lines, barcodes = []) {
 
   return null;
 }
+
+export const OCR_DOC_PRIORITY = ['TEST_LIST', 'CONFIG_LIST', 'AVR'];
+
+const COLOR_COUNTER_REGEXES = [
+  /(?:total\s+color|color\s+total|full\s*colou?r|colou?r\s+impressions?|colou?r\s+pages?|colou?r\s+prints?|colou?r\s+cop(?:y|ies)|colou?r\s+count(?:er)?)/i,
+  /(?:цветн(?:ая|ые|ой|ых)\s*(?:печать|страниц|сч[её]тчик|копи|отпечат)|всего\s*цвет|полн\.?\s*цвет|полноцвет|цв\.?\s*(?:печать|копи|отпечат|сч[её]тчик|стр))/i
+];
+
+const STACKED_BW_HEADER_RE = /^(?:total|total\s+impressions?|total\s+pages?|total\s+count(?:er)?|total\s+prints?|page\s+count|engine\s+cycles?|impressions?|black\s*&?\s*white|mono(?:chrome)?|b\s*\/\s*w|итого|всего|всего\s+страниц|общий\s+сч[её]тчик|сч[её]тчик|ч\s*\/\s*б|монохром)[:.\s]*$/i;
+const STACKED_COLOR_HEADER_RE = /^(?:colou?r|full\s*colou?r|total\s+colou?r|colou?r\s+pages?|colou?r\s+impressions?|цвет|цветная|цветной|полн\.?\s*цвет|цв\.?|цветн\.?)[:.\s]*$/i;
+const STACKED_SERIAL_HEADER_RE = /^(?:serial\s*(?:number|no\.?|num\.?|#)?|machine\s+serial(?:\s*(?:number|no\.?|num\.?|#))?|device\s+serial(?:\s*(?:number|no\.?))?|product\s+serial(?:\s*(?:number|no\.?))?|s\s*\/\s*n|серийный\s+номер|сер\.?\s*номер|заводской\s+номер|номер\s+изделия|номер\s+устройства)[:.\s]*$/i;
+const EXCLUDED_COLOR_MARKERS = [
+  'toner', 'тонер', 'cyan', 'magenta', 'yellow', 'black', 'картридж', 'cartridge',
+  'drum', 'барабан', 'fuser', 'печк', '%', 'dpi', 'ip ', 'ipv4', 'mac ', 'port'
+];
+
+function docPriorityOf(docType) {
+  const idx = OCR_DOC_PRIORITY.indexOf(String(docType || '').toUpperCase());
+  return idx >= 0 ? idx : OCR_DOC_PRIORITY.length;
+}
+
+function cleanAnchorLabel(raw) {
+  return String(raw || '')
+    .replace(/[:=\-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+}
+
+function isUsableLabelText(text) {
+  const clean = cleanAnchorLabel(text);
+  return clean.length >= 2 && clean.length <= 90 && /[A-Za-zА-Яа-яЁё]/.test(clean);
+}
+
+function stripDatesAndIps(raw) {
+  return String(raw || '')
+    .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{4}[./-]\d{1,2}[./-]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, ' ')
+    .replace(/%/g, ' ');
+}
+
+function extractAllCounterNums(raw) {
+  const cleaned = stripDatesAndIps(raw);
+  const matches = [...cleaned.matchAll(/\d(?:[\s.,]?\d){0,8}/g)];
+  const out = [];
+  for (const m of matches) {
+    const digits = m[0].replace(/\D+/g, '');
+    if (digits.length >= 1 && digits.length <= 9) out.push(digits);
+  }
+  return out;
+}
+
+function extractCounterCand(raw) {
+  return extractAllCounterNums(raw)[0] || null;
+}
+
+function extractSerialCand(raw) {
+  const up = String(raw || '').trim().toUpperCase().replace(/О/g, '0');
+  if (up.length < 6) return null;
+  const matches = [...up.matchAll(/\b[A-Z0-9][A-Z0-9-]{5,19}\b/g)];
+  for (const m of matches) {
+    const sn = normalizePrinterSerial(m[0]);
+    if (sn.length >= 7 && sn.length <= 20 && /[A-Z]/.test(sn) && /\d/.test(sn) && !isNonSerialLabelCode(sn, raw)) {
+      return sn;
+    }
+  }
+  return null;
+}
+
+function boxToRect(b) {
+  return { x: b.x, y: b.y, w: b.w, h: b.h };
+}
+
+export function normalizeOcrBoxes(items, imageWidth, imageHeight) {
+  if (!Array.isArray(items) || items.length === 0 || !imageWidth || !imageHeight) return [];
+  const out = [];
+  for (const b of items) {
+    const text = String(b?.text || '').trim();
+    if (!text) continue;
+    const x = Math.max(0, Math.min(1, Number(b.left || 0) / imageWidth));
+    const y = Math.max(0, Math.min(1, Number(b.top || 0) / imageHeight));
+    const r = Math.max(x, Math.min(1, Number(b.right || 0) / imageWidth));
+    const bt = Math.max(y, Math.min(1, Number(b.bottom || 0) / imageHeight));
+    const w = Math.max(0.002, r - x);
+    const h = Math.max(0.002, bt - y);
+    out.push({ text, x, y, w, h, right: Math.min(1, x + w), bottom: Math.min(1, y + h), centerX: x + w * 0.5, centerY: y + h * 0.5 });
+    if (out.length >= 260) break;
+  }
+  return out;
+}
+
+function normalizeBoxItem(b) {
+  const x = Math.max(0, Math.min(1, Number(b.x || 0)));
+  const y = Math.max(0, Math.min(1, Number(b.y || 0)));
+  const w = Math.max(0.002, Math.min(1 - x, Number(b.w || 0)));
+  const h = Math.max(0.002, Math.min(1 - y, Number(b.h || 0)));
+  return {
+    text: String(b.text || '').trim(),
+    x, y, w, h,
+    right: Math.min(1, x + w),
+    bottom: Math.min(1, y + h),
+    centerX: x + w * 0.5,
+    centerY: y + h * 0.5
+  };
+}
+
+export function extractColorCounterFromLines(lines, bwTotalHint = null) {
+  for (let i = 0; i < (lines || []).length; i += 1) {
+    const line = String(lines[i] || '').trim();
+    if (!line) continue;
+    const low = line.toLowerCase();
+    if (EXCLUDED_COLOR_MARKERS.some((m) => low.includes(m))) continue;
+    let m = null;
+    for (const rx of COLOR_COUNTER_REGEXES) {
+      m = rx.exec(line);
+      if (m) break;
+    }
+    if (!m) continue;
+    const tail = line.slice(m.index + m[0].length);
+    const fromTail = extractCounterCand(tail);
+    const nextLine = String(lines[i + 1] || '').trim();
+    const fromNext = !fromTail && /^\d{1,3}(?:[\s.,]\d{3})*$|^\d{1,9}$/.test(nextLine) ? extractCounterCand(nextLine) : null;
+    const val = fromTail || fromNext;
+    if (!val) continue;
+    const num = Number(val);
+    if (bwTotalHint != null && bwTotalHint > 0 && num > bwTotalHint) continue;
+    return {
+      value: val,
+      anchorLabel: cleanAnchorLabel(m[0]),
+      labelRel: fromTail ? 'INLINE' : 'ABOVE',
+      bbox: null,
+      source: 'auto'
+    };
+  }
+  return null;
+}
+
+function findRightNeighborValue(boxes, anchor, isSerial) {
+  const cands = boxes
+    .filter((b) => b !== anchor)
+    .filter((b) => {
+      const sameBand = Math.abs(b.centerY - anchor.centerY) <= Math.max(anchor.h, b.h) * 0.9;
+      const isRight = b.x >= anchor.right - 0.02 && (b.x - anchor.right) <= 0.45;
+      return sameBand && isRight;
+    })
+    .sort((a, b) => (a.x - anchor.right) - (b.x - anchor.right));
+  for (const b of cands) {
+    const v = isSerial ? extractSerialCand(b.text) : extractCounterCand(b.text);
+    if (v) return { value: v, box: b };
+  }
+  return null;
+}
+
+function findBelowNeighborValue(boxes, anchor, isSerial) {
+  const cands = boxes
+    .filter((b) => b !== anchor)
+    .filter((b) => {
+      const gapY = b.y - anchor.bottom;
+      const isBelow = gapY >= -0.01 && gapY <= 0.085;
+      const alignedX = Math.abs(b.centerX - anchor.centerX) <= Math.max(Math.max(anchor.w, b.w), 0.14);
+      return isBelow && alignedX;
+    })
+    .sort((a, b) => (
+      (Math.abs(a.y - anchor.bottom) + Math.abs(a.centerX - anchor.centerX) * 0.6) -
+      (Math.abs(b.y - anchor.bottom) + Math.abs(b.centerX - anchor.centerX) * 0.6)
+    ));
+  for (const b of cands) {
+    const v = isSerial ? extractSerialCand(b.text) : extractCounterCand(b.text);
+    if (v) return { value: v, box: b };
+  }
+  return null;
+}
+
+function matchByTemplates(boxes, templates, isSerial) {
+  if (!boxes.length || !templates.length) return null;
+  for (const tpl of templates) {
+    const anchor = String(tpl.anchorLabel || '').trim().toLowerCase();
+    if (anchor.length < 2) continue;
+    const anchorBox = boxes.find((b) => b.text.toLowerCase().includes(anchor));
+    if (!anchorBox) continue;
+
+    const idx = anchorBox.text.toLowerCase().indexOf(anchor);
+    const tail = anchorBox.text.slice(idx + anchor.length);
+    const inlineVal = isSerial ? extractSerialCand(tail) : extractCounterCand(tail);
+    if (inlineVal) {
+      return { value: inlineVal, anchorLabel: tpl.anchorLabel, labelRel: 'INLINE', bbox: boxToRect(anchorBox), source: 'template_anchor' };
+    }
+    const rightCand = findRightNeighborValue(boxes, anchorBox, isSerial);
+    if (rightCand && tpl.labelRel !== 'ABOVE') {
+      return { value: rightCand.value, anchorLabel: tpl.anchorLabel, labelRel: 'LEFT', bbox: boxToRect(rightCand.box), source: 'template_anchor' };
+    }
+    const belowCand = findBelowNeighborValue(boxes, anchorBox, isSerial);
+    if (belowCand) {
+      return { value: belowCand.value, anchorLabel: tpl.anchorLabel, labelRel: 'ABOVE', bbox: boxToRect(belowCand.box), source: 'template_anchor' };
+    }
+    if (rightCand) {
+      return { value: rightCand.value, anchorLabel: tpl.anchorLabel, labelRel: 'LEFT', bbox: boxToRect(rightCand.box), source: 'template_anchor' };
+    }
+  }
+
+  for (const tpl of templates) {
+    const box = tpl.bbox || {};
+    if (!((box.w || 0) > 0.004 && (box.h || 0) > 0.004)) continue;
+    if (tpl.matchKind !== 'exact_model' && tpl.matchKind !== 'similar_model') continue;
+    const x1 = Math.max(0, box.x - 0.09);
+    const y1 = Math.max(0, box.y - 0.06);
+    const x2 = Math.min(1, box.x + box.w + 0.09);
+    const y2 = Math.min(1, box.y + box.h + 0.06);
+    const cx = box.x + box.w * 0.5;
+    const cy = box.y + box.h * 0.5;
+    const zone = boxes
+      .filter((b) => b.centerX >= x1 && b.centerX <= x2 && b.centerY >= y1 && b.centerY <= y2)
+      .sort((a, b) => (Math.abs(a.centerX - cx) + Math.abs(a.centerY - cy)) - (Math.abs(b.centerX - cx) + Math.abs(b.centerY - cy)));
+    for (const zb of zone) {
+      const cand = isSerial ? extractSerialCand(zb.text) : extractCounterCand(zb.text);
+      if (cand) {
+        return { value: cand, anchorLabel: tpl.anchorLabel || '', labelRel: tpl.labelRel || 'ZONE_ONLY', bbox: boxToRect(zb), source: 'template_zone' };
+      }
+    }
+  }
+  return null;
+}
+
+export function locateOcrValueInBoxes(rawBoxes, targetValue, isSerial = false, fallbackAnchor = '') {
+  const boxes = (rawBoxes || []).map(normalizeBoxItem).filter((b) => b.text);
+  if (boxes.length === 0) return null;
+  const cleanTarget = isSerial
+    ? normalizePrinterSerial(targetValue)
+    : String(targetValue || '').replace(/\D+/g, '');
+  if (!cleanTarget) return null;
+
+  const normSn = (s) => String(s || '').toUpperCase().replace(/[ОO]/g, '0').replace(/[^A-Z0-9]/g, '');
+  const matched = boxes.find((box) => {
+    if (isSerial) {
+      const nt = normSn(cleanTarget);
+      return nt.length >= 6 && normSn(box.text).includes(nt);
+    }
+    return extractAllCounterNums(box.text).includes(cleanTarget);
+  });
+  if (!matched) return null;
+
+  const nt = isSerial ? matched.text.toUpperCase().replace(/[ОO]/g, '0') : matched.text;
+  const tg = isSerial ? cleanTarget.toUpperCase().replace(/[ОO]/g, '0') : cleanTarget;
+  const inlineIdx = nt.indexOf(tg);
+  if (inlineIdx > 1) {
+    const pref = cleanAnchorLabel(matched.text.slice(0, inlineIdx));
+    if (pref.length >= 2) {
+      return { value: cleanTarget, anchorLabel: pref, labelRel: 'INLINE', bbox: boxToRect(matched), source: 'auto' };
+    }
+  }
+
+  const leftNeighbor = boxes
+    .filter((b) => b !== matched && isUsableLabelText(b.text))
+    .filter((b) => {
+      const sameBand = Math.abs(b.centerY - matched.centerY) <= Math.max(matched.h, b.h) * 0.9;
+      const isLeft = b.right <= matched.x + 0.03 && (matched.x - b.right) <= 0.42;
+      return sameBand && isLeft;
+    })
+    .sort((a, b) => (matched.x - a.right) - (matched.x - b.right))[0];
+  if (leftNeighbor) {
+    return { value: cleanTarget, anchorLabel: cleanAnchorLabel(leftNeighbor.text), labelRel: 'LEFT', bbox: boxToRect(matched), source: 'auto' };
+  }
+
+  const aboveNeighbor = boxes
+    .filter((b) => b !== matched && isUsableLabelText(b.text))
+    .filter((b) => {
+      const gapY = matched.y - b.bottom;
+      const isAbove = gapY >= -0.01 && gapY <= 0.085;
+      const alignedX = Math.abs(b.centerX - matched.centerX) <= Math.max(Math.max(b.w, matched.w), 0.14);
+      return isAbove && alignedX;
+    })
+    .sort((a, b) => (
+      (Math.abs(matched.y - a.bottom) + Math.abs(matched.centerX - a.centerX) * 0.5) -
+      (Math.abs(matched.y - b.bottom) + Math.abs(matched.centerX - b.centerX) * 0.5)
+    ))[0];
+  if (aboveNeighbor) {
+    return { value: cleanTarget, anchorLabel: cleanAnchorLabel(aboveNeighbor.text), labelRel: 'ABOVE', bbox: boxToRect(matched), source: 'auto' };
+  }
+
+  const fb = cleanAnchorLabel(fallbackAnchor);
+  return { value: cleanTarget, anchorLabel: fb, labelRel: fb ? 'INLINE' : 'ZONE_ONLY', bbox: boxToRect(matched), source: 'auto' };
+}
+
+export function extractEnhancedOcrFields({
+  key = '',
+  normalizedBoxes = [],
+  clusteredLines = [],
+  baseCounter = null,
+  baseSerial = null,
+  docType = 'AVR',
+  templates = []
+} = {}) {
+  const boxes = (normalizedBoxes || []).map(normalizeBoxItem).filter((b) => b.text);
+  const cleanDoc = String(docType || 'AVR').toUpperCase();
+  const docTemplates = (templates || []).filter((t) => String(t.docType || '').toUpperCase() === cleanDoc);
+
+  // 1. B/W Counter
+  const tplBw = matchByTemplates(boxes, docTemplates.filter((t) => t.fieldType === 'COUNTER_BW'), false);
+  const baseBwDigits = baseCounter?.value ? String(baseCounter.value).replace(/\D+/g, '') : '';
+  const baseBwMatch = (baseBwDigits.length >= 1 && baseBwDigits.length <= 9)
+    ? (locateOcrValueInBoxes(boxes, baseBwDigits, false, cleanAnchorLabel(baseCounter?.matchedLine || '')) || {
+        value: baseBwDigits,
+        anchorLabel: cleanAnchorLabel(baseCounter?.matchedLine || ''),
+        labelRel: 'INLINE',
+        bbox: null,
+        source: 'auto'
+      })
+    : null;
+  let stackedBw = null;
+  if (!tplBw && !baseBwMatch) {
+    for (const hdr of boxes) {
+      if (!STACKED_BW_HEADER_RE.test(hdr.text)) continue;
+      const below = findBelowNeighborValue(boxes, hdr, false);
+      if (below) {
+        stackedBw = { value: below.value, anchorLabel: cleanAnchorLabel(hdr.text), labelRel: 'ABOVE', bbox: boxToRect(below.box), source: 'auto' };
+        break;
+      }
+    }
+  }
+  const bwCounter = (baseCounter?.confidence === 'HIGH' && baseBwMatch)
+    ? baseBwMatch
+    : (tplBw || baseBwMatch || stackedBw);
+
+  // 2. Color Counter
+  const bwTotalNum = bwCounter ? Number(bwCounter.value) : null;
+  let tplColor = matchByTemplates(boxes, docTemplates.filter((t) => t.fieldType === 'COUNTER_COLOR'), false);
+  if (tplColor && bwTotalNum != null && Number(tplColor.value) > bwTotalNum) tplColor = null;
+  const rawLineColor = extractColorCounterFromLines(clusteredLines, bwTotalNum);
+  const lineColor = rawLineColor
+    ? (locateOcrValueInBoxes(boxes, rawLineColor.value, false, rawLineColor.anchorLabel) || rawLineColor)
+    : null;
+  let stackedColor = null;
+  if (!tplColor && !lineColor) {
+    for (const hdr of boxes) {
+      if (!STACKED_COLOR_HEADER_RE.test(hdr.text)) continue;
+      const below = findBelowNeighborValue(boxes, hdr, false);
+      if (below && (bwTotalNum == null || Number(below.value) <= bwTotalNum)) {
+        stackedColor = { value: below.value, anchorLabel: cleanAnchorLabel(hdr.text), labelRel: 'ABOVE', bbox: boxToRect(below.box), source: 'auto' };
+        break;
+      }
+    }
+  }
+  const colorCounter = tplColor || lineColor || stackedColor;
+
+  // 3. Serial Number
+  const tplSerial = matchByTemplates(boxes, docTemplates.filter((t) => t.fieldType === 'SERIAL_NUMBER'), true);
+  const rawSn = typeof baseSerial === 'string' ? baseSerial : (baseSerial?.serialNumber || '');
+  const baseSnClean = rawSn.trim() ? normalizePrinterSerial(rawSn) : '';
+  const baseSnMatch = baseSnClean
+    ? (locateOcrValueInBoxes(boxes, baseSnClean, true) || { value: baseSnClean, anchorLabel: '', labelRel: 'INLINE', bbox: null, source: 'auto' })
+    : null;
+  let stackedSerial = null;
+  if (!tplSerial && !baseSnMatch) {
+    for (const hdr of boxes) {
+      if (!STACKED_SERIAL_HEADER_RE.test(hdr.text)) continue;
+      const right = findRightNeighborValue(boxes, hdr, true);
+      if (right) {
+        stackedSerial = { value: right.value, anchorLabel: cleanAnchorLabel(hdr.text), labelRel: 'LEFT', bbox: boxToRect(right.box), source: 'auto' };
+        break;
+      }
+      const below = findBelowNeighborValue(boxes, hdr, true);
+      if (below) {
+        stackedSerial = { value: below.value, anchorLabel: cleanAnchorLabel(hdr.text), labelRel: 'ABOVE', bbox: boxToRect(below.box), source: 'auto' };
+        break;
+      }
+    }
+  }
+  const serialNumber = tplSerial || baseSnMatch || stackedSerial;
+
+  return {
+    key,
+    docType: cleanDoc,
+    bwCounter,
+    colorCounter,
+    serialNumber,
+    normalizedBoxes: boxes
+  };
+}
+
+export function resolvePriorityOcrFields(snapshots) {
+  const ordered = [...(snapshots || [])].sort((a, b) => docPriorityOf(a.docType) - docPriorityOf(b.docType));
+  let bwCounter = null;
+  let colorCounter = null;
+  let serialNumber = null;
+  for (const s of ordered) {
+    if (!bwCounter && s?.bwCounter?.value) {
+      bwCounter = { docType: s.docType, match: s.bwCounter };
+    }
+    if (!colorCounter && s?.colorCounter?.value) {
+      colorCounter = { docType: s.docType, match: s.colorCounter };
+    }
+    if (!serialNumber && s?.serialNumber?.value) {
+      serialNumber = { docType: s.docType, match: s.serialNumber };
+    }
+  }
+  return { bwCounter, colorCounter, serialNumber };
+}
+
+export function buildOcrLearningItemsOnSave({
+  snapshots = [],
+  finalBwCounter = '',
+  finalColorCounter = '',
+  finalSerial = '',
+  manualCropRect = null,
+  manualCropDocType = null
+} = {}) {
+  const ordered = [...(snapshots || [])].sort((a, b) => docPriorityOf(a.docType) - docPriorityOf(b.docType));
+  const items = [];
+
+  const processField = (fieldType, rawVal, isSerial) => {
+    const clean = isSerial
+      ? (String(rawVal || '').trim().length >= 6 ? normalizePrinterSerial(rawVal) : '')
+      : String(rawVal || '').replace(/\D+/g, '');
+    if (!clean || (!isSerial && (clean.length < 1 || clean.length > 9))) return;
+
+    for (const snap of ordered) {
+      const existing = fieldType === 'COUNTER_BW'
+        ? snap.bwCounter
+        : (fieldType === 'COUNTER_COLOR' ? snap.colorCounter : snap.serialNumber);
+      const matchesExisting = existing?.value && (
+        isSerial
+          ? normalizePrinterSerial(existing.value).toLowerCase() === clean.toLowerCase()
+          : String(existing.value).replace(/\D+/g, '') === clean
+      );
+      if (matchesExisting) {
+        items.push({
+          docType: snap.docType,
+          fieldType,
+          value: clean,
+          source: 'auto',
+          anchorLabel: existing.anchorLabel || '',
+          labelRel: existing.labelRel || 'INLINE',
+          bbox: existing.bbox || null
+        });
+        return;
+      }
+      const located = locateOcrValueInBoxes(snap.normalizedBoxes || [], clean, isSerial);
+      if (located) {
+        items.push({
+          docType: snap.docType,
+          fieldType,
+          value: clean,
+          source: 'manual_matched',
+          anchorLabel: located.anchorLabel || '',
+          labelRel: located.labelRel || 'INLINE',
+          bbox: located.bbox || null
+        });
+        return;
+      }
+    }
+
+    if (fieldType === 'COUNTER_BW' && manualCropRect && manualCropDocType) {
+      items.push({
+        docType: String(manualCropDocType).toUpperCase(),
+        fieldType: 'COUNTER_BW',
+        value: clean,
+        source: 'crop',
+        anchorLabel: '',
+        labelRel: 'ZONE_ONLY',
+        bbox: manualCropRect
+      });
+    }
+  };
+
+  processField('COUNTER_BW', finalBwCounter, false);
+  processField('COUNTER_COLOR', finalColorCounter, false);
+  processField('SERIAL_NUMBER', finalSerial, true);
+  return items;
+}

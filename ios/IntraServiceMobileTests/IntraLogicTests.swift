@@ -789,4 +789,87 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(meta.initialBwCounter, "2920")
         XCTAssertEqual(meta.initialColorCounter, "145")
     }
+
+    func testDocumentOcrPriorityChainSpatialStackedAndDbLearning() {
+        // 1. Strict priority TEST_LIST -> CONFIG_LIST -> AVR with independent per-field fallback
+        let avrSnap = DocumentOcrSnapshot(
+            key: "p_avr",
+            docType: .avr,
+            bwCounter: LearnedFieldMatch(value: "11111"),
+            colorCounter: nil,
+            serialNumber: LearnedFieldMatch(value: "AVR000001"),
+            normalizedBoxes: []
+        )
+        let cfgSnap = DocumentOcrSnapshot(
+            key: "p_cfg",
+            docType: .configList,
+            bwCounter: LearnedFieldMatch(value: "22222"),
+            colorCounter: nil,
+            serialNumber: LearnedFieldMatch(value: "CFG9X88776"),
+            normalizedBoxes: []
+        )
+        let testSnap = DocumentOcrSnapshot(
+            key: "p_test",
+            docType: .testList,
+            bwCounter: LearnedFieldMatch(value: "33333"),
+            colorCounter: LearnedFieldMatch(value: "4500"),
+            serialNumber: nil,
+            normalizedBoxes: []
+        )
+        let resolved = DocumentOcrLayoutEngine.resolvePriorityFields([avrSnap, cfgSnap, testSnap])
+        XCTAssertEqual(resolved.bwCounter?.0, .testList)
+        XCTAssertEqual(resolved.bwCounter?.1.value, "33333")
+        XCTAssertEqual(resolved.colorCounter?.0, .testList)
+        XCTAssertEqual(resolved.colorCounter?.1.value, "4500")
+        XCTAssertEqual(resolved.serialNumber?.0, .configList)
+        XCTAssertEqual(resolved.serialNumber?.1.value, "CFG9X88776")
+
+        // 2. Variable stacked header-above-value positions
+        let boxes = [
+            NormalizedOcrBox(text: "Machine Serial Number", x: 0.08, y: 0.72, w: 0.28, h: 0.03),
+            NormalizedOcrBox(text: "VCS8X54321", x: 0.09, y: 0.76, w: 0.20, h: 0.03),
+            NormalizedOcrBox(text: "Total Impressions", x: 0.60, y: 0.20, w: 0.22, h: 0.03),
+            NormalizedOcrBox(text: "48215", x: 0.62, y: 0.24, w: 0.12, h: 0.03),
+            NormalizedOcrBox(text: "Full Color", x: 0.78, y: 0.20, w: 0.16, h: 0.03),
+            NormalizedOcrBox(text: "12340", x: 0.79, y: 0.24, w: 0.12, h: 0.03)
+        ]
+        let enhanced = DocumentOcrLayoutEngine.extractEnhancedFields(
+            key: "k1",
+            normalizedBoxes: boxes,
+            clusteredLines: [],
+            baseCounter: CounterParseResult(value: nil, confidence: .none, matchedLine: nil, matchedRowIndex: nil),
+            baseCounterBox: nil,
+            baseSerial: nil,
+            docType: .configList,
+            templates: []
+        )
+        XCTAssertEqual(enhanced.bwCounter?.value, "48215")
+        XCTAssertEqual(enhanced.colorCounter?.value, "12340")
+        XCTAssertEqual(enhanced.serialNumber?.value, "VCS8X54321")
+
+        // 3. Reverse learning locates manually typed value on sheet for DB persistence
+        let rawSnap = DocumentOcrSnapshot(
+            key: "p_raw",
+            docType: .testList,
+            bwCounter: nil,
+            colorCounter: nil,
+            serialNumber: nil,
+            normalizedBoxes: [
+                NormalizedOcrBox(text: "Код счетчика:", x: 0.10, y: 0.85, w: 0.18, h: 0.03),
+                NormalizedOcrBox(text: "77412", x: 0.30, y: 0.85, w: 0.10, h: 0.03)
+            ]
+        )
+        let learned = DocumentOcrLayoutEngine.buildLearningItemsOnSave(
+            snapshots: [rawSnap],
+            finalBwCounter: "77412",
+            finalColorCounter: "",
+            finalSerial: ""
+        )
+        XCTAssertEqual(learned.count, 1)
+        XCTAssertEqual(learned[0].docType, "TEST_LIST")
+        XCTAssertEqual(learned[0].fieldType, "COUNTER_BW")
+        XCTAssertEqual(learned[0].source, "manual_matched")
+        XCTAssertEqual(learned[0].anchorLabel, "Код счетчика")
+        XCTAssertEqual(learned[0].labelRel, "LEFT")
+    }
 }
