@@ -542,7 +542,6 @@ fun TaskDetailScreen(
             if (state.detail != null && !isImeVisible) {
                 SaveStickyBottomBar(
                     state = state,
-                    onTogglePostponeDeadline = viewModel::togglePostponeDeadline,
                     onSaveClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.saveChanges(onSavedSuccess)
@@ -644,6 +643,14 @@ fun TaskDetailScreen(
                                                 }
                                         }
                                 }
+                            )
+                        }
+
+                        item(key = "postpone_deadline") {
+                            PostponeDeadlineCard(
+                                checked = state.postponeDeadline,
+                                enabled = !state.isSaving,
+                                onToggle = viewModel::togglePostponeDeadline
                             )
                         }
 
@@ -3263,9 +3270,59 @@ private enum class StatusIconTone {
 }
 
 @Composable
+private fun PostponeDeadlineCard(
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (checked) Color(0xFFFEF3C7) else Color(0xFFFFFBEB),
+        border = BorderStroke(
+            width = if (checked) 1.5.dp else 1.dp,
+            color = if (checked) Color(0xFFD97706) else Color(0xFFF59E0B)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled) { onToggle(!checked) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Checkbox(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onToggle,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Color(0xFFD97706),
+                    uncheckedColor = Color(0xFFB45309)
+                )
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Перенос срока",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF78350F)
+                )
+                Text(
+                    text = "Статус СПВ (требуется АВР)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB45309)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SaveStickyBottomBar(
     state: TaskDetailUiState,
-    onTogglePostponeDeadline: (Boolean) -> Unit,
     onSaveClick: () -> Unit
 ) {
     val readiness = state.saveReadiness
@@ -3467,51 +3524,6 @@ private fun SaveStickyBottomBar(
                                 activeTooltip = if (activeTooltip == StatusCheckIconKind.PARTS) null else StatusCheckIconKind.PARTS
                             }
                         )
-                    }
-                }
-            }
-
-            if (!state.isSaving) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSpvMode) Color(0xFFFEF3C7) else Color(0xFFFFFBEB),
-                    border = BorderStroke(
-                        width = if (isSpvMode) 1.5.dp else 1.dp,
-                        color = if (isSpvMode) Color(0xFFD97706) else Color(0xFFF59E0B)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onTogglePostponeDeadline(!isSpvMode) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Checkbox(
-                            checked = isSpvMode,
-                            onCheckedChange = onTogglePostponeDeadline,
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = Color(0xFFD97706),
-                                uncheckedColor = Color(0xFFB45309)
-                            )
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Перенос срока",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF78350F)
-                            )
-                            Text(
-                                text = "Статус СПВ (требуется АВР)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFB45309)
-                            )
-                        }
                     }
                 }
             }

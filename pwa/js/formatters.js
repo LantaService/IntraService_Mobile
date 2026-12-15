@@ -731,14 +731,18 @@ export const TICKET_TABS = [
   { key: 'IN_WORK', label: 'В работе', tone: 'blue', icon: 'build' },
   { key: 'COMPLETED', label: 'Выполнено', tone: 'emerald', icon: 'checkCircle' },
   { key: 'REQUIRES_DOCUMENT', label: 'Требуется документ', tone: 'amber', icon: 'docAlert' },
-  { key: 'OBSERVER', label: 'В наблюдателях', tone: 'blue', icon: 'visibility' },
+  { key: 'OBSERVER', label: 'В наблюдателях', tone: 'indigo', icon: 'visibility' },
   { key: 'CLOSED', label: 'Закрытые', tone: 'slate', icon: 'archive' },
-  { key: 'REJECTED', label: 'Отклонена', tone: 'red', icon: 'error' }
+  { key: 'REJECTED', label: 'Отклонена', tone: 'red', icon: 'cancel' }
 ];
 
 export const VISIBLE_ENGINEER_TABS = TICKET_TABS.filter((t) => (
   t.key === 'IN_WORK' || t.key === 'COMPLETED' || t.key === 'REQUIRES_DOCUMENT'
 ));
+
+export function visibleTabsForUser(isManager) {
+  return isManager ? TICKET_TABS : VISIBLE_ENGINEER_TABS;
+}
 
 export function formatCountSpaced(value) {
   const num = Math.max(0, Math.trunc(Number(value) || 0));

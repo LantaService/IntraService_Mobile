@@ -465,7 +465,7 @@ fun TaskListScreen(
                     TicketTabSwitcher(
                         selectedTab = state.selectedTab,
                         countOf = state::countOf,
-                        columns = 3,
+                        showAllManagerTabs = canSwitchToManager,
                         compact = true,
                         onSelectTab = viewModel::selectTab,
                         modifier = Modifier.widthIn(max = 268.dp)
@@ -491,7 +491,7 @@ fun TaskListScreen(
                     TicketTabSwitcher(
                         selectedTab = state.selectedTab,
                         countOf = state::countOf,
-                        columns = 3,
+                        showAllManagerTabs = canSwitchToManager,
                         compact = true,
                         onSelectTab = viewModel::selectTab,
                         modifier = Modifier
@@ -990,6 +990,15 @@ private val VISIBLE_ENGINEER_TABS = listOf(
     TicketTab.REQUIRES_DOCUMENT
 )
 
+private val ALL_MANAGER_TABS = listOf(
+    TicketTab.IN_WORK,
+    TicketTab.COMPLETED,
+    TicketTab.REQUIRES_DOCUMENT,
+    TicketTab.OBSERVER,
+    TicketTab.CLOSED,
+    TicketTab.REJECTED
+)
+
 internal fun formatCountSpaced(count: Int): String {
     val safe = count.coerceAtLeast(0).toString()
     if (safe.length <= 3) return safe
@@ -1006,42 +1015,53 @@ internal fun formatCountSpaced(count: Int): String {
 private fun TicketTabSwitcher(
     selectedTab: TicketTab,
     countOf: (TicketTab) -> Int,
-    columns: Int = 3,
+    showAllManagerTabs: Boolean = false,
     compact: Boolean = false,
     onSelectTab: (TicketTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeTab = if (selectedTab in VISIBLE_ENGINEER_TABS) selectedTab else TicketTab.IN_WORK
+    val visibleTabs = if (showAllManagerTabs) ALL_MANAGER_TABS else VISIBLE_ENGINEER_TABS
+    val activeTab = if (selectedTab in visibleTabs) selectedTab else TicketTab.IN_WORK
+    val gap = if (compact) 4.dp else 6.dp
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(if (compact) 3.dp else 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            VISIBLE_ENGINEER_TABS.forEach { tab ->
-                val (icon, activeColor, inactiveIconTint) = when (tab) {
-                    TicketTab.IN_WORK -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
-                    TicketTab.COMPLETED -> Triple(Icons.Rounded.CheckCircle, Color(0xFF15803D), Color(0xFF16A34A))
-                    TicketTab.REQUIRES_DOCUMENT -> Triple(Icons.Rounded.AssignmentLate, Color(0xFFB45309), Color(0xFFD97706))
-                    else -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
+            visibleTabs.chunked(3).forEach { rowTabs ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    rowTabs.forEach { tab ->
+                        val (icon, activeColor, inactiveIconTint) = when (tab) {
+                            TicketTab.IN_WORK -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
+                            TicketTab.COMPLETED -> Triple(Icons.Rounded.CheckCircle, Color(0xFF15803D), Color(0xFF16A34A))
+                            TicketTab.REQUIRES_DOCUMENT -> Triple(Icons.Rounded.AssignmentLate, Color(0xFFB45309), Color(0xFFD97706))
+                            TicketTab.OBSERVER -> Triple(Icons.Rounded.Visibility, Color(0xFF4F46E5), Color(0xFF6366F1))
+                            TicketTab.CLOSED -> Triple(Icons.Rounded.Inventory2, Color(0xFF475569), Color(0xFF64748B))
+                            TicketTab.REJECTED -> Triple(Icons.Rounded.ErrorOutline, IntraColors.ErrorRed, Color(0xFFEF4444))
+                        }
+                        TabSegmentItem(
+                            label = tab.label,
+                            icon = icon,
+                            count = countOf(tab),
+                            selected = activeTab == tab,
+                            activeColor = activeColor,
+                            inactiveIconTint = inactiveIconTint,
+                            compact = compact,
+                            onClick = { onSelectTab(tab) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
-                TabSegmentItem(
-                    label = tab.label,
-                    icon = icon,
-                    count = countOf(tab),
-                    selected = activeTab == tab,
-                    activeColor = activeColor,
-                    inactiveIconTint = inactiveIconTint,
-                    compact = compact,
-                    onClick = { onSelectTab(tab) },
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DeadlineUrgencyDetector,
   VISIBLE_ENGINEER_TABS,
+  visibleTabsForUser,
   formatCountSpaced,
   PhotoDocumentTypeLock,
   TaskSaveValidator,
@@ -257,9 +258,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.13.1'));
+  assert.ok(indexHtml.includes('?v=2.13.2'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.13.1"));
+  assert.ok(swJs.includes("'intra-pwa-2.13.2"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1093,4 +1094,18 @@ test('2.13.1 strict MINE(0) GPS history scoping, full mobile FIO header, and com
   assert.ok(appCss.includes('white-space: normal;'));
   assert.ok(appCss.includes('max-width: 268px;'));
   assert.ok(appCss.includes('min-height: 34px;'));
+});
+
+test('2.13.2 managers see all 6 tabs while engineers see 3, and Перенос срока sits between Ticket Info and Documents', () => {
+  assert.deepEqual(visibleTabsForUser(false).map((t) => t.key), ['IN_WORK', 'COMPLETED', 'REQUIRES_DOCUMENT']);
+  assert.deepEqual(visibleTabsForUser(true).map((t) => t.key), [
+    'IN_WORK', 'COMPLETED', 'REQUIRES_DOCUMENT', 'OBSERVER', 'CLOSED', 'REJECTED'
+  ]);
+  const appJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/app.js'), 'utf8');
+  const infoIdx = appJs.indexOf('Телефон контактного лица');
+  const spvIdx = appJs.indexOf('id="spv-postpone-cb"');
+  const docsIdx = appJs.indexOf('<!-- 2. AttachmentsCard');
+  const stickyIdx = appJs.indexOf('class="sticky-save-bar"');
+  assert.ok(infoIdx > 0 && spvIdx > infoIdx && docsIdx > spvIdx && stickyIdx > docsIdx,
+    'spv-postpone-cb must sit between Ticket Info and AttachmentsCard, NOT inside sticky-save-bar');
 });

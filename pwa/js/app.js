@@ -22,6 +22,7 @@ import {
   PhotoDocumentTypeLock,
   TICKET_TABS,
   VISIBLE_ENGINEER_TABS,
+  visibleTabsForUser,
   formatCountSpaced,
   TaskSaveValidator,
   WarehouseSelectorLogic,
@@ -1931,14 +1932,15 @@ function patchListUiInPlace() {
   if (!cardsSlot) return false;
   const { tabCounts, totalSearchMatches, selectedTabMatchCount, visibleTickets: visible } = getFilteredTickets();
   const activeBusy = state.listLoading || state.listRefreshing || state.isSyncingOutbox;
-  if (!VISIBLE_ENGINEER_TABS.some((t) => t.key === state.selectedTab)) {
+  const visibleTabs = visibleTabsForUser(isManagerRole(repo.session));
+  if (!visibleTabs.some((t) => t.key === state.selectedTab)) {
     state.selectedTab = 'IN_WORK';
   }
-  const activeTabMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === state.selectedTab) || VISIBLE_ENGINEER_TABS[0];
+  const activeTabMeta = visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0];
 
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     const tKey = btn.dataset.tab;
-    const tMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === tKey);
+    const tMeta = visibleTabs.find((t) => t.key === tKey);
     const active = state.selectedTab === tKey;
     const formattedCnt = formatCountSpaced(tabCounts[tKey] ?? 0);
     btn.className = `tab-btn tab-icon-btn tone-${tMeta ? tMeta.tone : 'blue'} ${active && tMeta ? `active-${tMeta.tone}` : ''}`;
@@ -2000,8 +2002,9 @@ function renderList() {
   const user = repo.session;
   const { tabCounts, totalSearchMatches, selectedTabMatchCount, visibleTickets: visible } = getFilteredTickets();
   const activeBusy = state.listLoading || state.listRefreshing || state.isSyncingOutbox;
-  if (!VISIBLE_ENGINEER_TABS.some((t) => t.key === state.selectedTab)) state.selectedTab = 'IN_WORK';
-  const activeTabMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === state.selectedTab) || VISIBLE_ENGINEER_TABS[0];
+  const visibleTabs = visibleTabsForUser(isManagerRole(user));
+  if (!visibleTabs.some((t) => t.key === state.selectedTab)) state.selectedTab = 'IN_WORK';
+  const activeTabMeta = visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0];
 
   return `
     <header class="intra-header">
@@ -2056,7 +2059,7 @@ function renderList() {
             <strong id="active-tab-name-slot" class="active-tab-name">${esc(activeTabMeta.label)}</strong>
           </div>
           <div class="tabs-grid-3" role="tablist" aria-label="Разделы заявок">
-            ${VISIBLE_ENGINEER_TABS.map((t) => {
+            ${visibleTabs.map((t) => {
               const active = state.selectedTab === t.key;
               const activeCls = active ? `active-${t.tone}` : '';
               const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
@@ -2451,6 +2454,15 @@ function renderDetailBody(d, queued) {
         ` : ''}
       </section>
 
+      <!-- 1.5 Postpone deadline (СПВ) card in scrollable area -->
+      <label class="spv-postpone-card ${isSpvMode ? 'checked' : ''}" for="spv-postpone-cb">
+        <input type="checkbox" id="spv-postpone-cb" ${isSpvMode ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
+        <span class="spv-postpone-text">
+          <strong>Перенос срока</strong>
+          <span class="spv-postpone-sub">Статус СПВ (требуется АВР)</span>
+        </span>
+      </label>
+
       <!-- 2. AttachmentsCard (Test-List -> Config-List -> AVR below) -->
       <section class="card">
         <button type="button" class="collapse-header" id="toggle-docs-btn">
@@ -2665,15 +2677,6 @@ function renderDetailBody(d, queued) {
               </button>
             ` : ''}
           </div>
-        ` : ''}
-        ${!state.isSaving ? `
-          <label class="spv-postpone-card ${isSpvMode ? 'checked' : ''}" for="spv-postpone-cb">
-            <input type="checkbox" id="spv-postpone-cb" ${isSpvMode ? 'checked' : ''}>
-            <span class="spv-postpone-text">
-              <strong>Перенос срока</strong>
-              <span class="spv-postpone-sub">Статус СПВ (требуется АВР)</span>
-            </span>
-          </label>
         ` : ''}
         <button type="button" id="save-ticket-btn" class="btn btn-compact-cta btn-full ${ctaBtnClass}"
           ${(!readiness.isReadyToSave || state.isSaving) ? 'disabled' : ''}>

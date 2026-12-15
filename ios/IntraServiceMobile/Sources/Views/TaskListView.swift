@@ -176,6 +176,7 @@ struct TaskListView: View {
     private var controlsSection: some View {
         let stats = filteredTickets
         let hasSearch = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showAllManagerTabs = repository.currentSession?.isManagerRole == true
         return VStack(spacing: 7) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
@@ -201,9 +202,18 @@ struct TaskListView: View {
             .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(IntraColors.subtleBorder))
 
-            HStack(spacing: 4) {
-                ForEach(Self.visibleEngineerTabs) { tab in
-                    tabButton(tab: tab, count: stats.counts[tab] ?? 0)
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    ForEach(Self.visibleEngineerTabs) { tab in
+                        tabButton(tab: tab, count: stats.counts[tab] ?? 0)
+                    }
+                }
+                if showAllManagerTabs {
+                    HStack(spacing: 4) {
+                        ForEach(Self.managerExtraTabs) { tab in
+                            tabButton(tab: tab, count: stats.counts[tab] ?? 0)
+                        }
+                    }
                 }
             }
             .padding(3)
@@ -249,6 +259,7 @@ struct TaskListView: View {
     }
 
     private static let visibleEngineerTabs: [TicketTab] = [.inWork, .completed, .requiresDocument]
+    private static let managerExtraTabs: [TicketTab] = [.observer, .closed, .rejected]
 
     private static func formatCountSpaced(_ value: Int) -> String {
         let s = String(max(0, value))
@@ -269,7 +280,7 @@ struct TaskListView: View {
         case .inWork: return IntraColors.brandPrimary
         case .completed: return Color(hex: 0x15803D)
         case .requiresDocument: return Color(hex: 0xB45309)
-        case .observer: return IntraColors.brandPrimary
+        case .observer: return Color(hex: 0x4F46E5)
         case .closed: return Color(red: 0.28, green: 0.33, blue: 0.41)
         case .rejected: return IntraColors.errorRed
         }
@@ -280,7 +291,9 @@ struct TaskListView: View {
         case .inWork: return IntraColors.brandPrimary
         case .completed: return Color(hex: 0x16A34A)
         case .requiresDocument: return Color(hex: 0xD97706)
-        default: return IntraColors.brandPrimary
+        case .observer: return Color(hex: 0x6366F1)
+        case .closed: return Color(red: 0.39, green: 0.45, blue: 0.55)
+        case .rejected: return Color(hex: 0xEF4444)
         }
     }
 
@@ -289,7 +302,9 @@ struct TaskListView: View {
         case .inWork: return "wrench.and.screwdriver.fill"
         case .completed: return "checkmark.circle.fill"
         case .requiresDocument: return "doc.badge.ellipsis"
-        default: return "wrench.and.screwdriver.fill"
+        case .observer: return "eye.fill"
+        case .closed: return "archivebox.fill"
+        case .rejected: return "xmark.circle.fill"
         }
     }
 

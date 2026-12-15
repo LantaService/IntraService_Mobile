@@ -671,6 +671,9 @@ input[type="password"]::-ms-clear {
 .tab-icon-btn.tone-blue:not(.active-blue) .tab-btn-ico { color: var(--brand-primary); }
 .tab-icon-btn.tone-emerald:not(.active-emerald) .tab-btn-ico { color: #16A34A; }
 .tab-icon-btn.tone-amber:not(.active-amber) .tab-btn-ico { color: #D97706; }
+.tab-icon-btn.tone-indigo:not(.active-indigo) .tab-btn-ico { color: #6366F1; }
+.tab-icon-btn.tone-slate:not(.active-slate) .tab-btn-ico { color: #64748B; }
+.tab-icon-btn.tone-red:not(.active-red) .tab-btn-ico { color: #EF4444; }
 
 .tab-count-val {
   font-size: 15px;
@@ -683,7 +686,10 @@ input[type="password"]::-ms-clear {
 
 .tab-icon-btn.active-blue,
 .tab-icon-btn.active-emerald,
-.tab-icon-btn.active-amber {
+.tab-icon-btn.active-amber,
+.tab-icon-btn.active-indigo,
+.tab-icon-btn.active-slate,
+.tab-icon-btn.active-red {
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
 }
 
@@ -696,6 +702,24 @@ input[type="password"]::-ms-clear {
 .tab-icon-btn.active-amber {
   background: #B45309;
   border-color: #B45309;
+  color: #fff;
+}
+
+.tab-icon-btn.active-indigo {
+  background: #4F46E5;
+  border-color: #4F46E5;
+  color: #fff;
+}
+
+.tab-icon-btn.active-slate {
+  background: #475569;
+  border-color: #475569;
+  color: #fff;
+}
+
+.tab-icon-btn.active-red {
+  background: #DC2626;
+  border-color: #DC2626;
   color: #fff;
 }
 
@@ -3248,13 +3272,13 @@ input[type="password"]::-ms-clear {
   }
 }
 
-/* 2.13.0 Highlighted "Перенос срока" (СПВ) checkbox above CTA */
+/* 2.13.2 Scrollable highlighted "Перенос срока" (СПВ) card between Ticket Info and Documents */
 .spv-postpone-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 12px;
-  border-radius: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
   background: #FFFBEB;
   border: 1.5px solid #F59E0B;
   cursor: pointer;

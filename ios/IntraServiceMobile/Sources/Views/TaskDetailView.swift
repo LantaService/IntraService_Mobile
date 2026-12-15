@@ -376,6 +376,7 @@ struct TaskDetailView: View {
                 }
 
                 ticketInfoCard(d)
+                postponeDeadlineCard()
                 attachmentsCard(d)
                 partsItemsCard()
                 warehouseSelectorCard(d)
@@ -387,6 +388,39 @@ struct TaskDetailView: View {
             .padding(.bottom, 130)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func postponeDeadlineCard() -> some View {
+        Button {
+            guard !isSaving else { return }
+            postponeDeadline.toggle()
+            actionError = nil
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: postponeDeadline ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xD97706))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Перенос срока")
+                        .font(.subheadline.bold())
+                        .foregroundColor(Color(hex: 0x78350F))
+                    Text("Статус СПВ (требуется АВР)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Color(hex: 0xB45309))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(postponeDeadline ? Color(hex: 0xFEF3C7) : Color(hex: 0xFFFBEB))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(postponeDeadline ? Color(hex: 0xD97706) : Color(hex: 0xF59E0B), lineWidth: postponeDeadline ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving)
     }
 
     private func ticketInfoCard(_ d: TicketDetail) -> some View {
@@ -1436,37 +1470,6 @@ struct TaskDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
-            }
-
-            if !isSaving {
-                Button {
-                    postponeDeadline.toggle()
-                    actionError = nil
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: postponeDeadline ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xD97706))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Перенос срока")
-                                .font(.caption.bold())
-                                .foregroundColor(Color(hex: 0x78350F))
-                            Text("Статус СПВ (требуется АВР)")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundColor(Color(hex: 0xB45309))
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(postponeDeadline ? Color(hex: 0xFEF3C7) : Color(hex: 0xFFFBEB))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(postponeDeadline ? Color(hex: 0xD97706) : Color(hex: 0xF59E0B), lineWidth: postponeDeadline ? 1.5 : 1)
-                    )
-                }
-                .buttonStyle(.plain)
             }
 
             Button {
