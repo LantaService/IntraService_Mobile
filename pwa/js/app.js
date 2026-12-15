@@ -21,6 +21,8 @@ import {
   DeadlineUrgencyDetector,
   PhotoDocumentTypeLock,
   TICKET_TABS,
+  VISIBLE_ENGINEER_TABS,
+  formatCountSpaced,
   TaskSaveValidator,
   WarehouseSelectorLogic,
   buildCustomFieldsUpdatePayload,
@@ -625,6 +627,7 @@ async function handleLoginSubmit(ev) {
           fio: portalSession.displayName,
           message: `Вход в Отдел менеджера (${portalSession.role})`
         });
+        managerPortal.setSession(portalSession);
         render();
         managerPortal.activate(portalSession);
         return;
@@ -1910,16 +1913,26 @@ function patchListUiInPlace() {
   if (!cardsSlot) return false;
   const { tabCounts, totalSearchMatches, selectedTabMatchCount, visibleTickets: visible } = getFilteredTickets();
   const activeBusy = state.listLoading || state.listRefreshing || state.isSyncingOutbox;
-  const activeTabMeta = TICKET_TABS.find((t) => t.key === state.selectedTab) || TICKET_TABS[0];
+  if (!VISIBLE_ENGINEER_TABS.some((t) => t.key === state.selectedTab)) {
+    state.selectedTab = 'IN_WORK';
+  }
+  const activeTabMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === state.selectedTab) || VISIBLE_ENGINEER_TABS[0];
 
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     const tKey = btn.dataset.tab;
-    const tMeta = TICKET_TABS.find((t) => t.key === tKey);
+    const tMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === tKey);
     const active = state.selectedTab === tKey;
-    btn.className = `tab-btn ${active && tMeta ? `active-${tMeta.tone}` : ''}`;
+    const formattedCnt = formatCountSpaced(tabCounts[tKey] ?? 0);
+    btn.className = `tab-btn tab-icon-btn tone-${tMeta ? tMeta.tone : 'blue'} ${active && tMeta ? `active-${tMeta.tone}` : ''}`;
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (tMeta) {
+      btn.setAttribute('aria-label', `${tMeta.label}: ${formattedCnt}`);
+    }
     const cntEl = btn.querySelector('[data-tab-count]');
-    if (cntEl) cntEl.textContent = String(tabCounts[tKey] ?? 0);
+    if (cntEl) cntEl.textContent = formattedCnt;
   });
+  const activeTabLabelSlot = document.getElementById('active-tab-name-slot');
+  if (activeTabLabelSlot) activeTabLabelSlot.textContent = activeTabMeta.label;
 
   const clearSlot = document.getElementById('clear-search-slot');
   if (clearSlot) {
@@ -1969,7 +1982,8 @@ function renderList() {
   const user = repo.session;
   const { tabCounts, totalSearchMatches, selectedTabMatchCount, visibleTickets: visible } = getFilteredTickets();
   const activeBusy = state.listLoading || state.listRefreshing || state.isSyncingOutbox;
-  const activeTabMeta = TICKET_TABS.find((t) => t.key === state.selectedTab) || TICKET_TABS[0];
+  if (!VISIBLE_ENGINEER_TABS.some((t) => t.key === state.selectedTab)) state.selectedTab = 'IN_WORK';
+  const activeTabMeta = VISIBLE_ENGINEER_TABS.find((t) => t.key === state.selectedTab) || VISIBLE_ENGINEER_TABS[0];
 
   return `
     <header class="intra-header">
@@ -2018,15 +2032,15 @@ function renderList() {
           ` : ''}</span>
         </div>
 
-        <div class="tabs-grid-6" role="tablist" aria-label="Разделы заявок">
-          ${TICKET_TABS.map((t) => {
+        <div class="tabs-grid-3" role="tablist" aria-label="Разделы заявок">
+          ${VISIBLE_ENGINEER_TABS.map((t) => {
             const active = state.selectedTab === t.key;
             const activeCls = active ? `active-${t.tone}` : '';
-            const countVal = tabCounts[t.key] ?? 0;
+            const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
             return `
-              <button type="button" class="tab-btn ${activeCls}" data-tab="${t.key}">
-                <span class="tab-btn-label">${esc(t.label)}</span>
-                <span class="tab-count" data-tab-count="${t.key}">${countVal}</span>
+              <button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="tab-btn tab-icon-btn tone-${t.tone} ${activeCls}" data-tab="${t.key}" title="${esc(t.label)}" aria-label="${esc(t.label)}: ${countText}">
+                <span class="tab-btn-ico">${svgIcon(t.icon, 20)}</span>
+                <span class="tab-count-val" data-tab-count="${t.key}">${countText}</span>
               </button>
             `;
           }).join('')}
@@ -2035,7 +2049,7 @@ function renderList() {
         <div id="search-scope-slot">${renderSearchScopeHtml(activeTabMeta, selectedTabMatchCount, totalSearchMatches)}</div>
 
         <div class="refresh-meta">
-          <span style="display:inline-flex;align-items:center;"><span class="live-dot"></span>Автообновление: 1 мин</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;"><span class="live-dot"></span><strong id="active-tab-name-slot" class="active-tab-name">${esc(activeTabMeta.label)}</strong></span>
           <span id="refresh-meta-status">${state.listRefreshing ? 'Синхронизация...' : (state.lastUpdatedTime ? `Обновлено: ${esc(state.lastUpdatedTime)}` : 'Загрузка...')}</span>
         </div>
       </div>
@@ -3285,6 +3299,7 @@ function bindEvents() {
       if (!isManagerRole(repo.session)) return;
       repo.updateWorkspaceMode('manager');
       state.screen = 'MANAGER_PORTAL';
+      managerPortal.setSession(repo.session);
       render();
       managerPortal.activate(repo.session);
     });
@@ -3693,6 +3708,7 @@ async function bootstrap() {
 
   if (repo.session && shouldOpenManagerPortal(repo.session)) {
     state.screen = 'MANAGER_PORTAL';
+    managerPortal.setSession(repo.session);
     render();
     managerPortal.activate(repo.session);
   } else if (repo.session && (state.locationStatus === 'READY' || isManagerRole(repo.session))) {

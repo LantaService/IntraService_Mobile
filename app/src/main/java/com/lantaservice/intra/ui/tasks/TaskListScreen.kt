@@ -35,7 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AssignmentLate
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -77,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -896,53 +899,64 @@ private fun CompactSearchField(
     }
 }
 
+private val VISIBLE_ENGINEER_TABS = listOf(
+    TicketTab.IN_WORK,
+    TicketTab.COMPLETED,
+    TicketTab.REQUIRES_DOCUMENT
+)
+
+internal fun formatCountSpaced(count: Int): String {
+    val safe = count.coerceAtLeast(0).toString()
+    if (safe.length <= 3) return safe
+    val sb = StringBuilder(safe.length + 2)
+    val rem = safe.length % 3
+    for (i in safe.indices) {
+        if (i > 0 && (i - rem) % 3 == 0) sb.append('\u00A0')
+        sb.append(safe[i])
+    }
+    return sb.toString()
+}
+
 @Composable
 private fun TicketTabSwitcher(
     selectedTab: TicketTab,
     countOf: (TicketTab) -> Int,
-    columns: Int = 2,
+    columns: Int = 3,
     compact: Boolean = false,
     onSelectTab: (TicketTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val rows = TicketTab.entries.chunked(columns.coerceAtLeast(1))
+    val activeTab = if (selectedTab in VISIBLE_ENGINEER_TABS) selectedTab else TicketTab.IN_WORK
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(if (compact) 12.dp else 16.dp),
+        shape = RoundedCornerShape(if (compact) 12.dp else 15.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (compact) 4.dp else 6.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+                .padding(if (compact) 4.dp else 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)
         ) {
-            rows.forEach { rowTabs ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
-                ) {
-                    rowTabs.forEach { tab ->
-                        val activeColor = when (tab) {
-                            TicketTab.IN_WORK -> IntraColors.BrandPrimary
-                            TicketTab.COMPLETED -> IntraColors.EmeraldSuccess
-                            TicketTab.REQUIRES_DOCUMENT -> IntraColors.WarningAmber
-                            TicketTab.OBSERVER -> IntraColors.BrandPrimary
-                            TicketTab.CLOSED -> Color(0xFF475569)
-                            TicketTab.REJECTED -> IntraColors.ErrorRed
-                        }
-                        TabSegmentItem(
-                            title = tab.label,
-                            count = countOf(tab),
-                            selected = selectedTab == tab,
-                            activeColor = activeColor,
-                            compact = compact,
-                            onClick = { onSelectTab(tab) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+            VISIBLE_ENGINEER_TABS.forEach { tab ->
+                val (icon, activeColor, inactiveIconTint) = when (tab) {
+                    TicketTab.IN_WORK -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
+                    TicketTab.COMPLETED -> Triple(Icons.Rounded.CheckCircle, Color(0xFF15803D), Color(0xFF16A34A))
+                    TicketTab.REQUIRES_DOCUMENT -> Triple(Icons.Rounded.AssignmentLate, Color(0xFFB45309), Color(0xFFD97706))
+                    else -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
                 }
+                TabSegmentItem(
+                    label = tab.label,
+                    icon = icon,
+                    count = countOf(tab),
+                    selected = activeTab == tab,
+                    activeColor = activeColor,
+                    inactiveIconTint = inactiveIconTint,
+                    compact = compact,
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -950,10 +964,12 @@ private fun TicketTabSwitcher(
 
 @Composable
 private fun TabSegmentItem(
-    title: String,
+    label: String,
+    icon: ImageVector,
     count: Int,
     selected: Boolean,
     activeColor: Color,
+    inactiveIconTint: Color,
     compact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -968,55 +984,48 @@ private fun TabSegmentItem(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_border"
     )
-    val textColor by animateColorAsState(
+    val contentColor by animateColorAsState(
         targetValue = if (selected) Color.White else IntraColors.TextPrimary,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_fg"
     )
-    val badgeBg by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.24f) else IntraColors.BackgroundIce,
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) Color.White else inactiveIconTint,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "badge_bg"
+        label = "tab_ico"
     )
 
     Surface(
         modifier = modifier
             .height(if (compact) 40.dp else 44.dp)
-            .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
+            .clip(RoundedCornerShape(if (compact) 10.dp else 11.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 11.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (compact) 8.dp else 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                color = textColor,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconColor,
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = badgeBg
-            ) {
-                Text(
-                    text = count.toString(),
-                    color = if (selected) Color.White else IntraColors.TextPrimary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                )
-            }
+            Text(
+                text = formatCountSpaced(count),
+                color = contentColor,
+                fontSize = if (compact) 14.sp else 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
+            )
         }
     }
 }

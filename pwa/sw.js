@@ -1,12 +1,12 @@
-const CACHE_NAME = 'intra-pwa-2.12.4';
+const CACHE_NAME = 'intra-pwa-2.12.4-2';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=2.12.4',
-  './vendor/leaflet/leaflet.css?v=2.12.4',
-  './vendor/leaflet/leaflet.js?v=2.12.4',
-  './css/app.css?v=2.12.4',
+  './manifest.webmanifest?v=2.12.4-2',
+  './vendor/leaflet/leaflet.css?v=2.12.4-2',
+  './vendor/leaflet/leaflet.js?v=2.12.4-2',
+  './css/app.css?v=2.12.4-2',
   './js/constants.js',
   './js/icons.js',
   './js/formatters.js',
@@ -17,7 +17,7 @@ const PRECACHE_URLS = [
   './js/api.js',
   './js/manager-portal.js',
   './js/cameraAndScan.js',
-  './js/app.js?v=2.12.4',
+  './js/app.js?v=2.12.4-2',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

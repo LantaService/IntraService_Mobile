@@ -231,13 +231,28 @@ struct ManagerPortalView: View {
         let team = headerTeamEngineers
         let onlineCount = team.filter(\.online).count
         let overdueTotal = team.reduce(0) { $0 + $1.overdueCount }
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(session?.displayName ?? session?.login ?? "")
+                .font(.system(size: 14.5, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             HStack(spacing: 6) {
-                Text("Отдел менеджера")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        miniHeaderPill("Онлайн: \(onlineCount) / \(team.count)", bg: Color.white.opacity(0.22))
+                        if overdueTotal > 0 {
+                            miniHeaderPill("Просрочено: \(overdueTotal)", bg: IntraColors.errorRed.opacity(0.92))
+                        }
+                        if !lastUpdatedText.isEmpty {
+                            miniHeaderPill(lastUpdatedText, bg: Color.white.opacity(0.18))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
                 if repository.currentSession?.isManagerRole == true {
                     Button {
                         Task { await handleSwitchToEngineer() }
@@ -280,25 +295,6 @@ struct ManagerPortalView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
-            }
-
-            Text(session?.displayName ?? session?.login ?? "Менеджер")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.white.opacity(0.94))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    miniHeaderPill("Онлайн: \(onlineCount) / \(team.count)", bg: Color.white.opacity(0.22))
-                    if overdueTotal > 0 {
-                        miniHeaderPill("Просрочено: \(overdueTotal)", bg: IntraColors.errorRed.opacity(0.92))
-                    }
-                    if !lastUpdatedText.isEmpty {
-                        miniHeaderPill(lastUpdatedText, bg: Color.white.opacity(0.18))
-                    }
-                }
             }
         }
         .padding(.horizontal, 12)

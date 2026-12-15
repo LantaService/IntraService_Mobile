@@ -709,13 +709,22 @@ export function findRejectedStatusIds(statuses = []) {
 }
 
 export const TICKET_TABS = [
-  { key: 'IN_WORK', label: 'В работе', tone: 'blue' },
-  { key: 'COMPLETED', label: 'Выполнено', tone: 'emerald' },
-  { key: 'REQUIRES_DOCUMENT', label: 'Требуется документ', tone: 'amber' },
-  { key: 'OBSERVER', label: 'В наблюдателях', tone: 'blue' },
-  { key: 'CLOSED', label: 'Закрытые', tone: 'slate' },
-  { key: 'REJECTED', label: 'Отклонена', tone: 'red' }
+  { key: 'IN_WORK', label: 'В работе', tone: 'blue', icon: 'build' },
+  { key: 'COMPLETED', label: 'Выполнено', tone: 'emerald', icon: 'checkCircle' },
+  { key: 'REQUIRES_DOCUMENT', label: 'Требуется документ', tone: 'amber', icon: 'docAlert' },
+  { key: 'OBSERVER', label: 'В наблюдателях', tone: 'blue', icon: 'visibility' },
+  { key: 'CLOSED', label: 'Закрытые', tone: 'slate', icon: 'archive' },
+  { key: 'REJECTED', label: 'Отклонена', tone: 'red', icon: 'error' }
 ];
+
+export const VISIBLE_ENGINEER_TABS = TICKET_TABS.filter((t) => (
+  t.key === 'IN_WORK' || t.key === 'COMPLETED' || t.key === 'REQUIRES_DOCUMENT'
+));
+
+export function formatCountSpaced(value) {
+  const num = Math.max(0, Math.trunc(Number(value) || 0));
+  return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+}
 
 export function matchesTicketSearch(ticket, rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();

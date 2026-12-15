@@ -336,12 +336,25 @@ export class ManagerPortalController {
     this._mounted = false;
   }
 
+  setSession(session) {
+    this.session = session || null;
+  }
+
   activate(session) {
     this.session = session;
     if (!isAdminRole(session) && this.tab === 'ADMIN_LOGS') {
       this.tab = 'LIVE';
     }
     this._mounted = true;
+    const fioEl = document.getElementById('mgr-header-fio-slot');
+    const needSwitchBtn = isManagerRole(session) && !document.getElementById('mgr-switch-eng-btn');
+    const needAdminTab = isAdminRole(session) && !document.querySelector('[data-mgr-tab="ADMIN_LOGS"]');
+    if (fioEl && (needSwitchBtn || needAdminTab)) {
+      this._destroyMaps();
+      this.onRequestRender?.();
+    } else if (fioEl) {
+      fioEl.textContent = session?.displayName || session?.login || '';
+    }
     this.startPolling();
     this.refreshCurrentTab();
   }
@@ -663,35 +676,26 @@ export class ManagerPortalController {
         <header class="intra-header mgr-header">
           ${headerWaveRibbonSvg()}
           <div class="header-row mgr-header-row">
-            <div class="mgr-header-top-line">
-              <div class="header-left mgr-header-brand">
-                <div class="avatar-circle mgr-avatar">
-                  ${svgIcon('map', 18)}
-                  <span class="avatar-dot"></span>
-                </div>
-                <div class="header-title">Отдел менеджера</div>
-              </div>
-              <div class="header-actions mgr-header-actions">
-                ${isManagerRole(s) ? `
-                  <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
-                    ${svgIcon('build', 14)}
-                    <span class="mgr-switch-label-full">Режим инженера</span>
-                    <span class="mgr-switch-label-short">Инженер</span>
-                  </button>
-                ` : ''}
-                <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-refresh-btn" title="Обновить">
-                  ${svgIcon('refresh', 18, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '')}
-                </button>
-                <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-logout-btn" title="Выйти">
-                  ${svgIcon('logout', 18)}
-                </button>
-              </div>
-            </div>
-            <div class="mgr-header-meta">
-              <div class="mgr-header-fio">${esc(s.displayName || s.login || roleLabel)}</div>
+            <div class="mgr-header-info">
+              <div class="mgr-header-fio" id="mgr-header-fio-slot">${esc(s.displayName || s.login || '')}</div>
               <div class="mgr-header-pills" id="mgr-header-pills-slot">
                 ${this._renderHeaderPillsInner()}
               </div>
+            </div>
+            <div class="header-actions mgr-header-actions">
+              ${isManagerRole(s) ? `
+                <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
+                  ${svgIcon('build', 14)}
+                  <span class="mgr-switch-label-full">Режим инженера</span>
+                  <span class="mgr-switch-label-short">Инженер</span>
+                </button>
+              ` : ''}
+              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-refresh-btn" title="Обновить">
+                ${svgIcon('refresh', 18, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '')}
+              </button>
+              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-logout-btn" title="Выйти">
+                ${svgIcon('logout', 18)}
+              </button>
             </div>
           </div>
         </header>
@@ -856,6 +860,10 @@ export class ManagerPortalController {
       ? this.engineers.find((e) => e.login === this.selectedEngineerLogin) || null
       : null;
 
+    const fioEl = document.getElementById('mgr-header-fio-slot');
+    if (fioEl && this.session) {
+      fioEl.textContent = this.session.displayName || this.session.login || '';
+    }
     const pillsEl = document.getElementById('mgr-header-pills-slot');
     if (pillsEl) pillsEl.innerHTML = this._renderHeaderPillsInner();
 

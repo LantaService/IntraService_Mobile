@@ -415,23 +415,38 @@ fun ManagerPortalScreen(
                     )
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                Text(
+                    text = session.displayName.ifBlank { session.login },
+                    color = Color.White,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "Отдел менеджера",
-                        color = Color.White,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HeaderMiniPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
+                        if (overdueTotal > 0) {
+                            HeaderMiniPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
+                        }
+                        if (lastUpdatedText.isNotEmpty()) {
+                            HeaderMiniPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -509,32 +524,6 @@ fun ManagerPortalScreen(
                                 )
                             }
                         }
-                    }
-                }
-
-                Text(
-                    text = session.displayName.ifBlank { session.login },
-                    color = Color.White.copy(alpha = 0.94f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeaderMiniPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
-                    if (overdueTotal > 0) {
-                        HeaderMiniPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
-                    }
-                    if (lastUpdatedText.isNotEmpty()) {
-                        HeaderMiniPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
                     }
                 }
             }

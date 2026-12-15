@@ -187,21 +187,15 @@ struct TaskListView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
 
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 6),
-                    GridItem(.flexible(), spacing: 6)
-                ],
-                spacing: 6
-            ) {
-                ForEach(TicketTab.allCases) { tab in
+            HStack(spacing: 7) {
+                ForEach(Self.visibleEngineerTabs) { tab in
                     tabButton(tab: tab, count: stats.counts[tab] ?? 0)
                 }
             }
-            .padding(6)
+            .padding(5)
             .background(IntraColors.backgroundIce)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(IntraColors.subtleBorder))
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(IntraColors.subtleBorder))
 
             if hasSearch {
                 HStack(spacing: 8) {
@@ -225,7 +219,7 @@ struct TaskListView: View {
             }
 
             HStack {
-                Text("Автообновление: 1 мин")
+                Text(selectedTab.label).fontWeight(.bold).foregroundColor(IntraColors.textPrimary)
                 Spacer()
                 Text(isLoading ? "Синхронизация..." : (repository.lastUpdatedTime.isEmpty ? "Ожидание..." : "Обновлено: \(repository.lastUpdatedTime)"))
             }
@@ -237,20 +231,55 @@ struct TaskListView: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
+    private static let visibleEngineerTabs: [TicketTab] = [.inWork, .completed, .requiresDocument]
+
+    private static func formatCountSpaced(_ value: Int) -> String {
+        let s = String(max(0, value))
+        guard s.count > 3 else { return s }
+        var out = ""
+        let chars = Array(s)
+        for (idx, ch) in chars.enumerated() {
+            if idx > 0 && (chars.count - idx) % 3 == 0 {
+                out.append("\u{00A0}")
+            }
+            out.append(ch)
+        }
+        return out
+    }
+
     private func tabAccentColor(_ tab: TicketTab) -> Color {
         switch tab {
         case .inWork: return IntraColors.brandPrimary
-        case .completed: return IntraColors.emeraldSuccess
-        case .requiresDocument: return IntraColors.warningAmber
+        case .completed: return Color(hex: 0x15803D)
+        case .requiresDocument: return Color(hex: 0xB45309)
         case .observer: return IntraColors.brandPrimary
         case .closed: return Color(red: 0.28, green: 0.33, blue: 0.41)
         case .rejected: return IntraColors.errorRed
         }
     }
 
+    private func tabInactiveIconColor(_ tab: TicketTab) -> Color {
+        switch tab {
+        case .inWork: return IntraColors.brandPrimary
+        case .completed: return Color(hex: 0x16A34A)
+        case .requiresDocument: return Color(hex: 0xD97706)
+        default: return IntraColors.brandPrimary
+        }
+    }
+
+    private func tabIconName(_ tab: TicketTab) -> String {
+        switch tab {
+        case .inWork: return "wrench.and.screwdriver.fill"
+        case .completed: return "checkmark.circle.fill"
+        case .requiresDocument: return "doc.badge.ellipsis"
+        default: return "wrench.and.screwdriver.fill"
+        }
+    }
+
     private func tabButton(tab: TicketTab, count: Int) -> some View {
         let active = selectedTab == tab
         let accent = tabAccentColor(tab)
+        let formatted = Self.formatCountSpaced(count)
         return Button {
             selectedTab = tab
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -258,30 +287,27 @@ struct TaskListView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Text(tab.label)
-                    .font(.caption.weight(.semibold))
+                Image(systemName: tabIconName(tab))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(active ? .white : tabInactiveIconColor(tab))
+                Text(formatted)
+                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .foregroundColor(active ? .white : IntraColors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                Spacer(minLength: 2)
-                Text("\(count)")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(active ? Color.white.opacity(0.24) : IntraColors.backgroundIce)
-                    .clipShape(Capsule())
             }
-            .foregroundColor(active ? .white : IntraColors.textPrimary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .frame(height: 44)
             .background(active ? accent : IntraColors.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 11)
                     .stroke(active ? accent : IntraColors.subtleBorder, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(tab.label): \(formatted)")
     }
 
     private var listBody: some View {

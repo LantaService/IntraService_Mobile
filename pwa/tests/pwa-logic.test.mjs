@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   DeadlineUrgencyDetector,
+  VISIBLE_ENGINEER_TABS,
+  formatCountSpaced,
   PhotoDocumentTypeLock,
   TaskSaveValidator,
   WarehouseSelectorLogic,
@@ -1018,4 +1020,17 @@ test('2.12.4 mobile layout uses full FIO, single-line pills, full-bleed map.html
   assert.ok(mapHtml.includes('tileerror'));
   assert.ok(mapHtml.includes('window.fitLiveBounds'));
   assert.ok(proguard.includes('@android.webkit.JavascriptInterface'));
+});
+
+test('2.12.4 engineer mode shows 3 icon filters with thousands-spaced counts and manager header omits title', () => {
+  assert.deepEqual(VISIBLE_ENGINEER_TABS.map((t) => t.key), ['IN_WORK', 'COMPLETED', 'REQUIRES_DOCUMENT']);
+  assert.equal(formatCountSpaced(0), '0');
+  assert.equal(formatCountSpaced(4), '4');
+  assert.equal(formatCountSpaced(999), '999');
+  assert.equal(formatCountSpaced(1234), '1\u00A0234');
+  assert.equal(formatCountSpaced(12345), '12\u00A0345');
+  assert.equal(formatCountSpaced(99999), '99\u00A0999');
+  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
+  assert.ok(!mpJs.includes('<div class="header-title">Отдел менеджера</div>'));
+  assert.ok(mpJs.includes('setSession(session)'));
 });
