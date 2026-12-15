@@ -184,6 +184,27 @@ enum IntraDomainLogic {
         })
     }
 
+    static let spvStatusName = "Сервис печати восстановлен"
+
+    static func isSpvStatusName(_ name: String?) -> Bool {
+        let norm = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if norm.isEmpty { return false }
+        if norm == spvStatusName.lowercased() { return true }
+        if norm.contains("сервис печати восстановлен") { return true }
+        if norm.contains("сервис печати") && norm.contains("восстанов") { return true }
+        return norm == "спв"
+    }
+
+    static func findBestSpvTarget(in statuses: [(id: Int, name: String)]) -> (id: Int, name: String)? {
+        if let exact = statuses.first(where: {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(spvStatusName) == .orderedSame
+        }) {
+            return exact
+        }
+        return statuses.first(where: { isSpvStatusName($0.name) })
+    }
+
     static func enrichToStatuses(_ toStatuses: [TaskStatusSimpleViewDto], statusById: [Int: TaskStatusDto]) -> [(id: Int, name: String)] {
         toStatuses.map { item in
             let explicitName = (item.Name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

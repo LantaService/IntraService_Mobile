@@ -41,6 +41,7 @@ struct TaskDetailView: View {
     @State private var isServerOcrRunning = false
     @State private var serverOcrCropImage: UIImage? = nil
     @State private var noAccess = false
+    @State private var postponeDeadline = false
     @State private var geoSnapshot: GeoAddressSnapshot?
 
     @State private var partItems: [TicketPartItemRow] = [TicketPartItemRow()]
@@ -113,6 +114,7 @@ struct TaskDetailView: View {
             !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
             markAsRepaired ||
             noAccess ||
+            postponeDeadline ||
             partsEdited ||
             whChanged ||
             TaskSaveValidator.isValidCounter(counterValue) ||
@@ -121,7 +123,7 @@ struct TaskDetailView: View {
     }
 
     private func isSkipTestListAndCounter(_ d: TicketDetail?) -> Bool {
-        noAccess
+        noAccess || postponeDeadline
     }
 
     var body: some View {
@@ -1342,7 +1344,9 @@ struct TaskDetailView: View {
             case .testList:
                 let desc = readiness.hasTestList
                     ? "Документ приложен"
-                    : (readiness.skipTestListAndCounter ? "Не требуется (отмечено «Нет доступа»)" : "Не приложен (обязательно)")
+                    : (readiness.skipTestListAndCounter
+                        ? (postponeDeadline ? "Не требуется для СПВ (Перенос срока)" : "Не требуется (отмечено «Нет доступа»)")
+                        : "Не приложен (обязательно)")
                 return ("Тест-лист", desc, testTone)
             case .counter:
                 let desc: String
@@ -1353,7 +1357,7 @@ struct TaskDetailView: View {
                         desc = "Указан: \(IntraDomainLogic.groupThousands(counterValue))"
                     }
                 } else if readiness.skipTestListAndCounter {
-                    desc = "Не требуется (отмечено «Нет доступа»)"
+                    desc = postponeDeadline ? "Не требуется для СПВ (Перенос срока)" : "Не требуется (отмечено «Нет доступа»)"
                 } else {
                     desc = "Не указан (обязательно)"
                 }
@@ -1366,7 +1370,7 @@ struct TaskDetailView: View {
             }
         }()
 
-        let ctaTitle = "Починил"
+        let ctaTitle = postponeDeadline ? "СПВ" : "Починил"
         return VStack(spacing: 6) {
             if let actionError {
                 let errContent = Text(actionError)
@@ -1434,21 +1438,52 @@ struct TaskDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
 
+            if !isSaving {
+                Button {
+                    postponeDeadline.toggle()
+                    actionError = nil
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: postponeDeadline ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xD97706))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Перенос срока")
+                                .font(.caption.bold())
+                                .foregroundColor(Color(hex: 0x78350F))
+                            Text("Статус СПВ (требуется АВР)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Color(hex: 0xB45309))
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(postponeDeadline ? Color(hex: 0xFEF3C7) : Color(hex: 0xFFFBEB))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(postponeDeadline ? Color(hex: 0xD97706) : Color(hex: 0xF59E0B), lineWidth: postponeDeadline ? 1.5 : 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
             Button {
                 saveTicket(d)
             } label: {
                 HStack(spacing: 6) {
                     if !isSaving {
-                        Image(systemName: "checkmark.circle.fill")
+                        Image(systemName: postponeDeadline ? "clock.fill" : "checkmark.circle.fill")
                     }
-                    Text(isSaving ? "Сохранение..." : ctaTitle)
+                    Text(isSaving ? (postponeDeadline ? "Перевод в СПВ..." : "Сохранение...") : ctaTitle)
                         .font(.subheadline.bold())
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 40)
             }
             .buttonStyle(.borderedProminent)
-            .tint(IntraColors.emeraldSuccess)
+            .tint(postponeDeadline ? Color(hex: 0xD97706) : IntraColors.emeraldSuccess)
             .disabled(!readiness.isReadyToSave || isSaving)
         }
         .padding(.horizontal, 14)
@@ -1641,7 +1676,8 @@ struct TaskDetailView: View {
     }
 
     private func saveTicket(_ d: TicketDetail) {
-        let shouldApplyRepaired = !d.isCurrentlyRepaired
+        let isSpv = postponeDeadline
+        let shouldApplyRepaired = !isSpv && !d.isCurrentlyRepaired
         if shouldApplyRepaired && d.isCommentRequiredForRepaired && commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             actionError = "Для статуса «\(d.repairedStatusName)» обязателен комментарий"
             return
@@ -1650,16 +1686,35 @@ struct TaskDetailView: View {
         actionError = nil
         Task {
             do {
-                var targetId: Int? = shouldApplyRepaired ? d.repairedStatusId : nil
-                if shouldApplyRepaired && targetId == nil {
-                    targetId = await repository.resolveRepairedStatusIdForSave(taskId: d.id)
-                }
-                if shouldApplyRepaired && targetId == nil {
-                    await MainActor.run {
-                        isSaving = false
-                        actionError = "В системе не найден статус «Починил»"
+                var targetId: Int? = nil
+                if isSpv {
+                    targetId = await repository.resolveSpvStatusIdForSave(taskId: d.id)
+                    if targetId == nil {
+                        await MainActor.run {
+                            isSaving = false
+                            actionError = "В системе не найден статус «Сервис печати восстановлен» (СПВ)"
+                        }
+                        return
                     }
-                    return
+                    if repository.isCommentRequired(forStatusId: targetId) && commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        await MainActor.run {
+                            isSaving = false
+                            actionError = "Для статуса «Сервис печати восстановлен» (СПВ) обязателен комментарий"
+                        }
+                        return
+                    }
+                } else if shouldApplyRepaired {
+                    targetId = d.repairedStatusId
+                    if targetId == nil {
+                        targetId = await repository.resolveRepairedStatusIdForSave(taskId: d.id)
+                    }
+                    if targetId == nil {
+                        await MainActor.run {
+                            isSaving = false
+                            actionError = "В системе не найден статус «Починил»"
+                        }
+                        return
+                    }
                 }
                 let initialWh = d.customFieldsMeta.warehouseField.flatMap {
                     d.customFieldsMeta.initialFieldValues[$0.id]

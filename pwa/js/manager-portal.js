@@ -574,7 +574,6 @@ export class ManagerPortalController {
     const all = this.engineers || [];
     if (this.selectMode || scope === 'ALL') return all;
     if (scope === 'MINE') {
-      if (!this.managerPrefs?.filterConfigured && selSet.size === 0) return all;
       return all.filter((e) => selSet.has(String(e.login || '').toLowerCase()));
     }
     if (scope === 'HIDDEN') {
@@ -590,9 +589,9 @@ export class ManagerPortalController {
 
   getMapEngineers() {
     const scope = this.getActiveScope();
-    const mapBase = (this.managerPrefs?.filterConfigured && scope !== 'ALL')
-      ? this.getScopedEngineers('MINE')
-      : (this.engineers || []);
+    const mapBase = scope === 'ALL'
+      ? (this.engineers || [])
+      : this.getScopedEngineers('MINE');
     const list = mapBase.filter((e) => this._matchesSearchAndStatus(e));
     if (this.selectedEngineerLogin && !list.some((e) => e.login === this.selectedEngineerLogin)) {
       const sel = (this.engineers || []).find((e) => e.login === this.selectedEngineerLogin);
@@ -645,7 +644,7 @@ export class ManagerPortalController {
   }
 
   _renderHeaderPillsInner() {
-    const activeTeam = this.managerPrefs?.filterConfigured ? this.getScopedEngineers('MINE') : (this.engineers || []);
+    const activeTeam = this.getActiveScope() === 'ALL' ? (this.engineers || []) : this.getScopedEngineers('MINE');
     const totalCount = activeTeam.length;
     const onlineCount = activeTeam.filter((e) => Boolean(e.online ?? e.isOnline)).length;
     const overdueCount = activeTeam.reduce((acc, e) => acc + (Number(e.overdueCount) || 0), 0);
@@ -730,9 +729,9 @@ export class ManagerPortalController {
 
   _renderLiveChipsInner() {
     const activeScope = this.getActiveScope();
-    const statusBase = (this.managerPrefs?.filterConfigured && activeScope !== 'ALL')
-      ? this.getScopedEngineers('MINE')
-      : this.engineers;
+    const statusBase = activeScope === 'ALL'
+      ? (this.engineers || [])
+      : this.getScopedEngineers('MINE');
 
     const chips = [
       { key: 'ALL', label: `Все (${statusBase.length})` },

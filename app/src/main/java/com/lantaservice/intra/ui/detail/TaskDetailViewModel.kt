@@ -66,6 +66,7 @@ data class TaskDetailUiState(
     val colorCounterPromptReason: String? = null,
     val equipmentScan: EquipmentScanResult? = null,
     val noAccess: Boolean = false,
+    val postponeDeadline: Boolean = false,
     val isProcessingPhoto: Boolean = false,
     val isTransitioningStatus: Boolean = false,
     val isSaving: Boolean = false,
@@ -91,7 +92,7 @@ data class TaskDetailUiState(
         get() = detail?.isCartridgeCategory == true
 
     val skipTestListAndCounter: Boolean
-        get() = noAccess
+        get() = noAccess || postponeDeadline
 
     val hasPartsOrWarehouseChanges: Boolean
         get() = partsEdited || warehouseManualOverride || selectedWarehouseOption != null || partItems.any { !it.isBlankRow }
@@ -107,6 +108,7 @@ data class TaskDetailUiState(
             colorCounterValue.isNotBlank() ||
             equipmentScan != null ||
             noAccess ||
+            postponeDeadline ||
             partsEdited ||
             warehouseManualOverride ||
             selectedWarehouseOption != null
@@ -1099,6 +1101,10 @@ class TaskDetailViewModel(
         }
     }
 
+    fun togglePostponeDeadline(checked: Boolean) {
+        _uiState.update { it.copy(postponeDeadline = checked, actionMessage = null) }
+    }
+
     fun saveChanges(onSuccess: (TicketSaveResult) -> Unit) {
         submitInternal(forcedRecordedAtText = null, onSuccess = onSuccess)
     }
@@ -1123,7 +1129,8 @@ class TaskDetailViewModel(
             return
         }
 
-        val shouldApplyRepaired = !detail.isCurrentlyRepaired
+        val isSpv = state.postponeDeadline
+        val shouldApplyRepaired = !isSpv && !detail.isCurrentlyRepaired
         val targetStatusId = if (shouldApplyRepaired) {
             detail.repairedStatusId ?: state.queuedOutbox?.newStatusId
         } else {
@@ -1137,10 +1144,24 @@ class TaskDetailViewModel(
         }
 
         viewModelScope.launch {
-            val resolvedStatusId = if (shouldApplyRepaired && targetStatusId == null) {
+            val resolvedStatusId = if (isSpv) {
+                repository.resolveSpvStatusIdForSave(taskId)
+            } else if (shouldApplyRepaired && targetStatusId == null) {
                 repository.resolveRepairedStatusIdForSave(taskId)
             } else {
                 targetStatusId
+            }
+            if (isSpv && resolvedStatusId == null) {
+                _uiState.update {
+                    it.copy(actionMessage = "В системе не найден статус «Сервис печати восстановлен» (СПВ)")
+                }
+                return@launch
+            }
+            if (isSpv && repository.isCommentRequiredForStatus(resolvedStatusId) && state.commentText.isBlank()) {
+                _uiState.update {
+                    it.copy(actionMessage = "Для перевода в статус «Сервис печати восстановлен» (СПВ) необходимо заполнить комментарий")
+                }
+                return@launch
             }
             if (shouldApplyRepaired && resolvedStatusId == null) {
                 _uiState.update { it.copy(actionMessage = "В системе не найден статус «Починил»") }
@@ -1149,7 +1170,7 @@ class TaskDetailViewModel(
             _uiState.update {
                 it.copy(
                     isSaving = true,
-                    savingStage = "Подготовка...",
+                    savingStage = if (isSpv) "Перевод в статус СПВ..." else "Подготовка...",
                     actionMessage = null
                 )
             }

@@ -87,6 +87,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -96,6 +97,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -540,6 +542,7 @@ fun TaskDetailScreen(
             if (state.detail != null && !isImeVisible) {
                 SaveStickyBottomBar(
                     state = state,
+                    onTogglePostponeDeadline = viewModel::togglePostponeDeadline,
                     onSaveClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.saveChanges(onSavedSuccess)
@@ -3262,6 +3265,7 @@ private enum class StatusIconTone {
 @Composable
 private fun SaveStickyBottomBar(
     state: TaskDetailUiState,
+    onTogglePostponeDeadline: (Boolean) -> Unit,
     onSaveClick: () -> Unit
 ) {
     val readiness = state.saveReadiness
@@ -3298,7 +3302,8 @@ private fun SaveStickyBottomBar(
         }
         StatusCheckIconKind.TEST_LIST -> "Тест-лист" to when {
             readiness.hasTestList -> "Документ приложен"
-            readiness.skipTestListAndCounter -> "Не требуется (отмечено «Нет доступа»)"
+            readiness.skipTestListAndCounter ->
+                if (state.postponeDeadline) "Не требуется для СПВ (Перенос срока)" else "Не требуется (отмечено «Нет доступа»)"
             else -> "Не приложен (обязательно)"
         }
         StatusCheckIconKind.COUNTER -> "Счётчик" to when {
@@ -3307,7 +3312,7 @@ private fun SaveStickyBottomBar(
             readiness.hasValidCounter ->
                 "Указан: ${AvrCounterParser.formatCounterDisplay(state.counterValue)}"
             readiness.skipTestListAndCounter ->
-                "Не требуется (отмечено «Нет доступа»)"
+                if (state.postponeDeadline) "Не требуется для СПВ (Перенос срока)" else "Не требуется (отмечено «Нет доступа»)"
             else ->
                 "Не указан (обязательно)"
         }
@@ -3322,7 +3327,8 @@ private fun SaveStickyBottomBar(
         null -> null
     }
 
-    val ctaLabel = if (state.queuedOutbox != null) "Обновить очередь" else "Починил"
+    val isSpvMode = state.postponeDeadline
+    val ctaLabel = if (state.queuedOutbox != null) "Обновить очередь" else if (isSpvMode) "СПВ" else "Починил"
 
     Surface(
         color = IntraColors.SurfaceWhite,
@@ -3465,6 +3471,51 @@ private fun SaveStickyBottomBar(
                 }
             }
 
+            if (!state.isSaving) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSpvMode) Color(0xFFFEF3C7) else Color(0xFFFFFBEB),
+                    border = BorderStroke(
+                        width = if (isSpvMode) 1.5.dp else 1.dp,
+                        color = if (isSpvMode) Color(0xFFD97706) else Color(0xFFF59E0B)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onTogglePostponeDeadline(!isSpvMode) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Checkbox(
+                            checked = isSpvMode,
+                            onCheckedChange = onTogglePostponeDeadline,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Color(0xFFD97706),
+                                uncheckedColor = Color(0xFFB45309)
+                            )
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Перенос срока",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF78350F)
+                            )
+                            Text(
+                                text = "Статус СПВ (требуется АВР)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFB45309)
+                            )
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = onSaveClick,
                 enabled = state.canSave,
@@ -3474,7 +3525,7 @@ private fun SaveStickyBottomBar(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = IntraColors.EmeraldSuccess,
+                    containerColor = if (isSpvMode) Color(0xFFD97706) else IntraColors.EmeraldSuccess,
                     contentColor = Color.White,
                     disabledContainerColor = IntraColors.SubtleBorder,
                     disabledContentColor = IntraColors.TextTertiary
@@ -3493,7 +3544,7 @@ private fun SaveStickyBottomBar(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        imageVector = if (isSpvMode) Icons.Rounded.Schedule else Icons.Rounded.CheckCircle,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )

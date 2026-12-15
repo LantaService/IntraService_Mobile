@@ -153,6 +153,7 @@ const state = {
   serialMatchesTicket: null,
   serialMatchNote: '',
   noAccess: false,
+  postponeDeadline: false,
   geoSnapshot: StorageService.loadLastGoodGeo(),
   geoLoading: false,
   geoError: null,
@@ -818,6 +819,7 @@ async function openTicketDetail(taskId) {
   state.serverOcrRunning = false;
   state.serverOcrCropTarget = null;
   state.noAccess = false;
+  state.postponeDeadline = false;
   state.isInfoExpanded = true;
   state.isStatusExpanded = true;
   state.isDocsExpanded = true;
@@ -1426,14 +1428,15 @@ function syncCustomFieldsStateFromDetail(detail) {
 }
 
 function isSkipTestAndCounter() {
-  return Boolean(state.noAccess);
+  return Boolean(state.noAccess || state.postponeDeadline);
 }
 
 async function handleSaveTicket() {
   if (state.isSaving || !state.detail) return;
   const detail = state.detail;
 
-  const shouldApplyRepaired = !Boolean(detail.isCurrentlyRepaired);
+  const isSpv = Boolean(state.postponeDeadline);
+  const shouldApplyRepaired = !isSpv && !Boolean(detail.isCurrentlyRepaired);
   const readiness = TaskSaveValidator.evaluate({
     pendingPhotos: state.pendingPhotos,
     existingAttachments: detail.attachments,
@@ -1451,23 +1454,35 @@ async function handleSaveTicket() {
     return;
   }
 
+  if (isSpv && detail.isCommentRequiredForSpv && !state.commentText.trim()) {
+    showToast(`Для статуса «${detail.spvStatusName || 'Сервис печати восстановлен'}» обязателен комментарий`, 'error');
+    return;
+  }
   if (shouldApplyRepaired && detail.isCommentRequiredForRepaired && !state.commentText.trim()) {
     showToast(`Для статуса «${detail.repairedStatusName}» обязателен комментарий`, 'error');
     return;
   }
 
   state.isSaving = true;
-  state.savingStage = 'Отправка в IntraService...';
+  state.savingStage = isSpv ? 'Перевод в статус СПВ...' : 'Отправка в IntraService...';
   state.saveActionMessage = null;
   render();
 
   try {
-    let newStatusId = shouldApplyRepaired ? detail.repairedStatusId : null;
-    if (shouldApplyRepaired && newStatusId == null) {
-      newStatusId = await repo.resolveRepairedStatusIdForSave(detail.id);
-    }
-    if (shouldApplyRepaired && newStatusId == null) {
-      throw new Error('В системе не найден статус «Починил»');
+    let newStatusId = null;
+    if (isSpv) {
+      newStatusId = detail.spvStatusId ?? await repo.resolveSpvStatusIdForSave(detail.id);
+      if (newStatusId == null) {
+        throw new Error('В системе не найден статус «Сервис печати восстановлен» (СПВ)');
+      }
+    } else if (shouldApplyRepaired) {
+      newStatusId = detail.repairedStatusId;
+      if (newStatusId == null) {
+        newStatusId = await repo.resolveRepairedStatusIdForSave(detail.id);
+      }
+      if (newStatusId == null) {
+        throw new Error('В системе не найден статус «Починил»');
+      }
     }
     const cfPayload = buildCustomFieldsUpdatePayload({
       meta: detail.customFieldsMeta,
@@ -1521,6 +1536,8 @@ async function handleSaveTicket() {
     }
     if (result.deferred) {
       showToast('Нет сети: отчёт сохранён в офлайн-очередь', 'info');
+    } else if (isSpv) {
+      showToast('Срок перенесён: статус «Сервис печати восстановлен» (СПВ)', 'success');
     } else {
       showToast('Изменения сохранены в IntraService', 'success');
     }
@@ -1563,6 +1580,7 @@ function computeHasChanges() {
     TaskSaveValidator.isValidCounter(state.colorCounterValue) ||
     state.serialNumber.trim() ||
     state.noAccess ||
+    state.postponeDeadline ||
     state.partsEdited ||
     hasPartRows ||
     state.warehouseManualOverride ||
@@ -1988,7 +2006,7 @@ function renderList() {
   return `
     <header class="intra-header">
       ${headerWaveRibbonSvg()}
-      <div class="header-row">
+      <div class="header-row list-header-row">
         <div class="header-left">
           <div class="avatar-circle">
             ${esc(initialsOf(user.displayName))}
@@ -1997,14 +2015,12 @@ function renderList() {
           <div class="header-title-wrap">
             <div class="header-title">${esc(user.displayName)}</div>
             <div class="header-subtitle">${esc(user.position || user.login)}</div>
-            <div>
-              <span class="gps-header-pill ${state.locationStatus === 'READY' ? '' : 'warn'}">
-                ${svgIcon('location', 11)} GPS
-              </span>
-            </div>
           </div>
         </div>
-        <div class="header-actions">
+        <div class="header-actions list-header-actions">
+          <span class="gps-header-pill header-gps-inline ${state.locationStatus === 'READY' ? '' : 'warn'}" title="Статус геолокации">
+            ${svgIcon('location', 12)} GPS
+          </span>
           ${isManagerRole(user) ? `
             <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
               ${svgIcon('map', 15)} <span>Отдел менеджера</span>
@@ -2032,26 +2048,28 @@ function renderList() {
           ` : ''}</span>
         </div>
 
-        <div class="tabs-grid-3" role="tablist" aria-label="Разделы заявок">
-          ${VISIBLE_ENGINEER_TABS.map((t) => {
-            const active = state.selectedTab === t.key;
-            const activeCls = active ? `active-${t.tone}` : '';
-            const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
-            return `
-              <button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="tab-btn tab-icon-btn tone-${t.tone} ${activeCls}" data-tab="${t.key}" title="${esc(t.label)}" aria-label="${esc(t.label)}: ${countText}">
-                <span class="tab-btn-ico">${svgIcon(t.icon, 20)}</span>
-                <span class="tab-count-val" data-tab-count="${t.key}">${countText}</span>
-              </button>
-            `;
-          }).join('')}
+        <div class="filters-bar-row">
+          <div class="filters-bar-left">
+            <span class="live-dot"></span>
+            <strong id="active-tab-name-slot" class="active-tab-name">${esc(activeTabMeta.label)}</strong>
+          </div>
+          <div class="tabs-grid-3" role="tablist" aria-label="Разделы заявок">
+            ${VISIBLE_ENGINEER_TABS.map((t) => {
+              const active = state.selectedTab === t.key;
+              const activeCls = active ? `active-${t.tone}` : '';
+              const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
+              return `
+                <button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="tab-btn tab-icon-btn tone-${t.tone} ${activeCls}" data-tab="${t.key}" title="${esc(t.label)}" aria-label="${esc(t.label)}: ${countText}">
+                  <span class="tab-btn-ico">${svgIcon(t.icon, 20)}</span>
+                  <span class="tab-count-val" data-tab-count="${t.key}">${countText}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="filters-bar-right" id="refresh-meta-status">${state.listRefreshing ? 'Синхронизация...' : (state.lastUpdatedTime ? `Обновлено: ${esc(state.lastUpdatedTime)}` : 'Загрузка...')}</div>
         </div>
 
         <div id="search-scope-slot">${renderSearchScopeHtml(activeTabMeta, selectedTabMatchCount, totalSearchMatches)}</div>
-
-        <div class="refresh-meta">
-          <span style="display:inline-flex;align-items:center;gap:6px;"><span class="live-dot"></span><strong id="active-tab-name-slot" class="active-tab-name">${esc(activeTabMeta.label)}</strong></span>
-          <span id="refresh-meta-status">${state.listRefreshing ? 'Синхронизация...' : (state.lastUpdatedTime ? `Обновлено: ${esc(state.lastUpdatedTime)}` : 'Загрузка...')}</span>
-        </div>
       </div>
     </section>
 
@@ -2289,7 +2307,8 @@ function renderDetail() {
 }
 
 function renderDetailBody(d, queued) {
-  const skipTestAndCounter = Boolean(state.noAccess);
+  const isSpvMode = Boolean(state.postponeDeadline);
+  const skipTestAndCounter = Boolean(state.noAccess || isSpvMode);
   const incompParts = hasIncompletePartRows(state.partItems);
   const completePartsCount = state.partItems.filter((r) => isPartRowComplete(r)).length;
   const readiness = TaskSaveValidator.evaluate({
@@ -2333,7 +2352,9 @@ function renderDetailBody(d, queued) {
           title: 'Тест-лист',
           desc: readiness.hasTestList
             ? 'Документ приложен'
-            : (readiness.skipTestListAndCounter ? 'Не требуется (отмечено «Нет доступа»)' : 'Не приложен (обязательно)')
+            : (readiness.skipTestListAndCounter
+              ? (isSpvMode ? 'Не требуется для СПВ (Перенос срока)' : 'Не требуется (отмечено «Нет доступа»)')
+              : 'Не приложен (обязательно)')
         };
       case 'COUNTER':
         return {
@@ -2343,7 +2364,9 @@ function renderDetailBody(d, queued) {
             ? (TaskSaveValidator.isValidCounter(state.colorCounterValue)
               ? `Указан: ${groupThousands(state.counterValue)} / ${groupThousands(state.colorCounterValue)}`
               : `Указан: ${groupThousands(state.counterValue)}`)
-            : (readiness.skipTestListAndCounter ? 'Не требуется (отмечено «Нет доступа»)' : 'Не указан (обязательно)')
+            : (readiness.skipTestListAndCounter
+              ? (isSpvMode ? 'Не требуется для СПВ (Перенос срока)' : 'Не требуется (отмечено «Нет доступа»)')
+              : 'Не указан (обязательно)')
         };
       case 'PARTS':
         return {
@@ -2358,8 +2381,8 @@ function renderDetailBody(d, queued) {
     }
   })();
 
-  const ctaLabel = queued ? 'Обновить очередь' : 'Починил';
-  const ctaBtnClass = 'btn-emerald';
+  const ctaLabel = queued ? 'Обновить очередь' : (isSpvMode ? 'СПВ' : 'Починил');
+  const ctaBtnClass = isSpvMode ? 'btn-amber' : 'btn-emerald';
 
   return `
     <main class="detail-scroll">
@@ -2641,11 +2664,20 @@ function renderDetailBody(d, queued) {
             ` : ''}
           </div>
         ` : ''}
+        ${!state.isSaving ? `
+          <label class="spv-postpone-card ${isSpvMode ? 'checked' : ''}" for="spv-postpone-cb">
+            <input type="checkbox" id="spv-postpone-cb" ${isSpvMode ? 'checked' : ''}>
+            <span class="spv-postpone-text">
+              <strong>Перенос срока</strong>
+              <span class="spv-postpone-sub">Статус СПВ (требуется АВР)</span>
+            </span>
+          </label>
+        ` : ''}
         <button type="button" id="save-ticket-btn" class="btn btn-compact-cta btn-full ${ctaBtnClass}"
           ${(!readiness.isReadyToSave || state.isSaving) ? 'disabled' : ''}>
           ${state.isSaving
             ? `${svgIcon('refresh', 17, 'spin-ico')} ${esc(state.savingStage || 'Сохранение...')}`
-            : `${svgIcon('checkCircle', 17)} ${esc(ctaLabel)}`}
+            : `${svgIcon(isSpvMode ? 'schedule' : 'checkCircle', 17)} ${esc(ctaLabel)}`}
         </button>
       </div>
     </div>
@@ -3598,6 +3630,11 @@ function bindEvents() {
       render();
     });
     document.getElementById('refresh-geo-btn')?.addEventListener('click', refreshDetailGeo);
+    document.getElementById('spv-postpone-cb')?.addEventListener('change', (ev) => {
+      state.postponeDeadline = Boolean(ev.target.checked);
+      state.saveActionMessage = null;
+      render();
+    });
     document.getElementById('save-ticket-btn')?.addEventListener('click', handleSaveTicket);
     document.getElementById('detail-sync-now-btn')?.addEventListener('click', syncOutboxWithUi);
     document.getElementById('detail-cancel-outbox-btn')?.addEventListener('click', async () => {

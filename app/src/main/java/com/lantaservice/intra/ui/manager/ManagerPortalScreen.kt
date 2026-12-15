@@ -392,11 +392,12 @@ fun ManagerPortalScreen(
         )
     }
 
-    val headerTeam = remember(engineers, teamPrefs) {
-        if (teamPrefs.filterConfigured) {
-            engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-        } else {
+    val resolvedTeamScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+    val headerTeam = remember(engineers, teamPrefs, resolvedTeamScope) {
+        if (resolvedTeamScope == ManagerTeamScope.ALL) {
             engineers
+        } else {
+            engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
         }
     }
     val onlineCount = headerTeam.count { it.online }
@@ -615,21 +616,19 @@ fun ManagerPortalScreen(
                         engineers.count { selectedSet.contains(it.login.lowercase()) }
                     }
                     val hiddenCount = (engineers.size - myCount).coerceAtLeast(0)
-                    val scopedBase = remember(engineers, activeScope, selectedSet, teamPrefs.filterConfigured, isSelectMode) {
+                    val scopedBase = remember(engineers, activeScope, selectedSet, isSelectMode) {
                         when {
                             isSelectMode || activeScope == ManagerTeamScope.ALL -> engineers
-                            activeScope == ManagerTeamScope.MINE -> {
-                                if (!teamPrefs.filterConfigured && selectedSet.isEmpty()) engineers
-                                else engineers.filter { selectedSet.contains(it.login.lowercase()) }
-                            }
+                            activeScope == ManagerTeamScope.MINE ->
+                                engineers.filter { selectedSet.contains(it.login.lowercase()) }
                             else -> engineers.filter { !selectedSet.contains(it.login.lowercase()) }
                         }
                     }
-                    val mapBase = remember(engineers, activeScope, selectedSet, teamPrefs.filterConfigured) {
-                        if (teamPrefs.filterConfigured && activeScope != ManagerTeamScope.ALL) {
-                            engineers.filter { selectedSet.contains(it.login.lowercase()) }
-                        } else {
+                    val mapBase = remember(engineers, activeScope, selectedSet) {
+                        if (activeScope == ManagerTeamScope.ALL) {
                             engineers
+                        } else {
+                            engineers.filter { selectedSet.contains(it.login.lowercase()) }
                         }
                     }
                     val filtered = remember(scopedBase, liveSearch, liveChip, isSelectMode, activeScope) {

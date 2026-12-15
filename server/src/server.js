@@ -20,7 +20,7 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.12.4';
+const SERVER_API_VERSION = '2.13.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const TEST_DUMMY_LOGINS = ['podrt', 'testsc'];
 

@@ -2485,6 +2485,24 @@ class IntraRepository(
         detailCache[taskId]?.repairedStatusId
     }
 
+    fun isCommentRequiredForStatus(statusId: Int?): Boolean {
+        if (statusId == null) return false
+        return statusesById[statusId]?.isCommentRequired == true
+    }
+
+    suspend fun resolveSpvStatusIdForSave(taskId: Int): Int? = withContext(Dispatchers.IO) {
+        val cached = detailCache[taskId]
+        val fromTrans = cached?.availableTransitions?.let { findBestSpvTarget(it) }?.id
+        if (fromTrans != null) return@withContext fromTrans
+        val fromCat = statusesById.values.firstOrNull { isSpvStatusName(it.name) }?.id
+        if (fromCat != null) return@withContext fromCat
+        runCatching { refreshStatusCatalog(forceRefresh = true) }
+        val afterCat = statusesById.values.firstOrNull { isSpvStatusName(it.name) }?.id
+        if (afterCat != null) return@withContext afterCat
+        val fresh = loadTicketDetailFast(taskId, forceRefresh = true).getOrNull()
+        fresh?.availableTransitions?.let { findBestSpvTarget(it) }?.id
+    }
+
     suspend fun loadTicketDetail(taskId: Int): Result<TicketDetail> = withContext(Dispatchers.IO) {
         val fastRes = loadTicketDetailFast(taskId)
         val fastDetail = fastRes.getOrElse { return@withContext fastRes }
@@ -4242,6 +4260,25 @@ class IntraRepository(
                 it.name.trim().equals(REPAIRED_STATUS_NAME, ignoreCase = true)
             } ?: toStatuses.firstOrNull {
                 it.name.contains(REPAIRED_STATUS_KEYWORD, ignoreCase = true)
+            }
+        }
+
+        const val SPV_STATUS_NAME = "Сервис печати восстановлен"
+
+        fun isSpvStatusName(statusName: String?): Boolean {
+            val norm = statusName?.trim()?.lowercase().orEmpty()
+            if (norm.isEmpty()) return false
+            if (norm == SPV_STATUS_NAME.lowercase()) return true
+            if (norm.contains("сервис печати восстановлен")) return true
+            if (norm.contains("сервис печати") && norm.contains("восстанов")) return true
+            return norm == "спв"
+        }
+
+        fun findBestSpvTarget(toStatuses: List<TaskStatusSimpleViewDto>): TaskStatusSimpleViewDto? {
+            return toStatuses.firstOrNull {
+                it.name.trim().equals(SPV_STATUS_NAME, ignoreCase = true)
+            } ?: toStatuses.firstOrNull {
+                isSpvStatusName(it.name)
             }
         }
 

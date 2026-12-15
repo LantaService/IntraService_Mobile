@@ -106,6 +106,16 @@ struct TaskListView: View {
 
             Spacer()
 
+            HStack(spacing: 3) {
+                Image(systemName: "location.fill").font(.system(size: 10))
+                Text("GPS").font(.caption2.bold())
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
+            .clipShape(Capsule())
+
             if user?.isManagerRole == true {
                 Button {
                     Task {
@@ -123,14 +133,6 @@ struct TaskListView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
-
-            Text("GPS")
-                .font(.caption2.bold())
-                .foregroundColor(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
-                .clipShape(Capsule())
 
             Button {
                 refresh()
@@ -196,6 +198,8 @@ struct TaskListView: View {
             .background(IntraColors.backgroundIce)
             .clipShape(RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(IntraColors.subtleBorder))
+            .frame(maxWidth: 352)
+            .frame(maxWidth: .infinity, alignment: .center)
 
             if hasSearch {
                 HStack(spacing: 8) {

@@ -21,6 +21,8 @@ import {
   extractFileTokensFromRaw,
   extractTicketAddress,
   findBestRepairedTarget,
+  findBestSpvTarget,
+  isSpvStatusName,
   findClosedStatusIds,
   findDocumentRequiredStatusIds,
   findRejectedStatusIds,
@@ -255,9 +257,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.12.4'));
+  assert.ok(indexHtml.includes('?v=2.13.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.12.4"));
+  assert.ok(swJs.includes("'intra-pwa-2.13.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1033,4 +1035,43 @@ test('2.12.4 engineer mode shows 3 icon filters with thousands-spaced counts and
   const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
   assert.ok(!mpJs.includes('<div class="header-title">Отдел менеджера</div>'));
   assert.ok(mpJs.includes('setSession(session)'));
+});
+
+test('2.13.0 SPV (Сервис печати восстановлен) target matching, AVR-only readiness, and strict MINE(0) map scope', () => {
+  const statuses = [
+    { Id: 10, Name: 'Закрыта' },
+    { Id: 22, Name: 'Сервис печати восстановлен' },
+    { Id: 30, Name: 'Требуется подмена' }
+  ];
+  const hit = findBestSpvTarget(statuses);
+  assert.equal(hit?.Id, 22);
+  assert.equal(isSpvStatusName('Сервис печати восстановлен'), true);
+  assert.equal(isSpvStatusName('Починил'), false);
+
+  // SPV requires AVR only (skipTestListAndCounter = true)
+  const spvNoAvr = TaskSaveValidator.evaluate({
+    pendingPhotos: [],
+    existingAttachments: [],
+    counterValue: '',
+    hasChanges: true,
+    skipTestListAndCounter: true,
+    requireRepaired: false,
+    isRepairedSelected: true
+  });
+  assert.equal(spvNoAvr.isReadyToSave, false);
+
+  const spvWithAvr = TaskSaveValidator.evaluate({
+    pendingPhotos: [{ documentType: 'AVR' }],
+    existingAttachments: [],
+    counterValue: '',
+    hasChanges: true,
+    skipTestListAndCounter: true,
+    requireRepaired: false,
+    isRepairedSelected: true
+  });
+  assert.equal(spvWithAvr.isReadyToSave, true);
+
+  // Manager portal MINE scope never falls back to all engineers when empty
+  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
+  assert.ok(!mpJs.includes('!this.managerPrefs?.filterConfigured && selSet.size === 0'));
 });

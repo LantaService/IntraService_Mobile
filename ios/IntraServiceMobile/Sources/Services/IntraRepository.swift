@@ -1560,6 +1560,32 @@ final class IntraRepository: ObservableObject {
         return detailCache[taskId]?.repairedStatusId
     }
 
+    func isCommentRequired(forStatusId statusId: Int?) -> Bool {
+        guard let sid = statusId else { return false }
+        return statusesById[sid]?.IsCommentRequired == true
+    }
+
+    func resolveSpvStatusIdForSave(taskId: Int) async -> Int? {
+        if let cached = detailCache[taskId] {
+            let pairs = cached.availableTransitions.map { (id: $0.id, name: $0.name) }
+            if let hit = IntraDomainLogic.findBestSpvTarget(in: pairs) {
+                return hit.id
+            }
+        }
+        let catPairs = allStatusesList().map { (id: $0.Id, name: $0.Name ?? "") }
+        if let hit = IntraDomainLogic.findBestSpvTarget(in: catPairs) {
+            return hit.id
+        }
+        if let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true) {
+            let pairs = fresh.availableTransitions.map { (id: $0.id, name: $0.name) }
+            if let hit = IntraDomainLogic.findBestSpvTarget(in: pairs) {
+                return hit.id
+            }
+        }
+        let catPairs2 = allStatusesList().map { (id: $0.Id, name: $0.Name ?? "") }
+        return IntraDomainLogic.findBestSpvTarget(in: catPairs2)?.id
+    }
+
     func loadTicketDetail(taskId: Int) async throws -> TicketDetail {
         async let fastTask = loadTicketDetailFast(taskId: taskId)
         async let histTask = loadTicketHistory(taskId: taskId)

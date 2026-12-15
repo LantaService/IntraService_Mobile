@@ -1,7 +1,7 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = 'https://intraservice-mobile.lantaservice.ru';
-export const APP_VERSION = '2.12.4';
+export const APP_VERSION = '2.13.0';
 export const APP_BUILD = 45;
 
 const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';
@@ -141,6 +141,8 @@ export const DIRECT_REPAIRED_ELIGIBLE_STATUS_NAMES = [
 
 export const REPAIRED_STATUS_NAME = 'Починил';
 export const REPAIRED_STATUS_KEYWORD = 'починил';
+export const SPV_STATUS_NAME = 'Сервис печати восстановлен';
+export const SPV_STATUS_SHORT = 'СПВ';
 export const LOCK_DURATION_MS = 5 * 60 * 1000;
 export const AUTO_REFRESH_INTERVAL_MS = 60 * 1000;
 export const MAX_APP_COMPLETED_REPAIRED = 300;

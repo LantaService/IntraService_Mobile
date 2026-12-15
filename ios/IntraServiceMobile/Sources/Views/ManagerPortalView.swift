@@ -94,10 +94,10 @@ struct ManagerPortalView: View {
     }
 
     private var mapBaseEngineers: [ManagerLiveEngineer] {
-        if teamPrefs.filterConfigured && activeScope != .all {
-            return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        if activeScope == .all {
+            return engineers
         }
-        return engineers
+        return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
     }
 
     private var filteredEngineers: [ManagerLiveEngineer] {
@@ -106,11 +106,7 @@ struct ManagerPortalView: View {
         if isSelectMode || activeScope == .all {
             base = engineers
         } else if activeScope == .mine {
-            if !teamPrefs.filterConfigured && teamPrefs.selectedLogins.isEmpty {
-                base = engineers
-            } else {
-                base = engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
-            }
+            base = engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
         } else {
             base = engineers.filter { !teamPrefs.selectedLogins.contains($0.login.lowercased()) }
         }
@@ -221,10 +217,10 @@ struct ManagerPortalView: View {
     }
 
     private var headerTeamEngineers: [ManagerLiveEngineer] {
-        if teamPrefs.filterConfigured {
-            return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        if activeScope == .all {
+            return engineers
         }
-        return engineers
+        return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
     }
 
     private var headerBar: some View {

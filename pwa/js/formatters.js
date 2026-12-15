@@ -5,7 +5,8 @@ import {
   LOCK_DURATION_MS,
   PHOTO_DOC_TYPES,
   REPAIRED_STATUS_KEYWORD,
-  REPAIRED_STATUS_NAME
+  REPAIRED_STATUS_NAME,
+  SPV_STATUS_NAME
 } from './constants.js';
 
 export function encodeBasicAuth(login, password) {
@@ -193,6 +194,24 @@ export function findBestRepairedTarget(statuses) {
   return statuses.find(
     (s) => String(s?.Name ?? s?.name ?? '').toLowerCase().includes(REPAIRED_STATUS_KEYWORD)
   ) || null;
+}
+
+export function isSpvStatusName(name) {
+  const norm = String(name || '').trim().toLowerCase();
+  if (!norm) return false;
+  if (norm === SPV_STATUS_NAME.toLowerCase()) return true;
+  if (norm.includes('сервис печати восстановлен')) return true;
+  if (norm.includes('сервис печати') && norm.includes('восстанов')) return true;
+  return norm === 'спв';
+}
+
+export function findBestSpvTarget(statuses) {
+  if (!Array.isArray(statuses) || statuses.length === 0) return null;
+  const exact = statuses.find(
+    (s) => String(s?.Name ?? s?.name ?? '').trim().toLowerCase() === SPV_STATUS_NAME.toLowerCase()
+  );
+  if (exact) return exact;
+  return statuses.find((s) => isSpvStatusName(s?.Name ?? s?.name)) || null;
 }
 
 export function enrichToStatuses(toStatuses, statusById) {

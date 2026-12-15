@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -213,95 +214,25 @@ fun TaskListScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(if (isLandscape) 10.dp else 12.dp))
-                        if (isLandscape) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f, fill = false)) {
-                                    Text(
-                                        text = session.displayName,
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val roleLabel = session.position?.takeIf { it.isNotBlank() } ?: session.login
-                                    Text(
-                                        text = roleLabel,
-                                        color = Color.White.copy(alpha = 0.86f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.18f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color(0xFF9AF5C6),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = "GPS",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = session.displayName,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = session.position?.takeIf { it.isNotBlank() } ?: session.login,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.18f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color(0xFF9AF5C6),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = "GPS",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = session.displayName,
+                                color = Color.White,
+                                style = if (isLandscape) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = if (isLandscape) 1 else 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = session.position?.takeIf { it.isNotBlank() } ?: session.login,
+                                color = Color.White.copy(alpha = 0.88f),
+                                style = if (isLandscape) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -311,6 +242,32 @@ fun TaskListScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = Color(0xFF9AF5C6),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "GPS",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                         if (canSwitchToManager) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -407,14 +364,105 @@ fun TaskListScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            TicketTabSwitcher(
-                selectedTab = state.selectedTab,
-                countOf = state::countOf,
-                columns = if (isLandscape) 3 else 2,
-                compact = isLandscape,
-                onSelectTab = viewModel::selectTab,
-                modifier = Modifier.fillMaxWidth()
-            )
+            val updatedStatusText = when {
+                state.isAutoRefreshing -> "Синхронизация..."
+                state.lastUpdatedTime.isNotBlank() -> "Обновлено: ${state.lastUpdatedTime}"
+                else -> ""
+            }
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(IntraColors.EmeraldSuccess)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = state.selectedTab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TicketTabSwitcher(
+                        selectedTab = state.selectedTab,
+                        countOf = state::countOf,
+                        columns = 3,
+                        compact = true,
+                        onSelectTab = viewModel::selectTab,
+                        modifier = Modifier.widthIn(max = 336.dp)
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Text(
+                            text = updatedStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.isAutoRefreshing) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TicketTabSwitcher(
+                        selectedTab = state.selectedTab,
+                        countOf = state::countOf,
+                        columns = 3,
+                        compact = false,
+                        onSelectTab = viewModel::selectTab,
+                        modifier = Modifier
+                            .widthIn(max = 352.dp)
+                            .fillMaxWidth()
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(IntraColors.EmeraldSuccess)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = state.selectedTab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Text(
+                        text = updatedStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isAutoRefreshing) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
 
             if (state.searchQuery.isNotBlank()) {
                 Surface(
@@ -454,37 +502,6 @@ fun TaskListScreen(
                         }
                     }
                 }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(IntraColors.EmeraldSuccess)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Автообновление: 1 мин",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = IntraColors.TextTertiary
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = when {
-                        state.isAutoRefreshing -> "Синхронизация..."
-                        state.lastUpdatedTime.isNotBlank() -> "Обновлено: ${state.lastUpdatedTime}"
-                        else -> ""
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.isAutoRefreshing) IntraColors.BrandPrimary else IntraColors.TextTertiary
-                )
             }
         }
 

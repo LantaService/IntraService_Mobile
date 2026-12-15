@@ -2,6 +2,7 @@ import {
   FIXED_BASE_URL,
   REPAIRED_STATUS_KEYWORD,
   REPAIRED_STATUS_NAME,
+  SPV_STATUS_NAME,
   SERVER_HOST_DISPLAY,
   resolveIntraBaseUrl
 } from './constants.js';
@@ -20,6 +21,8 @@ import {
   extractRawTaskAddress,
   extractTicketAddress,
   findBestRepairedTarget,
+  findBestSpvTarget,
+  isSpvStatusName,
   findClosedStatusIds,
   findDocumentRequiredStatusIds,
   findRejectedStatusIds,
@@ -1312,6 +1315,10 @@ export class IntraRepository {
     const targetFromCatalog = findBestRepairedTarget(allStatuses) || StorageService.loadRepairedStatusHint();
     const repairedTarget = targetFromRights || targetFromCatalog;
 
+    const spvFromRights = toStatuses.length > 0 ? findBestSpvTarget(toStatuses) : null;
+    const spvFromCatalog = findBestSpvTarget(allStatuses);
+    const spvTarget = spvFromRights || spvFromCatalog;
+
     const statusEditable = rights ? (Number(rights.Status || 0) & 1) !== 0 : true;
     const canAttachFiles = rights ? (Number(rights.Files || 0) & 1) !== 0 : true;
     const commentRight = rights ? Number(rights.Comment || 0) : 0;
@@ -1349,6 +1356,11 @@ export class IntraRepository {
     const fullStatusObj = repairedTarget ? statusById.get(repairedTarget.Id) : null;
     const isCommentRequiredForRepaired = Boolean(
       fullStatusObj?.IsCommentRequired ?? repairedTarget?.IsCommentRequired
+    );
+    const isCurrentlySpv = isSpvStatusName(statusName) || (spvTarget != null && taskObj.StatusId === spvTarget.Id);
+    const fullSpvStatusObj = spvTarget ? statusById.get(spvTarget.Id) : null;
+    const isCommentRequiredForSpv = Boolean(
+      fullSpvStatusObj?.IsCommentRequired ?? spvTarget?.IsCommentRequired
     );
 
     const prevDetail = this.detailCache.get(taskId);
@@ -1468,6 +1480,10 @@ export class IntraRepository {
       repairedStatusId: repairedTarget?.Id ?? null,
       repairedStatusName: repairedTarget?.Name || REPAIRED_STATUS_NAME,
       isCommentRequiredForRepaired,
+      spvStatusId: spvTarget?.Id ?? null,
+      spvStatusName: spvTarget?.Name || SPV_STATUS_NAME,
+      isCurrentlySpv,
+      isCommentRequiredForSpv,
       repairedUnavailableReason,
       canAttachFiles,
       canComment,
@@ -1555,6 +1571,20 @@ export class IntraRepository {
     const discovered = await this._discoverRepairedStatus();
     if (discovered?.Id != null) return discovered.Id;
     return this.detailCache.get(taskId)?.repairedStatusId ?? null;
+  }
+
+  async resolveSpvStatusIdForSave(taskId) {
+    const cached = this.detailCache.get(taskId);
+    if (cached?.spvStatusId != null) return cached.spvStatusId;
+    const fromTrans = findBestSpvTarget(cached?.availableTransitions || []);
+    if (fromTrans?.Id != null) return fromTrans.Id;
+    const fromCat = findBestSpvTarget(this._allStatusesList());
+    if (fromCat?.Id != null) return fromCat.Id;
+    await this._ensureStatuses(true).catch(() => {});
+    const afterCat = findBestSpvTarget(this._allStatusesList());
+    if (afterCat?.Id != null) return afterCat.Id;
+    const fresh = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
+    return fresh?.spvStatusId ?? findBestSpvTarget(fresh?.availableTransitions || [])?.Id ?? null;
   }
 
   async loadTicketDetail(taskId) {
