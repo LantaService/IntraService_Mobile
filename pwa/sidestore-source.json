@@ -25,7 +25,7 @@
           "date": "2026-12-15T10:30:00+03:00",
           "localizedDescription": "IntraService Mobile 2.13.0: добавлена функция «Перенос срока» (перевод заявки в статус «Сервис печати восстановлен» / СПВ с обязательным прикреплением АВР), строка активного раздела и времени обновления перенесена на один уровень с иконками фильтров, улучшено расположение индикатора в шапке.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.13.0/IntraService-Mobile-iOS-2.13.0.ipa",
-          "size": 3708913,
+          "size": 3721658,
           "minOSVersion": "16.0",
           "buildVersion": "50"
         },
