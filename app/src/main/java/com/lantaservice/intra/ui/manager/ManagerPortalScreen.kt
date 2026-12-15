@@ -1,8 +1,13 @@
 package com.lantaservice.intra.ui.manager
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -30,16 +35,21 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,11 +58,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,9 +83,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +99,7 @@ import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
 import com.lantaservice.intra.data.model.ManagerTeamPrefs
+import com.lantaservice.intra.data.model.MapEngineerMarkerDto
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.repository.IntraRepository
@@ -117,6 +132,12 @@ private enum class ManagerTeamScope(val label: String) {
     ALL("Все")
 }
 
+private enum class MobileMapPaneMode {
+    SPLIT,
+    MAP_FULL,
+    LIST_FULL
+}
+
 private val mapBridgeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 @Composable
@@ -134,7 +155,8 @@ fun ManagerPortalScreen(
 
     var selectedTab by remember { mutableStateOf(ManagerPortalTab.LIVE) }
     var mapStyle by remember { mutableStateOf("yandex") }
-    var isSheetExpanded by remember { mutableStateOf(false) }
+    var paneMode by remember { mutableStateOf(MobileMapPaneMode.SPLIT) }
+    var fitMapTrigger by remember { mutableIntStateOf(0) }
 
     var engineers by remember { mutableStateOf<List<ManagerLiveEngineer>>(emptyList()) }
     var teamPrefs by remember { mutableStateOf(ManagerTeamPrefs()) }
@@ -370,13 +392,20 @@ fun ManagerPortalScreen(
         )
     }
 
-    val onlineCount = engineers.count { it.online }
-    val overdueTotal = engineers.sumOf { it.overdueCount }
+    val headerTeam = remember(engineers, teamPrefs) {
+        if (teamPrefs.filterConfigured) {
+            engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+        } else {
+            engineers
+        }
+    }
+    val onlineCount = headerTeam.count { it.online }
+    val overdueTotal = headerTeam.sumOf { it.overdueCount }
 
     Scaffold(
         containerColor = IntraColors.BackgroundIce,
         topBar = {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
@@ -385,58 +414,43 @@ fun ManagerPortalScreen(
                         )
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Отдел менеджера",
-                            color = Color.White,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = session.displayName.ifBlank { session.login },
-                            color = Color.White.copy(alpha = 0.88f),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HeaderMiniPill("Онлайн: $onlineCount / ${engineers.size}", Color.White.copy(alpha = 0.2f))
-                            if (overdueTotal > 0) {
-                                HeaderMiniPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.88f))
-                            }
-                            if (lastUpdatedText.isNotEmpty()) {
-                                HeaderMiniPill(lastUpdatedText, Color.White.copy(alpha = 0.16f))
-                            }
-                        }
-                    }
-
+                    Text(
+                        text = "Отдел менеджера",
+                        color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (session.isManagerRole) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 color = Color.White.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                modifier = Modifier.clickable(enabled = !isSwitchingToEngineer) {
-                                    isSwitchingToEngineer = true
-                                    onSwitchToEngineerMode()
-                                    isSwitchingToEngineer = false
-                                }
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clickable(enabled = !isSwitchingToEngineer) {
+                                        isSwitchingToEngineer = true
+                                        onSwitchToEngineerMode()
+                                        isSwitchingToEngineer = false
+                                    }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -444,58 +458,126 @@ fun ManagerPortalScreen(
                                         imageVector = Icons.Rounded.Build,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "Режим инженера",
+                                        text = "Инженер",
                                         color = Color.White,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                         }
-                        IconButton(onClick = {
-                            when (selectedTab) {
-                                ManagerPortalTab.LIVE -> loadLive(silent = false)
-                                ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
-                                ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable {
+                                    when (selectedTab) {
+                                        ManagerPortalTab.LIVE -> loadLive(silent = false)
+                                        ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
+                                        ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
+                                    }
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Обновить",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
-                        }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Обновить", tint = Color.White)
                         }
-                        IconButton(onClick = { showLogoutDialog = true }) {
-                            Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "Выйти", tint = Color.White)
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable { showLogoutDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ExitToApp,
+                                    contentDescription = "Выйти",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
+                    }
+                }
+
+                Text(
+                    text = session.displayName.ifBlank { session.login },
+                    color = Color.White.copy(alpha = 0.94f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HeaderMiniPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
+                    if (overdueTotal > 0) {
+                        HeaderMiniPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
+                    }
+                    if (lastUpdatedText.isNotEmpty()) {
+                        HeaderMiniPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
                     }
                 }
             }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = Color.White,
-                modifier = Modifier.navigationBarsPadding()
+            Surface(
+                color = Color.White,
+                shadowElevation = 6.dp
             ) {
-                NavigationBarItem(
-                    selected = selectedTab == ManagerPortalTab.LIVE,
-                    onClick = { selectedTab = ManagerPortalTab.LIVE },
-                    icon = { Icon(Icons.Rounded.Map, contentDescription = null) },
-                    label = { Text("Карта", fontSize = 11.sp) }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
-                    onClick = { selectedTab = ManagerPortalTab.GEO_HISTORY },
-                    icon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                    label = { Text("История GPS", fontSize = 11.sp) }
-                )
-                if (isAdmin) {
-                    NavigationBarItem(
-                        selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
-                        onClick = { selectedTab = ManagerPortalTab.ADMIN_LOGS },
-                        icon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                        label = { Text("Логи", fontSize = 11.sp) }
-                    )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CompactBottomNavItem(
+                            label = "Карта",
+                            icon = Icons.Rounded.Map,
+                            selected = selectedTab == ManagerPortalTab.LIVE,
+                            onClick = { selectedTab = ManagerPortalTab.LIVE },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactBottomNavItem(
+                            label = "История GPS",
+                            icon = Icons.Rounded.History,
+                            selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
+                            onClick = { selectedTab = ManagerPortalTab.GEO_HISTORY },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isAdmin) {
+                            CompactBottomNavItem(
+                                label = "Логи",
+                                icon = Icons.Rounded.Terminal,
+                                selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
+                                onClick = { selectedTab = ManagerPortalTab.ADMIN_LOGS },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -513,7 +595,7 @@ fun ManagerPortalScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -530,7 +612,7 @@ fun ManagerPortalScreen(
                                 ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
                             }
                         }) {
-                            Text("Повторить", color = IntraColors.ErrorRed, fontSize = 12.sp)
+                            Text("Повторить", color = IntraColors.ErrorRed, fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -601,35 +683,26 @@ fun ManagerPortalScreen(
                         res
                     }
                     val selectedEngineer = if (isSelectMode) null else engineers.firstOrNull { it.login == selectedEngineerLogin }
+                    val effectivePane = if (isSelectMode) MobileMapPaneMode.LIST_FULL else paneMode
 
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Top search & chips bar
+                        // Compact search & quick filter bar
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color.White)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinedTextField(
+                                CompactSearchInput(
                                     value = liveSearch,
                                     onValueChange = { liveSearch = it },
-                                    singleLine = true,
-                                    placeholder = { Text("ФИО, логин, отдел, адрес...", fontSize = 13.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    trailingIcon = if (liveSearch.isNotEmpty()) {
-                                        {
-                                            IconButton(onClick = { liveSearch = "" }) {
-                                                Icon(Icons.Rounded.Close, contentDescription = "Очистить", modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                    } else null,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    placeholder = "ФИО, логин, СЦ, адрес...",
+                                    modifier = Modifier.weight(1f)
                                 )
                                 MapStyleToggle(mapStyle = mapStyle, onStyleChange = { mapStyle = it })
                             }
@@ -637,7 +710,7 @@ fun ManagerPortalScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 LiveFilterChip.entries.forEach { chip ->
                                     val count = when (chip) {
@@ -655,190 +728,355 @@ fun ManagerPortalScreen(
                             }
                         }
 
-                        // Map Pane
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(if (isSheetExpanded || isSelectMode) 0.25f else 0.44f)
-                        ) {
-                            LeafletLiveMapWebView(
-                                engineers = mapEngineers,
-                                selectedLogin = selectedEngineerLogin,
-                                mapStyle = mapStyle,
-                                onSelectEngineer = { login ->
-                                    isSelectMode = false
-                                    selectedEngineerLogin = login
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        // Bottom Sheet Panel
-                        Surface(
-                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                            color = Color.White,
-                            shadowElevation = 8.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(if (isSheetExpanded || isSelectMode) 0.75f else 0.56f)
-                        ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Column(
+                        // Map Pane (hidden to a sleek bar in LIST_FULL mode so engineer list gets full height)
+                        if (effectivePane == MobileMapPaneMode.LIST_FULL) {
+                            Surface(
+                                color = Color(0xFFEFF6FF),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isSelectMode = false
+                                        paneMode = MobileMapPaneMode.SPLIT
+                                    }
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { isSheetExpanded = !isSheetExpanded }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(38.dp)
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFCBD5E1))
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Map,
+                                            contentDescription = null,
+                                            tint = IntraColors.BrandPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Показать карту",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = IntraColors.BrandPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Text(
+                                        text = "Нажмите, чтобы вернуть карту",
+                                        fontSize = 11.sp,
+                                        color = IntraColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(if (effectivePane == MobileMapPaneMode.MAP_FULL) 1f else 0.42f)
+                            ) {
+                                LeafletLiveMapWebView(
+                                    engineers = mapEngineers,
+                                    selectedLogin = selectedEngineerLogin,
+                                    mapStyle = mapStyle,
+                                    fitTrigger = fitMapTrigger,
+                                    layoutKey = effectivePane.name,
+                                    onSelectEngineer = { login ->
+                                        isSelectMode = false
+                                        selectedEngineerLogin = login
+                                        if (paneMode == MobileMapPaneMode.MAP_FULL) {
+                                            paneMode = MobileMapPaneMode.SPLIT
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.96f),
+                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                        shadowElevation = 3.dp,
+                                        modifier = Modifier.clickable { fitMapTrigger += 1 }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.MyLocation,
+                                                contentDescription = null,
+                                                tint = IntraColors.BrandPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Все",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.BrandPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.96f),
+                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                        shadowElevation = 3.dp,
+                                        modifier = Modifier.clickable {
+                                            paneMode = if (paneMode == MobileMapPaneMode.MAP_FULL) {
+                                                MobileMapPaneMode.SPLIT
+                                            } else {
+                                                MobileMapPaneMode.MAP_FULL
+                                            }
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (effectivePane == MobileMapPaneMode.MAP_FULL) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                                contentDescription = null,
+                                                tint = IntraColors.BrandPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (effectivePane == MobileMapPaneMode.MAP_FULL) "Список" else "Вся карта",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.BrandPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom Sheet Panel (collapses to a sleek strip in MAP_FULL mode)
+                        if (effectivePane == MobileMapPaneMode.MAP_FULL) {
+                            Surface(
+                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                                color = Color.White,
+                                shadowElevation = 8.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { paneMode = MobileMapPaneMode.SPLIT }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Инженеры (${filtered.size}) - Мои: $myCount",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "Открыть список",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = IntraColors.BrandPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                                color = Color.White,
+                                shadowElevation = 8.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(if (effectivePane == MobileMapPaneMode.LIST_FULL) 1f else 0.58f)
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    // Compact single-row sheet header with integrated "Отметить своих" + Expand toggle
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
                                             text = selectedEngineer?.let { it.fio.ifBlank { it.login } }
                                                 ?: if (isSelectMode) "Выбор своих (${draftSelectedLogins.size})" else "Инженеры (${filtered.size})",
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            color = IntraColors.TextPrimary
+                                            fontSize = 13.5.sp,
+                                            color = IntraColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(
-                                            text = if (isSheetExpanded) "Свернуть" else "Развернуть",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = IntraColors.BrandPrimary
-                                        )
+                                        if (selectedEngineer == null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isSelectMode) IntraColors.BrandPrimary else Color(0xFFEFF6FF),
+                                                border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.5f)),
+                                                modifier = Modifier.clickable {
+                                                    if (!isSelectMode) {
+                                                        draftSelectedLogins = selectedSet
+                                                        isSelectMode = true
+                                                    } else {
+                                                        isSelectMode = false
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (isSelectMode) "Отмена" else "Отметить своих",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isSelectMode) Color.White else IntraColors.BrandPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            if (canSyncDirectory && !isSelectMode) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFF1F5F9),
+                                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                                    modifier = Modifier
+                                                        .size(26.dp)
+                                                        .clickable(enabled = !isSyncingDir) { syncDirectoryNow() }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Rounded.Sync,
+                                                            contentDescription = "Синхронизировать из Интры",
+                                                            tint = IntraColors.TextSecondary,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (!isSelectMode) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFFF1F5F9),
+                                                modifier = Modifier.clickable {
+                                                    paneMode = if (effectivePane == MobileMapPaneMode.LIST_FULL) {
+                                                        MobileMapPaneMode.SPLIT
+                                                    } else {
+                                                        MobileMapPaneMode.LIST_FULL
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (effectivePane == MobileMapPaneMode.LIST_FULL) "Карта" else "Развернуть",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = IntraColors.BrandPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                }
 
-                                if (selectedEngineer == null) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(Color(0xFFF8FAFC))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                                    if (selectedEngineer == null && !isSelectMode) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFFF1F5F9))
+                                                .padding(2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             listOf(
                                                 ManagerTeamScope.MINE to "Мои ($myCount)",
                                                 ManagerTeamScope.HIDDEN to "Скрытые ($hiddenCount)",
                                                 ManagerTeamScope.ALL to "Все (${engineers.size})"
                                             ).forEach { (sc, title) ->
-                                                val isSel = !isSelectMode && activeScope == sc
+                                                val isSel = activeScope == sc
                                                 Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (isSel) IntraColors.BrandPrimary else Color.White,
-                                                    border = BorderStroke(1.dp, if (isSel) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (isSel) IntraColors.BrandPrimary else Color.Transparent,
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clickable {
-                                                            isSelectMode = false
-                                                            teamScope = sc
-                                                        }
+                                                        .clickable { teamScope = sc }
                                                 ) {
                                                     Text(
                                                         text = title,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = if (isSel) Color.White else IntraColors.TextSecondary,
+                                                        textAlign = TextAlign.Center,
                                                         maxLines = 1,
-                                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    if (!isSelectMode) {
-                                                        draftSelectedLogins = selectedSet
-                                                        isSelectMode = true
-                                                        isSheetExpanded = true
-                                                    } else {
-                                                        isSelectMode = false
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(34.dp),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(10.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (isSelectMode) "Отмена выбора" else "Отметить своих",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            if (canSyncDirectory) {
-                                                OutlinedButton(
-                                                    onClick = { syncDirectoryNow() },
-                                                    enabled = !isSyncingDir,
-                                                    modifier = Modifier.height(34.dp),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                    shape = RoundedCornerShape(10.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (isSyncingDir) "Синхр..." else "Из Интры",
-                                                        fontSize = 12.sp
+                                                        softWrap = false,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 5.dp, horizontal = 4.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
-                                }
+                                    HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
 
-                                if (selectedEngineer != null) {
-                                    SelectedEngineerSheetBody(
-                                        engineer = selectedEngineer,
-                                        onBack = { selectedEngineerLogin = null },
-                                        onOpenRoute = {
-                                            geoFilterLogin = selectedEngineer.login
-                                            selectedTab = ManagerPortalTab.GEO_HISTORY
-                                        }
-                                    )
-                                } else if (isLiveLoading && engineers.isEmpty()) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator()
-                                    }
-                                } else if (filtered.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(20.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (activeScope == ManagerTeamScope.MINE && engineers.isNotEmpty()) {
-                                                "Отметьте своих инженеров кнопкой «Отметить своих» или добавьте из вкладки «Скрытые»."
-                                            } else {
-                                                "Инженеры по выбранному фильтру не найдены."
-                                            },
-                                            fontSize = 13.sp,
-                                            color = IntraColors.TextSecondary
+                                    if (selectedEngineer != null) {
+                                        SelectedEngineerSheetBody(
+                                            engineer = selectedEngineer,
+                                            onBack = { selectedEngineerLogin = null },
+                                            onOpenRoute = {
+                                                geoFilterLogin = selectedEngineer.login
+                                                selectedTab = ManagerPortalTab.GEO_HISTORY
+                                            }
                                         )
-                                    }
-                                } else {
-                                    LazyColumn(
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    } else if (isLiveLoading && engineers.isEmpty()) {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    } else if (filtered.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (activeScope == ManagerTeamScope.MINE && engineers.isNotEmpty()) {
+                                                    "Отметьте своих инженеров кнопкой «Отметить своих» или добавьте из вкладки «Скрытые»."
+                                                } else {
+                                                    "Инженеры по выбранному фильтру не найдены."
+                                                },
+                                                fontSize = 12.5.sp,
+                                                color = IntraColors.TextSecondary,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                         items(filtered, key = { it.login }) { eng ->
                                             val canon = eng.login.lowercase()
                                             val isMine = selectedSet.contains(canon)
@@ -865,7 +1103,7 @@ fun ManagerPortalScreen(
                                                             }
                                                         )
                                                         Column(modifier = Modifier.weight(1f)) {
-                                                            Text(eng.fio.ifBlank { eng.login }, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(eng.fio.ifBlank { eng.login }, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, lineHeight = 17.sp, maxLines = 2)
                                                             Text(
                                                                 text = "${eng.login}${if (eng.department.isNotBlank()) " - ${eng.department}" else ""}",
                                                                 fontSize = 11.sp,
@@ -940,6 +1178,7 @@ fun ManagerPortalScreen(
                                                 ) {
                                                     Text("Всех", fontSize = 12.sp)
                                                 }
+                                            }
                                             }
                                         }
                                     }
@@ -1349,14 +1588,122 @@ fun ManagerPortalScreen(
 }
 
 @Composable
+private fun CompactBottomNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(11.dp),
+        color = if (selected) Color(0xFFE7F3FD) else Color.Transparent,
+        modifier = modifier
+            .height(40.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) IntraColors.BrandPrimary else IntraColors.TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) IntraColors.BrandPrimary else IntraColors.TextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactSearchInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFFF1F5F9),
+        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+        modifier = modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = IntraColors.TextTertiary,
+                modifier = Modifier.size(16.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 12.5.sp,
+                        color = IntraColors.TextTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = IntraColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    cursorBrush = SolidColor(IntraColors.BrandPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (value.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Очистить",
+                    tint = IntraColors.TextSecondary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { onValueChange("") }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeaderMiniPill(text: String, bg: Color) {
     Surface(shape = RoundedCornerShape(50), color = bg) {
         Text(
             text = text,
             color = Color.White,
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -1374,7 +1721,9 @@ private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit
             color = if (selected) Color.White else IntraColors.TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }
@@ -1384,23 +1733,35 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFFF1F5F9),
-        border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+        modifier = Modifier.height(36.dp)
     ) {
-        Row(modifier = Modifier.padding(2.dp)) {
+        Row(
+            modifier = Modifier.padding(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             listOf("yandex" to "Яндекс", "osm" to "OSM").forEach { (key, label) ->
                 val active = mapStyle == key
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (active) IntraColors.BrandPrimary else Color.Transparent,
-                    modifier = Modifier.clickable { onStyleChange(key) }
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clickable { onStyleChange(key) }
                 ) {
-                    Text(
-                        text = label,
-                        color = if (active) Color.White else IntraColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) Color.White else IntraColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -1418,7 +1779,7 @@ private fun EngineerListCard(
     onHideEng: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(13.dp),
         color = if (selected) Color(0xFFF0F7FF) else Color.White,
         border = BorderStroke(1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
         modifier = Modifier
@@ -1426,32 +1787,34 @@ private fun EngineerListCard(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .padding(top = 5.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(if (engineer.online) Color(0xFF16A34A) else Color(0xFF94A3B8))
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = engineer.fio.ifBlank { engineer.login },
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 13.5.sp,
+                            lineHeight = 17.sp,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 2
                         )
                         Text(
                             text = "${engineer.login}${if (engineer.department.isNotBlank()) " - ${engineer.department}" else if (engineer.platform.isNotBlank()) " - ${engineer.platform}" else ""}",
@@ -1475,6 +1838,8 @@ private fun EngineerListCard(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF15803D),
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -1490,14 +1855,18 @@ private fun EngineerListCard(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF475569),
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
                     Text(
                         text = engineer.lastGeoText.ifBlank { "Нет GPS" },
-                        fontSize = 10.5.sp,
-                        color = IntraColors.TextSecondary
+                        fontSize = 10.sp,
+                        color = IntraColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1509,12 +1878,17 @@ private fun EngineerListCard(
                         "Координаты ещё не переданы"
                     }
                 },
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 color = IntraColors.TextSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
                 BadgeChip("В работе: ${engineer.inWorkCount}", Color(0xFFE0F2FE), Color(0xFF0369A1))
                 if (engineer.overdueCount > 0) {
                     BadgeChip("Просрочено: ${engineer.overdueCount}", Color(0xFFFEE2E2), Color(0xFFB91C1C))
@@ -1541,19 +1915,24 @@ private fun SelectedEngineerSheetBody(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                OutlinedButton(onClick = onBack, shape = RoundedCornerShape(10.dp)) {
+                OutlinedButton(
+                    onClick = onBack,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Все инженеры", fontSize = 12.sp)
+                    Text("Все инженеры", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = onOpenRoute,
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
                 ) {
                     Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Маршрут за день", fontSize = 12.sp)
+                    Text("Маршрут за день", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1580,9 +1959,21 @@ private fun SelectedEngineerSheetBody(
                                     .clip(CircleShape)
                                     .background(if (engineer.online) Color(0xFF16A34A) else Color(0xFF94A3B8))
                             )
-                            Text(if (engineer.online) "Онлайн на линии" else "Офлайн", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                if (engineer.online) "Онлайн на линии" else "Офлайн",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
-                        Text(engineer.lastGeoText.ifBlank { "Нет GPS" }, fontSize = 11.sp, color = IntraColors.TextSecondary)
+                        Text(
+                            engineer.lastGeoText.ifBlank { "Нет GPS" },
+                            fontSize = 11.sp,
+                            color = IntraColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Text(engineer.lastAddress.ifBlank { "Адрес не определён" }, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1590,11 +1981,19 @@ private fun SelectedEngineerSheetBody(
                             Text(
                                 "GPS: ${"%.5f".format(Locale.US, engineer.lastLat)}, ${"%.5f".format(Locale.US, engineer.lastLon)}",
                                 fontSize = 11.sp,
-                                color = IntraColors.TextSecondary
+                                color = IntraColors.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         engineer.lastAccuracy?.let {
-                            Text("Точность: ±${it.toInt()} м", fontSize = 11.sp, color = IntraColors.TextSecondary)
+                            Text(
+                                "Точность: ±${it.toInt()} м",
+                                fontSize = 11.sp,
+                                color = IntraColors.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -1605,8 +2004,8 @@ private fun SelectedEngineerSheetBody(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Заявки инженера (${engineer.tickets.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("Только просмотр", fontSize = 11.sp, color = IntraColors.TextTertiary)
+                Text("Заявки инженера (${engineer.tickets.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Text("Только просмотр", fontSize = 11.sp, color = IntraColors.TextTertiary, maxLines = 1, softWrap = false)
             }
         }
         if (engineer.tickets.isEmpty()) {
@@ -1627,9 +2026,10 @@ private fun SelectedEngineerSheetBody(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.BrandPrimary)
+                            Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.BrandPrimary, maxLines = 1, softWrap = false)
                             BadgeChip(t.statusName.ifBlank { t.bucket }, Color(0xFFEFF6FF), Color(0xFF1D4ED8))
                         }
                         Text(t.name.ifBlank { "Без названия" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1657,67 +2057,172 @@ private fun BadgeChip(text: String, bg: Color, fg: Color) {
         Text(
             text = text,
             color = fg,
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
 
+private const val MANAGER_MAP_BASE_URL = "https://intraservice-mobile.lantaservice.ru/manager_map/"
+
+private fun buildCleanMobileUserAgent(rawUa: String?): String {
+    val cleaned = rawUa.orEmpty()
+        .replace("; wv)", ")")
+        .replace("Version/4.0 ", "")
+        .trim()
+    return cleaned.ifBlank {
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+}
+
+private fun escapeForJsEval(json: String): String {
+    return json
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+}
+
 @SuppressLint("SetJavaScriptEnabled")
+private fun createConfiguredMapWebView(
+    ctx: Context,
+    jsBridge: Any,
+    onPageReady: (WebView?) -> Unit
+): WebView {
+    return WebView(ctx).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        setBackgroundColor(0xFFDCE8F5.toInt())
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.userAgentString = buildCleanMobileUserAgent(settings.userAgentString)
+        addJavascriptInterface(jsBridge, "AndroidMapBridge")
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val url = request?.url?.toString().orEmpty()
+                if (url.startsWith(MANAGER_MAP_BASE_URL)) {
+                    val fileName = url.removePrefix(MANAGER_MAP_BASE_URL).substringBefore('?').substringBefore('#')
+                    if (fileName == "leaflet.css" || fileName == "leaflet.js") {
+                        val mime = if (fileName.endsWith(".css")) "text/css" else "application/javascript"
+                        return runCatching {
+                            WebResourceResponse(mime, "UTF-8", ctx.assets.open("manager_map/$fileName"))
+                        }.getOrNull()
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                onPageReady(view)
+            }
+        }
+        val html = runCatching {
+            ctx.assets.open("manager_map/map.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrDefault("")
+        if (html.isNotBlank()) {
+            loadDataWithBaseURL(MANAGER_MAP_BASE_URL, html, "text/html", "UTF-8", null)
+        } else {
+            loadUrl("file:///android_asset/manager_map/map.html")
+        }
+    }
+}
+
 @Composable
 private fun LeafletLiveMapWebView(
     engineers: List<ManagerLiveEngineer>,
     selectedLogin: String?,
     mapStyle: String,
+    fitTrigger: Int,
+    layoutKey: String,
     onSelectEngineer: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val pageReady = remember { mutableStateOf(false) }
 
-    fun pushData(wv: WebView?) {
-        if (wv == null || !pageReady.value) return
-        val payloadJson = mapBridgeJson.encodeToString(engineers)
-        val selJson = mapBridgeJson.encodeToString(selectedLogin.orEmpty())
-        val styleJson = mapBridgeJson.encodeToString(mapStyle)
-        wv.evaluateJavascript("window.renderLiveMap($payloadJson, $selJson, $styleJson);", null)
+    val markers = remember(engineers) {
+        engineers.mapNotNull { e ->
+            val lat = e.lastLat ?: return@mapNotNull null
+            val lon = e.lastLon ?: return@mapNotNull null
+            if (!lat.isFinite() || !lon.isFinite()) return@mapNotNull null
+            if (kotlin.math.abs(lat) < 0.0001 && kotlin.math.abs(lon) < 0.0001) return@mapNotNull null
+            MapEngineerMarkerDto(
+                login = e.login,
+                fio = e.fio,
+                online = e.online,
+                lastLat = lat,
+                lastLon = lon,
+                inWorkCount = e.inWorkCount,
+                overdueCount = e.overdueCount
+            )
+        }
     }
 
-    LaunchedEffect(engineers, selectedLogin, mapStyle, pageReady.value) {
+    fun pushData(wv: WebView?) {
+        if (wv == null || !pageReady.value) return
+        val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(markers))
+        val selJson = escapeForJsEval(mapBridgeJson.encodeToString(selectedLogin.orEmpty()))
+        val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+        wv.evaluateJavascript("window.renderLiveMap && window.renderLiveMap($payloadJson, $selJson, $styleJson);", null)
+    }
+
+    LaunchedEffect(markers, selectedLogin, mapStyle, pageReady.value) {
         pushData(webViewRef.value)
+    }
+
+    LaunchedEffect(layoutKey, pageReady.value) {
+        if (pageReady.value) {
+            webViewRef.value?.evaluateJavascript("window.invalidateMapSize && window.invalidateMapSize();", null)
+        }
+    }
+
+    LaunchedEffect(fitTrigger) {
+        if (fitTrigger > 0 && pageReady.value) {
+            webViewRef.value?.evaluateJavascript("window.fitLiveBounds && window.fitLiveBounds();", null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef.value?.let { wv ->
+                wv.onPause()
+                wv.destroy()
+            }
+            webViewRef.value = null
+        }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = true
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onEngineerSelected(login: String) {
-                            post { onSelectEngineer(login) }
-                        }
-                    },
-                    "AndroidMapBridge"
-                )
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        pageReady.value = true
-                        pushData(view)
+            createConfiguredMapWebView(
+                ctx = ctx,
+                jsBridge = object {
+                    @JavascriptInterface
+                    fun onEngineerSelected(login: String) {
+                        webViewRef.value?.post { onSelectEngineer(login) }
                     }
+                },
+                onPageReady = { view ->
+                    pageReady.value = true
+                    pushData(view)
                 }
-                loadUrl("file:///android_asset/manager_map/map.html")
-                webViewRef.value = this
-            }
+            ).also { webViewRef.value = it }
         }
     )
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun LeafletHistoryMapWebView(
     points: List<ManagerGeoPoint>,
@@ -1731,40 +2236,41 @@ private fun LeafletHistoryMapWebView(
 
     fun pushData(wv: WebView?) {
         if (wv == null || !pageReady.value) return
-        val payloadJson = mapBridgeJson.encodeToString(points)
-        val styleJson = mapBridgeJson.encodeToString(mapStyle)
-        wv.evaluateJavascript("window.renderHistoryMap($payloadJson, $activeIndex, $styleJson);", null)
+        val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(points))
+        val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+        wv.evaluateJavascript("window.renderHistoryMap && window.renderHistoryMap($payloadJson, $activeIndex, $styleJson);", null)
     }
 
     LaunchedEffect(points, activeIndex, mapStyle, pageReady.value) {
         pushData(webViewRef.value)
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef.value?.let { wv ->
+                wv.onPause()
+                wv.destroy()
+            }
+            webViewRef.value = null
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = true
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onHistoryPointSelected(index: Int) {
-                            post { onSelectPoint(index) }
-                        }
-                    },
-                    "AndroidMapBridge"
-                )
-                webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        pageReady.value = true
-                        pushData(view)
+            createConfiguredMapWebView(
+                ctx = ctx,
+                jsBridge = object {
+                    @JavascriptInterface
+                    fun onHistoryPointSelected(index: Int) {
+                        webViewRef.value?.post { onSelectPoint(index) }
                     }
+                },
+                onPageReady = { view ->
+                    pageReady.value = true
+                    pushData(view)
                 }
-                loadUrl("file:///android_asset/manager_map/map.html")
-                webViewRef.value = this
-            }
+            ).also { webViewRef.value = it }
         }
     )
 }

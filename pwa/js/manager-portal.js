@@ -663,33 +663,35 @@ export class ManagerPortalController {
         <header class="intra-header mgr-header">
           ${headerWaveRibbonSvg()}
           <div class="header-row mgr-header-row">
-            <div class="header-left">
-              <div class="avatar-circle mgr-avatar">
-                ${svgIcon('map', 20)}
-                <span class="avatar-dot"></span>
-              </div>
-              <div class="header-title-wrap">
-                <div class="header-title">Отдел менеджера</div>
-                <div class="header-subtitle">${esc(s.displayName || s.login || roleLabel)}</div>
-                <div class="mgr-header-pills" id="mgr-header-pills-slot">
-                  ${this._renderHeaderPillsInner()}
+            <div class="mgr-header-top-line">
+              <div class="header-left mgr-header-brand">
+                <div class="avatar-circle mgr-avatar">
+                  ${svgIcon('map', 18)}
+                  <span class="avatar-dot"></span>
                 </div>
+                <div class="header-title">Отдел менеджера</div>
+              </div>
+              <div class="header-actions mgr-header-actions">
+                ${isManagerRole(s) ? `
+                  <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
+                    ${svgIcon('build', 14)}
+                    <span class="mgr-switch-label-full">Режим инженера</span>
+                    <span class="mgr-switch-label-short">Инженер</span>
+                  </button>
+                ` : ''}
+                <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-refresh-btn" title="Обновить">
+                  ${svgIcon('refresh', 18, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '')}
+                </button>
+                <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-logout-btn" title="Выйти">
+                  ${svgIcon('logout', 18)}
+                </button>
               </div>
             </div>
-            <div class="header-actions mgr-header-actions">
-              ${isManagerRole(s) ? `
-                <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
-                  ${svgIcon('build', 15)}
-                  <span class="mgr-switch-label-full">Режим инженера</span>
-                  <span class="mgr-switch-label-short">Инженер</span>
-                </button>
-              ` : ''}
-              <button type="button" class="icon-btn-header" id="mgr-refresh-btn" title="Обновить">
-                ${svgIcon('refresh', 20, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '')}
-              </button>
-              <button type="button" class="icon-btn-header" id="mgr-logout-btn" title="Выйти">
-                ${svgIcon('logout', 20)}
-              </button>
+            <div class="mgr-header-meta">
+              <div class="mgr-header-fio">${esc(s.displayName || s.login || roleLabel)}</div>
+              <div class="mgr-header-pills" id="mgr-header-pills-slot">
+                ${this._renderHeaderPillsInner()}
+              </div>
             </div>
           </div>
         </header>

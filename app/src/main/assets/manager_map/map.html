@@ -5,28 +5,66 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <link rel="stylesheet" href="./leaflet.css">
   <style>
-    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #DCE8F5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .mgr-pill-wrap, .mgr-pin-wrap { background: transparent; border: none; }
-    .mgr-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 8px; border-radius: 999px;
-      background: #fff; border: 2px solid #1A6FB5;
-      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
-      font-size: 11px; font-weight: 700; color: #0F172A; white-space: nowrap;
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #DCE8F5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    .mgr-pill.offline { border-color: #94A3B8; opacity: 0.92; }
-    .mgr-pill.selected { background: #1A6FB5; color: #fff; transform: scale(1.06); }
+    #map {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: #DCE8F5;
+    }
+    .mgr-pill-wrap, .mgr-pin-wrap {
+      background: transparent !important;
+      border: none !important;
+      overflow: visible !important;
+    }
+    .mgr-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #fff;
+      border: 2px solid #1A6FB5;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
+      font-size: 11px;
+      font-weight: 700;
+      color: #0F172A;
+      white-space: nowrap;
+      width: max-content;
+      transform: translate(-50%, -50%);
+    }
+    .mgr-pill.offline { border-color: #94A3B8; opacity: 0.94; }
+    .mgr-pill.selected { background: #1A6FB5; color: #fff; transform: translate(-50%, -50%) scale(1.06); }
     .mgr-dot { width: 8px; height: 8px; border-radius: 999px; background: #16A34A; flex-shrink: 0; }
     .mgr-pill.offline .mgr-dot { background: #94A3B8; }
-    .mgr-cnt { padding: 1px 6px; border-radius: 999px; background: #E0F2FE; color: #0369A1; font-size: 10px; }
+    .mgr-cnt { padding: 1px 6px; border-radius: 999px; background: #E0F2FE; color: #0369A1; font-size: 10px; white-space: nowrap; }
     .mgr-cnt.overdue { background: #DC2626; color: #fff; }
     .mgr-pill.selected .mgr-cnt { background: rgba(255, 255, 255, 0.25); color: #fff; }
     .mgr-pin {
-      width: 22px; height: 22px; border-radius: 999px;
-      background: #1A6FB5; color: #fff; border: 2px solid #fff;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: #1A6FB5;
+      color: #fff;
+      border: 2px solid #fff;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
-      font-size: 10px; font-weight: 700;
-      display: flex; align-items: center; justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
     .mgr-pin.active { width: 30px; height: 30px; background: #DC2626; font-size: 12px; }
   </style>
@@ -37,12 +75,16 @@
   <script>
     (function () {
       var map = null;
+      var tileLayer = null;
       var layerGroup = null;
       var currentStyle = null;
+      var fallbackUsed = false;
       var markersByLogin = {};
+      var lastLiveBounds = [];
       var hasInitialLiveFit = false;
       var lastSelectedLogin = '';
       var lastHistorySignature = '';
+      var invalidateTimer = null;
 
       function esc(s) {
         return String(s == null ? '' : s)
@@ -80,31 +122,95 @@
         } catch (e) {}
       }
 
+      function scheduleInvalidate(delayMs) {
+        if (invalidateTimer) clearTimeout(invalidateTimer);
+        invalidateTimer = setTimeout(function () {
+          try {
+            if (map) map.invalidateSize({ animate: false, pan: false });
+          } catch (e) {}
+        }, typeof delayMs === 'number' ? delayMs : 60);
+      }
+
+      window.invalidateMapSize = function () {
+        scheduleInvalidate(30);
+      };
+
+      function buildMap(styleKey, forceCartoFallback) {
+        var style = styleKey === 'osm' ? 'osm' : 'yandex';
+        var useYandex = style === 'yandex' && !forceCartoFallback;
+        var prevCenter = null;
+        var prevZoom = null;
+        if (map) {
+          try {
+            prevCenter = map.getCenter();
+            prevZoom = map.getZoom();
+            map.remove();
+          } catch (e) {}
+        }
+        map = null;
+        tileLayer = null;
+        layerGroup = null;
+        markersByLogin = {};
+        lastHistorySignature = '';
+
+        var el = document.getElementById('map');
+        if (!el || typeof L === 'undefined') return;
+
+        map = L.map(el, {
+          crs: useYandex ? L.CRS.EPSG3395 : L.CRS.EPSG3857,
+          zoomControl: false,
+          attributionControl: false,
+          preferCanvas: true
+        }).setView(prevCenter || [55.7558, 37.6173], prevZoom || 10);
+
+        var url;
+        var opts = { maxZoom: 19, crossOrigin: false };
+        if (forceCartoFallback) {
+          url = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png';
+          opts.subdomains = 'abcd';
+        } else if (useYandex) {
+          url = 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU';
+        } else {
+          url = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+        }
+
+        var loadedTiles = 0;
+        var failedTiles = 0;
+        tileLayer = L.tileLayer(url, opts);
+        tileLayer.on('tileload', function () {
+          loadedTiles += 1;
+        });
+        tileLayer.on('tileerror', function () {
+          failedTiles += 1;
+          if (!forceCartoFallback && loadedTiles === 0 && failedTiles >= 4) {
+            fallbackUsed = true;
+            buildMap(style, true);
+            if (lastLiveBounds.length > 0) {
+              try {
+                if (lastLiveBounds.length === 1) map.setView(lastLiveBounds[0], 14);
+                else map.fitBounds(lastLiveBounds, { padding: [32, 32], maxZoom: 15 });
+              } catch (e) {}
+            }
+          }
+        });
+        tileLayer.addTo(map);
+        layerGroup = L.layerGroup().addTo(map);
+        currentStyle = style;
+        scheduleInvalidate(40);
+        setTimeout(function () { scheduleInvalidate(0); }, 260);
+      }
+
       function ensureMap(styleKey) {
         var style = styleKey === 'osm' ? 'osm' : 'yandex';
         if (map && currentStyle !== style) {
-          try { map.remove(); } catch (e) {}
-          map = null;
-          layerGroup = null;
-          markersByLogin = {};
+          fallbackUsed = false;
           hasInitialLiveFit = false;
-          lastHistorySignature = '';
+          buildMap(style, false);
+        } else if (!map) {
+          buildMap(style, fallbackUsed);
+        } else {
+          scheduleInvalidate(40);
         }
-        if (!map) {
-          var isYandex = style === 'yandex';
-          map = L.map('map', {
-            crs: isYandex ? L.CRS.EPSG3395 : L.CRS.EPSG3857,
-            zoomControl: false,
-            attributionControl: false
-          }).setView([55.7558, 37.6173], 10);
-          var url = isYandex
-            ? 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU'
-            : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-          L.tileLayer(url, { maxZoom: 19 }).addTo(map);
-          layerGroup = L.layerGroup().addTo(map);
-          currentStyle = style;
-        }
-        setTimeout(function () { try { map && map.invalidateSize(); } catch (e) {} }, 40);
       }
 
       function hasValidCoords(lat, lon) {
@@ -116,8 +222,35 @@
         return la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
       }
 
+      function makeLiveIcon(e, key, isSel) {
+        var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
+          + '<span class="mgr-dot"></span>'
+          + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
+          + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
+          + '</div>';
+        return L.divIcon({
+          className: 'mgr-pill-wrap',
+          html: html,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        });
+      }
+
+      window.fitLiveBounds = function () {
+        if (!map || lastLiveBounds.length === 0) return;
+        try {
+          map.invalidateSize({ animate: false, pan: false });
+          if (lastLiveBounds.length === 1) {
+            map.setView(lastLiveBounds[0], 14, { animate: true });
+          } else {
+            map.fitBounds(lastLiveBounds, { padding: [32, 32], maxZoom: 15, animate: true });
+          }
+        } catch (e) {}
+      };
+
       window.renderLiveMap = function (engineers, selectedLogin, mapStyle) {
         ensureMap(mapStyle);
+        if (!map || !layerGroup) return;
         var list = Array.isArray(engineers) ? engineers : [];
         var bounds = [];
         var selObj = null;
@@ -147,22 +280,12 @@
               existing.lon = lon;
             }
             if (existing.sig !== sig) {
-              var updHtml = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
-                + '<span class="mgr-dot"></span>'
-                + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
-                + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
-                + '</div>';
-              existing.marker.setIcon(L.divIcon({ className: 'mgr-pill-wrap', html: updHtml, iconSize: [140, 32], iconAnchor: [70, 16] }));
+              existing.marker.setIcon(makeLiveIcon(e, key, isSel));
               existing.marker.setZIndexOffset(isSel ? 900 : 100);
               existing.sig = sig;
             }
           } else {
-            var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
-              + '<span class="mgr-dot"></span>'
-              + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
-              + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
-              + '</div>';
-            var icon = L.divIcon({ className: 'mgr-pill-wrap', html: html, iconSize: [140, 32], iconAnchor: [70, 16] });
+            var icon = makeLiveIcon(e, key, isSel);
             (function (loginVal) {
               var m = L.marker([lat, lon], { icon: icon, zIndexOffset: isSel ? 900 : 100 });
               m.on('click', function () { notifySelectEngineer(loginVal); });
@@ -179,6 +302,7 @@
             delete markersByLogin[ek];
           }
         }
+        lastLiveBounds = bounds;
         var selChanged = String(selectedLogin || '') !== lastSelectedLogin;
         lastSelectedLogin = String(selectedLogin || '');
         if (selObj && selChanged) {
@@ -189,13 +313,14 @@
           if (bounds.length === 1) {
             map.setView(bounds[0], 14);
           } else {
-            map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+            map.fitBounds(bounds, { padding: [32, 32], maxZoom: 15 });
           }
         }
       };
 
       window.renderHistoryMap = function (points, activeIdx, mapStyle) {
         ensureMap(mapStyle);
+        if (!map || !layerGroup) return;
         markersByLogin = {};
         var raw = Array.isArray(points) ? points : [];
         var valid = [];
@@ -248,6 +373,14 @@
           }
         }
       };
+
+      window.addEventListener('resize', function () { scheduleInvalidate(50); });
+      if (typeof ResizeObserver !== 'undefined') {
+        try {
+          var ro = new ResizeObserver(function () { scheduleInvalidate(40); });
+          ro.observe(document.getElementById('map'));
+        } catch (e) {}
+      }
 
       ensureMap('yandex');
     })();

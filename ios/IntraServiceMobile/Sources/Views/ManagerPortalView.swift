@@ -21,13 +21,20 @@ private enum IosTeamScope: String, CaseIterable {
     case all = "Все"
 }
 
+private enum IosMapPaneMode: String {
+    case split
+    case mapFull
+    case listFull
+}
+
 struct ManagerPortalView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
 
     @State private var selectedTab: IosManagerTab = .live
     @State private var mapStyle: String = "yandex"
-    @State private var isSheetExpanded: Bool = false
+    @State private var paneMode: IosMapPaneMode = .split
+    @State private var fitMapTrigger: Int = 0
 
     @State private var engineers: [ManagerLiveEngineer] = []
     @State private var teamPrefs: ManagerTeamPrefs = ManagerTeamPrefs(filterConfigured: false, selectedLogins: [])
@@ -213,72 +220,94 @@ struct ManagerPortalView: View {
         }
     }
 
+    private var headerTeamEngineers: [ManagerLiveEngineer] {
+        if teamPrefs.filterConfigured {
+            return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        }
+        return engineers
+    }
+
     private var headerBar: some View {
-        let onlineCount = engineers.filter(\.online).count
-        let overdueTotal = engineers.reduce(0) { $0 + $1.overdueCount }
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
+        let team = headerTeamEngineers
+        let onlineCount = team.filter(\.online).count
+        let overdueTotal = team.reduce(0) { $0 + $1.overdueCount }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
                 Text("Отдел менеджера")
-                    .font(.headline)
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundColor(.white)
-                Text(session?.displayName ?? session?.login ?? "Менеджер")
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
+                Spacer(minLength: 4)
+                if repository.currentSession?.isManagerRole == true {
+                    Button {
+                        Task { await handleSwitchToEngineer() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "wrench.and.screwdriver.fill").font(.system(size: 11))
+                            Text("Инженер")
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(Color.white.opacity(0.22))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.3), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    Task { await refreshActiveTab() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                Button {
+                    showLogoutConfirm = true
+                } label: {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(session?.displayName ?? session?.login ?? "Менеджер")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.94))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    miniHeaderPill("Онлайн: \(onlineCount) / \(engineers.count)", bg: Color.white.opacity(0.2))
+                    miniHeaderPill("Онлайн: \(onlineCount) / \(team.count)", bg: Color.white.opacity(0.22))
                     if overdueTotal > 0 {
-                        miniHeaderPill("Просрочено: \(overdueTotal)", bg: IntraColors.errorRed.opacity(0.88))
+                        miniHeaderPill("Просрочено: \(overdueTotal)", bg: IntraColors.errorRed.opacity(0.92))
                     }
                     if !lastUpdatedText.isEmpty {
-                        miniHeaderPill(lastUpdatedText, bg: Color.white.opacity(0.16))
+                        miniHeaderPill(lastUpdatedText, bg: Color.white.opacity(0.18))
                     }
                 }
-            }
-            Spacer()
-            if repository.currentSession?.isManagerRole == true {
-                Button {
-                    Task { await handleSwitchToEngineer() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wrench.and.screwdriver.fill").font(.caption2)
-                        Text("Режим инженера").font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.85)
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.22))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-            }
-            Button {
-                Task { await refreshActiveTab() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
-            Button {
-                showLogoutConfirm = true
-            } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
 
     private var bottomTabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             navTabButton(tab: .live, icon: "map.fill", label: "Карта")
             navTabButton(tab: .geoHistory, icon: "clock.arrow.circlepath", label: "История GPS")
             if isAdmin {
@@ -286,7 +315,7 @@ struct ManagerPortalView: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .background(Color.white)
         .overlay(Divider(), alignment: .top)
     }
@@ -296,15 +325,18 @@ struct ManagerPortalView: View {
         return Button {
             selectedTab = tab
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                Text(label).font(.caption2.weight(.semibold))
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 12, weight: active ? .bold : .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundColor(active ? IntraColors.brandPrimary : IntraColors.textSecondary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .frame(height: 38)
             .background(active ? IntraColors.skyTint : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.plain)
     }
@@ -313,30 +345,36 @@ struct ManagerPortalView: View {
         let list = filteredEngineers
         let selectedEng: ManagerLiveEngineer? = isSelectMode ? nil : selectedEngineerLogin.flatMap { sel in engineers.first(where: { $0.login == sel }) }
         let statusBase = mapBaseEngineers
+        let effectivePane: IosMapPaneMode = isSelectMode ? .listFull : paneMode
         return GeometryReader { geo in
             VStack(spacing: 0) {
-                VStack(spacing: 6) {
-                    HStack(spacing: 8) {
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
-                            TextField("ФИО, логин, отдел, адрес...", text: $liveSearch)
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13))
+                                .foregroundColor(IntraColors.textTertiary)
+                            TextField("ФИО, логин, СЦ, адрес...", text: $liveSearch)
                                 .textInputAutocapitalization(.never)
-                                .font(.subheadline)
+                                .font(.system(size: 13))
                             if !liveSearch.isEmpty {
                                 Button { liveSearch = "" } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundColor(IntraColors.textTertiary)
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(IntraColors.textTertiary)
                                 }
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
+                        .padding(.horizontal, 9)
+                        .frame(height: 34)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.subtleBorder))
 
                         mapStyleToggle
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             ForEach(IosLiveChip.allCases, id: \.self) { chip in
                                 let cnt: Int = {
                                     switch chip {
@@ -354,133 +392,228 @@ struct ManagerPortalView: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
                 .background(Color.white)
 
-                IosLeafletLiveMapView(
-                    engineers: mapEngineers,
-                    selectedLogin: selectedEngineerLogin ?? "",
-                    mapStyle: mapStyle,
-                    onSelectEngineer: { login in
-                        isSelectMode = false
-                        selectedEngineerLogin = login
-                    }
-                )
-                .frame(height: max(130, geo.size.height * ((isSheetExpanded || isSelectMode) ? 0.22 : 0.38)))
-
-                VStack(spacing: 0) {
+                if effectivePane == .listFull {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { isSheetExpanded.toggle() }
-                    } label: {
-                        VStack(spacing: 5) {
-                            Capsule()
-                                .fill(Color.gray.opacity(0.35))
-                                .frame(width: 38, height: 4)
-                            HStack {
-                                Text(selectedEng.map { $0.fio.isEmpty ? $0.login : $0.fio } ?? (isSelectMode ? "Выбор своих (\(draftSelectedLogins.count))" : "Инженеры (\(list.count))"))
-                                    .font(.subheadline.bold())
-                                    .foregroundColor(IntraColors.textPrimary)
-                                Spacer()
-                                Text(isSheetExpanded ? "Свернуть" : "Развернуть")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(IntraColors.brandPrimary)
-                            }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSelectMode = false
+                            paneMode = .split
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                    } label: {
+                        HStack {
+                            Label("Показать карту", systemImage: "map.fill")
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.brandPrimary)
+                            Spacer()
+                            Text("Нажмите, чтобы вернуть карту")
+                                .font(.caption2)
+                                .foregroundColor(IntraColors.textSecondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(IntraColors.skyTint)
                     }
                     .buttonStyle(.plain)
+                } else {
+                    ZStack(alignment: .bottomTrailing) {
+                        IosLeafletLiveMapView(
+                            engineers: mapEngineers,
+                            selectedLogin: selectedEngineerLogin ?? "",
+                            mapStyle: mapStyle,
+                            fitTrigger: fitMapTrigger,
+                            layoutKey: effectivePane.rawValue,
+                            onSelectEngineer: { login in
+                                isSelectMode = false
+                                selectedEngineerLogin = login
+                                if paneMode == .mapFull { paneMode = .split }
+                            }
+                        )
+                        HStack(spacing: 6) {
+                            Button {
+                                fitMapTrigger += 1
+                            } label: {
+                                Label("Все", systemImage: "location.fill")
+                                    .font(.caption2.bold())
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundColor(IntraColors.brandPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.96))
+                                    .clipShape(Capsule())
+                                    .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
+                            }
+                            .buttonStyle(.plain)
 
-                    if selectedEng == nil {
-                        teamFilterToolbar
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    paneMode = (paneMode == .mapFull) ? .split : .mapFull
+                                }
+                            } label: {
+                                Label(paneMode == .mapFull ? "Список" : "Вся карта", systemImage: paneMode == .mapFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .font(.caption2.bold())
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundColor(IntraColors.brandPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.96))
+                                    .clipShape(Capsule())
+                                    .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(8)
                     }
-                    Divider()
+                    .frame(height: effectivePane == .mapFull ? max(260, geo.size.height - 122) : max(150, geo.size.height * 0.38))
+                }
 
-                    if let eng = selectedEng {
-                        selectedEngineerView(eng)
-                    } else if isLiveLoading && engineers.isEmpty {
-                        ProgressView("Загрузка списка инженеров...")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if list.isEmpty {
-                        Text(activeScope == .mine && !engineers.isEmpty
-                             ? "Нажмите «Отметить своих» или перейдите во вкладку «Скрытые», чтобы добавить инженеров."
-                             : "Инженеры по выбранному фильтру не найдены.")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(20)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 8) {
-                                ForEach(list) { eng in
-                                    if isSelectMode {
-                                        engineerSelectRow(eng)
+                if effectivePane == .mapFull {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { paneMode = .split }
+                    } label: {
+                        HStack {
+                            Text("Инженеры (\(list.count)) - Мои: \(myEngineersCount)")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("Открыть список")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(IntraColors.brandPrimary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.white)
+                        .overlay(Divider(), alignment: .top)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 6) {
+                            Text(selectedEng.map { $0.fio.isEmpty ? $0.login : $0.fio } ?? (isSelectMode ? "Выбор своих (\(draftSelectedLogins.count))" : "Инженеры (\(list.count))"))
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if selectedEng == nil {
+                                Button {
+                                    if !isSelectMode {
+                                        draftSelectedLogins = teamPrefs.selectedLogins
+                                        isSelectMode = true
                                     } else {
-                                        engineerCard(eng)
+                                        isSelectMode = false
                                     }
+                                } label: {
+                                    Text(isSelectMode ? "Отмена" : "Отметить своих")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(isSelectMode ? IntraColors.brandPrimary : IntraColors.skyTint)
+                                        .foregroundColor(isSelectMode ? .white : IntraColors.brandPrimary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+
+                                if canSyncDirectory && !isSelectMode {
+                                    Button {
+                                        Task { await syncDirectoryNow() }
+                                    } label: {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(IntraColors.textSecondary)
+                                            .frame(width: 26, height: 24)
+                                            .background(IntraColors.surfaceMuted)
+                                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(IntraColors.subtleBorder))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isSyncingDir)
                                 }
                             }
-                            .padding(10)
+                            if !isSelectMode {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        paneMode = (effectivePane == .listFull) ? .split : .listFull
+                                    }
+                                } label: {
+                                    Text(effectivePane == .listFull ? "Карта" : "Развернуть")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(IntraColors.surfaceMuted)
+                                        .foregroundColor(IntraColors.brandPrimary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        if isSelectMode {
-                            teamSelectFooter
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+
+                        if selectedEng == nil && !isSelectMode {
+                            teamFilterToolbar
+                        }
+                        Divider()
+
+                        if let eng = selectedEng {
+                            selectedEngineerView(eng)
+                        } else if isLiveLoading && engineers.isEmpty {
+                            ProgressView("Загрузка списка инженеров...")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if list.isEmpty {
+                            Text(activeScope == .mine && !engineers.isEmpty
+                                 ? "Нажмите «Отметить своих» или перейдите во вкладку «Скрытые», чтобы добавить инженеров."
+                                 : "Инженеры по выбранному фильтру не найдены.")
+                                .font(.caption)
+                                .foregroundColor(IntraColors.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: 7) {
+                                    ForEach(list) { eng in
+                                        if isSelectMode {
+                                            engineerSelectRow(eng)
+                                        } else {
+                                            engineerCard(eng)
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                            }
+                            if isSelectMode {
+                                teamSelectFooter
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white)
             }
         }
     }
 
     private var teamFilterToolbar: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                scopeTabButton(.mine, title: "Мои (\(myEngineersCount))")
-                scopeTabButton(.hidden, title: "Скрытые (\(hiddenEngineersCount))")
-                scopeTabButton(.all, title: "Все (\(engineers.count))")
-            }
-            HStack(spacing: 8) {
-                Button {
-                    if !isSelectMode {
-                        draftSelectedLogins = teamPrefs.selectedLogins
-                        isSelectMode = true
-                        isSheetExpanded = true
-                    } else {
-                        isSelectMode = false
-                    }
-                } label: {
-                    Text(isSelectMode ? "Отмена выбора" : "Отметить своих")
-                        .font(.caption.bold())
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(isSelectMode ? IntraColors.brandPrimary : IntraColors.skyTint)
-                        .foregroundColor(isSelectMode ? .white : IntraColors.brandPrimary)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-
-                if canSyncDirectory {
-                    Button {
-                        Task { await syncDirectoryNow() }
-                    } label: {
-                        Text(isSyncingDir ? "Синхр..." : "Из Интры")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.white)
-                            .foregroundColor(IntraColors.textSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(IntraColors.subtleBorder))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSyncingDir)
-                }
-            }
+        HStack(spacing: 4) {
+            scopeTabButton(.mine, title: "Мои (\(myEngineersCount))")
+            scopeTabButton(.hidden, title: "Скрытые (\(hiddenEngineersCount))")
+            scopeTabButton(.all, title: "Все (\(engineers.count))")
         }
+        .padding(3)
+        .background(IntraColors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(.bottom, 6)
     }
 
     private func scopeTabButton(_ scope: IosTeamScope, title: String) -> some View {
@@ -490,11 +623,12 @@ struct ManagerPortalView: View {
             teamScope = scope
         } label: {
             Text(title)
-                .font(.caption2.bold())
+                .font(.system(size: 11, weight: .bold))
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(active ? IntraColors.brandPrimary : IntraColors.surfaceMuted)
+                .padding(.vertical, 5)
+                .background(active ? IntraColors.brandPrimary : Color.clear)
                 .foregroundColor(active ? .white : IntraColors.textSecondary)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -513,9 +647,10 @@ struct ManagerPortalView: View {
                     .font(.body)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(eng.fio.isEmpty ? eng.login : eng.fio)
-                        .font(.subheadline.bold())
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(IntraColors.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(eng.login)\(eng.department.isEmpty ? "" : " - \(eng.department)")")
                         .font(.caption2)
                         .foregroundColor(IntraColors.textSecondary)
@@ -523,7 +658,7 @@ struct ManagerPortalView: View {
                 }
                 Spacer()
             }
-            .padding(10)
+            .padding(9)
             .background(checked ? IntraColors.skyTint : Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(checked ? IntraColors.brandPrimary : IntraColors.subtleBorder))
@@ -537,10 +672,13 @@ struct ManagerPortalView: View {
                 let chosen = Array(draftSelectedLogins)
                 isSelectMode = false
                 teamScope = .mine
+                paneMode = .split
                 Task { await saveTeamPrefs(filterConfigured: true, selectedLogins: chosen) }
             } label: {
                 Text("Сохранить (\(draftSelectedLogins.count)) и скрыть остальных")
                     .font(.caption.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(draftSelectedLogins.isEmpty ? Color.gray.opacity(0.4) : IntraColors.brandPrimary)
@@ -555,9 +693,11 @@ struct ManagerPortalView: View {
                     let chosen = Array(draftSelectedLogins)
                     isSelectMode = false
                     teamScope = .all
+                    paneMode = .split
                     Task { await saveTeamPrefs(filterConfigured: false, selectedLogins: chosen) }
                 }
                 .font(.caption.bold())
+                .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .background(IntraColors.surfaceMuted)
@@ -567,7 +707,7 @@ struct ManagerPortalView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .background(Color.white)
         .overlay(Divider(), alignment: .top)
     }
@@ -575,23 +715,24 @@ struct ManagerPortalView: View {
     private func engineerCard(_ eng: ManagerLiveEngineer) -> some View {
         let canon = eng.login.lowercased()
         let isMine = teamPrefs.selectedLogins.contains(canon)
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top) {
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
                 Circle()
                     .fill(eng.online ? Color.green : Color.gray.opacity(0.6))
                     .frame(width: 9, height: 9)
                     .padding(.top, 5)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(eng.fio.isEmpty ? eng.login : eng.fio)
-                        .font(.subheadline.bold())
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(IntraColors.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(eng.login)\(!eng.department.isEmpty ? " - \(eng.department)" : (eng.platform.isEmpty ? "" : " - \(eng.platform)"))")
                         .font(.caption2)
                         .foregroundColor(IntraColors.textSecondary)
                         .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 3) {
                     if !isMine {
                         Button {
@@ -599,6 +740,8 @@ struct ManagerPortalView: View {
                         } label: {
                             Text("+ Добавить")
                                 .font(.caption2.bold())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(IntraColors.emeraldTint)
@@ -612,6 +755,8 @@ struct ManagerPortalView: View {
                         } label: {
                             Text("Скрыть")
                                 .font(.caption2.bold())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(IntraColors.surfaceMuted)
@@ -622,6 +767,8 @@ struct ManagerPortalView: View {
                     }
                     Text(eng.lastGeoText.isEmpty ? "Нет GPS" : eng.lastGeoText)
                         .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundColor(IntraColors.textSecondary)
                 }
             }
@@ -629,15 +776,17 @@ struct ManagerPortalView: View {
                 .font(.caption)
                 .foregroundColor(IntraColors.textSecondary)
                 .lineLimit(2)
-            HStack(spacing: 6) {
-                IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
-                if eng.overdueCount > 0 {
-                    IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                    if eng.overdueCount > 0 {
+                        IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                    }
+                    IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
                 }
-                IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
             }
         }
-        .padding(10)
+        .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -992,10 +1141,12 @@ struct ManagerPortalView: View {
 
     private func miniHeaderPill(_ text: String, bg: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 10.5, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundColor(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(bg)
             .clipShape(Capsule())
     }
@@ -1004,9 +1155,11 @@ struct ManagerPortalView: View {
         Button(action: action) {
             Text(label)
                 .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundColor(active ? .white : IntraColors.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
                 .background(active ? IntraColors.brandPrimary : IntraColors.surfaceMuted)
                 .clipShape(Capsule())
         }
@@ -1191,10 +1344,50 @@ private struct ManagerActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+private struct IosMapMarkerPayload: Encodable {
+    let login: String
+    let fio: String
+    let online: Bool
+    let lastLat: Double
+    let lastLon: Double
+    let inWorkCount: Int
+    let overdueCount: Int
+}
+
+private enum IosMapHtmlLoader {
+    static let baseURL = URL(string: "https://intraservice-mobile.lantaservice.ru/manager_map/")!
+    static let safariMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    static func loadBundledMap(into webView: WKWebView) {
+        webView.customUserAgent = safariMobileUA
+        guard let mapUrl = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "manager_map"),
+              var html = try? String(contentsOf: mapUrl, encoding: .utf8) else {
+            return
+        }
+        if let cssUrl = Bundle.main.url(forResource: "leaflet", withExtension: "css", subdirectory: "manager_map"),
+           let css = try? String(contentsOf: cssUrl, encoding: .utf8) {
+            html = html.replacingOccurrences(
+                of: "<link rel=\"stylesheet\" href=\"./leaflet.css\">",
+                with: "<style>\(css)</style>"
+            )
+        }
+        if let jsUrl = Bundle.main.url(forResource: "leaflet", withExtension: "js", subdirectory: "manager_map"),
+           let js = try? String(contentsOf: jsUrl, encoding: .utf8) {
+            html = html.replacingOccurrences(
+                of: "<script src=\"./leaflet.js\"></script>",
+                with: "<script>\(js)</script>"
+            )
+        }
+        webView.loadHTMLString(html, baseURL: baseURL)
+    }
+}
+
 private struct IosLeafletLiveMapView: UIViewRepresentable {
     let engineers: [ManagerLiveEngineer]
     let selectedLogin: String
     let mapStyle: String
+    let fitTrigger: Int
+    let layoutKey: String
     let onSelectEngineer: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onSelectEngineer: onSelectEngineer) }
@@ -1205,23 +1398,45 @@ private struct IosLeafletLiveMapView: UIViewRepresentable {
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
         wv.isOpaque = false
-        wv.backgroundColor = .clear
-        if let mapUrl = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "manager_map") {
-            wv.loadFileURL(mapUrl, allowingReadAccessTo: mapUrl.deletingLastPathComponent())
-        }
+        wv.backgroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1.0)
+        wv.scrollView.isScrollEnabled = false
+        IosMapHtmlLoader.loadBundledMap(into: wv)
         return wv
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onSelectEngineer = onSelectEngineer
+        let compactMarkers: [IosMapMarkerPayload] = engineers.compactMap { e in
+            guard let lat = e.lastLat, let lon = e.lastLon, lat.isFinite, lon.isFinite else { return nil }
+            if abs(lat) < 0.0001 && abs(lon) < 0.0001 { return nil }
+            return IosMapMarkerPayload(
+                login: e.login,
+                fio: e.fio,
+                online: e.online,
+                lastLat: lat,
+                lastLon: lon,
+                inWorkCount: e.inWorkCount,
+                overdueCount: e.overdueCount
+            )
+        }
         let encoder = JSONEncoder()
-        let engJson = (try? encoder.encode(engineers)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let engJson = (try? encoder.encode(compactMarkers)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let selJson = (try? encoder.encode(selectedLogin)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         let styleJson = (try? encoder.encode(mapStyle)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"yandex\""
         let js = "window.renderLiveMap && window.renderLiveMap(\(engJson), \(selJson), \(styleJson));"
         context.coordinator.pendingJs = js
         if context.coordinator.pageLoaded {
             uiView.evaluateJavaScript(js, completionHandler: nil)
+            if context.coordinator.lastLayoutKey != layoutKey {
+                context.coordinator.lastLayoutKey = layoutKey
+                uiView.evaluateJavaScript("window.invalidateMapSize && window.invalidateMapSize();", completionHandler: nil)
+            }
+            if context.coordinator.lastFitTrigger != fitTrigger {
+                context.coordinator.lastFitTrigger = fitTrigger
+                if fitTrigger > 0 {
+                    uiView.evaluateJavaScript("window.fitLiveBounds && window.fitLiveBounds();", completionHandler: nil)
+                }
+            }
         }
     }
 
@@ -1229,6 +1444,8 @@ private struct IosLeafletLiveMapView: UIViewRepresentable {
         var onSelectEngineer: (String) -> Void
         var pageLoaded = false
         var pendingJs: String?
+        var lastLayoutKey: String = ""
+        var lastFitTrigger: Int = 0
 
         init(onSelectEngineer: @escaping (String) -> Void) {
             self.onSelectEngineer = onSelectEngineer
@@ -1265,10 +1482,9 @@ private struct IosLeafletHistoryMapView: UIViewRepresentable {
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = context.coordinator
         wv.isOpaque = false
-        wv.backgroundColor = .clear
-        if let mapUrl = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "manager_map") {
-            wv.loadFileURL(mapUrl, allowingReadAccessTo: mapUrl.deletingLastPathComponent())
-        }
+        wv.backgroundColor = UIColor(red: 0.86, green: 0.91, blue: 0.96, alpha: 1.0)
+        wv.scrollView.isScrollEnabled = false
+        IosMapHtmlLoader.loadBundledMap(into: wv)
         return wv
     }
 

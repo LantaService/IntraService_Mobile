@@ -48,6 +48,18 @@ data class ManagerEngineerTicket(
 
 @Immutable
 @Serializable
+data class MapEngineerMarkerDto(
+    val login: String = "",
+    val fio: String = "",
+    val online: Boolean = false,
+    val lastLat: Double = 0.0,
+    val lastLon: Double = 0.0,
+    val inWorkCount: Int = 0,
+    val overdueCount: Int = 0
+)
+
+@Immutable
+@Serializable
 data class ManagerLiveEngineer(
     val login: String = "",
     val fio: String = "",

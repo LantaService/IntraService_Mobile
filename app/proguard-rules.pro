@@ -50,6 +50,12 @@
 -keepclassmembers interface com.lantaservice.intra.data.network.IntraApiService { *; }
 -keep class com.lantaservice.intra.data.network.IntraResilientDns { *; }
 
+# Keep WebView @JavascriptInterface callbacks for Manager Portal Leaflet map
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Keep CameraX Config provider
 -keep class androidx.camera.camera2.Camera2Config$DefaultProvider { *; }
 

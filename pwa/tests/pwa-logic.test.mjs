@@ -253,9 +253,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.12.3'));
+  assert.ok(indexHtml.includes('?v=2.12.4'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.12.3"));
+  assert.ok(swJs.includes("'intra-pwa-2.12.4"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1005,4 +1005,17 @@ test('all PWA JS modules and service worker pass node --check syntax validation'
     execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
   }
   assert.ok(jsFiles.length >= 10);
+});
+
+test('2.12.4 mobile layout uses full FIO, single-line pills, full-bleed map.html and ProGuard JS bridge', () => {
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'pwa/css/app.css'), 'utf8');
+  const mapHtml = fs.readFileSync(path.resolve(process.cwd(), 'app/src/main/assets/manager_map/map.html'), 'utf8');
+  const proguard = fs.readFileSync(path.resolve(process.cwd(), 'app/proguard-rules.pro'), 'utf8');
+  assert.ok(css.includes('.mgr-header-fio'));
+  assert.ok(css.includes('.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 46px; min-height: 0; overflow: hidden; }'));
+  assert.ok(mapHtml.includes('position: fixed;'));
+  assert.ok(mapHtml.includes('ResizeObserver'));
+  assert.ok(mapHtml.includes('tileerror'));
+  assert.ok(mapHtml.includes('window.fitLiveBounds'));
+  assert.ok(proguard.includes('@android.webkit.JavascriptInterface'));
 });
