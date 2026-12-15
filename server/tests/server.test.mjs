@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatRuDateTime, sanitizeDetails } from '../src/db.js';
-import { isTargetEngineerAffiliation, syncIntraServiceDirectory } from '../src/intraSync.js';
+import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
 
 function startTestServer(extraOpts = {}) {
@@ -213,7 +213,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const mgrData = await mgrAuth.json();
     assert.equal(mgrData.role, 'manager');
     assert.equal(mgrData.authMode, 'intraservice');
-    assert.equal(mgrData.user.canSwitchToEngineer, false);
+    assert.equal(mgrData.user.canSwitchToEngineer, true);
     assert.ok(mgrData.token);
 
     // Bearer works for /api/manager/live, strictly 403 on /api/admin/logs
@@ -419,6 +419,31 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
   assert.equal(isTargetEngineerAffiliation('Сценарий обработки'), false);
   assert.equal(isTargetEngineerAffiliation('ОСК'), false);
 
+  // Test/dummy accounts (podrt with "-", testSC) must be rejected
+  assert.equal(isTestOrDummyAccount('podrt', '-'), true);
+  assert.equal(isTestOrDummyAccount('testsc', 'testSC'), true);
+  assert.equal(isTestOrDummyAccount('test_eng', 'Тест'), true);
+  assert.equal(isTestOrDummyAccount('89242777999', 'Бояркин Давид Алексеевич (ГПХ)'), false);
+  assert.equal(isTestOrDummyAccount('r.loginov', 'Логинов Роман Евгеньевич'), false);
+
+  // Auto-discover manager logins by FIO (e.g. quirky AD login qq2147449 for Иван Леонович)
+  const discovered = discoverManagersFromIntraUsers([
+    { Id: 1034, Login: 'qq2147449', Name: 'Леонович Иван Александрович', Email: 'i.leonovich@lantaservice.com' },
+    { Id: 2743, Login: 'i.gorynkin', Name: 'Горынкин Игорь Викторович', Email: 'i.gorynkin@lantaservice.com' },
+    { Id: 3001, Login: 'podurushin_a', Name: 'Подурушин Антон Сергеевич', Email: 'a.podurushin@lantaservice.ru' },
+    { Id: 3002, Login: 'a.alexeeva', Name: 'Алексеева Анна Петровна', Email: 'a.alexeeva@lantaservice.ru' },
+    { Id: 3003, Login: 'r.loginov', Name: 'Логинов Роман Евгеньевич', Email: 'r.loginov@lantaservice.ru' }
+  ], [
+    { username: 'i.leonovich', displayName: 'Леонович Иван' },
+    { username: 'i.gorynkin', displayName: 'Горынкин Игорь' },
+    { username: 'a.podurushin', displayName: 'Подурушин Антон' },
+    { username: 'a.alekseeva', displayName: 'Алексеева Анна' }
+  ]);
+  assert.deepEqual(
+    discovered.map((d) => d.username).sort(),
+    ['a.alexeeva', 'i.gorynkin', 'podurushin_a', 'qq2147449']
+  );
+
   // 2. Full syncIntraServiceDirectory simulation with UserGroups + Company ParentId hierarchy + service accounts + office staff
   const mockRequest = async (url) => {
     if (url.includes('/api/usergroup?')) {
@@ -485,7 +510,9 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
             { Id: 206, Login: 'metro', Name: 'MetroLanta', Email: 'metro@lantaservice.com', CompanyId: 1, Post: '' },
             { Id: 207, Login: 'n8n', Name: 'n8n_handler', Email: 'n8n@lantaservice.ru', CompanyId: 1, Post: '' },
             { Id: 208, Login: 'client.user', Name: 'Клиент Р-Климат', Email: 'client@rklimat.ru', CompanyId: 70, Post: '' },
-            { Id: 209, Login: 'k.vorobeva', Name: 'Воробьева Ксения', Email: 'k.vorobeva@lantaservice.ru', CompanyId: 60, Post: 'Менеджер' }
+            { Id: 209, Login: 'k.vorobeva', Name: 'Воробьева Ксения', Email: 'k.vorobeva@lantaservice.ru', CompanyId: 60, Post: 'Менеджер' },
+            { Id: 210, Login: 'podrt', Name: '-', Email: '', CompanyId: 50, Post: '' },
+            { Id: 211, Login: 'testsc', Name: 'testSC', Email: '', CompanyId: 60, Post: '' }
           ]
         }
       };

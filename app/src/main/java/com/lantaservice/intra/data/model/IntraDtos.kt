@@ -249,8 +249,7 @@ data class UserSession(
         get() = role.equals(ManagerPortalHelper.ROLE_ADMIN, ignoreCase = true)
 
     val shouldOpenManagerPortal: Boolean
-        get() = role.equals(ManagerPortalHelper.ROLE_MANAGER, ignoreCase = true) ||
-            (isAdminRole && !workspaceMode.equals(ManagerPortalHelper.MODE_ENGINEER, ignoreCase = true))
+        get() = isManagerRole && !workspaceMode.equals(ManagerPortalHelper.MODE_ENGINEER, ignoreCase = true)
 }
 
 @Immutable

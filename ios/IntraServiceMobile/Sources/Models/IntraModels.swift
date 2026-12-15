@@ -312,10 +312,7 @@ struct UserSession: Codable, Equatable {
     }
 
     var shouldOpenManagerPortal: Bool {
-        let r = role.lowercased()
-        if r == "manager" { return true }
-        if r == "admin" { return workspaceMode.lowercased() != "engineer" }
-        return false
+        return isManagerRole && workspaceMode.lowercased() != "engineer"
     }
 }
 

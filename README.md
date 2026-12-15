@@ -4,7 +4,7 @@
 
 Построено на современном стеке (**Kotlin + Jetpack Compose + Material 3 + CameraX + ML Kit**) с акцентом на минимальный вес APK, плавные анимации, защищённое хранение учётных данных и надёжную работу на мобильных и Wi-Fi сетях.
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.12.1`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.12.2`)](https://github.com/ReiKatari/IntraService_Mobile/releases/latest)
 - **Основной корпоративный сайт (PWA + шлюз `/intra-api/` + Отдел менеджера)**: [https://intraservice-mobile.lantaservice.ru/](https://intraservice-mobile.lantaservice.ru/)
 - **Зеркало PWA на GitHub Pages**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 
@@ -27,15 +27,19 @@
 ### 2. Нативное iOS-приложение `.ipa` (SwiftUI + Apple Vision + облачная сборка macOS-15)
 Исходники на **SwiftUI / VisionKit / Apple Vision** находятся в каталоге [`ios/`](ios/) и автоматически компилируются на облачном Mac (`macos-15`) через workflow [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml):
 - **Бесплатная установка без Mac (SideStore / AltStore / Sideloadly)**:
-  - Скачайте `IntraService-Mobile-iOS-2.12.1.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
+  - Скачайте `IntraService-Mobile-iOS-2.12.2.ipa` из [Releases](https://github.com/ReiKatari/IntraService_Mobile/releases/latest) (или добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json`).
   - При установке с бесплатным Apple ID переподпись выполняется раз в 7 дней прямо на iPhone по Wi-Fi через SideStore.
 - **Корпоративная подпись Ad Hoc / TestFlight ($99/год Apple Developer)**:
   - Добавьте секреты репозитория `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` и запустите workflow `Build IntraService Mobile iOS (.ipa)` с параметром `signing_mode = adhoc` или `appstore`.
 
 ---
 
-## Возможности (версия 2.12.1)
+## Возможности (версия 2.12.2)
 
+- **Переключение «Режим инженера <-> Отдел менеджера» для всех менеджеров + очистка тестовых учёток (`2.12.2`, Android, iOS, PWA, Server)**:
+  - Всем менеджерам доступна кнопка **«Режим инженера»** в шапке «Отдела менеджера» для работы со своими собственными заявками и обратная кнопка возврата в «Отдел менеджера» (при этом скрытые «Логи» остаются доступны строго администратору, а подрядчики и инженеры СЦ не имеют доступа к разделу менеджера).
+  - Из списка инженеров автоматически исключаются тестовые и пустые служебные учётные записи (`podrt`, `testSC`, записи без букв в ФИО).
+  - Поддержка автоопределения дополнительных логинов менеджеров по ФИО из справочника IntraService.
 - **Строгий фильтр Подрядчиков и всех СЦ + исправление карты GPS (`2.12.1`, Android, iOS, PWA, Server)**:
   - Справочник «Отдела менеджера» загружает из IntraService только пользователей, числящихся в **Подрядчиках** или **СЦ** (Красноярск, Санкт-Петербург, Москва, Новосибирск и все остальные СЦ) по группам пользователей, компаниям (с учётом иерархии) и подразделениям, исключая служебные аккаунты, офисные отделы и менеджеров.
   - Исправлена ошибка ложных меток в точке `(0, 0)` при отсутствии GPS-координат на всех платформах (PWA, Android, iOS, веб-портал).

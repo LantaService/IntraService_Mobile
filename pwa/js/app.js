@@ -14,6 +14,7 @@ import {
   ManagerApiClient,
   ManagerPortalController,
   isAdminRole,
+  isManagerRole,
   shouldOpenManagerPortal
 } from './manager-portal.js';
 import {
@@ -466,10 +467,10 @@ async function refreshOutboxState() {
 }
 
 async function switchAdminToEngineerMode() {
-  if (!isAdminRole(repo.session)) return;
+  if (!isManagerRole(repo.session)) return;
   try {
     if (state.locationStatus !== 'READY') {
-      await requestGeoOnLogin();
+      requestGeoOnLogin().catch(() => {});
     }
     const updated = await repo.ensureIntraSessionForAdmin();
     repo.updateWorkspaceMode('engineer');
@@ -512,7 +513,7 @@ async function verifyLocationGate() {
     state.locationStatus = 'READY';
   } else if (perm === 'denied') {
     state.locationStatus = 'DENIED';
-    if (repo.session && !shouldOpenManagerPortal(repo.session)) {
+    if (repo.session && !isManagerRole(repo.session) && !shouldOpenManagerPortal(repo.session)) {
       repo.logoutImmediate();
       state.screen = 'LOGIN';
       state.forcedLogoutMessage = 'Доступ к геолокации отключён. Вход заблокирован до включения геолокации.';
@@ -1990,9 +1991,9 @@ function renderList() {
           </div>
         </div>
         <div class="header-actions">
-          ${isAdminRole(user) ? `
+          ${isManagerRole(user) ? `
             <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
-              ${svgIcon('map', 15)} <span>Менеджер</span>
+              ${svgIcon('map', 15)} <span>Отдел менеджера</span>
             </button>
           ` : ''}
           <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить">
@@ -3281,7 +3282,7 @@ function bindEvents() {
 
   if (state.screen === 'LIST') {
     document.getElementById('switch-to-mgr-btn')?.addEventListener('click', () => {
-      if (!isAdminRole(repo.session)) return;
+      if (!isManagerRole(repo.session)) return;
       repo.updateWorkspaceMode('manager');
       state.screen = 'MANAGER_PORTAL';
       render();
@@ -3694,7 +3695,7 @@ async function bootstrap() {
     state.screen = 'MANAGER_PORTAL';
     render();
     managerPortal.activate(repo.session);
-  } else if (repo.session && state.locationStatus === 'READY') {
+  } else if (repo.session && (state.locationStatus === 'READY' || isManagerRole(repo.session))) {
     if (openTaskParam > 0) {
       openTicketDetail(openTaskParam);
     } else {
@@ -3706,7 +3707,7 @@ async function bootstrap() {
       loadTickets(false);
     }
   } else {
-    if (repo.session && state.locationStatus !== 'READY') {
+    if (repo.session && state.locationStatus !== 'READY' && !isManagerRole(repo.session)) {
       state.screen = 'LOGIN';
     }
     render();

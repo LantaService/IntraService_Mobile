@@ -46,6 +46,11 @@ class ManagerPortalLogicTest {
         assertFalse(manager.isAdminRole)
         assertTrue(manager.shouldOpenManagerPortal)
 
+        val managerEngineerMode = manager.copy(workspaceMode = ManagerPortalHelper.MODE_ENGINEER)
+        assertTrue(managerEngineerMode.isManagerRole)
+        assertFalse(managerEngineerMode.isAdminRole)
+        assertFalse(managerEngineerMode.shouldOpenManagerPortal)
+
         val adminManagerMode = base.copy(role = ManagerPortalHelper.ROLE_ADMIN, workspaceMode = ManagerPortalHelper.MODE_MANAGER)
         assertTrue(adminManagerMode.isManagerRole)
         assertTrue(adminManagerMode.isAdminRole)

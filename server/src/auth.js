@@ -68,7 +68,8 @@ export function buildAuthConfig(overrides = {}) {
     adminDisplayName,
     adminIntraLogins,
     intraUpstreamUrl,
-    managers
+    managers,
+    discoveredManagers: []
   };
 }
 
@@ -88,10 +89,13 @@ export function getExcludedManagerLogins(authCfg, currentUser = null) {
   };
   add(authCfg?.adminUsername);
   for (const a of authCfg?.adminIntraLogins || []) add(a);
-  for (const m of authCfg?.managers || []) {
+  for (const m of [...(authCfg?.managers || []), ...(authCfg?.discoveredManagers || [])]) {
     if (!m) continue;
     add(m.username);
     add(m.intraLogin);
+    if (Array.isArray(m.aliases)) {
+      for (const al of m.aliases) add(al);
+    }
   }
   if (currentUser) {
     add(currentUser.username);
@@ -140,21 +144,24 @@ export function findConfiguredRoleEntry(login, authCfg) {
     };
   }
 
-  for (const m of authCfg.managers || []) {
+  for (const m of [...(authCfg.managers || []), ...(authCfg.discoveredManagers || [])]) {
     if (!m) continue;
     const uname = String(m.username || '').trim();
     const intraLogin = String(m.intraLogin || '').trim();
+    const aliases = Array.isArray(m.aliases) ? m.aliases : [];
     const entryKeys = [
       ...normalizeLoginCandidates(uname),
-      ...normalizeLoginCandidates(intraLogin)
+      ...normalizeLoginCandidates(intraLogin),
+      ...aliases.flatMap((al) => normalizeLoginCandidates(al))
     ].map((x) => x.toLowerCase());
     if (entryKeys.length && candidates.some((c) => entryKeys.includes(c))) {
+      const matchedCandidate = candidates.find((c) => entryKeys.includes(c)) || uname || intraLogin;
       return {
-        username: uname || intraLogin || candidates[0],
+        username: matchedCandidate || uname || intraLogin,
         displayName: String(m.displayName || uname || intraLogin).trim(),
         role: 'manager',
         hasLocalPassword: Boolean(m.password),
-        canSwitchToEngineer: false
+        canSwitchToEngineer: true
       };
     }
   }
@@ -181,7 +188,7 @@ export function authenticatePortalUser(username, password, authCfg) {
 
   for (const m of authCfg.managers || []) {
     if (!m || !m.password) continue;
-    const candidates = [m.username, m.intraLogin]
+    const candidates = [m.username, m.intraLogin, ...(Array.isArray(m.aliases) ? m.aliases : [])]
       .map((x) => String(x || '').trim())
       .filter(Boolean);
     const matched = candidates.some((c) => timingSafeStrEqual(cleanUser.toLowerCase(), c.toLowerCase()));
@@ -192,7 +199,7 @@ export function authenticatePortalUser(username, password, authCfg) {
           username: canonical,
           displayName: String(m.displayName || canonical).trim(),
           role: 'manager',
-          canSwitchToEngineer: false,
+          canSwitchToEngineer: true,
           hasIntraSession: false
         };
       }
@@ -307,7 +314,7 @@ export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {
     d: user.displayName,
     r: user.role,
     i: Boolean(user.hasIntraSession),
-    c: user.role === 'admin',
+    c: user.role === 'admin' || user.role === 'manager',
     exp: Date.now() + ttlMs
   };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
@@ -331,7 +338,7 @@ export function verifySessionCookie(token, secret) {
       displayName: parsed.d || parsed.u,
       role: parsed.r,
       hasIntraSession: Boolean(parsed.i),
-      canSwitchToEngineer: parsed.r === 'admin'
+      canSwitchToEngineer: parsed.r === 'admin' || parsed.r === 'manager'
     };
   } catch {
     return null;

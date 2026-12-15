@@ -106,7 +106,7 @@ struct TaskListView: View {
 
             Spacer()
 
-            if user?.isAdminRole == true {
+            if user?.isManagerRole == true {
                 Button {
                     Task {
                         try? await repository.switchAdminWorkspaceMode(toEngineer: false)

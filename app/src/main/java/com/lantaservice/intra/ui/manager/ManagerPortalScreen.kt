@@ -424,7 +424,7 @@ fun ManagerPortalScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (isAdmin) {
+                        if (session.isManagerRole) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color.White.copy(alpha = 0.22f),
@@ -447,10 +447,11 @@ fun ManagerPortalScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Инженер",
+                                        text = "Режим инженера",
                                         color = Color.White,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
                                     )
                                 }
                             }

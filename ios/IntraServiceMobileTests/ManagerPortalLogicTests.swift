@@ -54,6 +54,28 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertFalse(mgr.isAdminRole)
         XCTAssertTrue(mgr.shouldOpenManagerPortal)
 
+        let mgrEng = UserSession(
+            baseUrl: mgr.baseUrl,
+            login: mgr.login,
+            password: mgr.password,
+            authCookieHeader: nil,
+            userId: 77,
+            displayName: mgr.displayName,
+            email: nil,
+            phone: nil,
+            position: mgr.position,
+            roleType: nil,
+            role: "manager",
+            portalToken: "tok",
+            portalBaseUrl: mgr.portalBaseUrl,
+            canSwitchToEngineer: true,
+            hasIntraSession: true,
+            workspaceMode: "engineer"
+        )
+        XCTAssertTrue(mgrEng.isManagerRole)
+        XCTAssertFalse(mgrEng.isAdminRole)
+        XCTAssertFalse(mgrEng.shouldOpenManagerPortal)
+
         let admMgr = UserSession(
             baseUrl: IntraConfig.fixedBaseURL,
             login: "admin",

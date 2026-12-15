@@ -22,8 +22,9 @@ export function isAdminRole(session) {
 export function shouldOpenManagerPortal(session) {
   if (!session) return false;
   const role = String(session.role || '').toLowerCase();
-  if (role === 'manager') return true;
-  if (role === 'admin') return session.workspaceMode !== 'engineer';
+  if (role === 'manager' || role === 'admin') {
+    return session.workspaceMode !== 'engineer';
+  }
   return false;
 }
 
@@ -622,9 +623,9 @@ export class ManagerPortalController {
               </div>
             </div>
             <div class="header-actions">
-              ${isAdmin ? `
-                <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера">
-                  ${svgIcon('build', 15)} <span>Инженер</span>
+              ${isManagerRole(s) ? `
+                <button type="button" class="mgr-switch-eng-btn" id="mgr-switch-eng-btn" title="Переключиться в режим инженера (свои заявки)">
+                  ${svgIcon('build', 15)} <span>Режим инженера</span>
                 </button>
               ` : ''}
               <button type="button" class="icon-btn-header" id="mgr-refresh-btn" title="Обновить">

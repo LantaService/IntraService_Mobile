@@ -299,7 +299,7 @@ final class ManagerPortalClient {
         let token = (dict["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let username = ((userDict?["username"] as? String) ?? login).trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = ((userDict?["displayName"] as? String) ?? username).trimmingCharacters(in: .whitespacesAndNewlines)
-        let canSwitch = (userDict?["canSwitchToEngineer"] as? Bool) ?? (role == "admin")
+        let canSwitch = (userDict?["canSwitchToEngineer"] as? Bool) ?? (role == "admin" || role == "manager")
         let hasIntra = (userDict?["hasIntraSession"] as? Bool) ?? (authMode == "intraservice")
         let intraUserId = (dict["intraUserId"] as? Int) ?? 0
         return PortalAppAuthResult(

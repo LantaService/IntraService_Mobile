@@ -449,8 +449,8 @@ class IntraRepository(
         val cur = credentialsProvider.currentSession()
             ?: (_authState.value as? AuthState.Authenticated)?.session
             ?: return@withContext Result.failure(IllegalStateException("Требуется авторизация"))
-        if (!cur.isAdminRole) {
-            return@withContext Result.failure(IllegalStateException("Доступно только администратору"))
+        if (!cur.isManagerRole) {
+            return@withContext Result.failure(IllegalStateException("Доступно только менеджеру или администратору"))
         }
         if (!toEngineer) {
             val updated = cur.copy(workspaceMode = ManagerPortalHelper.MODE_MANAGER)

@@ -96,7 +96,7 @@ fun IntraAppRoot(
 
     LaunchedEffect(authState, locationStatus) {
         val currentSession = (authState as? AuthState.Authenticated)?.session
-        if (currentSession != null && !currentSession.shouldOpenManagerPortal && locationStatus != LocationAccessStatus.READY) {
+        if (currentSession != null && !currentSession.isManagerRole && !currentSession.shouldOpenManagerPortal && locationStatus != LocationAccessStatus.READY) {
             val reason = when (locationStatus) {
                 LocationAccessStatus.SERVICE_DISABLED ->
                     "Сеанс завершён: геолокация на телефоне отключена. Включите геолокацию на устройстве и выполните вход повторно."
@@ -149,7 +149,7 @@ fun IntraAppRoot(
         is AuthState.Authenticated -> {
             when {
                 st.session.shouldOpenManagerPortal -> RootGate.MANAGER_PORTAL
-                locationStatus == LocationAccessStatus.READY -> RootGate.READY
+                st.session.isManagerRole || locationStatus == LocationAccessStatus.READY -> RootGate.READY
                 else -> RootGate.UNAUTHENTICATED
             }
         }
@@ -225,26 +225,16 @@ fun IntraAppRoot(
                         session = session,
                         repository = repository,
                         onSwitchToEngineerMode = {
-                            if (locationStatus != LocationAccessStatus.READY) {
-                                Toast.makeText(
-                                    rootContext,
-                                    "Для перехода в режим инженера включите геолокацию",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                                if (locationStatus == LocationAccessStatus.SERVICE_DISABLED) {
-                                    onOpenLocationSettings()
-                                } else {
-                                    onRequestLocationAgain()
-                                }
-                            } else {
-                                scope.launch {
-                                    repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
-                                        Toast.makeText(
-                                            rootContext,
-                                            err.message ?: "Не удалось перейти в режим инженера",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
+                            if (locationStatus != LocationAccessStatus.READY && locationStatus != LocationAccessStatus.SERVICE_DISABLED) {
+                                onRequestLocationAgain()
+                            }
+                            scope.launch {
+                                repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
+                                    Toast.makeText(
+                                        rootContext,
+                                        err.message ?: "Не удалось перейти в режим инженера",
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 }
                             }
                         },
@@ -307,7 +297,7 @@ fun IntraAppRoot(
                                 onOpenTicket = { taskId ->
                                     navController.navigate("task/$taskId")
                                 },
-                                canSwitchToManager = session.isAdminRole,
+                                canSwitchToManager = session.isManagerRole,
                                 onSwitchToManager = {
                                     scope.launch {
                                         repository.switchAdminWorkspaceMode(toEngineer = false)

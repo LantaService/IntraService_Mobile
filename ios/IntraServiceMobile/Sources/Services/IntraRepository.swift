@@ -168,8 +168,8 @@ final class IntraRepository: ObservableObject {
         guard let cur = currentSession else {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
-        guard cur.isAdminRole else {
-            throw IntraApiError.invalidPayload("Доступно только администратору")
+        guard cur.isManagerRole else {
+            throw IntraApiError.invalidPayload("Доступно только менеджеру или администратору")
         }
         if !toEngineer {
             let updated = UserSession(

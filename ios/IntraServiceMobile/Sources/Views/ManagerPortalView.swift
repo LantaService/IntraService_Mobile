@@ -235,13 +235,13 @@ struct ManagerPortalView: View {
                 }
             }
             Spacer()
-            if isAdmin {
+            if repository.currentSession?.isManagerRole == true {
                 Button {
                     Task { await handleSwitchToEngineer() }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "wrench.and.screwdriver.fill").font(.caption2)
-                        Text("Инженер").font(.caption2.bold())
+                        Text("Режим инженера").font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 8)
@@ -1133,10 +1133,8 @@ struct ManagerPortalView: View {
     }
 
     private func handleSwitchToEngineer() async {
-        if locationService.accessStatus != .ready {
+        if locationService.accessStatus == .notDetermined {
             locationService.requestAuthorization()
-            switchErrorText = "Для перехода в режим инженера включите геолокацию"
-            return
         }
         do {
             try await repository.switchAdminWorkspaceMode(toEngineer: true)

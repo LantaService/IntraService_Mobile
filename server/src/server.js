@@ -20,8 +20,9 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.12.1';
+const SERVER_API_VERSION = '2.12.2';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
+const TEST_DUMMY_LOGINS = ['podrt', 'testsc'];
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -106,9 +107,20 @@ export function createPortalServer(options = {}) {
     : (params) => syncIntraServiceDirectory(params);
   const db = new PortalDb(dbPath, { tzOffsetMinutes });
 
-  // Remove any previously recorded manager/admin accounts from engineers table
+  // Restore previously auto-discovered manager logins from SQLite metadata
+  try {
+    const savedDiscovered = db.getMeta('discovered_manager_logins');
+    if (savedDiscovered) {
+      const parsed = JSON.parse(savedDiscovered);
+      if (Array.isArray(parsed)) authCfg.discoveredManagers = parsed;
+    }
+  } catch {
+    authCfg.discoveredManagers = [];
+  }
+
+  // Remove any previously recorded manager/admin and known test/dummy accounts from engineers table
   const baseExcludedLogins = getExcludedManagerLogins(authCfg);
-  db.removeEngineersByLogins(baseExcludedLogins);
+  db.removeEngineersByLogins([...baseExcludedLogins, ...TEST_DUMMY_LOGINS]);
 
   // One-time cleanup of unfiltered pre-2.12.1 directory rows (office staff / service accounts)
   if (db.getMeta('directory_schema_version') !== DIRECTORY_SCHEMA_VERSION) {
@@ -182,11 +194,21 @@ export function createPortalServer(options = {}) {
           basicAuth,
           upstreamUrl: authCfg.intraUpstreamUrl,
           currentCompanyId: companyId,
-          excludedLogins: excluded
+          excludedLogins: excluded,
+          configuredManagers: authCfg.managers
         });
+        if (res && Array.isArray(res.discoveredManagers) && res.discoveredManagers.length > 0) {
+          authCfg.discoveredManagers = res.discoveredManagers;
+          db.setMeta('discovered_manager_logins', JSON.stringify(res.discoveredManagers));
+          console.log(
+            `Auto-discovered manager logins (${res.discoveredManagers.length}): ` +
+            res.discoveredManagers.map((m) => `${m.username}(${m.displayName})`).join(', ')
+          );
+        }
+        const effectiveExcluded = getExcludedManagerLogins(authCfg);
         if (res && Array.isArray(res.engineers) && res.engineers.length > 0) {
           const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now(), { pruneStale: true });
-          db.removeEngineersByLogins(excluded);
+          db.removeEngineersByLogins([...effectiveExcluded, ...TEST_DUMMY_LOGINS]);
           directoryState.lastSyncedCount = upserted;
         }
         directoryState.lastRawUserCount = Number(res?.rawUserCount || 0);
@@ -315,7 +337,7 @@ export function createPortalServer(options = {}) {
               username: intraRes.login || configured.username,
               displayName: intraRes.displayName || configured.displayName,
               role: configured.role,
-              canSwitchToEngineer: configured.role === 'admin',
+              canSwitchToEngineer: configured.role === 'admin' || configured.role === 'manager',
               hasIntraSession: true
             };
             const token = signSessionCookie(resolvedUser, authCfg.secret, MOBILE_SESSION_TTL_MS);

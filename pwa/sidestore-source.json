@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.12.2",
+          "buildVersion": "47",
+          "date": "2026-12-15",
+          "localizedDescription": "IntraService Mobile 2.12.2: добавлена кнопка «Режим инженера» для всех менеджеров (с мгновенным возвратом в «Отдел менеджера» и полным интерфейсом своих заявок на Android, iOS и PWA, скрытые логи остаются только у администратора), удалены тестовые и пустые учётные записи (podrt, testSC) из справочника инженеров, расширен список менеджеров с автоопределением логинов по ФИО в IntraService.",
+          "downloadURL": "https://github.com/ReiKatari/IntraService_Mobile/releases/download/v2.12.2/IntraService-Mobile-iOS-2.12.2.ipa",
+          "size": 3645850,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.12.1",
           "buildVersion": "46",
           "date": "2026-12-14",

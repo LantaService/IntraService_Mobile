@@ -2,11 +2,88 @@ import http from 'node:http';
 import https from 'node:https';
 import { canonicalizeLogin } from './auth.js';
 
-const SYSTEM_LOGIN_RE = /^(focalist|support|helpdesk|noreply|no-reply|system|robot|bot|intraservice|1c|bitrix|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|demo|api_observer|api\.o|bradmin|bradminneftm|n8n|n8n_handler|sdnotifications|ls|ls_lantaservice|metro|metrolanta|redirect_lanta|osk|usp|spirt|schet|fin)([._-].*)?$/i;
+const SYSTEM_LOGIN_RE = /^(focalist|support|helpdesk|noreply|no-reply|system|robot|bot|intraservice|1c|bitrix|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|testsc|testuser|testeng|testadmin|test\d+|podrt|demo|api_observer|api\.o|bradmin|bradminneftm|n8n|n8n_handler|sdnotifications|ls|ls_lantaservice|metro|metrolanta|redirect_lanta|osk|usp|spirt|schet|fin)([._-].*)?$/i;
+const TEST_FIO_RE = /^(?:test|тест)(?:[\s._-]*(?:sc|сц|user|eng|инж|акк|аккаунт|\d+))?$/i;
+const HAS_LETTER_RE = /[а-яёa-z]/i;
 
 const TARGET_CONTRACTOR_RE = /подряд/i;
 const TARGET_SC_WORD_RE = /(?:^|[^а-яёa-z0-9])сц(?=$|[^а-яёa-z])/i;
 const TARGET_SC_FULL_RE = /сервисн(?:ый|ого|ые|ых|ым|ыми|ом)?\s+центр/i;
+
+export function isTestOrDummyAccount(login, fio = '') {
+  const cleanLogin = canonicalizeLogin(login);
+  const cleanFio = String(fio || '').trim();
+  if (!cleanLogin || cleanLogin.length < 2) return true;
+  if (SYSTEM_LOGIN_RE.test(cleanLogin)) return true;
+  if (cleanFio && !HAS_LETTER_RE.test(cleanFio)) return true;
+  if (cleanFio && TEST_FIO_RE.test(cleanFio)) return true;
+  return false;
+}
+
+function normalizeNameTokens(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^а-яa-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+export function discoverManagersFromIntraUsers(rawUsersIterable, configuredManagers = []) {
+  const patterns = [];
+  for (const m of configuredManagers || []) {
+    if (!m) continue;
+    const names = [];
+    if (Array.isArray(m.matchNames)) names.push(...m.matchNames);
+    if (m.displayName) names.push(m.displayName);
+    for (const nm of names) {
+      const toks = normalizeNameTokens(nm);
+      if (toks.length >= 2) {
+        patterns.push({
+          required: toks.slice(0, 2),
+          displayName: String(m.displayName || nm).trim()
+        });
+      }
+    }
+  }
+  if (!patterns.length) return [];
+
+  const foundByLogin = new Map();
+  for (const u of rawUsersIterable || []) {
+    if (!u || typeof u !== 'object') continue;
+    const isArchived = Boolean(
+      u.IsArchive || u.Archive || u.Deleted || u.IsDeleted ||
+      u.IsBlocked || u.Blocked || u.Disabled
+    );
+    if (isArchived) continue;
+    const fio = String(
+      u.Name ?? u.FullName ?? u.DisplayName ?? u.Fio ??
+      [u.LastName, u.FirstName, u.MiddleName].filter(Boolean).join(' ')
+    ).trim();
+    if (!fio) continue;
+    const fioTokens = new Set(normalizeNameTokens(fio));
+    if (fioTokens.size < 2) continue;
+
+    const matchedPat = patterns.find((p) => p.required.every((tok) => fioTokens.has(tok)));
+    if (!matchedPat) continue;
+
+    const rawLogin = String(u.Login ?? u.login ?? u.UserName ?? u.Email ?? '').trim();
+    const email = String(u.Email ?? u.email ?? '').trim();
+    const canon = canonicalizeLogin(rawLogin || email);
+    if (!canon || canon.length < 2) continue;
+    const aliases = [];
+    const emailCanon = canonicalizeLogin(email);
+    if (emailCanon && emailCanon !== canon) aliases.push(emailCanon);
+    foundByLogin.set(canon, {
+      username: canon,
+      aliases,
+      displayName: fio || matchedPat.displayName,
+      email,
+      intraUserId: Number(u.Id ?? u.id ?? 0) || 0
+    });
+  }
+  return Array.from(foundByLogin.values());
+}
 
 export function isTargetEngineerAffiliation(raw) {
   const text = String(raw || '').trim();
@@ -238,8 +315,7 @@ export function isLikelyInternalEngineer(
   ).trim();
 
   const login = canonicalizeLogin(rawLogin || email);
-  if (!login || login.length < 2) return null;
-  if (SYSTEM_LOGIN_RE.test(login)) return null;
+  if (isTestOrDummyAccount(login, fio)) return null;
   if (excludedLogins.has(login)) return null;
 
   // Gather company hierarchy names
@@ -340,6 +416,7 @@ export async function syncIntraServiceDirectory({
   upstreamUrl = 'https://intra.lantaservice.com',
   currentCompanyId = 0,
   excludedLogins = new Set(),
+  configuredManagers = [],
   requestFn = requestIntraJson
 }) {
   const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
@@ -706,6 +783,14 @@ export async function syncIntraServiceDirectory({
     matchingCompanyEntries.length > 0 ||
     matchingDeptEntries.length > 0;
 
+  // 6b. Auto-discover exact IntraService logins for configured managers by FIO and exclude them from engineers list
+  const discoveredManagers = discoverManagersFromIntraUsers(rawUsersByKey.values(), configuredManagers);
+  const effectiveExcludedLogins = new Set(excludedLogins);
+  for (const dm of discoveredManagers) {
+    if (dm.username) effectiveExcludedLogins.add(canonicalizeLogin(dm.username));
+    for (const al of dm.aliases || []) effectiveExcludedLogins.add(canonicalizeLogin(al));
+  }
+
   // 7. Filter strictly to Contractors ("Подрядчики") and Service Centers ("СЦ ..."), deduplicated by canonical login
   const engineersByLogin = new Map();
   let sampleUserKeys = [];
@@ -716,7 +801,7 @@ export async function syncIntraServiceDirectory({
     const eng = isLikelyInternalEngineer(rawUser, {
       currentCompanyId,
       executorIds,
-      excludedLogins,
+      excludedLogins: effectiveExcludedLogins,
       companyById,
       userGroupById,
       departmentById,
@@ -748,6 +833,7 @@ export async function syncIntraServiceDirectory({
   return {
     ok: engineersByLogin.size > 0 || !lastError,
     engineers: Array.from(engineersByLogin.values()),
+    discoveredManagers,
     rawUserCount,
     executorCount: executorIds.size,
     diagnostics,

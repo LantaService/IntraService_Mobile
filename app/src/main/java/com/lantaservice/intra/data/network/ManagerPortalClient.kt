@@ -110,7 +110,7 @@ class ManagerPortalClient(
                 username = userObj?.str("username").orEmpty().ifBlank { login.trim() },
                 displayName = userObj?.str("displayName").orEmpty().ifBlank { userObj?.str("username").orEmpty().ifBlank { login.trim() } },
                 canSwitchToEngineer = (userObj?.get("canSwitchToEngineer") as? JsonPrimitive)?.booleanOrNull
-                    ?: (role == ManagerPortalHelper.ROLE_ADMIN),
+                    ?: (role == ManagerPortalHelper.ROLE_ADMIN || role == ManagerPortalHelper.ROLE_MANAGER),
                 hasIntraSession = (userObj?.get("hasIntraSession") as? JsonPrimitive)?.booleanOrNull
                     ?: (obj.str("authMode") == "intraservice"),
                 intraUserId = (obj["intraUserId"] as? JsonPrimitive)?.intOrNull ?: 0

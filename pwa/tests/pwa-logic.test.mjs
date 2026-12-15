@@ -253,9 +253,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.12.1'));
+  assert.ok(indexHtml.includes('?v=2.12.2'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.12.1"));
+  assert.ok(swJs.includes("'intra-pwa-2.12.2"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -965,6 +965,7 @@ test('2.11.0 in-app Manager Portal role routing, portal URL normalization, and s
 
   const eng = { role: 'engineer', workspaceMode: 'engineer' };
   const mgr = { role: 'manager', workspaceMode: 'manager' };
+  const mgrSwitched = { role: 'manager', workspaceMode: 'engineer' };
   const admDefault = { role: 'admin', workspaceMode: 'manager' };
   const admSwitched = { role: 'admin', workspaceMode: 'engineer' };
 
@@ -974,6 +975,7 @@ test('2.11.0 in-app Manager Portal role routing, portal URL normalization, and s
   assert.equal(isManagerRole(mgr), true);
   assert.equal(isAdminRole(mgr), false);
   assert.equal(shouldOpenManagerPortal(mgr), true);
+  assert.equal(shouldOpenManagerPortal(mgrSwitched), false);
 
   assert.equal(isManagerRole(admDefault), true);
   assert.equal(isAdminRole(admDefault), true);
