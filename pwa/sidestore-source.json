@@ -25,7 +25,7 @@
           "date": "2026-12-15T16:30:00+03:00",
           "localizedDescription": "IntraService Mobile 2.13.2: блок «Перенос срока» (СПВ) перенесён из закреплённой нижней панели в прокручиваемую область карточки заявки (под «Информация о заявке» и над «Документы и фотоотчёт»), восстановлены расширенные вкладки разделов для соответствующих ролей.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.13.2/IntraService-Mobile-iOS-2.13.2.ipa",
-          "size": 3790565,
+          "size": 3793269,
           "minOSVersion": "16.0",
           "buildVersion": "52"
         },
