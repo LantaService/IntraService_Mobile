@@ -25,7 +25,7 @@
           "date": "2026-12-15T09:00:00+03:00",
           "localizedDescription": "IntraService Mobile 2.12.4: улучшена мобильная вёрстка (компактная шапка, поиск и нижняя панель навигации, полное отображение ФИО и однострочные информационные плашки без переносов), исправлено отображение встроенных карт на мобильных устройствах.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.12.4/IntraService-Mobile-iOS-2.12.4.ipa",
-          "size": 3658330,
+          "size": 3706054,
           "minOSVersion": "16.0",
           "buildVersion": "49"
         },
