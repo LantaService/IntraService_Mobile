@@ -25,7 +25,7 @@
           "date": "2026-12-15T14:40:00+03:00",
           "localizedDescription": "IntraService Mobile 2.13.1: улучшена мобильная шапка (полное отображение ФИО без обрезки, компактная компоновка элементов управления), уменьшен размер кнопок фильтров разделов на смартфонах для большего обзора заявок, оптимизированы экраны и списки под небольшие экраны.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.13.1/IntraService-Mobile-iOS-2.13.1.ipa",
-          "size": 3721658,
+          "size": 3790565,
           "minOSVersion": "16.0",
           "buildVersion": "51"
         },
