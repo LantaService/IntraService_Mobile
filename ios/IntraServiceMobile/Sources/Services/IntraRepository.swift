@@ -2319,6 +2319,9 @@ final class IntraRepository: ObservableObject {
                     comment: comment,
                     availableTransitions: [],
                     currentStatusId: nil,
+                    currentStatusName: entry.ticketSnapshot?.statusName ?? "",
+                    photosCount: photos.count,
+                    noAccess: entry.noAccess,
                     customFields: entry.customFields,
                     customFieldFallbackNames: entry.customFieldFallbackNames,
                     numericFieldKeys: entry.numericCustomFieldKeys,
@@ -2330,9 +2333,13 @@ final class IntraRepository: ObservableObject {
                 }
                 synced += 1
             } catch let err as IntraApiError {
-                entry.attemptCount += 1
-                entry.lastError = err.localizedDescription
-                OfflineStore.shared.updateOutboxEntry(entry)
+                if case .partialAttachmentSave = err {
+                    OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: entry.taskId)
+                } else {
+                    entry.attemptCount += 1
+                    entry.lastError = err.localizedDescription
+                    OfflineStore.shared.updateOutboxEntry(entry)
+                }
                 if err.isRecoverableOffline { break }
             } catch {
                 entry.attemptCount += 1
