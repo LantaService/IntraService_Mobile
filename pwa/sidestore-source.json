@@ -25,7 +25,7 @@
           "date": "2026-12-25T10:30:00+03:00",
           "localizedDescription": "IntraService Mobile 2.13.4: исправлено сохранение и смена статуса заявок при прикреплении документов, исключена повторная загрузка уже прикреплённых файлов при ошибке смены статуса, расширен разбор ошибок сервера с выводом доступных переходов в Интре и ограничены промежуточные переходы безопасными статусами.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.13.4/IntraService-Mobile-iOS-2.13.4.ipa",
-          "size": 3885847,
+          "size": 3913264,
           "minOSVersion": "16.0",
           "buildVersion": "54"
         },
