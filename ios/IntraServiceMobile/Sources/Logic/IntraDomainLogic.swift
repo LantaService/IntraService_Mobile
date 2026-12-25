@@ -158,8 +158,34 @@ enum IntraDomainLogic {
         IntraConfig.allowedListStatusNames.contains(normalizeStatusName(raw))
     }
 
+    private static let safeIntermediateHopStatusNames: Set<String> = [
+        "в работе",
+        "направлен си",
+        "доведена до сп"
+    ]
+
+    private static let forbiddenHopStatusSubstrings: [String] = [
+        "отклонен",
+        "закрыт",
+        "ожидан",
+        "подмен",
+        "эскал",
+        "отмен",
+        "доработк",
+        "сервис печати",
+        "спв"
+    ]
+
     static func isDirectRepairedEligibleStatus(_ raw: String) -> Bool {
         IntraConfig.directRepairedEligibleStatusNames.contains(normalizeStatusName(raw))
+    }
+
+    static func isSafeIntermediateHopStatus(_ raw: String?) -> Bool {
+        guard let raw else { return false }
+        let key = normalizeStatusName(raw)
+        if key.isEmpty { return false }
+        if forbiddenHopStatusSubstrings.contains(where: { key.contains($0) }) { return false }
+        return safeIntermediateHopStatusNames.contains(key)
     }
 
     static func prioritizeTransitions(_ transitions: [AvailableStatusTransition]) -> [AvailableStatusTransition] {
@@ -550,12 +576,24 @@ enum IntraDomainLogic {
         let genericBoilerplate: Set<String> = [
             "произошла одна или несколько ошибок.",
             "произошла одна или несколько ошибок",
+            "не удалось обновить заявку. причина: произошла одна или несколько ошибок.",
+            "не удалось обновить заявку. причина: произошла одна или несколько ошибок",
             "an error has occurred.",
             "an error has occurred",
             "one or more errors occurred."
         ]
+        let skippedSensitiveKeys = try? NSRegularExpression(
+            pattern: "(stack|trace|pass|auth|token|secret|cookie)",
+            options: [.caseInsensitive]
+        )
         var specific: [String] = []
         var fallbackGeneric: [String] = []
+
+        func isSkippedKey(_ key: String) -> Bool {
+            guard let re = skippedSensitiveKeys else { return false }
+            let ns = key as NSString
+            return re.firstMatch(in: key, options: [], range: NSRange(location: 0, length: ns.length)) != nil
+        }
 
         func pushMsg(_ raw: String?) {
             guard let raw else { return }
@@ -588,7 +626,7 @@ enum IntraDomainLogic {
             if let title = dict["title"] as? String, title != (dict["Message"] as? String) {
                 pushMsg(title)
             }
-            if let modelState = dict["ModelState"] as? [String: Any] {
+            if let modelState = (dict["ModelState"] ?? dict["modelState"]) as? [String: Any] {
                 for (k, v) in modelState {
                     if let arr = v as? [Any] {
                         for item in arr {
@@ -601,18 +639,37 @@ enum IntraDomainLogic {
                     }
                 }
             }
-            if let errors = dict["Errors"] as? [Any] {
+            if let errors = (dict["Errors"] ?? dict["errors"]) as? [Any] {
                 for item in errors { walkNode(item, depth: depth + 1) }
-            } else if let errorsMap = dict["Errors"] as? [String: Any] {
+            } else if let errorsMap = (dict["Errors"] ?? dict["errors"]) as? [String: Any] {
                 for (k, v) in errorsMap {
                     let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !s.isEmpty { pushMsg(k.isEmpty ? s : "\(k): \(s)") }
                 }
             }
-            if let inner = dict["InnerException"] {
+            if let valErrors = dict["ValidationErrors"] ?? dict["validationErrors"] {
+                walkNode(valErrors, depth: depth + 1)
+            }
+            if let dataMap = (dict["Data"] ?? dict["data"]) as? [String: Any] {
+                for (k, v) in dataMap {
+                    if isSkippedKey(k) { continue }
+                    if let s = v as? String {
+                        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { pushMsg("\(k): \(trimmed)") }
+                    } else if v is [Any] || v is [String: Any] {
+                        walkNode(v, depth: depth + 1)
+                    } else if !(v is NSNull) {
+                        let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !s.isEmpty { pushMsg("\(k): \(s)") }
+                    }
+                }
+            } else if let dataOther = dict["Data"] ?? dict["data"] {
+                walkNode(dataOther, depth: depth + 1)
+            }
+            if let inner = dict["InnerException"] ?? dict["innerException"] {
                 walkNode(inner, depth: depth + 1)
             }
-            if let inners = dict["InnerExceptions"] as? [Any] {
+            if let inners = (dict["InnerExceptions"] ?? dict["innerExceptions"]) as? [Any] {
                 for inner in inners { walkNode(inner, depth: depth + 1) }
             }
         }

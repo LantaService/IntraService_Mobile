@@ -21,6 +21,7 @@ import com.lantaservice.intra.data.model.TicketSaveResult
 import com.lantaservice.intra.data.model.WarehouseSelectionState
 import com.lantaservice.intra.data.repository.AuthState
 import com.lantaservice.intra.data.repository.IntraRepository
+import com.lantaservice.intra.data.repository.PartialAttachmentSaveException
 import com.lantaservice.intra.data.storage.PendingOutboxEntry
 import com.lantaservice.intra.ui.components.ViewerPhoto
 import com.lantaservice.intra.util.AvrCounterRecognizer
@@ -1365,12 +1366,25 @@ class TaskDetailViewModel(
                 }
                 onSuccess(saveResult)
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSaving = false,
-                        savingStage = "",
-                        actionMessage = err.message ?: "Ошибка при сохранении заявки"
-                    )
+                if (err is PartialAttachmentSaveException) {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            savingStage = "",
+                            queuedOutbox = null,
+                            pendingPhotos = emptyList(),
+                            actionMessage = err.message ?: "Документы прикреплены, но статус не обновлён"
+                        )
+                    }
+                    loadDetail(forceRefresh = true)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            savingStage = "",
+                            actionMessage = err.message ?: "Ошибка при сохранении заявки"
+                        )
+                    }
                 }
             }
         }

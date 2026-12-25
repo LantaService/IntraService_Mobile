@@ -1896,9 +1896,19 @@ struct TaskDetailView: View {
                     dismiss()
                 }
             } catch {
-                await MainActor.run {
-                    isSaving = false
-                    actionError = error.localizedDescription
+                if let apiErr = error as? IntraApiError,
+                   case .partialAttachmentSave = apiErr {
+                    await MainActor.run {
+                        pendingPhotos = []
+                        isSaving = false
+                        actionError = apiErr.localizedDescription
+                    }
+                    await loadDetailAsync(forceRefresh: true)
+                } else {
+                    await MainActor.run {
+                        isSaving = false
+                        actionError = error.localizedDescription
+                    }
                 }
             }
         }

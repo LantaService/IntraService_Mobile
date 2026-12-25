@@ -105,8 +105,17 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 class IntraHttpException(
     val httpCode: Int,
-    message: String
+    message: String,
+    val diagnostics: Map<String, String> = emptyMap()
 ) : IllegalStateException(message)
+
+class PartialAttachmentSaveException(
+    val attachedCount: Int,
+    val httpCode: Int?,
+    message: String,
+    val diagnostics: Map<String, String> = emptyMap(),
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
 
 class IntraNetworkException(
     message: String,
@@ -2698,7 +2707,43 @@ class IntraRepository(
                 "saveTicketChanges failed task=$taskId statusId=$newStatusId type=${t.javaClass.simpleName}: ${t.message}",
                 t
             )
-            val httpCode = (t as? IntraHttpException)?.httpCode
+            val httpCode = (t as? PartialAttachmentSaveException)?.httpCode ?: (t as? IntraHttpException)?.httpCode
+            val diagFromErr = (t as? PartialAttachmentSaveException)?.diagnostics
+                ?: (t as? IntraHttpException)?.diagnostics
+                ?: emptyMap()
+            val pUrl = getPortalBaseUrl()
+            if (pUrl.isNotEmpty()) {
+                val mergedDiag = LinkedHashMap<String, String>(diagFromErr).apply {
+                    putIfAbsent("taskId", taskId.toString())
+                    putIfAbsent("targetStatus", newStatusName ?: newStatusId?.toString().orEmpty())
+                    putIfAbsent("httpCode", httpCode?.toString().orEmpty())
+                    putIfAbsent("photosCount", pendingPhotos.size.toString())
+                    putIfAbsent("noAccess", noAccess.toString())
+                    putIfAbsent("customFieldKeys", customFields.keys.joinToString(","))
+                    putIfAbsent("errorType", t.javaClass.simpleName)
+                }
+                val errMsg = (t.message ?: t.javaClass.simpleName).take(900)
+                val tk = getTelemetryKey()
+                repoScope.launch {
+                    portalClient.sendTelemetryLog(
+                        baseUrl = pUrl,
+                        telemetryKey = tk,
+                        eventType = "TICKET_SAVE_ERROR",
+                        level = "error",
+                        login = session.login,
+                        fio = session.displayName,
+                        message = errMsg,
+                        details = mergedDiag
+                    )
+                }
+            }
+            if (t is PartialAttachmentSaveException) {
+                cancelOutboxEntry(taskId)
+                ImageCompressor.cleanupTemporaryUploadFiles(context, pendingPhotos)
+                detailCache.remove(taskId)
+                detailFreshAtMs.remove(taskId)
+                return@withContext Result.failure(t)
+            }
             if (allowOfflineQueue && isRecoverableOutboxFailure(t, httpCode)) {
                 val stagedPhotos = outboxStorage.stagePhotosForTask(taskId, pendingPhotos)
                 ImageCompressor.cleanupTemporaryUploadFiles(context, pendingPhotos)
@@ -3010,9 +3055,7 @@ class IntraRepository(
             var lastErrMsg: String? = null
             for (hop in 0 until 2) {
                 val intermediate = transitions.firstOrNull {
-                    it.id != currentStatusId && it.id !in triedTransitionIds && isDirectRepairedEligibleStatus(it.name)
-                } ?: transitions.firstOrNull {
-                    it.id != currentStatusId && it.id !in triedTransitionIds
+                    it.id != currentStatusId && it.id !in triedTransitionIds && isSafeIntermediateHopStatus(it.name)
                 } ?: break
                 triedTransitionIds += intermediate.id
                 onStageChange("Перевод в «${intermediate.name}»...")
@@ -3039,7 +3082,7 @@ class IntraRepository(
             return Triple(false, lastErrCode, lastErrMsg)
         }
 
-        suspend fun verifyAndEnsureTargetStatus(targetStatusId: Int) {
+        suspend fun verifyAndEnsureTargetStatus(targetStatusId: Int, attachedPhotosCount: Int = 0) {
             suspend fun fetchActualState(): Triple<Int?, String, List<TaskStatusSimpleViewDto>>? {
                 val freshResp = runCatching { api.getTaskDetail(taskId) }.getOrNull() ?: return null
                 val body = if (freshResp.isSuccessful) freshResp.body() else null
@@ -3076,11 +3119,10 @@ class IntraRepository(
                 "IntraSave",
                 "Server kept task=$taskId at status=${initialCheck.second} (${initialCheck.first}) instead of $targetStatusId; retrying status-only PUT"
             )
-            val needComment = statusesById[targetStatusId]?.isCommentRequired == true
             val statusOnlyPayload = buildTaskUpdateJsonObject(
                 statusId = targetStatusId,
                 fileTokens = null,
-                comment = if (needComment) "Статус обновлён на «Починил»" else null
+                comment = "Статус обновлён на «Починил»"
             )
             onStageChange("Проверка статуса на сервере...")
             val retryStatusResp = runCatching { api.updateTask(taskId = taskId, body = statusOnlyPayload.toJsonRequestBody()) }.getOrNull()
@@ -3100,9 +3142,7 @@ class IntraRepository(
             for (hop in 0 until 2) {
                 if (isAtTarget(currentState.first, currentState.second)) return
                 val intermediate = transitions.firstOrNull {
-                    it.id != curId && it.id !in triedIds && isDirectRepairedEligibleStatus(it.name)
-                } ?: transitions.firstOrNull {
-                    it.id != curId && it.id !in triedIds
+                    it.id != curId && it.id !in triedIds && isSafeIntermediateHopStatus(it.name)
                 } ?: break
                 triedIds += intermediate.id
                 onStageChange("Перевод в «${intermediate.name}»...")
@@ -3128,13 +3168,56 @@ class IntraRepository(
             if (isAtTarget(finalState.first, finalState.second)) return
             val actualStatusLabel = finalState.second.ifBlank { "ID ${finalState.first ?: "?"}" }
             val availNames = finalState.third.joinToString(", ") { it.name }
-            throw IllegalStateException(
-                "Данные сохранены, но сервер оставил заявку в статусе «$actualStatusLabel» вместо «Починил»" +
+            val targetLabel = newStatusId?.let { statusesById[it]?.name }?.takeIf { it.isNotBlank() } ?: "Починил"
+            val msg = if (attachedPhotosCount > 0) {
+                "Документы прикреплены ($attachedPhotosCount), но сервер оставил заявку в статусе «$actualStatusLabel» вместо «$targetLabel»" +
+                    if (availNames.isNotEmpty()) ". Доступные переходы в Интре: $availNames" else ""
+            } else {
+                "Данные сохранены, но сервер оставил заявку в статусе «$actualStatusLabel» вместо «$targetLabel»" +
                     if (availNames.isNotEmpty()) ". Доступные переходы: $availNames" else ""
-            )
+            }
+            val diagMap = LinkedHashMap<String, String>().apply {
+                put("taskId", taskId.toString())
+                put("currentStatus", "$actualStatusLabel (${finalState.first ?: "?"})")
+                put("targetStatus", "$targetLabel ($targetStatusId)")
+                put("toStatuses", finalState.third.joinToString(", ") { "${it.name}(${it.id})" }.take(450))
+                put("photosCount", attachedPhotosCount.toString())
+                put("attachedSaved", (attachedPhotosCount > 0).toString())
+                put("customFieldKeys", customFields.keys.joinToString(",").take(250))
+                put("stagesTrace", "verify_status_unchanged")
+            }
+            if (attachedPhotosCount > 0) {
+                throw PartialAttachmentSaveException(
+                    attachedCount = attachedPhotosCount,
+                    httpCode = null,
+                    message = msg,
+                    diagnostics = diagMap
+                )
+            }
+            throw IntraHttpException(409, msg, diagnostics = diagMap)
         }
 
+        var attachedFilesSaved = false
         suspend fun runResilientPut() {
+            val stagesTrace = mutableListOf<String>()
+            var stage1ErrorMsg: String? = null
+            var stage1RawBody: String? = null
+            var lastRawBody = ""
+
+            fun captureError(resp: Response<*>, stage: String, sentKeys: Collection<String>): Triple<Int, String, String> {
+                val code = resp.code()
+                val raw = runCatching { resp.errorBody()?.string() }.getOrNull().orEmpty()
+                val msg = formatDetailedApiError(
+                    code = code,
+                    rawBody = raw,
+                    stage = stage,
+                    sentKeys = sentKeys,
+                    json = json
+                )
+                lastRawBody = raw
+                return Triple(code, msg, raw)
+            }
+
             onStageChange("Сохранение заявки...")
             // Stage 1: Full PUT (typed numeric JSON for int/combo custom fields)
             val stage1Payload = buildTaskUpdateJsonObject(
@@ -3151,8 +3234,10 @@ class IntraRepository(
                 Log.d("IntraSave", "Stage1 PUT succeeded task=$taskId")
                 return
             }
-            var lastCode = putResp.code()
-            var lastMsg = parseErrorMessage(putResp, stage = "PUT api/task/$taskId", sentKeys = stage1Payload.keys)
+            var (lastCode, lastMsg, raw1) = captureError(putResp, "PUT api/task/$taskId", stage1Payload.keys)
+            stage1ErrorMsg = lastMsg
+            stage1RawBody = raw1
+            stagesTrace += "S1:$lastCode"
             Log.w("IntraSave", "Stage1 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
 
             // Stage 2: String / combo-name fallback for custom fields on 400/403/500
@@ -3175,8 +3260,10 @@ class IntraRepository(
                         Log.d("IntraSave", "Stage2 PUT succeeded task=$taskId")
                         return
                     }
-                    lastCode = putResp.code()
-                    lastMsg = parseErrorMessage(putResp, stage = "PUT api/task/$taskId (имена полей)", sentKeys = stage2Payload.keys)
+                    val e2 = captureError(putResp, "PUT api/task/$taskId (имена полей)", stage2Payload.keys)
+                    lastCode = e2.first
+                    lastMsg = e2.second
+                    stagesTrace += "S2:$lastCode"
                     Log.w("IntraSave", "Stage2 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                 }
             }
@@ -3196,12 +3283,14 @@ class IntraRepository(
                     bestEffortPutCustomFieldsOnly()
                     return
                 }
-                lastCode = coreResp.code()
-                lastMsg = parseErrorMessage(coreResp, stage = "PUT api/task/$taskId (без доп. полей)", sentKeys = corePayload.keys)
+                val e3 = captureError(coreResp, "PUT api/task/$taskId (без доп. полей)", corePayload.keys)
+                lastCode = e3.first
+                lastMsg = e3.second
+                stagesTrace += "S3:$lastCode"
                 Log.w("IntraSave", "Stage3 core PUT failed task=$taskId code=$lastCode msg=$lastMsg")
             }
 
-            // Stage 4: Automatic intermediate workflow transition (e.g. Направлен СИ -> В работе -> Починил)
+            // Stage 4: Automatic intermediate workflow transition (safe statuses only: В работе / Направлен СИ / Доведена до СП)
             if (lastCode in retryableServerCodes && newStatusId != null && corePayload.isNotEmpty()) {
                 val (hopOk, hopCode, hopMsg) = tryWithWorkflowHops(corePayload, "PUT api/task/$taskId (переход статуса)")
                 if (hopOk) {
@@ -3212,6 +3301,7 @@ class IntraRepository(
                 if (hopCode != null && hopMsg != null) {
                     lastCode = hopCode
                     lastMsg = hopMsg
+                    stagesTrace += "S4:$hopCode"
                 }
             }
 
@@ -3226,46 +3316,130 @@ class IntraRepository(
                 val attachResp = api.updateTask(taskId = taskId, body = attachPayload.toJsonRequestBody())
                 if (attachResp.isSuccessful) {
                     attachResp.body()?.close()
+                    attachedFilesSaved = true
+                    stagesTrace += "S5a:200"
                     onStageChange("Обновление статуса...")
-                    val statusPayload = buildTaskUpdateJsonObject(
-                        statusId = newStatusId,
-                        fileTokens = null,
-                        comment = null
-                    )
-                    val statusResp = api.updateTask(taskId = taskId, body = statusPayload.toJsonRequestBody())
-                    if (statusResp.isSuccessful) {
-                        statusResp.body()?.close()
-                        Log.d("IntraSave", "Stage5 split PUT succeeded task=$taskId")
-                        bestEffortPutCustomFieldsOnly()
-                        return
+                    val statusFallbackComment = "Статус обновлён после прикрепления документов"
+                    var statusApplied = false
+                    if (customFields.isNotEmpty()) {
+                        val statusWithCfPayload = buildTaskUpdateJsonObject(
+                            statusId = newStatusId,
+                            fileTokens = null,
+                            comment = statusFallbackComment,
+                            customFields = customFields,
+                            numericFieldKeys = numericCustomFieldKeys
+                        )
+                        val statusWithCfResp = api.updateTask(taskId = taskId, body = statusWithCfPayload.toJsonRequestBody())
+                        if (statusWithCfResp.isSuccessful) {
+                            statusWithCfResp.body()?.close()
+                            Log.d("IntraSave", "Stage5b status+CF PUT succeeded task=$taskId")
+                            statusApplied = true
+                        } else {
+                            val e5bCf = captureError(statusWithCfResp, "PUT api/task/$taskId (смена статуса + поля)", statusWithCfPayload.keys)
+                            lastCode = e5bCf.first
+                            lastMsg = e5bCf.second
+                            stagesTrace += "S5bCf:$lastCode"
+                            Log.w("IntraSave", "Stage5b status+CF PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                        }
                     }
-                    lastCode = statusResp.code()
-                    lastMsg = parseErrorMessage(statusResp, stage = "PUT api/task/$taskId (смена статуса)", sentKeys = statusPayload.keys)
-                    Log.w("IntraSave", "Stage5 status PUT failed task=$taskId code=$lastCode msg=$lastMsg")
-                    if (lastCode in retryableServerCodes) {
-                        val (hopOk2, hopCode2, hopMsg2) = tryWithWorkflowHops(statusPayload, "PUT api/task/$taskId (переход + статус)")
-                        if (hopOk2) {
+                    if (!statusApplied) {
+                        val statusPayload = buildTaskUpdateJsonObject(
+                            statusId = newStatusId,
+                            fileTokens = null,
+                            comment = statusFallbackComment
+                        )
+                        val statusResp = api.updateTask(taskId = taskId, body = statusPayload.toJsonRequestBody())
+                        if (statusResp.isSuccessful) {
+                            statusResp.body()?.close()
+                            Log.d("IntraSave", "Stage5b split PUT succeeded task=$taskId")
                             bestEffortPutCustomFieldsOnly()
                             return
                         }
-                        if (hopCode2 != null && hopMsg2 != null) {
-                            lastCode = hopCode2
-                            lastMsg = hopMsg2
+                        val e5b = captureError(statusResp, "PUT api/task/$taskId (смена статуса)", statusPayload.keys)
+                        lastCode = e5b.first
+                        lastMsg = e5b.second
+                        stagesTrace += "S5b:$lastCode"
+                        Log.w("IntraSave", "Stage5b status PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                        if (lastCode in retryableServerCodes) {
+                            val (hopOk2, hopCode2, hopMsg2) = tryWithWorkflowHops(statusPayload, "PUT api/task/$taskId (переход + статус)")
+                            if (hopOk2) {
+                                bestEffortPutCustomFieldsOnly()
+                                return
+                            }
+                            if (hopCode2 != null && hopMsg2 != null) {
+                                lastCode = hopCode2
+                                lastMsg = hopMsg2
+                                stagesTrace += "S5h:$hopCode2"
+                            }
                         }
+                    } else {
+                        return
                     }
                 } else {
-                    lastCode = attachResp.code()
-                    lastMsg = parseErrorMessage(attachResp, stage = "PUT api/task/$taskId (вложения)", sentKeys = attachPayload.keys)
-                    Log.w("IntraSave", "Stage5 attach PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                    val e5a = captureError(attachResp, "PUT api/task/$taskId (вложения)", attachPayload.keys)
+                    lastCode = e5a.first
+                    lastMsg = e5a.second
+                    stagesTrace += "S5a:$lastCode"
+                    Log.w("IntraSave", "Stage5a attach PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                 }
             }
 
-            throw IntraHttpException(lastCode, lastMsg)
+            val cachedDetail = detailCache[taskId]
+            val currentStatusId = cachedDetail?.statusId
+            val currentStatusLabel = cachedDetail?.statusName?.ifBlank { "ID ${currentStatusId ?: "?"}" }
+                ?: "ID ${currentStatusId ?: "?"}"
+            val freshTransitions = fetchFreshTransitions(currentStatusId).ifEmpty {
+                cachedDetail?.availableTransitions.orEmpty()
+            }
+            val allowedTransitionsSummary = freshTransitions.joinToString(", ") { "${it.name}(${it.id})" }
+            val allowedNames = freshTransitions.joinToString(", ") { it.name }
+            val targetName = newStatusId?.let { statusesById[it]?.name }?.takeIf { it.isNotBlank() } ?: ""
+            val targetInAllowed = newStatusId != null && freshTransitions.any { it.id == newStatusId }
+
+            val combinedMsg = buildString {
+                if (attachedFilesSaved) {
+                    append("Документы прикреплены (${photos.size}), но сервер не сменил статус: ")
+                }
+                append(lastMsg)
+                if (!stage1ErrorMsg.isNullOrBlank() && stage1ErrorMsg != lastMsg) {
+                    val shortS1 = stage1ErrorMsg.take(260)
+                    append(" | Первый ответ: ")
+                    append(shortS1)
+                }
+                if (newStatusId != null && !targetInAllowed && allowedNames.isNotEmpty()) {
+                    append(". Доступные переходы в Интре: ")
+                    append(allowedNames)
+                }
+            }
+
+            val diagMap = LinkedHashMap<String, String>().apply {
+                put("taskId", taskId.toString())
+                put("currentStatus", "$currentStatusLabel (${currentStatusId ?: "?"})")
+                put("targetStatus", "${targetName.ifBlank { "?" }} (${newStatusId ?: "?"})")
+                put("toStatuses", allowedTransitionsSummary.take(450))
+                put("httpCode", lastCode.toString())
+                put("photosCount", photos.size.toString())
+                put("attachedSaved", attachedFilesSaved.toString())
+                put("customFieldKeys", customFields.keys.joinToString(",").take(250))
+                put("stagesTrace", stagesTrace.joinToString("->").take(250))
+                put("stage1Error", stage1ErrorMsg.orEmpty().take(450))
+                put("rawBody", (lastRawBody.ifBlank { stage1RawBody.orEmpty() }).take(450))
+            }
+
+            if (attachedFilesSaved) {
+                throw PartialAttachmentSaveException(
+                    attachedCount = photos.size,
+                    httpCode = lastCode,
+                    message = combinedMsg,
+                    diagnostics = diagMap
+                )
+            }
+            throw IntraHttpException(lastCode, combinedMsg, diagnostics = diagMap)
         }
 
         runResilientPut()
         if (newStatusId != null) {
-            verifyAndEnsureTargetStatus(newStatusId)
+            verifyAndEnsureTargetStatus(newStatusId, attachedPhotosCount = if (attachedFilesSaved) photos.size else 0)
         }
     }
 
@@ -3893,8 +4067,33 @@ class IntraRepository(
             return normalizeStatusKey(statusName) in ALLOWED_LIST_STATUS_NAMES
         }
 
+        val SAFE_INTERMEDIATE_HOP_STATUS_NAMES = setOf(
+            "в работе",
+            "направлен си",
+            "доведена до сп"
+        )
+
+        private val FORBIDDEN_HOP_STATUS_SUBSTRINGS = listOf(
+            "отклонен",
+            "закрыт",
+            "ожидан",
+            "подмен",
+            "эскал",
+            "отмен",
+            "доработк",
+            "сервис печати",
+            "спв"
+        )
+
         fun isDirectRepairedEligibleStatus(statusName: String?): Boolean {
             return normalizeStatusKey(statusName) in DIRECT_REPAIRED_ELIGIBLE_STATUS_NAMES
+        }
+
+        fun isSafeIntermediateHopStatus(statusName: String?): Boolean {
+            val key = normalizeStatusKey(statusName)
+            if (key.isEmpty()) return false
+            if (FORBIDDEN_HOP_STATUS_SUBSTRINGS.any { key.contains(it) }) return false
+            return key in SAFE_INTERMEDIATE_HOP_STATUS_NAMES
         }
 
         fun prioritizeTransitions(
@@ -4004,19 +4203,32 @@ class IntraRepository(
             sentKeys: Collection<String> = emptyList(),
             json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
         ): String {
-            val parts = LinkedHashSet<String>()
+            val genericBoilerplate = setOf(
+                "произошла одна или несколько ошибок.",
+                "произошла одна или несколько ошибок",
+                "не удалось обновить заявку. причина: произошла одна или несколько ошибок.",
+                "не удалось обновить заявку. причина: произошла одна или несколько ошибок"
+            )
+            val skippedSensitiveKeys = Regex("(stack|trace|pass|auth|token|secret|cookie)", RegexOption.IGNORE_CASE)
+            val specificParts = LinkedHashSet<String>()
+            val genericParts = LinkedHashSet<String>()
             val bodyTrimmed = rawBody?.trim().orEmpty()
+
+            fun addPart(raw: String?) {
+                val s = raw?.trim().orEmpty()
+                if (s.isEmpty() || s.equals("null", ignoreCase = true)) return
+                if (s.lowercase() in genericBoilerplate) {
+                    genericParts += s
+                } else {
+                    specificParts += s
+                }
+            }
 
             fun collectFromJson(el: JsonElement?, depth: Int) {
                 if (el == null || depth > 5) return
                 when (el) {
                     is JsonPrimitive -> {
-                        if (el !is JsonNull) {
-                            val s = el.content.trim()
-                            if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) {
-                                parts += s
-                            }
-                        }
+                        if (el !is JsonNull) addPart(el.content)
                     }
                     is JsonArray -> {
                         el.forEach { collectFromJson(it, depth + 1) }
@@ -4034,10 +4246,7 @@ class IntraRepository(
                         for (k in priorityKeys) {
                             val v = el[k]
                             if (v is JsonPrimitive && v !is JsonNull) {
-                                val s = v.content.trim()
-                                if (s.isNotEmpty() && !s.equals("null", ignoreCase = true)) {
-                                    parts += s
-                                }
+                                addPart(v.content)
                             }
                         }
                         val msObj = (el["ModelState"] ?: el["modelState"]) as? JsonObject
@@ -4055,15 +4264,37 @@ class IntraRepository(
                             }
                             if (fieldMsgs.isNotEmpty()) {
                                 val cleanField = field.removePrefix("model.").trim()
-                                parts += if (cleanField.isNotEmpty()) {
-                                    "$cleanField: ${fieldMsgs.joinToString("; ")}"
-                                } else {
-                                    fieldMsgs.joinToString("; ")
-                                }
+                                addPart(
+                                    if (cleanField.isNotEmpty()) {
+                                        "$cleanField: ${fieldMsgs.joinToString("; ")}"
+                                    } else {
+                                        fieldMsgs.joinToString("; ")
+                                    }
+                                )
                             }
                         }
                         val errsEl = el["Errors"] ?: el["errors"]
                         if (errsEl != null) collectFromJson(errsEl, depth + 1)
+
+                        val valErrsEl = el["ValidationErrors"] ?: el["validationErrors"]
+                        if (valErrsEl != null) collectFromJson(valErrsEl, depth + 1)
+
+                        val dataEl = el["Data"] ?: el["data"]
+                        if (dataEl is JsonObject) {
+                            dataEl.entries.forEach { (dk, dv) ->
+                                if (skippedSensitiveKeys.containsMatchIn(dk)) return@forEach
+                                when (dv) {
+                                    is JsonPrimitive -> if (dv !is JsonNull) {
+                                        val s = dv.content.trim()
+                                        if (s.isNotEmpty()) addPart("$dk: $s")
+                                    }
+                                    is JsonArray, is JsonObject -> collectFromJson(dv, depth + 1)
+                                    else -> {}
+                                }
+                            }
+                        } else if (dataEl is JsonArray || dataEl is JsonPrimitive) {
+                            collectFromJson(dataEl, depth + 1)
+                        }
 
                         val innerArr = (el["InnerExceptions"] ?: el["innerExceptions"]) as? JsonArray
                         innerArr?.forEach { collectFromJson(it, depth + 1) }
@@ -4080,7 +4311,7 @@ class IntraRepository(
                     collectFromJson(parsed, 0)
                 } else {
                     val plain = DateAndTextFormatter.cleanHtmlText(bodyTrimmed).take(280).trim()
-                    if (plain.isNotEmpty()) parts += plain
+                    if (plain.isNotEmpty()) addPart(plain)
                 }
             }
 
@@ -4092,8 +4323,9 @@ class IntraRepository(
                 else -> "Ошибка сервера"
             }
 
-            val bodySummary = if (parts.isNotEmpty()) {
-                parts.joinToString(" | ")
+            val effectiveParts = if (specificParts.isNotEmpty()) specificParts else genericParts
+            val bodySummary = if (effectiveParts.isNotEmpty()) {
+                effectiveParts.joinToString(" | ")
             } else {
                 baseFallback
             }
@@ -4107,6 +4339,7 @@ class IntraRepository(
         }
 
         fun isRecoverableOutboxFailure(t: Throwable, httpCode: Int? = (t as? IntraHttpException)?.httpCode): Boolean {
+            if (t is PartialAttachmentSaveException) return false
             if (httpCode != null) {
                 return httpCode in setOf(408, 429, 502, 503, 504)
             }

@@ -31,6 +31,7 @@ import {
   hasIncompletePartRows,
   isAllowedListStatusName,
   isDirectRepairedEligibleStatus,
+  isSafeIntermediateHopStatus,
   isPartRowBlank,
   isPartRowComplete,
   isPartRowIncomplete,
@@ -261,9 +262,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.13.3'));
+  assert.ok(indexHtml.includes('?v=2.13.4'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.13.3"));
+  assert.ok(swJs.includes("'intra-pwa-2.13.4"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1208,4 +1209,43 @@ test('2.13.3 strict OCR fallback priority TEST_LIST -> CONFIG_LIST -> AVR, varia
   });
   assert.equal(reused.bwCounter?.value, '81905');
   assert.equal(reused.bwCounter?.source, 'template_anchor');
+});
+
+test('2.13.4 save diagnostics, ValidationErrors/Data parsing, and safe intermediate workflow hops', () => {
+  const rich = formatDetailedApiError(
+    400,
+    JSON.stringify({
+      Message: 'Не удалось обновить заявку. Причина: Произошла одна или несколько ошибок.',
+      ValidationErrors: ['Не заполнено поле Счётчик'],
+      Data: { Field4024: 'Пустое значение', AuthToken: 'secret-skip', StackTrace: 'trace-skip' }
+    }),
+    { stage: 'основное сохранение', sentKeys: ['StatusId', 'Comment'] }
+  );
+  assert.ok(rich.includes('HTTP 400'));
+  assert.ok(rich.includes('Не заполнено поле Счётчик'));
+  assert.ok(rich.includes('Field4024: Пустое значение'));
+  assert.ok(!rich.includes('secret-skip'));
+  assert.ok(!rich.includes('trace-skip'));
+  assert.ok(!rich.includes('Произошла одна или несколько ошибок.'));
+
+  const genericOnly = formatDetailedApiError(
+    400,
+    JSON.stringify({ Message: 'Произошла одна или несколько ошибок.' }),
+    { stage: 'отдельная смена статуса', sentKeys: ['StatusId'] }
+  );
+  assert.ok(genericOnly.includes('Произошла одна или несколько ошибок.'));
+
+  assert.equal(isSafeIntermediateHopStatus('В работе'), true);
+  assert.equal(isSafeIntermediateHopStatus(' направлен си '), true);
+  assert.equal(isSafeIntermediateHopStatus('Доведена до СП'), true);
+
+  assert.equal(isSafeIntermediateHopStatus('Отклонена'), false);
+  assert.equal(isSafeIntermediateHopStatus('Закрыта'), false);
+  assert.equal(isSafeIntermediateHopStatus('Требуется подмена'), false);
+  assert.equal(isSafeIntermediateHopStatus('Ожидание Согаз'), false);
+  assert.equal(isSafeIntermediateHopStatus('Эскалировано УСП'), false);
+  assert.equal(isSafeIntermediateHopStatus('Сервис печати восстановлен'), false);
+  assert.equal(isSafeIntermediateHopStatus('Доработка ОК'), false);
+  assert.equal(isSafeIntermediateHopStatus('СПВ'), false);
+  assert.equal(isSafeIntermediateHopStatus(''), false);
 });

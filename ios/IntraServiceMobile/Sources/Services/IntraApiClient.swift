@@ -7,6 +7,7 @@ enum IntraApiError: LocalizedError {
     case unauthorized(String)
     case vpnBlocked(String)
     case http(Int, String)
+    case partialAttachmentSave(attachedCount: Int, httpCode: Int?, message: String)
     case network(String)
     case invalidPayload(String)
 
@@ -15,6 +16,7 @@ enum IntraApiError: LocalizedError {
         case .unauthorized(let msg),
              .vpnBlocked(let msg),
              .http(_, let msg),
+             .partialAttachmentSave(_, _, let msg),
              .network(let msg),
              .invalidPayload(let msg):
             return msg
@@ -30,6 +32,7 @@ enum IntraApiError: LocalizedError {
         switch self {
         case .network, .vpnBlocked: return true
         case .http(let code, _): return code == 408 || code == 429 || code == 502 || code == 503 || code == 504
+        case .partialAttachmentSave: return false
         default: return false
         }
     }

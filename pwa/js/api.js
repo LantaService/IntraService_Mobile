@@ -31,6 +31,7 @@ import {
   formatLocalDateTime,
   isAllowedListStatusName,
   isDirectRepairedEligibleStatus,
+  isSafeIntermediateHopStatus,
   isOverdueDate,
   isRejectedStatusName,
   isVpnBlockedHttpStatus,
@@ -1714,7 +1715,7 @@ export class IntraRepository {
     }
   }
 
-  async _verifyAndEnsureTargetStatus(taskId, targetStatusId) {
+  async _verifyAndEnsureTargetStatus(taskId, targetStatusId, { attachedPhotosCount = 0, customFieldKeys = [], stage1Error = '', noAccess = false } = {}) {
     const isAtTarget = (detail) => {
       if (!detail) return true;
       if (Number(detail.statusId) === Number(targetStatusId)) return true;
@@ -1724,11 +1725,10 @@ export class IntraRepository {
     const initialDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
     if (isAtTarget(initialDetail)) return;
 
-    const statusObj = this.statusesById.get(targetStatusId);
     const statusOnlyBody = this._buildTaskUpdateBody({
       newStatusId: targetStatusId,
       fileTokens: null,
-      commentText: statusObj?.IsCommentRequired ? 'Статус обновлён на «Починил»' : null
+      commentText: 'Статус обновлён на «Починил»'
     });
     await this._sendTaskPutStage(taskId, 'проверка смены статуса', statusOnlyBody).catch(() => null);
 
@@ -1740,8 +1740,7 @@ export class IntraRepository {
     const triedIds = new Set();
     for (let hop = 0; hop < 2; hop += 1) {
       const prioritized = prioritizeStatusTransitions(transitions);
-      const step = prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id) && isDirectRepairedEligibleStatus(s.Name)) ||
-        prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id));
+      const step = prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id) && isSafeIntermediateHopStatus(s.Name));
       if (!step) break;
       triedIds.add(step.Id);
       try {
@@ -1763,10 +1762,29 @@ export class IntraRepository {
     }
     const finalDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => currentDetail);
     if (isAtTarget(finalDetail)) return;
-    const availNames = (finalDetail?.availableTransitions || []).map((t) => t.Name).filter(Boolean).join(', ');
-    throw new IntraApiError(
-      `Данные сохранены, но сервер оставил заявку в статусе «${finalDetail?.statusName || '?'}» вместо «Починил»${availNames ? `. Доступные переходы: ${availNames}` : ''}`
-    );
+    const availList = (finalDetail?.availableTransitions || []);
+    const availNames = availList.map((t) => t.Name).filter(Boolean).join(', ');
+    const targetName = this.statusesById.get(targetStatusId)?.Name || 'Починил';
+    const msg = attachedPhotosCount > 0
+      ? `Документы прикреплены (${attachedPhotosCount}), но сервер оставил заявку в статусе «${finalDetail?.statusName || '?'}» вместо «${targetName}»${availNames ? `. Доступные переходы в Интре: ${availNames}` : ''}`
+      : `Данные сохранены, но сервер оставил заявку в статусе «${finalDetail?.statusName || '?'}» вместо «${targetName}»${availNames ? `. Доступные переходы: ${availNames}` : ''}`;
+    const err = new IntraApiError(msg);
+    err.attachedFilesSaved = attachedPhotosCount > 0;
+    err.attachedCount = attachedPhotosCount;
+    err.saveDiagnostics = {
+      currentStatus: `${finalDetail?.statusName || '?'} (${finalDetail?.statusId ?? '?'})`,
+      targetStatus: `${targetName} (${targetStatusId})`,
+      toStatuses: availList.map((t) => `${t.Name}(${t.Id})`).join(', ').slice(0, 450),
+      httpCode: '',
+      photosCount: String(attachedPhotosCount),
+      attachedSaved: String(attachedPhotosCount > 0),
+      noAccess: String(Boolean(noAccess)),
+      customFieldKeys: customFieldKeys.join(',').slice(0, 250),
+      stagesTrace: 'verify_status_unchanged',
+      stage1Error: String(stage1Error || '').slice(0, 450),
+      rawBody: ''
+    };
+    throw err;
   }
 
   async _uploadFilesAndPutTask({
@@ -1776,6 +1794,8 @@ export class IntraRepository {
     photos,
     availableTransitions = [],
     currentStatusId = null,
+    currentStatusName = '',
+    noAccess = false,
     customFields = {},
     customFieldFallbackNames = {},
     numericFieldKeys = [],
@@ -1813,6 +1833,76 @@ export class IntraRepository {
     const customEntries = Object.entries(customFields || {}).filter(([k, v]) => k && v != null && String(v).trim());
     const hasCustomFields = customEntries.length > 0;
     const retryableHttp = new Set([400, 403, 500]);
+    const stagesTrace = [];
+    let stage1Attempt = null;
+    let stage1ErrorText = '';
+    let attachedFilesSaved = false;
+
+    const trySafeHops = async ({ statusOnlyComment = null, tryFullAndCore = true, fullBody = null, coreComment = null, stagePrefix = 'после промежуточного статуса' }) => {
+      if (newStatusId == null) return { ok: false, attempt: null };
+      let curStatusId = currentStatusId;
+      let transitions = Array.isArray(availableTransitions) ? availableTransitions : [];
+      if (transitions.length === 0) {
+        const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
+        transitions = freshDetail?.availableTransitions || [];
+        if (curStatusId == null) curStatusId = freshDetail?.statusId ?? null;
+      }
+      if (transitions.length === 0) return { ok: false, attempt: null };
+      const triedIds = new Set();
+      let lastHopAttempt = null;
+      for (let hop = 0; hop < 2; hop += 1) {
+        const prioritized = prioritizeStatusTransitions(transitions);
+        const step = prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id) && isSafeIntermediateHopStatus(s.Name));
+        if (!step) break;
+        triedIds.add(step.Id);
+        try {
+          await this.transitionTicketStatus(taskId, step.Id);
+          if (tryFullAndCore && fullBody) {
+            const hopFull = await this._sendTaskPutStage(
+              taskId,
+              `${stagePrefix} (${step.Name || step.Id})`,
+              fullBody
+            );
+            if (hopFull.ok) return { ok: true, attempt: hopFull };
+            lastHopAttempt = hopFull;
+            stagesTrace.push(`H${hop}:${hopFull.status}`);
+            if (hasCustomFields && retryableHttp.has(hopFull.status)) {
+              const hopCore = await this._sendTaskPutStage(
+                taskId,
+                `без доп. полей после статуса (${step.Name || step.Id})`,
+                this._buildTaskUpdateBody({ newStatusId, fileTokens, commentText: coreComment })
+              );
+              if (hopCore.ok) {
+                await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
+                return { ok: true, attempt: hopCore };
+              }
+              lastHopAttempt = hopCore;
+              stagesTrace.push(`HC${hop}:${hopCore.status}`);
+            }
+          } else {
+            const hopStatus = await this._sendTaskPutStage(
+              taskId,
+              `${stagePrefix} (${step.Name || step.Id})`,
+              this._buildTaskUpdateBody({
+                newStatusId,
+                fileTokens: null,
+                commentText: statusOnlyComment
+              })
+            );
+            if (hopStatus.ok) return { ok: true, attempt: hopStatus };
+            lastHopAttempt = hopStatus;
+            stagesTrace.push(`HS${hop}:${hopStatus.status}`);
+          }
+          if (!retryableHttp.has(lastHopAttempt.status) || hop === 1) break;
+          curStatusId = step.Id;
+          const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
+          transitions = freshDetail?.availableTransitions || [];
+        } catch {
+          break;
+        }
+      }
+      return { ok: false, attempt: lastHopAttempt };
+    };
 
     const runResilientPut = async () => {
       const fullBody = this._buildTaskUpdateBody({
@@ -1824,6 +1914,12 @@ export class IntraRepository {
       });
       let lastAttempt = await this._sendTaskPutStage(taskId, 'основное сохранение', fullBody);
       if (lastAttempt.ok) return;
+      stage1Attempt = lastAttempt;
+      stage1ErrorText = formatDetailedApiError(lastAttempt.status, lastAttempt.rawText, {
+        stage: lastAttempt.stage,
+        sentKeys: lastAttempt.sentKeys
+      });
+      stagesTrace.push(`S1:${lastAttempt.status}`);
 
       // Stage 1: combo display name fallback on HTTP 400
       if (lastAttempt.status === 400 && customFieldFallbackNames && Object.keys(customFieldFallbackNames).length > 0) {
@@ -1849,6 +1945,7 @@ export class IntraRepository {
           );
           if (altAttempt.ok) return;
           lastAttempt = altAttempt;
+          stagesTrace.push(`S1b:${altAttempt.status}`);
         }
       }
 
@@ -1865,56 +1962,19 @@ export class IntraRepository {
           return;
         }
         lastAttempt = coreAttempt;
+        stagesTrace.push(`S2:${coreAttempt.status}`);
       }
 
-      // Stage 3: intermediate workflow transitions when server rejects direct status change
+      // Stage 3: safe intermediate workflow transitions when server rejects direct status change
       if (newStatusId != null && retryableHttp.has(lastAttempt.status)) {
-        let curStatusId = currentStatusId;
-        let transitions = Array.isArray(availableTransitions) ? availableTransitions : [];
-        if (transitions.length === 0) {
-          const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
-          transitions = freshDetail?.availableTransitions || [];
-          if (curStatusId == null) curStatusId = freshDetail?.statusId ?? null;
-        }
-        if (transitions.length > 0) {
-          const triedIds = new Set();
-          for (let hop = 0; hop < 2; hop += 1) {
-            const prioritized = prioritizeStatusTransitions(transitions);
-            const step = prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id) && isDirectRepairedEligibleStatus(s.Name)) ||
-              prioritized.find((s) => s.Id !== curStatusId && !triedIds.has(s.Id));
-            if (!step) break;
-            triedIds.add(step.Id);
-            try {
-              await this.transitionTicketStatus(taskId, step.Id);
-              const hopFull = await this._sendTaskPutStage(
-                taskId,
-                `после промежуточного статуса (${step.Name || step.Id})`,
-                fullBody
-              );
-              if (hopFull.ok) return;
-              lastAttempt = hopFull;
-
-              if (hasCustomFields && retryableHttp.has(hopFull.status)) {
-                const hopCore = await this._sendTaskPutStage(
-                  taskId,
-                  `без доп. полей после статуса (${step.Name || step.Id})`,
-                  this._buildTaskUpdateBody({ newStatusId, fileTokens, commentText: coreComment })
-                );
-                if (hopCore.ok) {
-                  await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
-                  return;
-                }
-                lastAttempt = hopCore;
-              }
-              if (!retryableHttp.has(lastAttempt.status) || hop === 1) break;
-              curStatusId = step.Id;
-              const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
-              transitions = freshDetail?.availableTransitions || [];
-            } catch {
-              break;
-            }
-          }
-        }
+        const hopRes = await trySafeHops({
+          tryFullAndCore: true,
+          fullBody,
+          coreComment,
+          stagePrefix: 'после промежуточного статуса'
+        });
+        if (hopRes.ok) return;
+        if (hopRes.attempt) lastAttempt = hopRes.attempt;
       }
 
       // Stage 4: split files+comment PUT from StatusId PUT
@@ -1925,40 +1985,125 @@ export class IntraRepository {
           this._buildTaskUpdateBody({ newStatusId: null, fileTokens, commentText: coreComment || commentText })
         );
         if (filesAttempt.ok) {
-          const statusAttempt = await this._sendTaskPutStage(
-            taskId,
-            'отдельная смена статуса',
-            this._buildTaskUpdateBody({
-              newStatusId,
-              fileTokens: null,
-              commentText: 'Статус обновлён после прикрепления документов'
-            })
-          );
-          if (statusAttempt.ok) {
-            if (hasCustomFields) {
-              await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
+          attachedFilesSaved = true;
+          stagesTrace.push('S4a:200');
+          const statusFallbackComment = 'Статус обновлён после прикрепления документов';
+          let statusApplied = false;
+          if (hasCustomFields) {
+            const stCfAttempt = await this._sendTaskPutStage(
+              taskId,
+              'отдельная смена статуса + поля',
+              this._buildTaskUpdateBody({
+                newStatusId,
+                fileTokens: null,
+                commentText: statusFallbackComment,
+                customFields,
+                numericFieldKeys
+              })
+            );
+            if (stCfAttempt.ok) {
+              statusApplied = true;
+              return;
             }
-            return;
+            lastAttempt = stCfAttempt;
+            stagesTrace.push(`S4bCf:${stCfAttempt.status}`);
           }
-          lastAttempt = statusAttempt;
+          if (!statusApplied) {
+            const statusAttempt = await this._sendTaskPutStage(
+              taskId,
+              'отдельная смена статуса',
+              this._buildTaskUpdateBody({
+                newStatusId,
+                fileTokens: null,
+                commentText: statusFallbackComment
+              })
+            );
+            if (statusAttempt.ok) {
+              if (hasCustomFields) {
+                await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
+              }
+              return;
+            }
+            lastAttempt = statusAttempt;
+            stagesTrace.push(`S4b:${statusAttempt.status}`);
+            if (retryableHttp.has(statusAttempt.status)) {
+              const hopRes2 = await trySafeHops({
+                statusOnlyComment: statusFallbackComment,
+                tryFullAndCore: false,
+                stagePrefix: 'переход + отдельная смена статуса'
+              });
+              if (hopRes2.ok) {
+                if (hasCustomFields) {
+                  await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
+                }
+                return;
+              }
+              if (hopRes2.attempt) lastAttempt = hopRes2.attempt;
+            }
+          }
         } else {
           lastAttempt = filesAttempt;
+          stagesTrace.push(`S4a:${filesAttempt.status}`);
         }
       }
 
-      const isRecoverable = [408, 429, 502, 503, 504].includes(lastAttempt.status);
-      throw new IntraApiError(
-        formatDetailedApiError(lastAttempt.status, lastAttempt.rawText, {
-          stage: lastAttempt.stage,
-          sentKeys: lastAttempt.sentKeys
-        }),
-        { status: lastAttempt.status, isNetwork: isRecoverable }
-      );
+      let freshTransitions = Array.isArray(availableTransitions) ? availableTransitions : [];
+      const freshDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
+      if (Array.isArray(freshDetail?.availableTransitions) && freshDetail.availableTransitions.length > 0) {
+        freshTransitions = freshDetail.availableTransitions;
+      }
+      const allowedSummary = freshTransitions.map((t) => `${t.Name}(${t.Id})`).join(', ');
+      const allowedNames = freshTransitions.map((t) => t.Name).filter(Boolean).join(', ');
+      const targetName = this.statusesById.get(newStatusId)?.Name || '';
+      const targetInAllowed = newStatusId != null && freshTransitions.some((t) => Number(t.Id) === Number(newStatusId));
+
+      const formattedLast = formatDetailedApiError(lastAttempt.status, lastAttempt.rawText, {
+        stage: lastAttempt.stage,
+        sentKeys: lastAttempt.sentKeys
+      });
+      let combinedMsg = attachedFilesSaved
+        ? `Документы прикреплены (${photos.length}), но сервер не сменил статус: ${formattedLast}`
+        : formattedLast;
+      if (stage1ErrorText && stage1ErrorText !== formattedLast) {
+        combinedMsg += ` | Первый ответ: ${stage1ErrorText.slice(0, 260)}`;
+      }
+      if (newStatusId != null && !targetInAllowed && allowedNames) {
+        combinedMsg += `. Доступные переходы в Интре: ${allowedNames}`;
+      }
+
+      if (attachedFilesSaved) {
+        this.detailCache.delete(Number(taskId));
+        this.detailFreshAtMs.delete(Number(taskId));
+      }
+
+      const isRecoverable = !attachedFilesSaved && [408, 429, 502, 503, 504].includes(lastAttempt.status);
+      const err = new IntraApiError(combinedMsg, { status: lastAttempt.status, isNetwork: isRecoverable });
+      err.attachedFilesSaved = attachedFilesSaved;
+      err.attachedCount = photos.length;
+      err.saveDiagnostics = {
+        currentStatus: `${currentStatusName || '?'} (${currentStatusId ?? '?'})`,
+        targetStatus: `${targetName || '?'} (${newStatusId ?? '?'})`,
+        toStatuses: allowedSummary.slice(0, 450),
+        httpCode: String(lastAttempt.status ?? ''),
+        photosCount: String(photos.length),
+        attachedSaved: String(attachedFilesSaved),
+        noAccess: String(Boolean(noAccess)),
+        customFieldKeys: Object.keys(customFields || {}).join(',').slice(0, 250),
+        stagesTrace: stagesTrace.join('->').slice(0, 250),
+        stage1Error: stage1ErrorText.slice(0, 450),
+        rawBody: String(lastAttempt.rawText || stage1Attempt?.rawText || '').slice(0, 450)
+      };
+      throw err;
     };
 
     await runResilientPut();
     if (newStatusId != null) {
-      await this._verifyAndEnsureTargetStatus(taskId, newStatusId);
+      await this._verifyAndEnsureTargetStatus(taskId, newStatusId, {
+        attachedPhotosCount: attachedFilesSaved ? photos.length : 0,
+        customFieldKeys: Object.keys(customFields || {}),
+        stage1Error: stage1ErrorText,
+        noAccess
+      });
     }
   }
 
@@ -2040,6 +2185,8 @@ export class IntraRepository {
         photos: preparedPhotos,
         availableTransitions: detail.availableTransitions || [],
         currentStatusId: detail.statusId ?? null,
+        currentStatusName: detail.statusName || '',
+        noAccess: Boolean(noAccess),
         customFields,
         customFieldFallbackNames,
         numericFieldKeys: numericCustomFieldKeys,

@@ -1680,13 +1680,34 @@ async function handleSaveTicket() {
     state.isSaving = false;
     state.savingStage = '';
     state.saveActionMessage = err.message || 'Ошибка сохранения';
+    if (err?.attachedFilesSaved) {
+      revokePendingUrls();
+      state.pendingPhotos = [];
+      if (repo.session?.userId) {
+        StorageService.removeOutboxEntry(repo.session.userId, detail.id).catch(() => null);
+      }
+      repo.loadTicketDetailFast(detail.id, { forceRefresh: true })
+        .then((fresh) => {
+          if (state.screen === 'DETAIL' && state.currentTaskId === detail.id && fresh) {
+            state.detail = fresh;
+            render();
+          }
+        })
+        .catch(() => null);
+    }
     TelemetryClient.logEvent({
       eventType: 'TICKET_SAVE_ERROR',
       level: 'error',
       login: repo.session?.login || '',
       fio: repo.session?.displayName || '',
       message: state.saveActionMessage,
-      details: { taskId: detail.id, diagnostic: err.diagnostic || '' }
+      details: {
+        taskId: detail.id,
+        httpCode: err?.status ?? '',
+        noAccess: String(Boolean(state.noAccess)),
+        ...(err?.saveDiagnostics || {}),
+        diagnostic: err?.diagnostic || ''
+      }
     });
     render();
     showToast(state.saveActionMessage, 'error');

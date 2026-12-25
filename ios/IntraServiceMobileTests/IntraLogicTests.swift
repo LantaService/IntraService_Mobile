@@ -872,4 +872,48 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(learned[0].anchorLabel, "Код счетчика")
         XCTAssertEqual(learned[0].labelRel, "LEFT")
     }
+
+    func testFormatDetailedApiErrorValidationErrorsDataAndSafeHops() {
+        let richBody = """
+        {
+          "Message": "Не удалось обновить заявку. Причина: Произошла одна или несколько ошибок.",
+          "ValidationErrors": ["Не заполнено обязательное поле Счётчик"],
+          "Data": {"Field4024": "Ожидалось число", "AuthToken": "hidden-token", "StackTrace": "skip-me"}
+        }
+        """
+        let formatted = IntraDomainLogic.formatDetailedApiError(
+            status: 400,
+            rawBody: richBody,
+            stage: "основное сохранение",
+            sentKeys: ["StatusId", "Comment"]
+        )
+        XCTAssertTrue(formatted.contains("HTTP 400"))
+        XCTAssertTrue(formatted.contains("Не заполнено обязательное поле Счётчик"))
+        XCTAssertTrue(formatted.contains("Field4024: Ожидалось число"))
+        XCTAssertFalse(formatted.contains("hidden-token"))
+        XCTAssertFalse(formatted.contains("skip-me"))
+        XCTAssertFalse(formatted.contains("Произошла одна или несколько ошибок."))
+
+        let genericOnly = IntraDomainLogic.formatDetailedApiError(
+            status: 400,
+            rawBody: "{\"Message\":\"Произошла одна или несколько ошибок.\"}",
+            stage: "отдельная смена статуса",
+            sentKeys: ["StatusId"]
+        )
+        XCTAssertTrue(genericOnly.contains("Произошла одна или несколько ошибок."))
+
+        XCTAssertTrue(IntraDomainLogic.isSafeIntermediateHopStatus("В работе"))
+        XCTAssertTrue(IntraDomainLogic.isSafeIntermediateHopStatus(" направлен си "))
+        XCTAssertTrue(IntraDomainLogic.isSafeIntermediateHopStatus("Доведена до СП"))
+
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Отклонена"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Закрыта"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Требуется подмена"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Ожидание Согаз"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Эскалировано УСП"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Сервис печати восстановлен"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("Доработка ОК"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("СПВ"))
+        XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus(""))
+    }
 }

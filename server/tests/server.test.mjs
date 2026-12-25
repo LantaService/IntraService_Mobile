@@ -635,7 +635,7 @@ test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty te
   }
 });
 
-test('2.13.3 OCR layout learning DB saves variable positions for Test-List/Config-List/AVR and ranks by model/brand', async () => {
+test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Config-List/AVR and ranks by model/brand', async () => {
   const app = await startTestServer();
   try {
     // 1. Learn Kyocera ECOSYS M2040dn TEST_LIST + CONFIG_LIST variable layouts
@@ -647,7 +647,7 @@ test('2.13.3 OCR layout learning DB saves variable positions for Test-List/Confi
         ticketId: 742332,
         printerModel: 'Kyocera ECOSYS M2040dn',
         platform: 'android',
-        appVersion: '2.13.3',
+        appVersion: '2.13.4',
         items: [
           {
             docType: 'TEST_LIST',
@@ -686,7 +686,7 @@ test('2.13.3 OCR layout learning DB saves variable positions for Test-List/Confi
         ticketId: 742400,
         printerModel: 'Kyocera ECOSYS M2040dn',
         platform: 'ios',
-        appVersion: '2.13.3',
+        appVersion: '2.13.4',
         items: [
           {
             docType: 'TEST_LIST',

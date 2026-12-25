@@ -3099,4 +3099,60 @@ class IntraLogicTest {
         assertEquals("Код счетчика", learned[0].anchorLabel)
         assertEquals("LEFT", learned[0].labelRel)
     }
+
+    @Test
+    fun formatDetailedApiErrorParsesValidationErrorsDataAndDeprioritizesBoilerplate() {
+        val withDetails = IntraRepository.formatDetailedApiError(
+            code = 400,
+            rawBody = """
+                {
+                  "Message": "Не удалось обновить заявку. Причина: Произошла одна или несколько ошибок.",
+                  "ValidationErrors": ["Поле «Счётчик» обязательно для перевода в «Починил»"],
+                  "Data": {"Field4024": "Пустое значение", "AuthToken": "secret-should-hide", "StackTrace": "trace-skip"}
+                }
+            """.trimIndent(),
+            stage = "PUT api/task/743819",
+            sentKeys = listOf("StatusId", "Comment")
+        )
+        assertTrue(withDetails.contains("HTTP 400"))
+        assertTrue(withDetails.contains("Поле «Счётчик» обязательно"))
+        assertTrue(withDetails.contains("Field4024: Пустое значение"))
+        assertFalse(withDetails.contains("secret-should-hide"))
+        assertFalse(withDetails.contains("trace-skip"))
+        assertFalse(withDetails.contains("Произошла одна или несколько ошибок."))
+
+        val onlyGeneric = IntraRepository.formatDetailedApiError(
+            code = 400,
+            rawBody = """{"Message":"Произошла одна или несколько ошибок."}""",
+            stage = "PUT api/task/743819 (смена статуса)",
+            sentKeys = listOf("StatusId")
+        )
+        assertTrue(onlyGeneric.contains("Произошла одна или несколько ошибок."))
+        assertTrue(onlyGeneric.contains("смена статуса"))
+    }
+
+    @Test
+    fun safeIntermediateHopStatusAllowsOnlySafeActiveStatesAndRejectsPartialFromOutbox() {
+        assertTrue(IntraRepository.isSafeIntermediateHopStatus("В работе"))
+        assertTrue(IntraRepository.isSafeIntermediateHopStatus("  направлен си "))
+        assertTrue(IntraRepository.isSafeIntermediateHopStatus("Доведена до СП"))
+
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Отклонена"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Закрыта"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Требуется подмена"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Ожидание Согаз"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Эскалировано УСП"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Сервис печати восстановлен"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("Доработка ОК"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus("СПВ"))
+        assertFalse(IntraRepository.isSafeIntermediateHopStatus(""))
+
+        val partial = com.lantaservice.intra.data.repository.PartialAttachmentSaveException(
+            attachedCount = 1,
+            httpCode = 400,
+            message = "Документы прикреплены (1), но сервер не сменил статус"
+        )
+        assertFalse(IntraRepository.isRecoverableOutboxFailure(partial, httpCode = 400))
+        assertFalse(IntraRepository.isRecoverableOutboxFailure(partial, httpCode = null))
+    }
 }

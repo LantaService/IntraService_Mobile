@@ -472,11 +472,20 @@ final class ManagerPortalClient {
     }
 
     // Silent fire-and-forget telemetry for engineers
-    func sendTelemetryLog(baseUrl: String, telemetryKey: String, eventType: String, level: String = "info", login: String, fio: String, message: String) async {
+    func sendTelemetryLog(
+        baseUrl: String,
+        telemetryKey: String,
+        eventType: String,
+        level: String = "info",
+        login: String,
+        fio: String,
+        message: String,
+        details: [String: String] = [:]
+    ) async {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard !base.isEmpty, let url = URL(string: "\(base)/api/telemetry/log") else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "eventType": String(eventType.prefix(64)),
             "level": String(level.prefix(24)),
             "login": String(login.prefix(120)),
@@ -488,6 +497,21 @@ final class ManagerPortalClient {
             "userAgent": "iOS \(UIDevice.current.systemVersion) (\(UIDevice.current.model))",
             "message": String(message.prefix(1000))
         ]
+        if !details.isEmpty {
+            let secretPattern = try? NSRegularExpression(pattern: "(pass|auth|token|cookie|secret)", options: [.caseInsensitive])
+            var cleanDetails: [String: String] = [:]
+            for (k, v) in details {
+                let nsKey = k as NSString
+                let range = NSRange(location: 0, length: nsKey.length)
+                if let re = secretPattern, re.firstMatch(in: k, options: [], range: range) != nil {
+                    continue
+                }
+                cleanDetails[k] = String(v.prefix(500))
+            }
+            if !cleanDetails.isEmpty {
+                payload["details"] = cleanDetails
+            }
+        }
         await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
     }
 

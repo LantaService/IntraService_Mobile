@@ -122,8 +122,33 @@ export function isAllowedListStatusName(name) {
   return ALLOWED_LIST_STATUS_NAMES.includes(normalizeStatusName(name));
 }
 
+export const SAFE_INTERMEDIATE_HOP_STATUS_NAMES = Object.freeze([
+  'в работе',
+  'направлен си',
+  'доведена до сп'
+]);
+
+const FORBIDDEN_HOP_STATUS_SUBSTRINGS = Object.freeze([
+  'отклонен',
+  'закрыт',
+  'ожидан',
+  'подмен',
+  'эскал',
+  'отмен',
+  'доработк',
+  'сервис печати',
+  'спв'
+]);
+
 export function isDirectRepairedEligibleStatus(name) {
   return DIRECT_REPAIRED_ELIGIBLE_STATUS_NAMES.includes(normalizeStatusName(name));
+}
+
+export function isSafeIntermediateHopStatus(name) {
+  const key = normalizeStatusName(name);
+  if (!key) return false;
+  if (FORBIDDEN_HOP_STATUS_SUBSTRINGS.some((sub) => key.includes(sub))) return false;
+  return SAFE_INTERMEDIATE_HOP_STATUS_NAMES.includes(key);
 }
 
 export function prioritizeStatusTransitions(transitions) {
@@ -1410,10 +1435,13 @@ export function formatDetailedApiError(status, rawBody, { stage = '', sentKeys =
   const genericBoilerplate = new Set([
     'произошла одна или несколько ошибок.',
     'произошла одна или несколько ошибок',
+    'не удалось обновить заявку. причина: произошла одна или несколько ошибок.',
+    'не удалось обновить заявку. причина: произошла одна или несколько ошибок',
     'an error has occurred.',
     'an error has occurred',
     'one or more errors occurred.'
   ]);
+  const skippedSensitiveKeys = /(stack|trace|pass|auth|token|secret|cookie)/i;
   const specificMessages = [];
   const fallbackGeneric = [];
   const pushMsg = (raw) => {
@@ -1434,8 +1462,9 @@ export function formatDetailedApiError(status, rawBody, { stage = '', sentKeys =
     if (node.error_description) pushMsg(node.error_description);
     if (node.detail) pushMsg(node.detail);
     if (node.title && node.title !== node.Message) pushMsg(node.title);
-    if (node.ModelState && typeof node.ModelState === 'object') {
-      for (const [k, v] of Object.entries(node.ModelState)) {
+    const modelState = node.ModelState || node.modelState;
+    if (modelState && typeof modelState === 'object') {
+      for (const [k, v] of Object.entries(modelState)) {
         const list = Array.isArray(v) ? v : [v];
         for (const item of list) {
           if (item != null && String(item).trim()) {
@@ -1444,19 +1473,49 @@ export function formatDetailedApiError(status, rawBody, { stage = '', sentKeys =
         }
       }
     }
-    if (Array.isArray(node.Errors)) {
-      for (const item of node.Errors) {
+    const errorsNode = node.Errors || node.errors;
+    if (Array.isArray(errorsNode)) {
+      for (const item of errorsNode) {
         if (typeof item === 'string') pushMsg(item);
         else if (item && typeof item === 'object') walkExceptionNode(item, depth + 1);
       }
-    } else if (node.Errors && typeof node.Errors === 'object') {
-      for (const [k, v] of Object.entries(node.Errors)) {
+    } else if (errorsNode && typeof errorsNode === 'object') {
+      for (const [k, v] of Object.entries(errorsNode)) {
         if (v != null && String(v).trim()) pushMsg(`${k}: ${String(v).trim()}`);
       }
     }
-    if (node.InnerException) walkExceptionNode(node.InnerException, depth + 1);
-    if (Array.isArray(node.InnerExceptions)) {
-      for (const inner of node.InnerExceptions) walkExceptionNode(inner, depth + 1);
+    const valErrors = node.ValidationErrors || node.validationErrors;
+    if (Array.isArray(valErrors)) {
+      for (const item of valErrors) {
+        if (typeof item === 'string') pushMsg(item);
+        else if (item && typeof item === 'object') walkExceptionNode(item, depth + 1);
+      }
+    } else if (valErrors && typeof valErrors === 'object') {
+      walkExceptionNode(valErrors, depth + 1);
+    }
+    const dataNode = node.Data !== undefined ? node.Data : node.data;
+    if (dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode)) {
+      for (const [dk, dv] of Object.entries(dataNode)) {
+        if (skippedSensitiveKeys.test(dk)) continue;
+        if (dv != null && typeof dv === 'object') {
+          walkExceptionNode(dv, depth + 1);
+        } else if (dv != null && String(dv).trim()) {
+          pushMsg(`${dk}: ${String(dv).trim()}`);
+        }
+      }
+    } else if (Array.isArray(dataNode)) {
+      for (const item of dataNode) {
+        if (typeof item === 'string') pushMsg(item);
+        else if (item && typeof item === 'object') walkExceptionNode(item, depth + 1);
+      }
+    } else if (typeof dataNode === 'string' && dataNode.trim()) {
+      pushMsg(dataNode);
+    }
+    const inner = node.InnerException || node.innerException;
+    if (inner) walkExceptionNode(inner, depth + 1);
+    const inners = node.InnerExceptions || node.innerExceptions;
+    if (Array.isArray(inners)) {
+      for (const item of inners) walkExceptionNode(item, depth + 1);
     }
   };
 
