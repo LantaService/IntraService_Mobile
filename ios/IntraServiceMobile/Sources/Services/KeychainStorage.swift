@@ -15,7 +15,15 @@ enum KeychainStorage {
     }
 
     static func saveRememberedCreds(_ creds: RememberedCreds) {
+        if !creds.rememberMe {
+            deleteItem(account: credsKey)
+            return
+        }
         saveCodable(creds, account: credsKey)
+    }
+
+    static func clearRememberedCreds() {
+        deleteItem(account: credsKey)
     }
 
     static func loadRememberedCreds() -> RememberedCreds? {
@@ -31,12 +39,7 @@ enum KeychainStorage {
     }
 
     static func clearSession() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: sessionKey
-        ]
-        SecItemDelete(query as CFDictionary)
+        deleteItem(account: sessionKey)
     }
 
     static func savePortalBaseUrl(_ url: String) {
@@ -50,11 +53,62 @@ enum KeychainStorage {
     }
 
     static func saveTelemetryKey(_ key: String) {
-        UserDefaults.standard.set(key.trimmingCharacters(in: .whitespacesAndNewlines), forKey: telemetryKeyKey)
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.removeObject(forKey: telemetryKeyKey)
+        if clean.isEmpty {
+            deleteItem(account: telemetryKeyKey)
+        } else {
+            saveString(clean, account: telemetryKeyKey)
+        }
     }
 
     static func loadTelemetryKey() -> String {
-        (UserDefaults.standard.string(forKey: telemetryKeyKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let saved = loadString(account: telemetryKeyKey) {
+            return saved.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let legacy = (UserDefaults.standard.string(forKey: telemetryKeyKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !legacy.isEmpty {
+            saveString(legacy, account: telemetryKeyKey)
+            UserDefaults.standard.removeObject(forKey: telemetryKeyKey)
+        }
+        return legacy
+    }
+
+    private static func deleteItem(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func saveString(_ value: String, account: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+
+    private static func loadString(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var ref: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &ref)
+        guard status == errSecSuccess, let data = ref as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private static func saveCodable<T: Encodable>(_ value: T, account: String) {

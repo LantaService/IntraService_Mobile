@@ -14,6 +14,7 @@ import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.LocationPermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Multi-provider Android geolocation engine combining GNSS, Wi-Fi/Cell triangulation,
@@ -37,6 +39,7 @@ class GeoLocationEngine(
     private val breadcrumbFile = File(context.filesDir, "last_good_geo.json")
     private val lastSnapshotFile = File(context.filesDir, "last_geo_snapshot.json")
     private val fileLock = Any()
+    private val lastWarmAtMs = AtomicLong(0L)
 
     @Volatile
     private var lastVerifiedCandidate: GeoCandidate? = loadBreadcrumbFromDisk()
@@ -48,6 +51,10 @@ class GeoLocationEngine(
 
     fun warmBreadcrumbAsync() {
         if (!LocationPermissionHelper.isLocationFullyReady(context)) return
+        val now = System.currentTimeMillis()
+        val prev = lastWarmAtMs.get()
+        if (prev > 0L && now - prev < WARM_THROTTLE_MS) return
+        if (!lastWarmAtMs.compareAndSet(prev, now)) return
         engineScope.launch {
             runCatching {
                 captureCurrentLocationProgressive(timeoutMs = 2000L)
@@ -315,7 +322,7 @@ class GeoLocationEngine(
             }
         } finally {
             cancellationSignals.forEach { sig -> runCatching { sig.cancel() } }
-            withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main.immediate + NonCancellable) {
                 listeners.forEach { (_, listener) ->
                     runCatching { manager.removeUpdates(listener) }
                 }
@@ -394,5 +401,9 @@ class GeoLocationEngine(
                 )
             }
         }
+    }
+
+    private companion object {
+        const val WARM_THROTTLE_MS = 5_000L
     }
 }

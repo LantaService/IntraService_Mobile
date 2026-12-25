@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -18,6 +19,21 @@ struct TaskDetailView: View {
 
     @MainActor private static var serverOcrCache: [String: CachedServerOcrResult] = [:]
     @MainActor private static var ocrTemplatesCache: [String: [OcrLayoutTemplate]] = [:]
+
+    @MainActor static func clearStaticCaches() {
+        serverOcrCache.removeAll()
+        ocrTemplatesCache.removeAll()
+        ThumbnailImageCache.shared.clear()
+    }
+
+    private enum DetailFocusField: Hashable {
+        case comment
+        case partNumber(String)
+        case partUt(String)
+        case partQty(String)
+    }
+
+    @FocusState private var focusedField: DetailFocusField?
 
     @State private var detail: TicketDetail?
     @State private var isLoading = true
@@ -102,8 +118,7 @@ struct TaskDetailView: View {
     @State private var previewImage: UIImage?
     @State private var showPreviewSheet = false
 
-    @State private var nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    private let lockTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
 
     private var hasChanges: Bool {
         let initialWh = detail?.customFieldsMeta.warehouseField.flatMap {
@@ -156,8 +171,25 @@ struct TaskDetailView: View {
         .task {
             await loadDetailAsync()
         }
-        .onReceive(lockTimer) { _ in
-            nowEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
+        .onAppear {
+            repository.hasActiveDetailDraft = hasChanges
+        }
+        .onChange(of: hasChanges) { val in
+            repository.hasActiveDetailDraft = val
+        }
+        .onDisappear {
+            repository.hasActiveDetailDraft = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            Self.clearStaticCaches()
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Готово") {
+                    focusedField = nil
+                }
+            }
         }
         .sheet(isPresented: $showDocScanner) {
             VisionDocumentScannerView { img in
@@ -205,30 +237,21 @@ struct TaskDetailView: View {
             }
         }
         .sheet(isPresented: $showCropSheet) {
-            let cropImg: UIImage? = {
-                if let avrPhoto = pendingPhotos.first(where: { $0.documentType == .avr }),
-                   let ui = UIImage(contentsOfFile: avrPhoto.fileURL.path) {
-                    return ui
-                }
-                if let docPhoto = pendingPhotos.first(where: { $0.documentType == .testList || $0.documentType == .configList }),
-                   let ui = UIImage(contentsOfFile: docPhoto.fileURL.path) {
-                    return ui
-                }
-                return serverOcrCropImage
-            }()
-            if let uiImg = cropImg {
-                CounterCropSheet(
-                    image: uiImg,
-                    initialNormalizedRect: detectedCounterRoi,
-                    onRecognized: { digits in
-                        counterEditedByUser = true
-                        counterValue = digits
-                        counterSourceLabel = "CROP"
-                        showCropSheet = false
-                    },
-                    onCancel: { showCropSheet = false }
-                )
-            }
+            let avrPath = pendingPhotos.first(where: { $0.documentType == .avr })?.fileURL.path
+            let docPath = pendingPhotos.first(where: { $0.documentType == .testList || $0.documentType == .configList })?.fileURL.path
+            CropSheetLoaderView(
+                avrPath: avrPath,
+                docPath: docPath,
+                fallbackImage: serverOcrCropImage,
+                initialNormalizedRect: detectedCounterRoi,
+                onRecognized: { digits in
+                    counterEditedByUser = true
+                    counterValue = digits
+                    counterSourceLabel = "CROP"
+                    showCropSheet = false
+                },
+                onCancel: { showCropSheet = false }
+            )
         }
         .sheet(isPresented: $showSerialScanner) {
             SerialScannerView(
@@ -352,7 +375,7 @@ struct TaskDetailView: View {
                         HStack {
                             Button("Отправить сейчас") {
                                 Task {
-                                    await repository.syncPendingOutboxNow()
+                                    await repository.syncPendingOutboxNow(includePermanentFailures: true)
                                     await loadDetailAsync(forceRefresh: true)
                                 }
                             }
@@ -582,6 +605,7 @@ struct TaskDetailView: View {
                     .foregroundColor(IntraColors.textPrimary)
             }
             TextEditor(text: $commentText)
+                .focused($focusedField, equals: .comment)
                 .frame(minHeight: 74)
                 .padding(6)
                 .background(IntraColors.surfaceMuted)
@@ -762,6 +786,7 @@ struct TaskDetailView: View {
                                         partsEdited = true
                                     }
                                 ))
+                                .focused($focusedField, equals: .partNumber(row.id))
                                 .textFieldStyle(.roundedBorder)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6)
@@ -782,6 +807,7 @@ struct TaskDetailView: View {
                                             partsEdited = true
                                         }
                                     ))
+                                    .focused($focusedField, equals: .partUt(row.id))
                                     .textFieldStyle(.roundedBorder)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6)
@@ -801,6 +827,7 @@ struct TaskDetailView: View {
                                             partsEdited = true
                                         }
                                     ))
+                                    .focused($focusedField, equals: .partQty(row.id))
                                     .keyboardType(.numbersAndPunctuation)
                                     .textFieldStyle(.roundedBorder)
                                     .overlay(
@@ -1043,18 +1070,19 @@ struct TaskDetailView: View {
                         ForEach(ofType) { p in
                             VStack(spacing: 6) {
                                 ZStack(alignment: .topTrailing) {
-                                    if let img = UIImage(contentsOfFile: p.fileURL.path) {
-                                        Image(uiImage: img)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(width: 112, height: 104)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                            .onTapGesture {
-                                                previewImage = img
-                                                showPreviewSheet = true
+                                    LocalPhotoThumbnailView(path: p.fileURL.path, width: 112, height: 104) {
+                                        Task.detached(priority: .userInitiated) {
+                                            let full = UIImage(contentsOfFile: p.fileURL.path)
+                                            if let full {
+                                                await MainActor.run {
+                                                    previewImage = full
+                                                    showPreviewSheet = true
+                                                }
                                             }
+                                        }
                                     }
                                     Button {
+                                        OfflineStore.shared.removeTempUploadFile(at: p.fileURL)
                                         pendingPhotos.removeAll { $0.id == p.id }
                                         ocrSnapshotsByKey.removeValue(forKey: p.id)
                                         reconcileDocumentOcrFields()
@@ -1065,16 +1093,8 @@ struct TaskDetailView: View {
                                     }
                                     .padding(4)
                                 }
-                                if PhotoDocumentTypeLock.canChangeType(createdAtEpochMs: p.createdAtEpochMs, nowEpochMs: nowEpochMs) {
-                                    Button {
-                                        cyclePhotoType(photoId: p.id)
-                                    } label: {
-                                        Text("Сменить (\(PhotoDocumentTypeLock.formatRemainingMmSs(createdAtEpochMs: p.createdAtEpochMs, nowEpochMs: nowEpochMs)))")
-                                            .font(.caption2.bold())
-                                    }
-                                    .buttonStyle(.bordered)
-                                } else {
-                                    Text("Зафиксировано").font(.caption2).foregroundColor(IntraColors.textTertiary)
+                                PhotoTypeCountdownButton(createdAtEpochMs: p.createdAtEpochMs) {
+                                    cyclePhotoType(photoId: p.id)
                                 }
                             }
                             .padding(6)
@@ -1116,7 +1136,7 @@ struct TaskDetailView: View {
                     .tint(IntraColors.brandPrimary)
                     .disabled(isSaving)
                 }
-                avrSerialBanner()
+                avrSerialBanner(expectedSerial: detail.customFieldsMeta.deviceSerial)
             }
         }
         .padding(12)
@@ -1227,8 +1247,11 @@ struct TaskDetailView: View {
         )
     }
 
-    private func avrSerialBanner() -> some View {
+    private func avrSerialBanner(expectedSerial: String) -> some View {
         let hasSn = !serialNumber.trimmingCharacters(in: .whitespaces).isEmpty
+        let expectedTrimmed = expectedSerial.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExpected = !expectedTrimmed.isEmpty
+        let isMatch = hasSn && hasExpected && IntraDomainLogic.serialMatchesTicket(scanned: serialNumber, expected: expectedTrimmed)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Серийный номер (S/N)").font(.caption.bold()).foregroundColor(IntraColors.textSecondary)
@@ -1245,6 +1268,13 @@ struct TaskDetailView: View {
                 .font(.title3.bold())
                 .lineLimit(1)
                 .foregroundColor(IntraColors.textPrimary)
+            if hasSn && hasExpected {
+                IntraPill(
+                    text: isMatch ? "Совпадает с заявкой" : "Не совпадает с заявкой (\(EquipmentScanParser.normalizePrinterSerial(expectedTrimmed)))",
+                    fg: isMatch ? IntraColors.emeraldDeep : IntraColors.errorRed,
+                    bg: isMatch ? IntraColors.emeraldTint : IntraColors.errorTint
+                )
+            }
             Text(hasSn ? "Считан с АВР / шильдика (O -> 0)" : "При необходимости отсканируйте шильдик или S/N")
                 .font(.caption)
                 .foregroundColor(IntraColors.textSecondary)
@@ -1761,9 +1791,14 @@ struct TaskDetailView: View {
             )
             reconcileDocumentOcrFields()
         }
-        if shouldScanDocumentForPriority(nextType),
-           let img = UIImage(contentsOfFile: pendingPhotos[idx].fileURL.path) {
-            runDocumentOcr(on: img, photoKey: photoId, docType: nextType, promptManualIfMissing: nextType == .avr)
+        if shouldScanDocumentForPriority(nextType) {
+            let path = pendingPhotos[idx].fileURL.path
+            Task.detached(priority: .userInitiated) {
+                guard let img = UIImage(contentsOfFile: path) else { return }
+                await MainActor.run {
+                    runDocumentOcr(on: img, photoKey: photoId, docType: nextType, promptManualIfMissing: nextType == .avr)
+                }
+            }
         }
     }
 
@@ -1891,6 +1926,7 @@ struct TaskDetailView: View {
                     }
                 }
                 await MainActor.run {
+                    repository.hasActiveDetailDraft = false
                     isSaving = false
                     onSavedSwitchToCompleted(res.movedToRepairedTab)
                     dismiss()
@@ -1898,6 +1934,10 @@ struct TaskDetailView: View {
             } catch {
                 if let apiErr = error as? IntraApiError,
                    case .partialAttachmentSave = apiErr {
+                    let urlsToClean = await MainActor.run { pendingPhotos.map(\.fileURL) }
+                    for u in urlsToClean {
+                        OfflineStore.shared.removeTempUploadFile(at: u)
+                    }
                     await MainActor.run {
                         pendingPhotos = []
                         isSaving = false
@@ -2085,6 +2125,165 @@ struct TaskDetailView: View {
                     isTransitioningStatus = false
                     actionError = error.localizedDescription
                 }
+            }
+        }
+    }
+}
+
+private final class ThumbnailImageCache: @unchecked Sendable {
+    static let shared = ThumbnailImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 80
+        cache.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    func image(for path: String) -> UIImage? {
+        cache.object(forKey: path as NSString)
+    }
+
+    func setImage(_ img: UIImage, for path: String) {
+        let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+        cache.setObject(img, forKey: path as NSString, cost: max(1, cost))
+    }
+
+    func clear() {
+        cache.removeAllObjects()
+    }
+
+    static func decodeThumbnail(atPath path: String, maxPixelSize: CGFloat = 320) -> UIImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+private struct LocalPhotoThumbnailView: View {
+    let path: String
+    let width: CGFloat
+    let height: CGFloat
+    let onTap: () -> Void
+
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .onTapGesture(perform: onTap)
+            } else {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(IntraColors.surfaceMuted)
+                    .frame(width: width, height: height)
+                    .overlay(ProgressView().scaleEffect(0.8))
+            }
+        }
+        .task(id: path) {
+            if let cached = ThumbnailImageCache.shared.image(for: path) {
+                thumbnail = cached
+                return
+            }
+            let targetPath = path
+            let maxPx = max(width, height) * 2.5
+            let decoded = await Task.detached(priority: .userInitiated) {
+                ThumbnailImageCache.decodeThumbnail(atPath: targetPath, maxPixelSize: maxPx)
+            }.value
+            if let decoded {
+                ThumbnailImageCache.shared.setImage(decoded, for: targetPath)
+                thumbnail = decoded
+            }
+        }
+    }
+}
+
+private struct CropSheetLoaderView: View {
+    let avrPath: String?
+    let docPath: String?
+    let fallbackImage: UIImage?
+    let initialNormalizedRect: NormalizedCounterRect?
+    let onRecognized: (String) -> Void
+    let onCancel: () -> Void
+
+    @State private var loadedImage: UIImage?
+    @State private var didAttemptLoad = false
+
+    var body: some View {
+        Group {
+            if let img = loadedImage {
+                CounterCropSheet(
+                    image: img,
+                    initialNormalizedRect: initialNormalizedRect,
+                    onRecognized: onRecognized,
+                    onCancel: onCancel
+                )
+            } else if didAttemptLoad {
+                VStack(spacing: 12) {
+                    Text("Не удалось загрузить изображение для выделения области")
+                        .font(.subheadline)
+                        .foregroundColor(IntraColors.textSecondary)
+                        .multilineTextAlignment(.center)
+                    Button("Закрыть", action: onCancel)
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+            } else {
+                ProgressView("Загрузка изображения...")
+                    .padding(24)
+            }
+        }
+        .task(id: "\(avrPath ?? "")|\(docPath ?? "")") {
+            let candidatePath = avrPath ?? docPath
+            if let path = candidatePath {
+                let ui = await Task.detached(priority: .userInitiated) {
+                    UIImage(contentsOfFile: path)
+                }.value
+                loadedImage = ui ?? fallbackImage
+            } else {
+                loadedImage = fallbackImage
+            }
+            didAttemptLoad = true
+        }
+    }
+}
+
+private struct PhotoTypeCountdownButton: View {
+    let createdAtEpochMs: Int64
+    let onTap: () -> Void
+
+    @State private var nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+
+    var body: some View {
+        let canChange = PhotoDocumentTypeLock.canChangeType(createdAtEpochMs: createdAtEpochMs, nowEpochMs: nowEpochMs)
+        Group {
+            if canChange {
+                Button(action: onTap) {
+                    Text("Сменить (\(PhotoDocumentTypeLock.formatRemainingMmSs(createdAtEpochMs: createdAtEpochMs, nowEpochMs: nowEpochMs)))")
+                        .font(.caption2.bold())
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Text("Зафиксировано")
+                    .font(.caption2)
+                    .foregroundColor(IntraColors.textTertiary)
+            }
+        }
+        .task(id: createdAtEpochMs) {
+            while !Task.isCancelled && PhotoDocumentTypeLock.canChangeType(createdAtEpochMs: createdAtEpochMs, nowEpochMs: nowEpochMs) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                nowEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
             }
         }
     }

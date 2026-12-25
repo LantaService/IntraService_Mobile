@@ -12,6 +12,7 @@ import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAppAuthResult
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.TicketItem
+import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.OcrLayoutTemplate
 import com.lantaservice.intra.util.OcrLearningItem
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,9 +43,15 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class ManagerPortalClient(
-    private val json: Json
+    private val json: Json,
+    resilientDns: Dns? = null
 ) {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .apply {
+            if (resilientDns != null) {
+                dns(resilientDns)
+            }
+        }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -284,7 +292,7 @@ class ManagerPortalClient(
                     eventType = o.str("eventType"),
                     ticketId = o.intValOrNull("ticketId"),
                     createdText = o.str("createdText"),
-                    createdAtMs = o.longVal("createdAtMs")
+                    createdAtMs = parseTimestampMs(o)
                 )
             }
         }
@@ -324,7 +332,7 @@ class ManagerPortalClient(
                 val o = el as? JsonObject ?: return@mapNotNull null
                 AdminDiagnosticLog(
                     id = o.longVal("id"),
-                    createdAtMs = o.longVal("createdAtMs"),
+                    createdAtMs = parseTimestampMs(o),
                     createdText = o.str("createdText"),
                     login = o.str("login"),
                     fio = o.str("fio"),
@@ -465,10 +473,11 @@ class ManagerPortalClient(
                                 put("id", t.id)
                                 put("name", t.name.take(180))
                                 put("statusName", t.statusName.take(80))
+                                put("serviceName", t.serviceName)
                                 put("bucket", key)
                                 put("deadlineText", t.deadlineText.take(40))
                                 put("isOverdue", t.isOverdue)
-                                put("address", "")
+                                put("address", DateAndTextFormatter.extractTicketAddress(t.name, t.descriptionPreview))
                             })
                         }
                     }
@@ -598,5 +607,11 @@ class ManagerPortalClient(
 
     companion object {
         private val SECRET_KEY_REGEX = Regex("(pass|auth|token|cookie|secret)", RegexOption.IGNORE_CASE)
+
+        internal fun parseTimestampMs(obj: JsonObject): Long {
+            val primary = (obj["createdAtMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+            if (primary > 0L) return primary
+            return (obj["createdMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+        }
     }
 }

@@ -10,6 +10,10 @@ const TARGET_CONTRACTOR_RE = /подряд/i;
 const TARGET_SC_WORD_RE = /(?:^|[^а-яёa-z0-9])сц(?=$|[^а-яёa-z])/i;
 const TARGET_SC_FULL_RE = /сервисн(?:ый|ого|ые|ых|ым|ыми|ом)?\s+центр/i;
 
+const MAX_INTRA_RESPONSE_BYTES = 16 * 1024 * 1024;
+const keepAliveHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });
+const keepAliveHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 8 });
+
 export function isTestOrDummyAccount(login, fio = '') {
   const cleanLogin = canonicalizeLogin(login);
   const cleanFio = String(fio || '').trim();
@@ -110,10 +114,10 @@ function requestIntraJson(fullUrl, basicAuth, timeoutMs = 15000) {
       port: targetUrl.port || (isHttps ? 443 : 80),
       path: `${targetUrl.pathname}${targetUrl.search}`,
       method: 'GET',
+      agent: isHttps ? keepAliveHttpsAgent : keepAliveHttpAgent,
       headers: {
         Authorization: `Basic ${basicAuth}`,
-        Accept: 'application/json',
-        Connection: 'close'
+        Accept: 'application/json'
       },
       timeout: timeoutMs
     };
@@ -127,8 +131,25 @@ function requestIntraJson(fullUrl, basicAuth, timeoutMs = 15000) {
     const req = transport.request(reqOpts, (res) => {
       const status = Number(res.statusCode || 0);
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let totalBytes = 0;
+      let abortedForSize = false;
+      res.on('data', (c) => {
+        totalBytes += c.length;
+        if (totalBytes > MAX_INTRA_RESPONSE_BYTES) {
+          abortedForSize = true;
+          const err = new Error('RESPONSE_TOO_LARGE');
+          res.destroy(err);
+          req.destroy(err);
+          done({ ok: false, status: 502, data: null, error: 'RESPONSE_TOO_LARGE' });
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on('error', (err) => {
+        done({ ok: false, status: 502, data: null, error: err?.message || 'RESPONSE_ERROR' });
+      });
       res.on('end', () => {
+        if (abortedForSize || settled) return;
         const raw = Buffer.concat(chunks).toString('utf8');
         if (status < 200 || status >= 300) {
           done({ ok: false, status, data: null, error: `HTTP ${status}` });
@@ -234,14 +255,21 @@ async function fetchPagedCollection(base, path, keys, basicAuth, requestFn, { pa
   const firstBatch = extractArray(firstRes.data, keys);
   const items = [...firstBatch];
   const totalPages = Math.min(maxPages, getPageCount(firstRes.data));
-  for (let page = 2; page <= totalPages; page++) {
-    if (firstBatch.length < pageSize && totalPages <= 1) break;
-    const pRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=${page}`, basicAuth, timeoutMs);
-    if (!pRes.ok || !pRes.data) break;
-    const batch = extractArray(pRes.data, keys);
-    if (batch.length === 0) break;
-    items.push(...batch);
-    if (batch.length < pageSize) break;
+  if (totalPages > 1) {
+    const pages = [];
+    for (let page = 2; page <= totalPages; page++) pages.push(page);
+    const pageResults = new Map();
+    await runPool(pages, 3, async (page) => {
+      const pRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=${page}`, basicAuth, timeoutMs);
+      if (!pRes.ok || !pRes.data) return;
+      pageResults.set(page, extractArray(pRes.data, keys));
+    });
+    for (const page of pages) {
+      const batch = pageResults.get(page);
+      if (!batch || batch.length === 0) break;
+      items.push(...batch);
+      if (batch.length < pageSize) break;
+    }
   }
   return {
     ok: true,
@@ -623,16 +651,26 @@ export async function syncIntraServiceDirectory({
 
     totalUserPagesAvailable = getPageCount(firstUserRes.data);
     const totalPages = Math.min(25, totalUserPagesAvailable);
-    for (let page = 2; page <= totalPages; page++) {
-      const pRes = await requestFn(`${userQueryBase}&page=${page}`, basicAuth, 15000);
-      if (!pRes.ok || !pRes.data) break;
-      registerGroups(extractArray(pRes.data, ['UserGroups', 'userGroups', 'Groups']));
-      registerCompanies(extractArray(pRes.data, ['Companies', 'companies']));
-      const batch = extractArray(pRes.data, ['Users', 'users', 'Items']);
-      if (batch.length === 0) break;
-      rawUserCount += batch.length;
-      for (const u of batch) collectUser(u);
-      if (batch.length < 500) break;
+    if (totalPages > 1) {
+      const pages = [];
+      for (let page = 2; page <= totalPages; page++) pages.push(page);
+      const pageResults = new Map();
+      await runPool(pages, 3, async (page) => {
+        const pRes = await requestFn(`${userQueryBase}&page=${page}`, basicAuth, 15000);
+        if (!pRes.ok || !pRes.data) return;
+        pageResults.set(page, pRes.data);
+      });
+      for (const page of pages) {
+        const data = pageResults.get(page);
+        if (!data) break;
+        registerGroups(extractArray(data, ['UserGroups', 'userGroups', 'Groups']));
+        registerCompanies(extractArray(data, ['Companies', 'companies']));
+        const batch = extractArray(data, ['Users', 'users', 'Items']);
+        if (batch.length === 0) break;
+        rawUserCount += batch.length;
+        for (const u of batch) collectUser(u);
+        if (batch.length < 500) break;
+      }
     }
   } else if (!lastError) {
     lastError = firstUserRes.error || 'USER_DIRECTORY_FAILED';

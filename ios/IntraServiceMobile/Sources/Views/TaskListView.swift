@@ -4,6 +4,7 @@ struct TaskListView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
     @ObservedObject private var notificationManager = NotificationManager.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: TicketTab = .inWork
     @State private var searchQuery: String = ""
@@ -26,11 +27,12 @@ struct TaskListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let stats = filteredTickets
+        return NavigationStack {
             VStack(spacing: 0) {
                 headerBanner
-                controlsSection
-                listBody
+                controlsSection(stats: stats)
+                listBody(stats: stats)
             }
             .background(IntraColors.backgroundIce.ignoresSafeArea())
             .navigationDestination(isPresented: Binding(
@@ -71,7 +73,7 @@ struct TaskListView: View {
                 }
             }
             .onReceive(autoRefreshTimer) { _ in
-                if !isLoading {
+                if !isLoading && scenePhase == .active {
                     Task { await reloadAsync() }
                 }
             }
@@ -173,8 +175,7 @@ struct TaskListView: View {
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
 
-    private var controlsSection: some View {
-        let stats = filteredTickets
+    private func controlsSection(stats: (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem])) -> some View {
         let hasSearch = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let showAllManagerTabs = repository.currentSession?.isManagerRole == true
         return VStack(spacing: 7) {
@@ -342,8 +343,7 @@ struct TaskListView: View {
         .accessibilityLabel("\(tab.label): \(formatted)")
     }
 
-    private var listBody: some View {
-        let stats = filteredTickets
+    private func listBody(stats: (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem])) -> some View {
         let outboxMap = Dictionary(uniqueKeysWithValues: repository.outboxEntries.map { ($0.taskId, $0) })
 
         return ScrollView {
@@ -380,7 +380,7 @@ struct TaskListView: View {
                             .font(.footnote.bold())
                         Spacer()
                         Button(repository.isSyncingOutbox ? "Отправка..." : "Отправить") {
-                            Task { await repository.syncPendingOutboxNow() }
+                            Task { await repository.syncPendingOutboxNow(includePermanentFailures: true) }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(IntraColors.warningAmber)

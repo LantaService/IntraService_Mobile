@@ -169,8 +169,13 @@ struct ManagerGeoPoint: Codable, Identifiable, Equatable {
     let createdText: String
     let createdAtMs: Int64
 
+    private enum LegacyCodingKeys: String, CodingKey {
+        case createdMs
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
         id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
         login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
         fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
@@ -181,7 +186,9 @@ struct ManagerGeoPoint: Codable, Identifiable, Equatable {
         eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
         ticketId = try c.decodeIfPresent(Int.self, forKey: .ticketId)
         createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
-        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? 0
+        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
+            ?? 0
     }
 }
 
@@ -198,10 +205,17 @@ struct AdminDiagnosticLog: Codable, Identifiable, Equatable {
     let message: String
     let detailsJson: String
 
+    private enum LegacyCodingKeys: String, CodingKey {
+        case createdMs
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
         id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
-        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? 0
+        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
+            ?? 0
         createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
         login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
         fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
@@ -543,6 +557,10 @@ final class ManagerPortalClient {
         let pairs: [(TicketTab, String)] = [(.inWork, "IN_WORK"), (.requiresDocument, "REQUIRES_DOCUMENT"), (.completed, "COMPLETED")]
         for (tab, key) in pairs {
             for t in (buckets[tab] ?? []).prefix(50) {
+                let extractedAddress = IntraDomainLogic.extractTicketAddress(
+                    description: t.descriptionFull.isEmpty ? t.descriptionPreview : t.descriptionFull,
+                    title: t.name
+                )
                 ticketDicts.append([
                     "id": t.id,
                     "name": String(t.name.prefix(180)),
@@ -550,7 +568,8 @@ final class ManagerPortalClient {
                     "bucket": key,
                     "deadlineText": String(t.deadlineText.prefix(40)),
                     "isOverdue": t.isOverdue,
-                    "address": ""
+                    "serviceName": String(t.serviceName.prefix(120)),
+                    "address": String(extractedAddress.prefix(260))
                 ])
             }
         }

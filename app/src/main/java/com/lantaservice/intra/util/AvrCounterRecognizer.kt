@@ -9,8 +9,6 @@ import android.media.ExifInterface
 import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -985,7 +983,7 @@ object AvrCounterRecognizer {
     }
 
     private suspend fun processInputImageOcr(inputImage: InputImage): Text? {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val recognizer = SharedTextRecognizer.client
         return runCatching {
             suspendCancellableCoroutine { cont ->
                 recognizer.process(inputImage)
@@ -999,8 +997,14 @@ object AvrCounterRecognizer {
         }.getOrNull()
     }
 
-    private fun decodeOrientedBitmap(file: File): Bitmap? {
-        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+    private fun decodeOrientedBitmap(file: File, maxDim: Int = 2200): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val sampleSize = ImageCompressor.calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
         val rot = runCatching {
             val exif = ExifInterface(file.absolutePath)

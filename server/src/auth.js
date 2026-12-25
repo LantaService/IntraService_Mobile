@@ -6,7 +6,7 @@ export const SESSION_COOKIE_NAME = 'intra_portal_sid';
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const MOBILE_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-function timingSafeStrEqual(a, b) {
+export function timingSafeStrEqual(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8');
   const bufB = Buffer.from(String(b || ''), 'utf8');
   if (bufA.length !== bufB.length || bufA.length === 0) return false;
@@ -21,6 +21,9 @@ export function verifyPassword(plainInput, storedPassword) {
     const parts = expected.split('$');
     if (parts.length !== 3) return false;
     const [, salt, expectedHex] = parts;
+    if (!expectedHex || expectedHex.length === 0 || expectedHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(expectedHex)) {
+      return false;
+    }
     const derivedHex = crypto.scryptSync(input, salt, expectedHex.length / 2).toString('hex');
     return timingSafeStrEqual(derivedHex, expectedHex);
   }
@@ -358,7 +361,11 @@ export function parseCookies(headerValue) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
   }
   return out;
 }

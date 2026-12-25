@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -126,6 +127,7 @@ fun TaskListScreen(
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    val listStatesByTab = remember { mutableMapOf<TicketTab, LazyListState>() }
 
     // Automatic 1-minute refresh while app is in foreground
     LaunchedEffect(lifecycleOwner) {
@@ -752,7 +754,11 @@ fun TaskListScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(5) { ShimmerTicketCard() }
+                        items(
+                            count = 5,
+                            key = { idx -> "shimmer_$idx" },
+                            contentType = { "shimmer_card" }
+                        ) { ShimmerTicketCard() }
                     }
                 }
                 state.visibleTickets.isEmpty() -> {
@@ -769,16 +775,20 @@ fun TaskListScreen(
                             fadeIn(tween(110)) togetherWith fadeOut(tween(80))
                         },
                         label = "tab_list_transition"
-                    ) { _ ->
+                    ) { (tabForPane, _) ->
                         val itemsForTab = state.visibleTickets
                         if (itemsForTab.isEmpty()) {
                             EmptyTicketsState(
-                                selectedTab = state.selectedTab,
+                                selectedTab = tabForPane,
                                 hasSearchQuery = state.searchQuery.isNotBlank(),
                                 onRefresh = { viewModel.loadTickets(isPullToRefresh = false) }
                             )
                         } else {
+                            val tabListState = remember(tabForPane) {
+                                listStatesByTab.getOrPut(tabForPane) { LazyListState() }
+                            }
                             LazyColumn(
+                                state = tabListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)

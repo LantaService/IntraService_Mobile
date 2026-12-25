@@ -2,6 +2,9 @@ package com.lantaservice.intra
 
 import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.UserSession
+import com.lantaservice.intra.data.network.ManagerPortalClient
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,5 +62,28 @@ class ManagerPortalLogicTest {
         val adminEngineerMode = adminManagerMode.copy(workspaceMode = ManagerPortalHelper.MODE_ENGINEER)
         assertTrue(adminEngineerMode.isAdminRole)
         assertFalse(adminEngineerMode.shouldOpenManagerPortal)
+    }
+
+    @Test
+    fun parseTimestampMs_prefersCreatedAtMsAndFallsBackToCreatedMs() {
+        val withBoth = buildJsonObject {
+            put("createdAtMs", JsonPrimitive(1700000001234L))
+            put("createdMs", JsonPrimitive(1600000000000L))
+        }
+        assertEquals(1700000001234L, ManagerPortalClient.parseTimestampMs(withBoth))
+
+        val fallbackOnly = buildJsonObject {
+            put("createdAtMs", JsonPrimitive(0L))
+            put("createdMs", JsonPrimitive(1650000005678L))
+        }
+        assertEquals(1650000005678L, ManagerPortalClient.parseTimestampMs(fallbackOnly))
+
+        val missingCreatedAtMs = buildJsonObject {
+            put("createdMs", JsonPrimitive(1650000009999L))
+        }
+        assertEquals(1650000009999L, ManagerPortalClient.parseTimestampMs(missingCreatedAtMs))
+
+        val neither = buildJsonObject {}
+        assertEquals(0L, ManagerPortalClient.parseTimestampMs(neither))
     }
 }

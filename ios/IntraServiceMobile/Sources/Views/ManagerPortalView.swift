@@ -30,6 +30,7 @@ private enum IosMapPaneMode: String {
 struct ManagerPortalView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: IosManagerTab = .live
     @State private var mapStyle: String = "yandex"
@@ -54,6 +55,7 @@ struct ManagerPortalView: View {
     @State private var geoPoints: [ManagerGeoPoint] = []
     @State private var geoFilterLogin: String = ""
     @State private var geoFilterDate: String = ""
+    @State private var geoSearchQuery: String = ""
     @State private var geoPlayIndex: Int = 0
     @State private var isGeoFiltersExpanded: Bool = false
     @State private var isGeoMapExpanded: Bool = false
@@ -62,6 +64,7 @@ struct ManagerPortalView: View {
     @State private var adminLogs: [AdminDiagnosticLog] = []
     @State private var logFilterLogin: String = ""
     @State private var logFilterLevel: String = ""
+    @State private var logFilterDate: String = ""
     @State private var logFilterSearch: String = ""
     @State private var isLogsLoading: Bool = false
     @State private var expandedLogId: Int64?
@@ -199,7 +202,7 @@ struct ManagerPortalView: View {
             await loadLive(silent: false)
         }
         .onReceive(pollTimer) { _ in
-            if selectedTab == .live {
+            if selectedTab == .live && scenePhase == .active {
                 Task { await loadLive(silent: true) }
             }
         }
@@ -872,10 +875,24 @@ struct ManagerPortalView: View {
         let scopedGeoEngineers: [ManagerLiveEngineer] = isMineScope
             ? engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
             : engineers
+        let geoQuery = geoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let visibleGeoPoints: [ManagerGeoPoint] = {
-            if !isMineScope { return geoPoints }
-            if teamPrefs.selectedLogins.isEmpty { return [] }
-            return geoPoints.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            let scoped: [ManagerGeoPoint]
+            if !isMineScope {
+                scoped = geoPoints
+            } else if teamPrefs.selectedLogins.isEmpty {
+                scoped = []
+            } else {
+                scoped = geoPoints.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            }
+            guard !geoQuery.isEmpty else { return scoped }
+            return scoped.filter { pt in
+                pt.address.lowercased().contains(geoQuery) ||
+                    pt.fio.lowercased().contains(geoQuery) ||
+                    pt.login.lowercased().contains(geoQuery) ||
+                    pt.eventType.lowercased().contains(geoQuery) ||
+                    (pt.ticketId.map(String.init) ?? "").contains(geoQuery)
+            }
         }()
         let chronological = Array(visibleGeoPoints.reversed())
         let safeIdx = chronological.isEmpty ? 0 : min(max(0, geoPlayIndex), chronological.count - 1)
@@ -890,7 +907,7 @@ struct ManagerPortalView: View {
             }
             return defaultEngLabel
         }()
-        let hasActiveFilter = !geoFilterLogin.isEmpty || !geoFilterDate.isEmpty
+        let hasActiveFilter = !geoFilterLogin.isEmpty || !geoFilterDate.isEmpty || !geoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return ScrollView {
             VStack(spacing: 7) {
@@ -958,6 +975,31 @@ struct ManagerPortalView: View {
                         }
                         .buttonStyle(.plain)
                     }
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundColor(IntraColors.textTertiary)
+                        TextField("Поиск по адресу, ФИО, логину, #заявки...", text: $geoSearchQuery)
+                            .font(.system(size: 12.5))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !geoSearchQuery.isEmpty {
+                            Button {
+                                geoSearchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(IntraColors.textTertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(IntraColors.subtleBorder))
 
                     if isGeoFiltersExpanded {
                         HStack(spacing: 6) {
@@ -1257,6 +1299,39 @@ struct ManagerPortalView: View {
                         chipPill("INFO", active: logFilterLevel == "info") { logFilterLevel = "info"; Task { await loadAdminLogs() } }
                         Spacer()
                     }
+                    HStack(spacing: 5) {
+                        let todayStr = Self.formatRuDate(Date())
+                        let yestStr = Self.formatRuDate(Date(timeIntervalSinceNow: -86400))
+                        chipPill("Сегодня", active: logFilterDate == todayStr) {
+                            logFilterDate = todayStr
+                            Task { await loadAdminLogs() }
+                        }
+                        chipPill("Вчера", active: logFilterDate == yestStr) {
+                            logFilterDate = yestStr
+                            Task { await loadAdminLogs() }
+                        }
+                        chipPill("Все даты", active: logFilterDate.isEmpty) {
+                            logFilterDate = ""
+                            Task { await loadAdminLogs() }
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 8) {
+                        TextField("Дата (ДД.ММ.ГГГГ)", text: $logFilterDate)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !logFilterDate.isEmpty {
+                            Button {
+                                logFilterDate = ""
+                                Task { await loadAdminLogs() }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(IntraColors.textTertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     HStack(spacing: 8) {
                         TextField("Поиск (TIMEOUT, HTTP 400...)", text: $logFilterSearch)
                             .textFieldStyle(.roundedBorder)
@@ -1503,7 +1578,8 @@ struct ManagerPortalView: View {
                 token: portalToken,
                 login: logFilterLogin,
                 search: logFilterSearch,
-                level: logFilterLevel
+                level: logFilterLevel,
+                date: logFilterDate.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             adminLogs = list
             isLogsLoading = false
@@ -1524,7 +1600,8 @@ struct ManagerPortalView: View {
                 token: portalToken,
                 login: logFilterLogin,
                 search: logFilterSearch,
-                level: logFilterLevel
+                level: logFilterLevel,
+                date: logFilterDate.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             csvShareURL = url
             showCsvShareSheet = true
@@ -1625,6 +1702,12 @@ private struct IosLeafletLiveMapView: UIViewRepresentable {
         return wv
     }
 
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "mapBridge")
+        uiView.navigationDelegate = nil
+        uiView.stopLoading()
+    }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onSelectEngineer = onSelectEngineer
         let compactMarkers: [IosMapMarkerPayload] = engineers.compactMap { e in
@@ -1707,6 +1790,12 @@ private struct IosLeafletHistoryMapView: UIViewRepresentable {
         wv.scrollView.isScrollEnabled = false
         IosMapHtmlLoader.loadBundledMap(into: wv)
         return wv
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "mapBridge")
+        uiView.navigationDelegate = nil
+        uiView.stopLoading()
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {

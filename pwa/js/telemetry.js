@@ -37,9 +37,11 @@ function detectClientPlatform() {
 }
 
 class TelemetryClientImpl {
-  async _postJson(endpointPath, payload) {
+  async _postJson(endpointPath, payload, { keepalive = false, timeoutMs = 12000 } = {}) {
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl || typeof fetch !== 'function') return false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const headers = { 'Content-Type': 'application/json' };
       const tk = resolveTelemetryKey();
@@ -48,11 +50,14 @@ class TelemetryClientImpl {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
-        keepalive: true
+        keepalive: Boolean(keepalive),
+        signal: controller ? controller.signal : undefined
       });
       return Boolean(resp && resp.ok);
     } catch {
       return false;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -135,6 +140,7 @@ class TelemetryClientImpl {
       }
     };
     collect(buckets.IN_WORK, 'IN_WORK');
+    collect(buckets.COMPLETED, 'COMPLETED');
     collect(buckets.REQUIRES_DOCUMENT, 'REQUIRES_DOCUMENT');
     collect(buckets.REJECTED, 'REJECTED');
     return this._postJson('/api/telemetry/tickets', {
@@ -144,12 +150,14 @@ class TelemetryClientImpl {
       appVersion: APP_VERSION,
       timestampMs: Date.now(),
       tickets: compact
-    });
+    }, { keepalive: false });
   }
 
   async fetchOcrTemplates({ printerModel = '', docType = '' } = {}) {
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl || typeof fetch !== 'function') return [];
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
     try {
       const qs = new URLSearchParams();
       if (printerModel) qs.set('model', String(printerModel).trim().slice(0, 160));
@@ -160,13 +168,16 @@ class TelemetryClientImpl {
       if (tk) headers['X-Telemetry-Key'] = tk;
       const resp = await fetch(`${baseUrl}/api/ocr/templates?${qs.toString()}`, {
         method: 'GET',
-        headers
+        headers,
+        signal: controller ? controller.signal : undefined
       });
       if (!resp || !resp.ok) return [];
       const data = await resp.json();
       return Array.isArray(data?.templates) ? data.templates : [];
     } catch {
       return [];
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

@@ -82,6 +82,16 @@ enum AvrCounterParser {
         "сканер", "отсканир", "апд", "факс", "замяти", "ошибок", "дуплекс", "duplex", "scan", "fax", "adf", "jam"
     ]
 
+    private static let priorityRegexes: [NSRegularExpression] = priorityPatterns.compactMap {
+        try? NSRegularExpression(pattern: $0, options: .caseInsensitive)
+    }
+    private static let strictRegexes: [NSRegularExpression] = strictPatterns.compactMap {
+        try? NSRegularExpression(pattern: $0, options: .caseInsensitive)
+    }
+    private static let tailIntegerRegex = try? NSRegularExpression(pattern: "(?:^|[^\\d])(\\d{1,3}(?:[\\s.'\\u00A0]\\d{3})+|\\d{1,8})(?!\\d)")
+    private static let endNumRegex = try? NSRegularExpression(pattern: "(\\d{1,3}(?:[\\s.'\\u00A0]\\d{3})+|\\d{1,8})\\s*$")
+    private static let pureValueRegex = try? NSRegularExpression(pattern: "^=?\\s*(?:\\d{1,3}(?:[\\s.,']\\d{3})+|\\d{1,8})\\s*$")
+
     static func toHomoglyphSkeleton(_ raw: String) -> String {
         let map: [Character: Character] = [
             "a": "а", "b": "в", "c": "с", "e": "е", "h": "н", "k": "к", "m": "м", "o": "о", "p": "р",
@@ -130,7 +140,7 @@ enum AvrCounterParser {
         let safeIdx = min(line.count, max(0, offset))
         let startIdx = line.index(line.startIndex, offsetBy: safeIdx)
         let tail = stripNonCounterTokens(String(line[startIdx...]))
-        guard let rx = try? NSRegularExpression(pattern: "(?:^|[^\\d])(\\d{1,3}(?:[\\s.'\\u00A0]\\d{3})+|\\d{1,8})(?!\\d)") else {
+        guard let rx = tailIntegerRegex else {
             return nil
         }
         let matches = rx.matches(in: tail, range: NSRange(tail.startIndex..., in: tail))
@@ -148,7 +158,7 @@ enum AvrCounterParser {
         let from = max(0, targetIndex - 3)
         let to = min(lines.count - 1, targetIndex + 3)
         guard from <= to else { return 0 }
-        let endNumRx = try? NSRegularExpression(pattern: "(\\d{1,3}(?:[\\s.'\\u00A0]\\d{3})+|\\d{1,8})\\s*$")
+        let endNumRx = endNumRegex
 
         for i in from...to where i != targetIndex {
             let line = lines[i]
@@ -176,8 +186,7 @@ enum AvrCounterParser {
             return CounterParseResult(value: nil, confidence: .none, matchedLine: nil, matchedRowIndex: nil)
         }
 
-        func runPass(patterns: [String], checkExcluded: Bool, confidence: CounterConfidence) -> CounterParseResult? {
-            let compiled = patterns.compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+        func runPass(compiled: [NSRegularExpression], checkExcluded: Bool, confidence: CounterConfidence) -> CounterParseResult? {
             for i in lines.indices {
                 let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
                 if line.isEmpty { continue }
@@ -210,10 +219,10 @@ enum AvrCounterParser {
             return nil
         }
 
-        if let p1 = runPass(patterns: priorityPatterns, checkExcluded: false, confidence: .high) {
+        if let p1 = runPass(compiled: priorityRegexes, checkExcluded: false, confidence: .high) {
             return p1
         }
-        if let p2 = runPass(patterns: strictPatterns, checkExcluded: true, confidence: .medium) {
+        if let p2 = runPass(compiled: strictRegexes, checkExcluded: true, confidence: .medium) {
             return p2
         }
         return CounterParseResult(value: nil, confidence: .none, matchedLine: nil, matchedRowIndex: nil)
@@ -282,7 +291,7 @@ enum AvrCounterParser {
         if colW < 80 { return baseRows }
 
         let splitX = colMinX + colW * 0.52
-        let pureValRx = try? NSRegularExpression(pattern: "^=?\\s*(?:\\d{1,3}(?:[\\s.,']\\d{3})+|\\d{1,8})\\s*$")
+        let pureValRx = pureValueRegex
         func isPureValue(_ s: String) -> Bool {
             guard let rx = pureValRx else { return false }
             let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -486,6 +495,7 @@ enum AvrCounterParser {
 }
 
 enum AvrVisionRecognizer {
+    private static let cropDigitsRegex = try? NSRegularExpression(pattern: "\\b(\\d{1,3}(?:[\\s.]\\d{3})+|\\d{1,9})\\b")
     static func recognizeAvrDocument(image: UIImage) async -> (counter: CounterParseResult, serial: SerialScanResult?, roi: NormalizedCounterRect?) {
         let full = await recognizeDocumentFull(image: image)
         return (full.counter, full.serial, full.roi)
@@ -526,7 +536,7 @@ enum AvrVisionRecognizer {
         let structured = AvrCounterParser.extractCounterFromLines(rows)
         if let v = structured.value { return v }
         let joined = rows.joined(separator: " ")
-        if let rx = try? NSRegularExpression(pattern: "\\b(\\d{1,3}(?:[\\s.]\\d{3})+|\\d{1,9})\\b") {
+        if let rx = cropDigitsRegex {
             let matches = rx.matches(in: joined, range: NSRange(joined.startIndex..., in: joined))
             let candidates = matches
                 .map { (joined as NSString).substring(with: $0.range(at: 1)).filter { $0.isASCII && $0.isNumber } }

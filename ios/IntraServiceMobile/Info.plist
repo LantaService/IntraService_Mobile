@@ -22,6 +22,8 @@
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <key>NSCameraUsageDescription</key>
   <string>Камера используется для съёмки АВР, тест-листов и сканирования серийного номера оборудования.</string>
   <key>NSLocationWhenInUseUsageDescription</key>

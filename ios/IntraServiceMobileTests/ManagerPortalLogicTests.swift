@@ -118,4 +118,22 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertTrue(admEng.isAdminRole)
         XCTAssertFalse(admEng.shouldOpenManagerPortal)
     }
+
+    func testManagerGeoPointAndAdminDiagnosticLogDecodeCreatedMsAndCreatedAtMs() throws {
+        let dec = JSONDecoder()
+
+        let geoPrimary = Data("""{"id":1,"login":"eng","createdAtMs":1700000001000}""".utf8)
+        let geoLegacy = Data("""{"id":2,"login":"eng","createdMs":1700000002000}""".utf8)
+        let geoMissing = Data("""{"id":3,"login":"eng"}""".utf8)
+        XCTAssertEqual(try dec.decode(ManagerGeoPoint.self, from: geoPrimary).createdAtMs, 1_700_000_001_000)
+        XCTAssertEqual(try dec.decode(ManagerGeoPoint.self, from: geoLegacy).createdAtMs, 1_700_000_002_000)
+        XCTAssertEqual(try dec.decode(ManagerGeoPoint.self, from: geoMissing).createdAtMs, 0)
+
+        let logPrimary = Data("""{"id":10,"login":"eng","createdAtMs":1700000003000}""".utf8)
+        let logLegacy = Data("""{"id":11,"login":"eng","createdMs":1700000004000}""".utf8)
+        let logMissing = Data("""{"id":12,"login":"eng"}""".utf8)
+        XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logPrimary).createdAtMs, 1_700_000_003_000)
+        XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logLegacy).createdAtMs, 1_700_000_004_000)
+        XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logMissing).createdAtMs, 0)
+    }
 }

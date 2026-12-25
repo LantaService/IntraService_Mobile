@@ -38,6 +38,14 @@ class IntraResilientDns(context: Context) : Dns {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val memCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val negCache = ConcurrentHashMap<String, Long>()
+    private val dohClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .build()
+    }
 
     override fun lookup(hostname: String): List<InetAddress> {
         return lookupOnNetwork(hostname = hostname, network = null)
@@ -52,6 +60,13 @@ class IntraResilientDns(context: Context) : Dns {
         val cachedEntry = memCache[cacheKey]
         if (cachedEntry != null && now < cachedEntry.expiresAtMs && cachedEntry.addresses.isNotEmpty()) {
             return cachedEntry.addresses
+        }
+        val negExpiresAt = negCache[cacheKey]
+        if (negExpiresAt != null) {
+            if (now < negExpiresAt) {
+                throw UnknownHostException("Unable to resolve host \"$hostname\" (cached)")
+            }
+            negCache.remove(cacheKey, negExpiresAt)
         }
 
         // Stage 1: System or bound-network DNS (preferring IPv4)
@@ -89,6 +104,11 @@ class IntraResilientDns(context: Context) : Dns {
             return resolveDirectFixedHostAddresses(hostname)
         }
 
+        if (negCache.size >= MAX_MEM_CACHE_ENTRIES) {
+            val oldest = negCache.entries.minByOrNull { it.value }?.key
+            if (oldest != null) negCache.remove(oldest)
+        }
+        negCache[cacheKey] = System.currentTimeMillis() + NEG_CACHE_TTL_MS
         throw UnknownHostException("Unable to resolve host \"$hostname\"")
     }
 
@@ -112,9 +132,18 @@ class IntraResilientDns(context: Context) : Dns {
 
     private fun cacheResolved(cacheKey: String, cleanHost: String, addresses: List<InetAddress>) {
         if (addresses.isEmpty()) return
+        negCache.remove(cacheKey)
+        val now = System.currentTimeMillis()
+        if (memCache.size >= MAX_MEM_CACHE_ENTRIES) {
+            memCache.entries.removeIf { it.value.expiresAtMs <= now }
+            if (memCache.size >= MAX_MEM_CACHE_ENTRIES) {
+                val oldest = memCache.entries.minByOrNull { it.value.expiresAtMs }?.key
+                if (oldest != null) memCache.remove(oldest)
+            }
+        }
         memCache[cacheKey] = CachedDnsEntry(
             addresses = addresses,
-            expiresAtMs = System.currentTimeMillis() + MEM_CACHE_TTL_MS
+            expiresAtMs = now + MEM_CACHE_TTL_MS
         )
         if (cleanHost == FIXED_HOST) {
             val firstIpv4 = addresses.filterIsInstance<Inet4Address>()
@@ -156,16 +185,13 @@ class IntraResilientDns(context: Context) : Dns {
     }
 
     private fun resolveViaDohJson(hostname: String, network: Network?): List<InetAddress> {
-        val dohClient = OkHttpClient.Builder()
-            .proxy(java.net.Proxy.NO_PROXY)
-            .connectTimeout(2, TimeUnit.SECONDS)
-            .readTimeout(2, TimeUnit.SECONDS)
-            .apply {
-                if (network != null) {
-                    socketFactory(network.socketFactory)
-                }
-            }
-            .build()
+        val client = if (network != null) {
+            dohClient.newBuilder()
+                .socketFactory(network.socketFactory)
+                .build()
+        } else {
+            dohClient
+        }
 
         val dohUrls = listOf(
             "https://8.8.8.8/resolve?name=$hostname&type=A",
@@ -179,7 +205,7 @@ class IntraResilientDns(context: Context) : Dns {
                     .header("Accept", "application/dns-json")
                     .get()
                     .build()
-                dohClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList<ByteArray>()
                     val body = resp.body?.string().orEmpty()
                     parseDohJsonARecords(body)
@@ -210,6 +236,8 @@ class IntraResilientDns(context: Context) : Dns {
         private const val PREFS_NAME = "intra_dns_cache"
         private const val KEY_CACHED_IPV4 = "cached_intra_ipv4"
         private const val MEM_CACHE_TTL_MS = 10 * 60_000L
+        private const val NEG_CACHE_TTL_MS = 15_000L
+        private const val MAX_MEM_CACHE_ENTRIES = 64
 
         val VERIFIED_FALLBACK_IPV4 = byteArrayOf(
             89,

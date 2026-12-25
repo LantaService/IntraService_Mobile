@@ -111,6 +111,22 @@ enum DocumentOcrLayoutEngine {
         "drum", "барабан", "fuser", "печк", "%", "dpi", "ip ", "ipv4", "mac ", "port"
     ]
 
+    private static let colorKeywordRegexes: [NSRegularExpression] = colorKeywordPatterns.compactMap {
+        try? NSRegularExpression(pattern: $0, options: [.caseInsensitive])
+    }
+    private static let stackedBwHeaderRegex = try? NSRegularExpression(pattern: stackedBwHeaderPattern, options: [.caseInsensitive])
+    private static let stackedColorHeaderRegex = try? NSRegularExpression(pattern: stackedColorHeaderPattern, options: [.caseInsensitive])
+    private static let stackedSerialHeaderRegex = try? NSRegularExpression(pattern: stackedSerialHeaderPattern, options: [.caseInsensitive])
+    private static let stripNoiseRegexes: [NSRegularExpression] = [
+        "\\b\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4}\\b",
+        "\\b\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}\\b",
+        "\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b",
+        "\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b"
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    private static let allCounterNumbersRegex = try? NSRegularExpression(pattern: "\\d(?:[\\s.,]?\\d){0,8}")
+    private static let serialCandidateRegex = try? NSRegularExpression(pattern: "\\b[A-Z0-9][A-Z0-9-]{5,19}\\b")
+    private static let pureCounterTextRegex = try? NSRegularExpression(pattern: "^\\d{1,3}(?:[\\s.,]\\d{3})*$|^\\d{1,9}$")
+
     static func docTypeCode(_ docType: PhotoDocumentType) -> String {
         switch docType {
         case .testList: return "TEST_LIST"
@@ -177,7 +193,7 @@ enum DocumentOcrLayoutEngine {
             guard !line.isEmpty else { continue }
             let low = line.lowercased()
             if excludedColorMarkers.contains(where: { low.contains($0) }) { continue }
-            guard let mRange = firstRegexMatchRange(in: line, patterns: colorKeywordPatterns) else { continue }
+            guard let mRange = firstRegexMatchRange(in: line, regexes: colorKeywordRegexes) else { continue }
             let tail = String(line[mRange.upperBound...])
             let fromTail = extractCounterCandidate(from: tail)
             let nextCand: String? = (i + 1 < lines.count && isPureCounterText(lines[i + 1]))
@@ -223,7 +239,7 @@ enum DocumentOcrLayoutEngine {
                 ?? LearnedFieldMatch(value: digits, anchorLabel: fallbackAnchor, labelRel: "INLINE", bbox: baseCounterBox, source: "auto")
         }
         let stackedBw: LearnedFieldMatch? = (tplBw == nil && baseBwMatch == nil)
-            ? extractStackedCounter(boxes: normalizedBoxes, headerPattern: stackedBwHeaderPattern)
+            ? extractStackedCounter(boxes: normalizedBoxes, headerRegex: stackedBwHeaderRegex)
             : nil
         let finalBw: LearnedFieldMatch? = {
             if baseCounter.confidence == .high, let m = baseBwMatch { return m }
@@ -241,7 +257,7 @@ enum DocumentOcrLayoutEngine {
             locateValueInBoxes(boxes: normalizedBoxes, targetValue: m.value, isSerial: false, fallbackAnchor: m.anchorLabel) ?? m
         }
         let stackedColor: LearnedFieldMatch? = (tplColor == nil && lineColor == nil)
-            ? extractStackedCounter(boxes: normalizedBoxes, headerPattern: stackedColorHeaderPattern).flatMap { (m: LearnedFieldMatch) -> LearnedFieldMatch? in
+            ? extractStackedCounter(boxes: normalizedBoxes, headerRegex: stackedColorHeaderRegex).flatMap { (m: LearnedFieldMatch) -> LearnedFieldMatch? in
                 if let bw = bwTotal, let cv = Int64(m.value), cv > bw { return nil }
                 return m
             }
@@ -491,8 +507,8 @@ enum DocumentOcrLayoutEngine {
         return nil
     }
 
-    private static func extractStackedCounter(boxes: [NormalizedOcrBox], headerPattern: String) -> LearnedFieldMatch? {
-        guard let rx = try? NSRegularExpression(pattern: headerPattern, options: [.caseInsensitive]) else { return nil }
+    private static func extractStackedCounter(boxes: [NormalizedOcrBox], headerRegex: NSRegularExpression?) -> LearnedFieldMatch? {
+        guard let rx = headerRegex else { return nil }
         for hdr in boxes {
             let trimmed = hdr.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard rx.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil else { continue }
@@ -504,7 +520,7 @@ enum DocumentOcrLayoutEngine {
     }
 
     private static func extractStackedSerial(boxes: [NormalizedOcrBox]) -> LearnedFieldMatch? {
-        guard let rx = try? NSRegularExpression(pattern: stackedSerialHeaderPattern, options: [.caseInsensitive]) else { return nil }
+        guard let rx = stackedSerialHeaderRegex else { return nil }
         for hdr in boxes {
             let trimmed = hdr.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard rx.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil else { continue }
@@ -558,21 +574,14 @@ enum DocumentOcrLayoutEngine {
 
     private static func stripDatesAndIps(_ raw: String) -> String {
         var s = raw
-        for pat in [
-            "\\b\\d{1,2}[./-]\\d{1,2}[./-]\\d{2,4}\\b",
-            "\\b\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}\\b",
-            "\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b",
-            "\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b"
-        ] {
-            if let rx = try? NSRegularExpression(pattern: pat) {
-                s = rx.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: " ")
-            }
+        for rx in stripNoiseRegexes {
+            s = rx.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: " ")
         }
         return s.replacingOccurrences(of: "%", with: " ")
     }
 
     private static func extractAllCounterNumbers(from raw: String) -> [String] {
-        guard let rx = try? NSRegularExpression(pattern: "\\d(?:[\\s.,]?\\d){0,8}") else { return [] }
+        guard let rx = allCounterNumbersRegex else { return [] }
         let matches = rx.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
         return matches.compactMap { m in
             guard let r = Range(m.range, in: raw) else { return nil }
@@ -589,7 +598,7 @@ enum DocumentOcrLayoutEngine {
         let up = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
             .replacingOccurrences(of: "О", with: "0")
-        guard up.count >= 6, let rx = try? NSRegularExpression(pattern: "\\b[A-Z0-9][A-Z0-9-]{5,19}\\b") else { return nil }
+        guard up.count >= 6, let rx = serialCandidateRegex else { return nil }
         for m in rx.matches(in: up, range: NSRange(up.startIndex..., in: up)) {
             guard let r = Range(m.range, in: up) else { continue }
             let sn = EquipmentScanParser.normalizePrinterSerial(String(up[r]))
@@ -604,14 +613,13 @@ enum DocumentOcrLayoutEngine {
 
     private static func isPureCounterText(_ raw: String) -> Bool {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let rx = try? NSRegularExpression(pattern: "^\\d{1,3}(?:[\\s.,]\\d{3})*$|^\\d{1,9}$") else { return false }
+        guard let rx = pureCounterTextRegex else { return false }
         return rx.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
     }
 
-    private static func firstRegexMatchRange(in text: String, patterns: [String]) -> Range<String.Index>? {
-        for p in patterns {
-            if let rx = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]),
-               let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+    private static func firstRegexMatchRange(in text: String, regexes: [NSRegularExpression]) -> Range<String.Index>? {
+        for rx in regexes {
+            if let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                let r = Range(m.range, in: text) {
                 return r
             }

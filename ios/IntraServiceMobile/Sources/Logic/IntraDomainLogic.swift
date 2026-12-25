@@ -707,6 +707,13 @@ enum IntraDomainLogic {
         return lines.joined(separator: "\n")
     }
 
+    static func serialMatchesTicket(scanned: String, expected: String) -> Bool {
+        let normScanned = EquipmentScanParser.normalizePrinterSerial(scanned)
+        let normExpected = EquipmentScanParser.normalizePrinterSerial(expected)
+        guard !normScanned.isEmpty, !normExpected.isEmpty else { return false }
+        return normScanned == normExpected
+    }
+
     static func buildPhotoNameWithoutExt(docType: PhotoDocumentType, taskId: Int, index: Int, date: Date = Date()) -> String {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
@@ -735,7 +742,8 @@ enum IntraDomainLogic {
                     hasHadRepairedStatus: true, isLifetimeChecked: true,
                     executors: t.executors, descriptionFull: t.descriptionFull, creatorPhone: t.creatorPhone,
                     categories: t.categories, typeName: t.typeName,
-                    isClosed: t.isClosed, hasAvrAttached: t.hasAvrAttached, isObserverTicket: t.isObserverTicket
+                    isClosed: t.isClosed, isRejected: t.isRejected, hasAvrAttached: t.hasAvrAttached, isObserverTicket: t.isObserverTicket,
+                    typeId: t.typeId, serviceId: t.serviceId
                 ))
             } else {
                 merged.append(t)
@@ -752,7 +760,8 @@ enum IntraDomainLogic {
                 hasHadRepairedStatus: true, isLifetimeChecked: true,
                 executors: t.executors, descriptionFull: t.descriptionFull, creatorPhone: t.creatorPhone,
                 categories: t.categories, typeName: t.typeName,
-                isClosed: t.isClosed, hasAvrAttached: t.hasAvrAttached, isObserverTicket: t.isObserverTicket
+                isClosed: t.isClosed, isRejected: t.isRejected, hasAvrAttached: t.hasAvrAttached, isObserverTicket: t.isObserverTicket,
+                typeId: t.typeId, serviceId: t.serviceId
             ))
         }
         return merged

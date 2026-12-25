@@ -18,6 +18,23 @@ enum EquipmentScanParser {
     private static let standaloneSerialPattern =
         "^(?:(?=.*[A-Z])(?=.*\\d)[A-Z0-9-]{8,24}|\\d{10,18})$"
 
+    private static let labelRegex = try? NSRegularExpression(pattern: serialLabelPattern, options: .caseInsensitive)
+    private static let cyrRegex = try? NSRegularExpression(pattern: cyrSerialLabelPattern, options: .caseInsensitive)
+    private static let nextLineCueRegex = try? NSRegularExpression(pattern: "(?:s/n|серийн[а-яa-z]*\\s*номер(?:\\s*продукта)?|serial\\s*number)\\s*[:=#-]?\\s*$", options: .caseInsensitive)
+    private static let knownPrinterSerialRegex = try? NSRegularExpression(pattern: knownPrinterSerialPattern, options: [])
+    private static let standaloneSerialRegex = try? NSRegularExpression(pattern: standaloneSerialPattern, options: [])
+    private static let urlLikeRegex = try? NSRegularExpression(pattern: "^HTTP|^WWW\\.|\\.COM$|\\.RU$", options: [])
+    private static let ipv4Regex = try? NSRegularExpression(pattern: "^\\d{1,3}(?:\\.\\d{1,3}){3}$", options: [])
+    private static let partDash1Regex = try? NSRegularExpression(pattern: "^\\d{2}[A-Z]\\d{4}-\\d{3}$", options: [])
+    private static let partDash2Regex = try? NSRegularExpression(pattern: "^[A-Z0-9]+-0\\d{2}$", options: [])
+    private static let nonSerialPrefixRegex = try? NSRegularExpression(pattern: "^(?:DA|BOISB|RMN|REV|FRU|PN)\\d*", options: [])
+    private static let voltageTokenRegex = try? NSRegularExpression(pattern: "^\\d{3}-\\d{3}V$", options: [])
+    private static let voltageLineRegex = try? NSRegularExpression(pattern: "220-240v|100-127v|50/60hz", options: [])
+    private static let nonSerialLineRegex = try? NSRegularExpression(pattern: "\\bp/n\\b|\\bfru\\b|\\brev\\b|\\brmn\\b|imda|regulatory|voltage|rating|артикул|версия|микропрог", options: [])
+    private static let eightDigitsRegex = try? NSRegularExpression(pattern: "^\\d{8}$", options: [])
+    private static let configDocCueRegex = try? NSRegularExpression(pattern: "конфигурац|самопроверк|configuration|status\\s+page|серийный\\s+номер", options: [])
+    private static let configSkipLineRegex = try? NSRegularExpression(pattern: "форматер|formatter|версия|firmware|дата|date|ip|mac", options: [])
+
     static func normalizePrinterSerial(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
@@ -38,13 +55,13 @@ enum EquipmentScanParser {
         let token = normalizePrinterSerial(rawToken)
         let lineLower = fullLine.lowercased()
         if token.count < 5 { return true }
-        if matches(token, "^HTTP|^WWW\\.|\\.COM$|\\.RU$") { return true }
-        if matches(rawToken.trimmingCharacters(in: .whitespacesAndNewlines), "^\\d{1,3}(?:\\.\\d{1,3}){3}$") { return true }
-        if matches(token, "^\\d{2}[A-Z]\\d{4}-\\d{3}$") { return true }
-        if matches(token, "^[A-Z0-9]+-0\\d{2}$") { return true }
-        if matches(token, "^(?:DA|BOISB|RMN|REV|FRU|PN)\\d*") && token.count <= 12 { return true }
-        if matches(token, "^\\d{3}-\\d{3}V$") || matches(lineLower, "220-240v|100-127v|50/60hz") { return true }
-        if matches(lineLower, "\\bp/n\\b|\\bfru\\b|\\brev\\b|\\brmn\\b|imda|regulatory|voltage|rating|артикул|версия|микропрог") {
+        if matches(token, urlLikeRegex) { return true }
+        if matches(rawToken.trimmingCharacters(in: .whitespacesAndNewlines), ipv4Regex) { return true }
+        if matches(token, partDash1Regex) { return true }
+        if matches(token, partDash2Regex) { return true }
+        if matches(token, nonSerialPrefixRegex) && token.count <= 12 { return true }
+        if matches(token, voltageTokenRegex) || matches(lineLower, voltageLineRegex) { return true }
+        if matches(lineLower, nonSerialLineRegex) {
             return true
         }
         return false
@@ -53,13 +70,13 @@ enum EquipmentScanParser {
     static func extractLabeledSerialFromOcrLines(_ lines: [String], barcodes: [String] = []) -> SerialScanResult? {
         func isReasonableSerial(_ s: String) -> Bool {
             guard s.count >= 6, s.count <= 24 else { return false }
-            if matches(s, "^\\d{8}$"), let num = Int(s), num >= 19900101, num <= 20991231 { return false }
+            if matches(s, eightDigitsRegex), let num = Int(s), num >= 19900101, num <= 20991231 { return false }
             return (s.contains(where: { $0.isASCII && $0.isLetter }) && s.contains(where: { $0.isASCII && $0.isNumber })) || s.count >= 10
         }
 
-        let labelRx = try? NSRegularExpression(pattern: serialLabelPattern, options: .caseInsensitive)
-        let cyrRx = try? NSRegularExpression(pattern: cyrSerialLabelPattern, options: .caseInsensitive)
-        let nextLineCueRx = try? NSRegularExpression(pattern: "(?:s/n|серийн[а-яa-z]*\\s*номер(?:\\s*продукта)?|serial\\s*number)\\s*[:=#-]?\\s*$", options: .caseInsensitive)
+        let labelRx = Self.labelRegex
+        let cyrRx = Self.cyrRegex
+        let nextLineCueRx = Self.nextLineCueRegex
 
         for (idx, rawLine) in lines.enumerated() {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,21 +111,21 @@ enum EquipmentScanParser {
 
         for bc in barcodes {
             let norm = normalizePrinterSerial(bc)
-            if matches(norm, standaloneSerialPattern) && !isNonSerialLabelCode(norm, fullLine: bc) {
+            if matches(norm, standaloneSerialRegex) && !isNonSerialLabelCode(norm, fullLine: bc) {
                 return SerialScanResult(serialNumber: norm, source: "BARCODE")
             }
         }
 
-        let isConfigDoc = lines.contains { matches($0.lowercased(), "конфигурац|самопроверк|configuration|status\\s+page|серийный\\s+номер") }
+        let isConfigDoc = lines.contains { matches($0.lowercased(), configDocCueRegex) }
         if isConfigDoc {
             for line in lines {
-                if matches(line.lowercased(), "форматер|formatter|версия|firmware|дата|date|ip|mac") { continue }
+                if matches(line.lowercased(), configSkipLineRegex) { continue }
                 let tokens = line.components(separatedBy: CharacterSet(charactersIn: " ,;=()"))
                 for t in tokens {
                     let norm = normalizePrinterSerial(t)
                     let letters = norm.filter { $0.isASCII && $0.isLetter }.count
                     let digits = norm.filter { $0.isASCII && $0.isNumber }.count
-                    if matches(norm, knownPrinterSerialPattern) && letters >= 3 && digits >= 3 {
+                    if matches(norm, knownPrinterSerialRegex) && letters >= 3 && digits >= 3 {
                         return SerialScanResult(serialNumber: norm, source: "CONFIG_PREFIX")
                     }
                 }
@@ -117,9 +134,9 @@ enum EquipmentScanParser {
         return nil
     }
 
-    private static func matches(_ text: String, _ pattern: String) -> Bool {
-        guard let rx = try? NSRegularExpression(pattern: pattern, options: []) else { return false }
-        return rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    private static func matches(_ text: String, _ regex: NSRegularExpression?) -> Bool {
+        guard let regex else { return false }
+        return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     static func scanBarcodesAndOcr(cgImage: CGImage, orientation: CGImagePropertyOrientation = .up) async -> SerialScanResult? {

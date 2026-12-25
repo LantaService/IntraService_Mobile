@@ -61,7 +61,8 @@ import {
   getZxingBrowser,
   processCapturedDocument,
   recognizeCounterInCropRect,
-  runAvrOcrAnalysis
+  runAvrOcrAnalysis,
+  terminateOcrWorker
 } from './cameraAndScan.js';
 import {
   headerWaveRibbonSvg,
@@ -188,6 +189,7 @@ const state = {
   savingStage: '',
   saveActionMessage: null,
   activeStatusTooltip: null,
+  swUpdateWaiting: false,
 
   modal: null
 };
@@ -199,6 +201,58 @@ const toastRoot = document.getElementById('toast-root');
 let autoRefreshTimer = null;
 let countdownTimer = null;
 let deadlineWatchTimer = null;
+let searchDebounceTimer = null;
+let waitingSwWorker = null;
+let userApprovedSwReload = false;
+let runtimeCacheEpoch = 0;
+
+function isTextFieldFocused() {
+  const ae = typeof document !== 'undefined' ? document.activeElement : null;
+  return Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+}
+
+function isUserBusyForSwUpdate() {
+  return state.screen === 'DETAIL' || state.isSaving || state.pendingPhotos.length > 0;
+}
+
+function renderSwUpdateBanner() {
+  let banner = document.getElementById('sw-update-banner');
+  if (!state.swUpdateWaiting) {
+    if (banner) banner.remove();
+    return;
+  }
+  if (banner) return;
+  banner = document.createElement('div');
+  banner.id = 'sw-update-banner';
+  banner.className = 'banner banner-sky';
+  banner.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(var(--safe-top) + 64px);z-index:90;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 8px 24px rgba(15,23,42,0.18);max-width:520px;margin:0 auto;';
+  banner.innerHTML = `
+    <span style="font-size:13px;font-weight:600;">Доступно обновление приложения</span>
+    <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Обновить</button>
+  `;
+  document.body.appendChild(banner);
+  banner.querySelector('#sw-update-apply-btn')?.addEventListener('click', async () => {
+    userApprovedSwReload = true;
+    const worker = waitingSwWorker ||
+      (await navigator.serviceWorker?.getRegistration?.().then((r) => r?.waiting).catch(() => null));
+    if (worker) {
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+}
+
+function handleSwUpdateReady(worker) {
+  if (!worker) return;
+  waitingSwWorker = worker;
+  if (!isUserBusyForSwUpdate()) {
+    worker.postMessage({ type: 'SKIP_WAITING' });
+    return;
+  }
+  state.swUpdateWaiting = true;
+  renderSwUpdateBanner();
+}
 
 function playAlertTone() {
   try {
@@ -437,19 +491,200 @@ function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
   state.serialMatchNote = cmp.matchNote || '';
 }
 
+function cleanupRuntimeCaches() {
+  runtimeCacheEpoch += 1;
+  for (const val of serverImageThumbCache.values()) {
+    if (typeof val === 'string' && val.startsWith('blob:')) {
+      try { URL.revokeObjectURL(val); } catch {}
+    }
+  }
+  serverImageThumbCache.clear();
+  for (const cached of serverOcrResultCache.values()) {
+    const url = cached?.cropTarget?.url;
+    if (typeof url === 'string' && url.startsWith('blob:')) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+  }
+  serverOcrResultCache.clear();
+  if (state.serverOcrCropTarget?.url && String(state.serverOcrCropTarget.url).startsWith('blob:')) {
+    try { URL.revokeObjectURL(state.serverOcrCropTarget.url); } catch {}
+  }
+  state.serverOcrCropTarget = null;
+  ocrTemplatesModelCache.clear();
+  revokePendingUrls();
+  state.pendingPhotos = [];
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  terminateOcrWorker();
+}
+
+function patchDetailThumbsInPlace(attId = null) {
+  if (state.screen !== 'DETAIL') return false;
+  const targets = attId != null
+    ? document.querySelectorAll(`.server-att-card[data-open-att="${attId}"] .server-att-thumb`)
+    : document.querySelectorAll('.server-att-card[data-open-att] .server-att-thumb');
+  if (!targets || targets.length === 0) return false;
+  let patchedAny = false;
+  targets.forEach((thumbEl) => {
+    const card = thumbEl.closest('[data-open-att]');
+    const id = card?.dataset?.openAtt;
+    if (!id) return;
+    const thumb = serverImageThumbCache.get(Number(id)) || serverImageThumbCache.get(id);
+    const hasUrl = thumb && thumb !== 'LOADING' && thumb !== 'ERR';
+    if (hasUrl) {
+      const att = state.detail?.attachments?.find((a) => String(a.id) === String(id));
+      thumbEl.innerHTML = `<img src="${esc(thumb)}" alt="${esc(att?.name || '')}" style="width:100%;height:100%;object-fit:cover;">`;
+      patchedAny = true;
+    }
+  });
+  return patchedAny;
+}
+
+function patchDetailOcrInPlace() {
+  if (state.screen !== 'DETAIL' || !state.detail) return false;
+  const counterBanner = document.getElementById('avr-counter-banner');
+  const serialBanner = document.getElementById('avr-serial-banner');
+  if (!counterBanner && !serialBanner) return false;
+
+  const hasCounter = TaskSaveValidator.isValidCounter(state.counterValue);
+  const counterSourceSub = state.serverOcrRunning
+    ? 'Распознавание счётчика и S/N по документам...'
+    : state.counterSourceLabel === 'SERVER_FIELD'
+      ? 'Загружен из заявки'
+      : state.counterSourceLabel === 'AUTO_TEST_LIST'
+        ? 'Распознан по тест-листу'
+        : state.counterSourceLabel === 'AUTO_CONFIG_LIST'
+          ? 'Распознан по листу конфигурации'
+          : (state.counterSourceLabel === 'AUTO_AVR' || state.counterSourceLabel === 'AUTO')
+            ? 'Распознан по АВР'
+            : state.counterSourceLabel === 'CROP'
+              ? 'Распознан по выделенной области'
+              : 'Указано инженером вручную';
+
+  if (counterBanner) {
+    counterBanner.className = `avr-metric-banner ${hasCounter ? 'ok' : 'warn'}`;
+    const valEl = counterBanner.querySelector('.avr-metric-value');
+    if (valEl) {
+      valEl.textContent = state.serverOcrRunning && !hasCounter
+        ? 'Поиск...'
+        : (hasCounter ? groupThousands(state.counterValue) : 'Не указан');
+    }
+    const subEl = counterBanner.querySelector('.avr-metric-sub');
+    if (subEl) {
+      subEl.textContent = (hasCounter || state.serverOcrRunning)
+        ? counterSourceSub
+        : (state.ocrAttemptedNoCounter
+            ? 'Не распознан по тест-листу, ЛК и АВР - введите вручную'
+            : 'Проверка: Тест-лист -> Лист конфигурации -> АВР (или вручную)');
+    }
+    const editBtn = document.getElementById('avr-counter-edit-btn');
+    if (editBtn) {
+      editBtn.style.color = hasCounter ? 'var(--emerald-deep)' : 'var(--amber)';
+      editBtn.innerHTML = `${svgIcon('edit', 14)} ${hasCounter ? 'Изменить' : 'Ввести'}`;
+    }
+  }
+
+  const colorBanner = document.getElementById('avr-color-counter-banner');
+  if (colorBanner) {
+    const hasColorCounter = TaskSaveValidator.isValidCounter(state.colorCounterValue);
+    colorBanner.className = `avr-metric-banner ${hasColorCounter ? 'ok' : ''}`;
+    const valEl = colorBanner.querySelector('.avr-metric-value');
+    if (valEl) valEl.textContent = hasColorCounter ? groupThousands(state.colorCounterValue) : 'Не указан';
+    const subEl = colorBanner.querySelector('.avr-metric-sub');
+    if (subEl) subEl.textContent = hasColorCounter ? 'Для цветного аппарата' : 'Нажмите для ввода цветного счётчика';
+  }
+
+  if (serialBanner) {
+    const hasSerial = Boolean(state.serialNumber.trim());
+    const serialMismatch = hasSerial && state.serialMatchesTicket === false;
+    serialBanner.className = `avr-metric-banner ${serialMismatch ? 'error' : (hasSerial ? 'ok' : 'warn')}`;
+    const customSn = state.detail?.customFieldsMeta?.deviceSerial || '';
+    const expectedSn = customSn || extractExpectedSerialFromTicket(state.detail?.name || '', state.detail?.description || '');
+    const serialSub = hasSerial
+      ? (state.serialMatchesTicket === true
+        ? 'Совпадает с заявкой'
+        : serialMismatch
+          ? (state.serialMatchNote || 'Не совпадает с заявкой')
+          : state.serialSourceLabel === 'MANUAL'
+            ? 'Указано инженером вручную'
+            : state.serialSourceLabel === 'AUTO_TEST_LIST'
+              ? 'Распознан на тест-листе'
+              : state.serialSourceLabel === 'AUTO_CONFIG_LIST'
+                ? 'Распознан на листе конфигурации'
+                : state.serialSourceLabel === 'AUTO_AVR'
+                  ? 'Автоматически распознан на фото документа'
+                  : 'Считан с шильдика / штрихкода')
+      : (expectedSn ? `В заявке указан S/N: ${expectedSn}` : 'Определится с тест-листа, ЛК или АВР (либо нажмите для ввода)');
+    const valEl = serialBanner.querySelector('.avr-metric-value');
+    if (valEl) valEl.textContent = hasSerial ? state.serialNumber : 'Не указан';
+    const subEl = serialBanner.querySelector('.avr-metric-sub');
+    if (subEl) subEl.textContent = serialSub;
+    const editBtn = document.getElementById('serial-edit-btn');
+    if (editBtn) {
+      editBtn.style.color = serialMismatch ? 'var(--red)' : (hasSerial ? 'var(--emerald-deep)' : 'var(--amber)');
+      editBtn.innerHTML = `${svgIcon('edit', 14)} ${hasSerial ? 'Изменить' : 'Ввести'}`;
+    }
+  }
+
+  updateSaveBtnReadiness();
+  return true;
+}
+
+function patchDetailGeoInPlace() {
+  if (state.screen !== 'DETAIL') return false;
+  const addrEl = document.getElementById('detail-geo-addr');
+  if (addrEl) {
+    addrEl.textContent = state.geoSnapshot?.fullAddress || state.geoError || 'Координаты получены';
+  }
+  const refreshBtn = document.getElementById('refresh-geo-btn');
+  if (refreshBtn) {
+    refreshBtn.disabled = Boolean(state.geoLoading);
+  }
+  updateSaveBtnReadiness();
+  return true;
+}
+
 function hydrateServerImageThumbs(attachments) {
   if (!Array.isArray(attachments)) return;
+  const toFetch = [];
   for (const att of attachments) {
     if (!att.isImage || serverImageThumbCache.has(att.id)) continue;
     serverImageThumbCache.set(att.id, 'LOADING');
-    repo.fetchAttachmentBlobUrl(att.id)
-      .then((blobUrl) => {
+    toFetch.push(att);
+  }
+  if (toFetch.length === 0) return;
+  const epoch = runtimeCacheEpoch;
+  let cursor = 0;
+  const workerCount = Math.min(3, toFetch.length);
+  const runWorker = async () => {
+    while (cursor < toFetch.length) {
+      const att = toFetch[cursor];
+      cursor += 1;
+      try {
+        const blobUrl = await repo.fetchAttachmentBlobUrl(att.id);
+        if (epoch !== runtimeCacheEpoch) {
+          if (typeof blobUrl === 'string' && blobUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(blobUrl); } catch {}
+          }
+          return;
+        }
         serverImageThumbCache.set(att.id, blobUrl);
-        if (state.screen === 'DETAIL') render();
-      })
-      .catch(() => {
-        serverImageThumbCache.set(att.id, 'ERR');
-      });
+        if (state.screen === 'DETAIL') {
+          if (!patchDetailThumbsInPlace(att.id) && !isTextFieldFocused()) {
+            render();
+          }
+        }
+      } catch {
+        if (epoch === runtimeCacheEpoch) {
+          serverImageThumbCache.set(att.id, 'ERR');
+        }
+      }
+    }
+  };
+  for (let i = 0; i < workerCount; i += 1) {
+    runWorker();
   }
 }
 
@@ -543,31 +778,65 @@ async function verifyLocationGate() {
 
 async function requestGeoOnLogin() {
   try {
-    state.geoSnapshot = await captureFreshGeoSnapshot();
+    state.geoSnapshot = await captureFreshGeoSnapshot({
+      fastForLogin: true,
+      maxWaitMs: 4000,
+      onAddressResolved: (enriched) => {
+        if (!enriched) return;
+        state.geoSnapshot = enriched;
+        if (state.screen === 'DETAIL') {
+          patchDetailGeoInPlace();
+        }
+        TelemetryClient.logEvent({
+          eventType: 'GEO_CAPTURED',
+          login: state.loginInput || repo.session?.login || '',
+          fio: repo.session?.displayName || '',
+          message: enriched.fullAddress || 'Геолокация получена',
+          details: {
+            lat: enriched.latitude,
+            lon: enriched.longitude,
+            accuracyMeters: enriched.accuracyMeters
+          }
+        });
+        if (state.loginInput || repo.session?.login) {
+          TelemetryClient.recordGeo({
+            login: repo.session?.login || state.loginInput,
+            fio: repo.session?.displayName || '',
+            lat: enriched.latitude,
+            lon: enriched.longitude,
+            accuracy: enriched.accuracyMeters,
+            address: enriched.fullAddress,
+            eventType: 'LOGIN_GEO'
+          });
+        }
+      }
+    });
     state.locationStatus = 'READY';
     state.loginError = null;
     state.loginDiagnostic = null;
-    TelemetryClient.logEvent({
-      eventType: 'GEO_CAPTURED',
-      login: state.loginInput || repo.session?.login || '',
-      fio: repo.session?.displayName || '',
-      message: state.geoSnapshot?.addressText || 'Геолокация получена',
-      details: {
-        lat: state.geoSnapshot?.latitude,
-        lon: state.geoSnapshot?.longitude,
-        accuracyMeters: state.geoSnapshot?.accuracyMeters
-      }
-    });
-    if (state.loginInput || repo.session?.login) {
-      TelemetryClient.recordGeo({
-        login: repo.session?.login || state.loginInput,
+    if (state.geoSnapshot?.addressResolved) {
+      TelemetryClient.logEvent({
+        eventType: 'GEO_CAPTURED',
+        login: state.loginInput || repo.session?.login || '',
         fio: repo.session?.displayName || '',
-        lat: state.geoSnapshot?.latitude,
-        lon: state.geoSnapshot?.longitude,
-        accuracy: state.geoSnapshot?.accuracyMeters,
-        address: state.geoSnapshot?.addressText,
-        eventType: 'LOGIN_GEO'
+        message: state.geoSnapshot?.fullAddress || 'Геолокация получена',
+        details: {
+          lat: state.geoSnapshot?.latitude,
+          lon: state.geoSnapshot?.longitude,
+          accuracyMeters: state.geoSnapshot?.accuracyMeters
+        }
       });
+      if (state.loginInput || repo.session?.login) {
+        TelemetryClient.recordGeo({
+          login: repo.session?.login || state.loginInput,
+          fio: repo.session?.displayName || '',
+          lat: state.geoSnapshot?.latitude,
+          lon: state.geoSnapshot?.longitude,
+          accuracy: state.geoSnapshot?.accuracyMeters,
+          address: state.geoSnapshot?.fullAddress,
+          eventType: 'LOGIN_GEO'
+        });
+      }
     }
   } catch (err) {
     state.locationStatus = 'DENIED';
@@ -675,7 +944,7 @@ async function handleLoginSubmit(ev) {
         lat: state.geoSnapshot.latitude,
         lon: state.geoSnapshot.longitude,
         accuracy: state.geoSnapshot.accuracyMeters,
-        address: state.geoSnapshot.addressText,
+        address: state.geoSnapshot.fullAddress,
         eventType: 'LOGIN'
       });
     }
@@ -1067,12 +1336,20 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
     if (cached?.cropTarget && !state.serverOcrCropTarget) {
       state.serverOcrCropTarget = cached.cropTarget;
     }
-    render();
+    if (isTextFieldFocused()) {
+      patchDetailOcrInPlace();
+    } else {
+      render();
+    }
     return;
   }
 
   state.serverOcrRunning = true;
-  render();
+  if (isTextFieldFocused()) {
+    patchDetailOcrInPlace();
+  } else {
+    render();
+  }
 
   const collectedSnaps = [];
   try {
@@ -1121,7 +1398,11 @@ async function runServerAttachmentsOcrIfNeeded(detail) {
   } finally {
     if (state.currentTaskId === detail.id) {
       state.serverOcrRunning = false;
-      render();
+      if (isTextFieldFocused()) {
+        patchDetailOcrInPlace();
+      } else {
+        render();
+      }
     }
   }
 }
@@ -1146,7 +1427,9 @@ async function performIntermediateTransition(statusId, statusName) {
 async function refreshDetailGeo() {
   state.geoLoading = true;
   state.geoError = null;
-  render();
+  if (state.screen === 'DETAIL') {
+    patchDetailGeoInPlace();
+  }
   try {
     state.geoSnapshot = await captureFreshGeoSnapshot();
     state.locationStatus = 'READY';
@@ -1154,7 +1437,9 @@ async function refreshDetailGeo() {
     state.geoError = err.message || 'Не удалось определить геолокацию';
   } finally {
     state.geoLoading = false;
-    render();
+    if (state.screen === 'DETAIL') {
+      patchDetailGeoInPlace();
+    }
   }
 }
 
@@ -1654,7 +1939,7 @@ async function handleSaveTicket() {
         lat: state.geoSnapshot.latitude,
         lon: state.geoSnapshot.longitude,
         accuracy: state.geoSnapshot.accuracyMeters,
-        address: state.geoSnapshot.addressText,
+        address: state.geoSnapshot.fullAddress,
         eventType: 'TICKET_SAVE',
         ticketId: detail.id
       });
@@ -1668,6 +1953,7 @@ async function handleSaveTicket() {
     }
 
     revokePendingUrls();
+    terminateOcrWorker();
     state.screen = 'LIST';
     if (result.movedToRepairedTab) {
       state.selectedTab = 'COMPLETED';
@@ -2106,6 +2392,10 @@ function patchListUiInPlace() {
     if (hasQ && !hasBtn) {
       clearSlot.innerHTML = `<button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить">${svgIcon('close', 16)}</button>`;
       document.getElementById('clear-search-btn')?.addEventListener('click', () => {
+        if (searchDebounceTimer) {
+          clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = null;
+        }
         state.searchQuery = '';
         state.searchScopedToTab = false;
         const inp = document.getElementById('search-input');
@@ -3152,7 +3442,9 @@ function renderModal() {
       rectEl.style.width = `${m.rect.w * 100}%`;
       rectEl.style.height = `${m.rect.h * 100}%`;
     };
-    stage.onpointerup = () => { dragStart = null; };
+    const onUp = () => { dragStart = null; };
+    stage.onpointerup = onUp;
+    stage.onpointercancel = onUp;
 
     modalRoot.querySelector('#close-crop-modal').onclick =
       modalRoot.querySelector('#cancel-crop-btn').onclick = () => { state.modal = null; renderModal(); };
@@ -3279,8 +3571,22 @@ function renderModal() {
   }
 
   if (m.kind === 'WAREHOUSE_PICKER') {
-    const q = String(m.search || '').trim().toLowerCase();
-    const filtered = !q ? m.options : m.options.filter((o) => o.name.toLowerCase().includes(q));
+    const renderWhItems = (searchText) => {
+      const q = String(searchText || '').trim().toLowerCase();
+      const filtered = !q ? m.options : m.options.filter((o) => o.name.toLowerCase().includes(q));
+      if (filtered.length === 0) {
+        return '<div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px;">Совпадений не найдено</div>';
+      }
+      return filtered.map((opt) => {
+        const sel = state.selectedWarehouseOption?.id === opt.id;
+        return `
+          <button type="button" class="warehouse-opt-btn ${sel ? 'selected' : ''}" data-pick-wh="${opt.id}">
+            <span style="flex:1;text-align:left;">${esc(opt.name)}</span>
+            ${sel ? svgIcon('checkCircle', 18) : ''}
+          </button>
+        `;
+      }).join('');
+    };
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-sheet">
@@ -3292,46 +3598,31 @@ function renderModal() {
             <span class="input-ico">${svgIcon('search', 18)}</span>
             <input id="wh-search-input" type="text" placeholder="Поиск склада..." value="${esc(m.search || '')}">
           </div>
-          <div class="warehouse-picker-list">
-            ${filtered.length === 0 ? '<div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px;">Совпадений не найдено</div>' : filtered.map((opt) => {
-              const sel = state.selectedWarehouseOption?.id === opt.id;
-              return `
-                <button type="button" class="warehouse-opt-btn ${sel ? 'selected' : ''}" data-pick-wh="${opt.id}">
-                  <span style="flex:1;text-align:left;">${esc(opt.name)}</span>
-                  ${sel ? svgIcon('checkCircle', 18) : ''}
-                </button>
-              `;
-            }).join('')}
-          </div>
+          <div class="warehouse-picker-list">${renderWhItems(m.search)}</div>
         </div>
       </div>
     `;
     const searchEl = modalRoot.querySelector('#wh-search-input');
+    const listEl = modalRoot.querySelector('.warehouse-picker-list');
     searchEl.focus();
     searchEl.addEventListener('input', (e) => {
       m.search = e.target.value;
-      const pos = e.target.selectionStart;
-      renderModal();
-      const restored = modalRoot.querySelector('#wh-search-input');
-      if (restored) {
-        restored.focus();
-        try { restored.setSelectionRange(pos, pos); } catch {}
-      }
+      if (listEl) listEl.innerHTML = renderWhItems(m.search);
     });
     modalRoot.querySelector('#close-wh-modal').onclick = () => { state.modal = null; renderModal(); };
-    modalRoot.querySelectorAll('[data-pick-wh]').forEach((b) => {
-      b.onclick = () => {
-        const pickedId = Number(b.dataset.pickWh);
-        const opt = m.options.find((o) => o.id === pickedId);
-        if (opt) {
-          state.selectedWarehouseOption = opt;
-          state.warehouseAutoSelected = false;
-          state.warehouseManualOverride = true;
-        }
-        state.modal = null;
-        renderModal();
-        render();
-      };
+    listEl?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-pick-wh]');
+      if (!btn) return;
+      const pickedId = Number(btn.dataset.pickWh);
+      const opt = m.options.find((o) => o.id === pickedId);
+      if (opt) {
+        state.selectedWarehouseOption = opt;
+        state.warehouseAutoSelected = false;
+        state.warehouseManualOverride = true;
+      }
+      state.modal = null;
+      renderModal();
+      render();
     });
     return;
   }
@@ -3498,10 +3789,18 @@ function bindEvents() {
     searchEl?.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
       state.searchScopedToTab = false;
-      if (!patchListUiInPlace()) render();
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        if (state.screen === 'LIST' && !patchListUiInPlace()) render();
+      }, 120);
     });
 
     document.getElementById('clear-search-btn')?.addEventListener('click', () => {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       state.searchQuery = '';
       state.searchScopedToTab = false;
       if (searchEl) searchEl.value = '';
@@ -3534,6 +3833,7 @@ function bindEvents() {
   if (state.screen === 'DETAIL') {
     document.getElementById('detail-back-btn')?.addEventListener('click', () => {
       revokePendingUrls();
+      terminateOcrWorker();
       state.screen = 'LIST';
       state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
       render();
@@ -3831,8 +4131,13 @@ async function bootstrap() {
     let reloadingForSw = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloadingForSw) return;
+      if (!userApprovedSwReload && isUserBusyForSwUpdate()) {
+        state.swUpdateWaiting = true;
+        renderSwUpdateBanner();
+        return;
+      }
       const reloadKey = `intra_sw_reloaded_${APP_VERSION}`;
-      if (sessionStorage.getItem(reloadKey)) return;
+      if (!userApprovedSwReload && sessionStorage.getItem(reloadKey)) return;
       reloadingForSw = true;
       sessionStorage.setItem(reloadKey, '1');
       window.location.reload();
@@ -3840,9 +4145,24 @@ async function bootstrap() {
     navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`, {
       updateViaCache: 'none'
     }).then((reg) => {
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        handleSwUpdateReady(reg.waiting);
+      }
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            handleSwUpdateReady(newWorker);
+          }
+        });
+      });
       reg.update().catch(() => {});
     }).catch(() => {});
   }
+
+  repo.onLogoutCleanup = cleanupRuntimeCaches;
+  window.addEventListener('pagehide', () => terminateOcrWorker());
 
   repo.onUnauthorized = () => {
     state.screen = 'LOGIN';
@@ -3874,7 +4194,7 @@ async function bootstrap() {
       lat: state.geoSnapshot.latitude,
       lon: state.geoSnapshot.longitude,
       accuracy: state.geoSnapshot.accuracyMeters,
-      address: state.geoSnapshot.addressText,
+      address: state.geoSnapshot.fullAddress,
       eventType: 'APP_BOOT'
     });
   }
@@ -3932,6 +4252,7 @@ async function bootstrap() {
   }
 
   autoRefreshTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
     if (state.screen === 'LIST' && repo.session && !state.listLoading && !state.listRefreshing) {
       loadTickets(false);
     }
@@ -3951,9 +4272,12 @@ async function bootstrap() {
       document.querySelectorAll('[data-cycle-type]').forEach((btn) => {
         const p = state.pendingPhotos.find((it) => it.id === btn.dataset.cycleType);
         if (p) {
-          btn.textContent = PhotoDocumentTypeLock.canChangeType(p.createdAtEpochMs)
-            ? `Сменить (${PhotoDocumentTypeLock.formatRemainingMmSs(p.createdAtEpochMs)})`
-            : 'Зафиксировано';
+          const span = btn.querySelector('span');
+          if (span) {
+            span.textContent = PhotoDocumentTypeLock.canChangeType(p.createdAtEpochMs)
+              ? `Сменить (${PhotoDocumentTypeLock.formatRemainingMmSs(p.createdAtEpochMs)})`
+              : 'Зафиксировано';
+          }
         }
       });
     }

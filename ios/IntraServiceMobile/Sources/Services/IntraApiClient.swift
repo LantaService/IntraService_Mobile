@@ -1,6 +1,7 @@
 import CFNetwork
 import Darwin
 import Foundation
+import os
 import UIKit
 
 enum IntraApiError: LocalizedError {
@@ -81,7 +82,14 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
-final class IntraApiClient {
+final class IntraApiClient: @unchecked Sendable {
+    private struct ClientState: @unchecked Sendable {
+        var preferredVpnSessionIdx: Int?
+        var currentCredentials: UserSession?
+        var didNotifyUnauthorized: Bool = false
+        var onUnauthorized: (() -> Void)?
+    }
+
     private let session: URLSession
     private let directSession: URLSession
     private let tls12DirectSession: URLSession
@@ -89,10 +97,24 @@ final class IntraApiClient {
     private let noRedirectSession: URLSession
     private let baseURL = URL(string: IntraConfig.fixedBaseURL)!
     private let decoder = JSONDecoder()
-    private var preferredVpnSessionIdx: Int?
+    private let stateLock = OSAllocatedUnfairLock(initialState: ClientState())
 
-    var currentCredentials: UserSession?
-    var onUnauthorized: (() -> Void)?
+    var currentCredentials: UserSession? {
+        get { stateLock.withLock { $0.currentCredentials } }
+        set {
+            stateLock.withLock { state in
+                state.currentCredentials = newValue
+                if newValue != nil {
+                    state.didNotifyUnauthorized = false
+                }
+            }
+        }
+    }
+
+    var onUnauthorized: (() -> Void)? {
+        get { stateLock.withLock { $0.onUnauthorized } }
+        set { stateLock.withLock { $0.onUnauthorized = newValue } }
+    }
 
     init() {
         let cfg = URLSessionConfiguration.default
@@ -136,6 +158,14 @@ final class IntraApiClient {
         nrCfg.connectionProxyDictionary = [:]
         nrCfg.tlsMaximumSupportedProtocolVersion = .TLSv12
         self.noRedirectSession = URLSession(configuration: nrCfg, delegate: NoRedirectDelegate(), delegateQueue: nil)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+        directSession.invalidateAndCancel()
+        tls12DirectSession.invalidateAndCancel()
+        tls12SystemSession.invalidateAndCancel()
+        noRedirectSession.invalidateAndCancel()
     }
 
     private func buildRequest(
@@ -187,15 +217,16 @@ final class IntraApiClient {
             (2, directSession),
             (3, session)
         ]
+        let prefIdx = stateLock.withLock { $0.preferredVpnSessionIdx }
         let sessionsToTry: [(idx: Int, sess: URLSession)] = if vpnActive {
-            if let pref = preferredVpnSessionIdx,
+            if let pref = prefIdx,
                let first = baseVpnOrder.first(where: { $0.idx == pref }) {
                 [first] + baseVpnOrder.filter { $0.idx != pref }
             } else {
                 baseVpnOrder
             }
         } else {
-            [(0, tls12SystemSession), (3, session), (2, directSession)]
+            [(3, session), (0, tls12SystemSession)]
         }
         var lastError: Error?
         var blockedHttpCode: Int?
@@ -207,9 +238,16 @@ final class IntraApiClient {
                     lastError = IntraApiError.network("Некорректный ответ сервера")
                     continue
                 }
-                if http.statusCode == 401 && allowUnauthorizedCallback && currentCredentials != nil {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.onUnauthorized?()
+                if http.statusCode == 401 && allowUnauthorizedCallback {
+                    let callback: (() -> Void)? = stateLock.withLock { state in
+                        guard state.currentCredentials != nil, !state.didNotifyUnauthorized else { return nil }
+                        state.didNotifyUnauthorized = true
+                        return state.onUnauthorized
+                    }
+                    if let callback {
+                        DispatchQueue.main.async {
+                            callback()
+                        }
                     }
                     throw IntraApiError.unauthorized("Сессия истекла (401). Войдите заново.")
                 }
@@ -219,15 +257,25 @@ final class IntraApiClient {
                     continue
                 }
                 if vpnActive {
-                    preferredVpnSessionIdx = idx
+                    stateLock.withLock { $0.preferredVpnSessionIdx = idx }
                 }
                 return (data, http)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw urlErr
+            } catch let urlErr as URLError where urlErr.code == .notConnectedToInternet {
+                throw IntraApiError.network(urlErr.localizedDescription)
             } catch let apiErr as IntraApiError {
                 throw apiErr
             } catch {
                 lastError = error
-                if vpnActive && preferredVpnSessionIdx == idx {
-                    preferredVpnSessionIdx = nil
+                if vpnActive {
+                    stateLock.withLock { state in
+                        if state.preferredVpnSessionIdx == idx {
+                            state.preferredVpnSessionIdx = nil
+                        }
+                    }
                 }
             }
         }

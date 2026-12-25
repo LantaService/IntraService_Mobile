@@ -14,6 +14,7 @@ final class IntraRepository: ObservableObject {
     @Published var isSyncingOutbox: Bool = false
     @Published var lastUpdatedTime: String = ""
     @Published var forcedLogoutNotice: String?
+    @Published var hasActiveDetailDraft: Bool = false
 
     let api = IntraApiClient()
     let portalClient = ManagerPortalClient()
@@ -27,12 +28,15 @@ final class IntraRepository: ObservableObject {
     private var taskTypeFetchedKeys: Set<String> = []
     private var activeDetailPrefetchTask: Task<Void, Never>?
     private var activeBucketsTask: Task<Void, Error>?
+    private var savingTicketIds: Set<Int> = []
     private var bgCatalogRefreshStarted = false
     private let pathMonitor = NWPathMonitor()
     private var isNetworkAvailable = true
+    private static let permanent4xxRegex = try? NSRegularExpression(pattern: "HTTP\\s+(4\\d{2})", options: [.caseInsensitive])
 
     init() {
         Self.activeShared = self
+        OfflineStore.shared.sweepStaleTempUploads(olderThanDays: 7)
         let savedSession = KeychainStorage.loadSession()
         self.currentSession = savedSession
         self.api.currentCredentials = savedSession
@@ -310,7 +314,7 @@ final class IntraRepository: ObservableObject {
                 if rememberMe {
                     KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
                 } else {
-                    KeychainStorage.saveRememberedCreds(.init(login: "", password: "", rememberMe: false))
+                    KeychainStorage.clearRememberedCreds()
                 }
                 let tk = getTelemetryKey()
                 Task { [portalClient] in
@@ -357,7 +361,7 @@ final class IntraRepository: ObservableObject {
         if rememberMe {
             KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
         } else {
-            KeychainStorage.saveRememberedCreds(.init(login: "", password: "", rememberMe: false))
+            KeychainStorage.clearRememberedCreds()
         }
         hydrateEngineerCaches(userId: session.userId)
         startPrefetchBuckets()
@@ -377,13 +381,21 @@ final class IntraRepository: ObservableObject {
         return session
     }
 
-    func logoutImmediate() {
+    func cancelBackgroundWork() {
         activeBucketsTask?.cancel()
         activeBucketsTask = nil
         activeDetailPrefetchTask?.cancel()
         activeDetailPrefetchTask = nil
         for (_, t) in inFlightDetailTasks { t.cancel() }
         inFlightDetailTasks = [:]
+    }
+
+    func logoutImmediate() {
+        cancelBackgroundWork()
+        savingTicketIds = []
+        hasActiveDetailDraft = false
+        TaskDetailView.clearStaticCaches()
+        OfflineStore.shared.clearAllTempUploads()
         bgCatalogRefreshStarted = false
         currentSession = nil
         api.currentCredentials = nil
@@ -617,7 +629,7 @@ final class IntraRepository: ObservableObject {
         activeBucketsTask = task
     }
 
-    func loadAllTicketBuckets() async throws {
+    func loadAllTicketBuckets(skipPrefetch: Bool = false) async throws {
         if let existing = activeBucketsTask {
             do {
                 try await existing.value
@@ -626,10 +638,10 @@ final class IntraRepository: ObservableObject {
                 if Task.isCancelled { throw error }
             }
         }
-        try await executeAllTicketBuckets()
+        try await executeAllTicketBuckets(skipPrefetch: skipPrefetch)
     }
 
-    private func executeAllTicketBuckets() async throws {
+    private func executeAllTicketBuckets(skipPrefetch: Bool = false) async throws {
         guard let session = currentSession else {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
@@ -686,7 +698,8 @@ final class IntraRepository: ObservableObject {
                         hasHadRepairedStatus: false, isLifetimeChecked: built.isLifetimeChecked,
                         executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
                         categories: built.categories, typeName: built.typeName,
-                        isClosed: built.isClosed, isRejected: built.isRejected, hasAvrAttached: built.hasAvrAttached, isObserverTicket: built.isObserverTicket
+                        isClosed: built.isClosed, isRejected: built.isRejected, hasAvrAttached: built.hasAvrAttached, isObserverTicket: built.isObserverTicket,
+                        typeId: built.typeId, serviceId: built.serviceId
                     ))
                 }
             }
@@ -715,7 +728,8 @@ final class IntraRepository: ObservableObject {
                             hasHadRepairedStatus: built.hasHadRepairedStatus, isLifetimeChecked: true,
                             executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
                             categories: built.categories, typeName: built.typeName,
-                            isClosed: built.isClosed, isRejected: true, hasAvrAttached: built.hasAvrAttached, isObserverTicket: false
+                            isClosed: built.isClosed, isRejected: true, hasAvrAttached: built.hasAvrAttached, isObserverTicket: false,
+                            typeId: built.typeId, serviceId: built.serviceId
                         )
                     }
                     continue
@@ -733,7 +747,8 @@ final class IntraRepository: ObservableObject {
                     hasHadRepairedStatus: true, isLifetimeChecked: true,
                     executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
                     categories: built.categories, typeName: built.typeName,
-                    isClosed: built.isClosed, isRejected: false, hasAvrAttached: built.hasAvrAttached, isObserverTicket: false
+                    isClosed: built.isClosed, isRejected: false, hasAvrAttached: built.hasAvrAttached, isObserverTicket: false,
+                    typeId: built.typeId, serviceId: built.serviceId
                 )
                 serverDoneItems.append(normalizedDone)
                 if normalizedDone.isClosed {
@@ -800,7 +815,8 @@ final class IntraRepository: ObservableObject {
                         hasHadRepairedStatus: true, isLifetimeChecked: true,
                         executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
                         categories: built.categories, typeName: built.typeName,
-                        isClosed: built.isClosed, isRejected: false, hasAvrAttached: built.hasAvrAttached, isObserverTicket: true
+                        isClosed: built.isClosed, isRejected: false, hasAvrAttached: built.hasAvrAttached, isObserverTicket: true,
+                        typeId: built.typeId, serviceId: built.serviceId
                     ))
                 } else {
                     observerList.append(built)
@@ -845,7 +861,9 @@ final class IntraRepository: ObservableObject {
         tickets = wave1Merged
         filterCache[.all] = wave1Merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
-        prefetchTopTicketDetails(userId: session.userId, buckets: wave1Buckets)
+        if !skipPrefetch {
+            prefetchTopTicketDetails(userId: session.userId, buckets: wave1Buckets)
+        }
 
         // Wave 2: 2 background archive queries (last 30 days)
         async let doneRejArchReq: [TaskSummaryDto] = doneRejIds.isEmpty
@@ -873,7 +891,9 @@ final class IntraRepository: ObservableObject {
         filterCache[.all] = merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
         refreshOutboxState()
-        prefetchTopTicketDetails(userId: session.userId, buckets: finalBuckets)
+        if !skipPrefetch {
+            prefetchTopTicketDetails(userId: session.userId, buckets: finalBuckets)
+        }
         let pUrl = getPortalBaseUrl()
         if !pUrl.isEmpty && !session.shouldOpenManagerPortal {
             let tk = getTelemetryKey()
@@ -1003,7 +1023,8 @@ final class IntraRepository: ObservableObject {
                     hasHadRepairedStatus: true, isLifetimeChecked: true,
                     executors: item.executors, descriptionFull: item.descriptionFull, creatorPhone: item.creatorPhone,
                     categories: item.categories, typeName: item.typeName,
-                    isClosed: item.isClosed, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false
+                    isClosed: item.isClosed, isRejected: item.isRejected, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false,
+                    typeId: item.typeId, serviceId: item.serviceId
                 ))
             }
         }
@@ -1106,7 +1127,8 @@ final class IntraRepository: ObservableObject {
                     hasHadRepairedStatus: isDone, isLifetimeChecked: true,
                     executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
                     categories: built.categories, typeName: built.typeName,
-                    isClosed: built.isClosed, hasAvrAttached: built.hasAvrAttached, isObserverTicket: true
+                    isClosed: built.isClosed, isRejected: built.isRejected, hasAvrAttached: built.hasAvrAttached, isObserverTicket: true,
+                    typeId: built.typeId, serviceId: built.serviceId
                 ))
             }
             result = items
@@ -1147,7 +1169,8 @@ final class IntraRepository: ObservableObject {
                         hasHadRepairedStatus: true, isLifetimeChecked: true,
                         executors: item.executors, descriptionFull: item.descriptionFull, creatorPhone: item.creatorPhone,
                         categories: item.categories, typeName: item.typeName,
-                        isClosed: true, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false
+                        isClosed: true, isRejected: item.isRejected, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false,
+                        typeId: item.typeId, serviceId: item.serviceId
                     ))
                 }
             }
@@ -1165,7 +1188,7 @@ final class IntraRepository: ObservableObject {
     func refreshForBackgroundAppRefresh() async -> Bool {
         guard let session = currentSession, !session.shouldOpenManagerPortal else { return false }
         do {
-            try await loadAllTicketBuckets()
+            try await loadAllTicketBuckets(skipPrefetch: true)
             return true
         } catch {
             return false
@@ -2143,6 +2166,8 @@ final class IntraRepository: ObservableObject {
         guard let session = currentSession else {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
+        savingTicketIds.insert(detail.id)
+        defer { savingTicketIds.remove(detail.id) }
 
         let counts: [PhotoDocumentType: Int] = [
             .avr: pendingPhotos.filter { $0.documentType == .avr }.count,
@@ -2186,6 +2211,9 @@ final class IntraRepository: ObservableObject {
                 extraCustomFieldsCommentLines: extraCustomFieldsCommentLines
             )
             OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: detail.id)
+            for p in pendingPhotos {
+                OfflineStore.shared.removeTempUploadFile(at: p.fileURL)
+            }
             detailCache.removeValue(forKey: detail.id)
             detailFreshAtMs.removeValue(forKey: detail.id)
             OfflineStore.shared.saveDetailCache(userId: session.userId, details: Array(detailCache.values))
@@ -2200,15 +2228,21 @@ final class IntraRepository: ObservableObject {
                 let name = IntraDomainLogic.buildPhotoNameWithoutExt(docType: p.documentType, taskId: detail.id, index: idx + 1)
                 return PendingOutboxPhotoRef(id: p.id, fileName: "\(name).jpg", nameWithoutExt: name, documentType: p.documentType)
             }
+            let hasAvr = refs.contains { $0.documentType == .avr } ||
+                detail.attachments.contains { PhotoDocumentTypeLock.detectTypeFromFileName($0.name) == .avr }
             let itemSnapshot = TicketItem(
                 id: detail.id, name: detail.name, descriptionPreview: String(detail.description.prefix(140)),
                 statusId: newStatusId ?? detail.statusId, statusName: newStatusId != nil ? detail.repairedStatusName : detail.statusName,
                 priorityId: nil, priorityName: detail.priorityName, serviceName: detail.serviceName,
                 creatorName: detail.creatorName, createdText: detail.createdText, changedText: nowText,
                 changedRaw: ISO8601DateFormatter().string(from: Date()), deadlineText: detail.deadlineText,
+                deadlineRaw: "",
                 isOverdue: detail.isOverdue, attachmentCount: detail.attachments.count + refs.count,
                 hasHadRepairedStatus: newStatusId != nil, isLifetimeChecked: true,
-                executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone
+                executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone,
+                categories: detail.categories, typeName: detail.typeName,
+                isClosed: false, isRejected: false, hasAvrAttached: hasAvr, isObserverTicket: false,
+                typeId: detail.typeId, serviceId: detail.serviceId
             )
             let entry = PendingOutboxEntry(
                 taskId: detail.id,
@@ -2235,6 +2269,9 @@ final class IntraRepository: ObservableObject {
                 extraCustomFieldsCommentLines: extraCustomFieldsCommentLines
             )
             _ = OfflineStore.shared.stageAndSaveOutboxEntry(entry, sourcePhotoURLs: pendingPhotos.map(\.fileURL))
+            for p in pendingPhotos {
+                OfflineStore.shared.removeTempUploadFile(at: p.fileURL)
+            }
             let moved = recordCompletedLocallyIfRepaired(detail: detail, newStatusId: newStatusId, userId: session.userId)
             tickets = mergedCachedTickets(userId: session.userId)
             refreshOutboxState()
@@ -2268,22 +2305,46 @@ final class IntraRepository: ObservableObject {
         let isRep = (newStatusId == detail.repairedStatusId) ||
             detail.repairedStatusName.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword)
         guard isRep else { return false }
+        let hasAvr = detail.attachments.contains { PhotoDocumentTypeLock.detectTypeFromFileName($0.name) == .avr }
         let item = TicketItem(
             id: detail.id, name: detail.name, descriptionPreview: String(detail.description.prefix(140)),
             statusId: newStatusId, statusName: detail.repairedStatusName, priorityId: nil,
             priorityName: detail.priorityName, serviceName: detail.serviceName, creatorName: detail.creatorName,
             createdText: detail.createdText, changedText: IntraDomainLogic.formatLocalDateTime(),
             changedRaw: ISO8601DateFormatter().string(from: Date()), deadlineText: detail.deadlineText,
+            deadlineRaw: "",
             isOverdue: detail.isOverdue, attachmentCount: detail.attachments.count,
             hasHadRepairedStatus: true, isLifetimeChecked: true,
-            executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone
+            executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone,
+            categories: detail.categories, typeName: detail.typeName,
+            isClosed: false, isRejected: false, hasAvrAttached: hasAvr, isObserverTicket: false,
+            typeId: detail.typeId, serviceId: detail.serviceId
         )
         OfflineStore.shared.recordAppCompletedRepaired(userId: userId, ticket: item)
         return true
     }
 
+    private static func isPermanentHttp4xxMessage(_ msg: String?) -> Bool {
+        guard let msg, !msg.isEmpty,
+              let rx = permanent4xxRegex,
+              let m = rx.firstMatch(in: msg, range: NSRange(msg.startIndex..., in: msg)),
+              let r = Range(m.range(at: 1), in: msg),
+              let code = Int(msg[r]) else {
+            return false
+        }
+        return (400...499).contains(code) && code != 408 && code != 429
+    }
+
+    private func isRecoverableOutboxFailure(_ err: Error) -> Bool {
+        if let apiErr = err as? IntraApiError {
+            return apiErr.isRecoverableOffline
+        }
+        if err is URLError { return true }
+        return false
+    }
+
     @discardableResult
-    func syncPendingOutboxNow() async -> Int {
+    func syncPendingOutboxNow(includePermanentFailures: Bool = false) async -> Int {
         guard let session = currentSession, !isSyncingOutbox, isNetworkAvailable else { return 0 }
         isSyncingOutbox = true
         defer { isSyncingOutbox = false }
@@ -2291,6 +2352,12 @@ final class IntraRepository: ObservableObject {
         var synced = 0
         let queue = OfflineStore.shared.loadOutbox(userId: session.userId)
         for var entry in queue {
+            if savingTicketIds.contains(entry.taskId) {
+                continue
+            }
+            if !includePermanentFailures && entry.attemptCount >= 1 && Self.isPermanentHttp4xxMessage(entry.lastError) {
+                continue
+            }
             let photos: [(data: Data, nameWithoutExt: String)] = entry.photos.compactMap { ref in
                 let url = OfflineStore.shared.outboxPhotoURL(taskId: entry.taskId, fileName: ref.fileName)
                 guard let d = try? Data(contentsOf: url) else { return nil }
@@ -2340,12 +2407,12 @@ final class IntraRepository: ObservableObject {
                     entry.lastError = err.localizedDescription
                     OfflineStore.shared.updateOutboxEntry(entry)
                 }
-                if err.isRecoverableOffline { break }
+                if isRecoverableOutboxFailure(err) { break }
             } catch {
                 entry.attemptCount += 1
                 entry.lastError = error.localizedDescription
                 OfflineStore.shared.updateOutboxEntry(entry)
-                break
+                if isRecoverableOutboxFailure(error) { break }
             }
         }
         tickets = mergedCachedTickets(userId: session.userId)

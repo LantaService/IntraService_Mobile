@@ -119,13 +119,14 @@ class IntraApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         // Ensure notification channel exists on first start for MIUI/Android notification settings
         com.lantaservice.intra.data.worker.TicketNotificationHelper.ensureChannel(this)
-        if (sessionStorage.load()?.rememberMe == true) {
-            com.lantaservice.intra.data.worker.TicketSyncWorker.schedulePeriodic(this)
-        }
         // Eagerly register non-VPN Wi-Fi/Cellular interface callbacks at process start
         connectionManager
-        // Pre-warm printer catalog, disk ticket caches, DNS, and keep-alive TLS socket in background
+        // Warm encrypted session off Main thread, schedule periodic alerts, and pre-warm caches
         appScope.launch {
+            runCatching { sessionStorage.warmCache() }
+            if (sessionStorage.load()?.rememberMe == true) {
+                com.lantaservice.intra.data.worker.TicketSyncWorker.schedulePeriodic(this@IntraApplication)
+            }
             runCatching { PrinterModelCatalog.ensureLoaded(applicationContext) }
             runCatching { repository.prewarmDiskCachesAsync() }
             if (!connectionManager.isVpnActive()) {

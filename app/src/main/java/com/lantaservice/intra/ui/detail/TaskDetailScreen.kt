@@ -114,6 +114,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -178,7 +179,9 @@ import com.lantaservice.intra.util.EquipmentScanParser
 import com.lantaservice.intra.util.EquipmentScanResult
 import com.lantaservice.intra.util.ImageCompressor
 import com.lantaservice.intra.util.NormalizedRect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private sealed interface PhotoTypePickerMode {
@@ -208,7 +211,6 @@ fun TaskDetailScreen(
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var photoTypePickerMode by remember { mutableStateOf<PhotoTypePickerMode?>(null) }
     var avrCropTargetPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
-    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val latestPendingAvr = remember(state.pendingPhotos, state.serverOcrPhoto) {
         state.pendingPhotos.lastOrNull { it.documentType == PhotoDocumentType.AVR }
@@ -224,18 +226,6 @@ fun TaskDetailScreen(
     LaunchedEffect(state.detail?.id, state.detail?.attachments) {
         if (state.detail != null) {
             viewModel.runServerAttachmentsOcrIfNeeded(context)
-        }
-    }
-
-    val hasUnlockedPending = remember(state.pendingPhotos, nowEpochMs) {
-        state.pendingPhotos.any { PhotoDocumentTypeLock.canChangeType(it.createdAtEpochMs, nowEpochMs) }
-    }
-
-    LaunchedEffect(hasUnlockedPending) {
-        if (!hasUnlockedPending) return@LaunchedEffect
-        while (true) {
-            nowEpochMs = System.currentTimeMillis()
-            delay(1000L)
         }
     }
 
@@ -606,7 +596,7 @@ fun TaskDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         state.queuedOutbox?.let { outboxEntry ->
-                            item(key = "outbox_banner") {
+                            item(key = "outbox_banner", contentType = "outbox_banner") {
                                 DeferredOutboxCard(
                                     entry = outboxEntry,
                                     isSaving = state.isSaving,
@@ -618,7 +608,7 @@ fun TaskDetailScreen(
                             }
                         }
 
-                        item {
+                        item(key = "ticket_info", contentType = "ticket_info") {
                             TicketInfoCard(
                                 detail = detail,
                                 expanded = state.isInfoExpanded,
@@ -646,7 +636,7 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        item(key = "postpone_deadline") {
+                        item(key = "postpone_deadline", contentType = "postpone_deadline") {
                             PostponeDeadlineCard(
                                 checked = state.postponeDeadline,
                                 enabled = !state.isSaving,
@@ -654,13 +644,12 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        item {
+                        item(key = "attachments", contentType = "attachments") {
                             AttachmentsCard(
                                 detail = detail,
                                 expanded = state.isDocsExpanded,
                                 onToggleExpand = viewModel::toggleDocsExpanded,
                                 pendingPhotos = state.pendingPhotos,
-                                nowEpochMs = nowEpochMs,
                                 counterValue = state.counterValue,
                                 counterAutoDetected = state.counterAutoDetected,
                                 counterFromServerField = state.counterFromServerField,
@@ -730,7 +719,7 @@ fun TaskDetailScreen(
                             )
                         }
 
-                        item {
+                        item(key = "parts_items", contentType = "parts_items") {
                             PartsItemsCard(
                                 rows = state.partItems,
                                 expanded = state.isPartsExpanded,
@@ -743,7 +732,7 @@ fun TaskDetailScreen(
                         }
 
                         if (detail.customFieldsMeta.warehouseField != null) {
-                            item {
+                            item(key = "warehouse_selector", contentType = "warehouse_selector") {
                                 WarehouseSelectorCard(
                                     fieldName = detail.customFieldsMeta.warehouseField.name.ifBlank { "Инженер ОТС" },
                                     expanded = state.isWarehouseExpanded,
@@ -760,7 +749,7 @@ fun TaskDetailScreen(
                         }
 
                         if (detail.canComment) {
-                            item {
+                            item(key = "ticket_comment", contentType = "ticket_comment") {
                                 TicketCommentCard(
                                     commentText = state.commentText,
                                     isRequired = !detail.isCurrentlyRepaired && detail.isCommentRequiredForRepaired,
@@ -770,7 +759,7 @@ fun TaskDetailScreen(
                             }
                         }
 
-                        item {
+                        item(key = "bottom_spacer", contentType = "spacer") {
                             Spacer(modifier = Modifier.height(12.dp))
                         }
                     }
@@ -792,436 +781,56 @@ private fun copyToClipboard(
 }
 
 @Composable
-private fun GeoAddressDetailRow(
-    label: String,
-    value: String
+private fun PhotoTypeCountdownChip(
+    createdAtEpochMs: Long,
+    isSaving: Boolean,
+    onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = IntraColors.TextTertiary,
-            modifier = Modifier.width(136.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = IntraColors.TextPrimary,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun GeoMetricTile(
-    title: String,
-    value: String,
-    subtitle: String? = null,
-    valueColor: Color = IntraColors.TextPrimary,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = IntraColors.BackgroundIce,
-        border = BorderStroke(1.dp, IntraColors.SubtleBorder)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = IntraColors.TextTertiary
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = valueColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = IntraColors.TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+    var nowEpochMs by remember(createdAtEpochMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    val canSwitchType = PhotoDocumentTypeLock.canChangeType(createdAtEpochMs, nowEpochMs)
+    LaunchedEffect(createdAtEpochMs, canSwitchType) {
+        if (!canSwitchType) return@LaunchedEffect
+        while (PhotoDocumentTypeLock.canChangeType(createdAtEpochMs, nowEpochMs)) {
+            delay(1000L)
+            nowEpochMs = System.currentTimeMillis()
         }
     }
-}
-
-@Composable
-private fun GeolocationCard(
-    snapshot: GeoAddressSnapshot?,
-    isLoading: Boolean,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onRefreshGeo: () -> Unit,
-    onCopyText: (label: String, text: String, toastMessage: String) -> Unit
-) {
+    val remainingLabel = PhotoDocumentTypeLock.formatRemainingMmSs(createdAtEpochMs, nowEpochMs)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = IntraColors.SurfaceWhite,
-        border = BorderStroke(
-            1.dp,
-            if (snapshot?.jammerSuspected == true) IntraColors.WarningAmber.copy(alpha = 0.55f) else IntraColors.SubtleBorder
-        ),
-        shadowElevation = 2.dp
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = canSwitchType && !isSaving) { onClick() },
+        shape = RoundedCornerShape(8.dp),
+        color = if (canSwitchType) {
+            IntraColors.BrandPrimary.copy(alpha = 0.12f)
+        } else {
+            IntraColors.EmeraldTint
+        }
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            // Clickable Header + Status Pill + Refresh + Expand/Collapse Chevron
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocationOn,
-                        contentDescription = null,
-                        tint = if (snapshot?.jammerSuspected == true) IntraColors.WarningAmber else IntraColors.BrandPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Геолокация на объекте",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IntraColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = when {
-                            isLoading -> IntraColors.BrandPrimary.copy(alpha = 0.12f)
-                            snapshot?.jammerSuspected == true -> IntraColors.WarningTint
-                            snapshot != null -> IntraColors.EmeraldTint
-                            else -> IntraColors.BackgroundIce
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    color = IntraColors.BrandPrimary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                            }
-                            Text(
-                                text = when {
-                                    isLoading && snapshot == null -> "Поиск..."
-                                    isLoading -> "Уточнение..."
-                                    snapshot?.jammerSuspected == true -> "Помехи GPS"
-                                    snapshot != null -> "Определено"
-                                    else -> "Ожидание"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = when {
-                                    isLoading -> IntraColors.BrandPrimary
-                                    snapshot?.jammerSuspected == true -> IntraColors.WarningAmber
-                                    snapshot != null -> IntraColors.EmeraldDeep
-                                    else -> IntraColors.TextSecondary
-                                }
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onRefreshGeo,
-                        enabled = !isLoading,
-                        modifier = Modifier.size(32.dp),
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = IntraColors.BackgroundIce,
-                            contentColor = IntraColors.BrandPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Обновить геолокацию",
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-
-                    Icon(
-                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = IntraColors.TextSecondary
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-
-            if (snapshot == null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = IntraColors.BackgroundIce,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isLoading) {
-                            "Определяем координаты и полный адрес объекта (GPS, Wi-Fi и базовые станции)..."
-                        } else {
-                            "Геолокация будет определена автоматически при появлении сигнала или нажмите кнопку обновления."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IntraColors.TextSecondary,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            } else {
-                // Group 1: Structured Object Address
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = IntraColors.BackgroundIce,
-                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Адрес объекта",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = IntraColors.BrandPrimary
-                            )
-                            if (snapshot.fullAddress.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            onCopyText("address", snapshot.fullAddress, "Адрес скопирован")
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "Копировать адрес",
-                                        tint = IntraColors.BrandPrimary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Копировать",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = IntraColors.BrandPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-
-                        if (snapshot.placeName.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = IntraColors.BrandPrimary.copy(alpha = 0.10f)
-                            ) {
-                                Text(
-                                    text = "Объект: ${snapshot.placeName}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = IntraColors.BrandPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = snapshot.fullAddress.ifBlank {
-                                "Координаты зафиксированы - полный адрес загрузится при подключении к сети"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = IntraColors.TextPrimary
-                        )
-
-                        val districtCombined = listOf(snapshot.district, snapshot.suburb)
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                            .distinctBy { it.lowercase() }
-                            .joinToString(", ")
-
-                        val streetHouseCombined = buildList {
-                            snapshot.street.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                            snapshot.houseNumber.trim().takeIf { it.isNotEmpty() }?.let { house ->
-                                add(
-                                    if (house.lowercase().startsWith("д.") || house.lowercase().startsWith("дом")) {
-                                        house
-                                    } else {
-                                        "дом $house"
-                                    }
-                                )
-                            }
-                        }.joinToString(", ")
-
-                        val hasBreakdown = snapshot.postalCode.isNotBlank() ||
-                            snapshot.region.isNotBlank() ||
-                            districtCombined.isNotBlank() ||
-                            snapshot.locality.isNotBlank() ||
-                            streetHouseCombined.isNotBlank()
-
-                        if (hasBreakdown) {
-                            HorizontalDivider(color = IntraColors.SubtleBorder)
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                snapshot.postalCode.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Почтовый индекс", value = it)
-                                }
-                                snapshot.region.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Регион", value = it)
-                                }
-                                districtCombined.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Район / округ", value = it)
-                                }
-                                snapshot.locality.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Населённый пункт", value = it)
-                                }
-                                streetHouseCombined.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Улица и дом", value = it)
-                                }
-                                snapshot.entrance.takeIf { it.isNotBlank() }?.let {
-                                    GeoAddressDetailRow(label = "Подъезд", value = it)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Group 2: Navigation & Accuracy Metrics (clean non-truncated layout)
-                val accuracyColor = when {
-                    snapshot.accuracyMeters <= 0f -> IntraColors.TextSecondary
-                    snapshot.accuracyMeters <= 30f -> IntraColors.EmeraldDeep
-                    snapshot.accuracyMeters <= 80f -> IntraColors.BrandPrimary
-                    else -> IntraColors.WarningAmber
-                }
-                val accuracyText = if (snapshot.accuracyMeters > 0f) {
-                    "±${snapshot.accuracyMeters.roundToInt()} м - ${snapshot.accuracyQualityLabel()}"
+            Icon(
+                imageVector = if (canSwitchType) Icons.Rounded.SwapHoriz else Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = if (canSwitchType) IntraColors.BrandPrimary else IntraColors.EmeraldDeep,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = if (canSwitchType) {
+                    "Сменить ($remainingLabel)"
                 } else {
-                    "Не определена"
-                }
-                val altitudeText = snapshot.altitudeMeters?.let { alt ->
-                    "${alt.roundToInt()} метров"
-                } ?: "Не определена"
-                val sourceSubtitle = buildList {
-                    if (snapshot.providerCount > 0) add("Активных источников: ${snapshot.providerCount}")
-                    snapshot.geocoderProvider.takeIf { it.isNotBlank() }?.let { add("Геокодер: $it") }
-                }.joinToString(" • ").takeIf { it.isNotBlank() }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GeoMetricTile(
-                            title = "Координаты",
-                            value = snapshot.formatCoordinates(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        GeoMetricTile(
-                            title = "Точность",
-                            value = accuracyText,
-                            valueColor = accuracyColor,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GeoMetricTile(
-                            title = "Время фиксации",
-                            value = snapshot.capturedAtText,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GeoMetricTile(
-                            title = "Высота над уровнем моря",
-                            value = altitudeText,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    GeoMetricTile(
-                        title = "Источник сигнала",
-                        value = snapshot.sourceLabel,
-                        subtitle = sourceSubtitle,
-                        valueColor = if (snapshot.jammerSuspected) IntraColors.WarningAmber else IntraColors.EmeraldDeep,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // Group 3: Navigation Warning / Anti-Jammer Note
-                snapshot.warningNote?.takeIf { it.isNotBlank() }?.let { note ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = IntraColors.WarningTint,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = IntraColors.WarningAmber,
-                                modifier = Modifier
-                                    .padding(top = 1.dp)
-                                    .size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = IntraColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-            }
-                }
-            }
+                    "Зафиксировано"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (canSwitchType) IntraColors.BrandPrimary else IntraColors.EmeraldDeep,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1895,7 +1504,6 @@ private fun AttachmentsCard(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     pendingPhotos: List<PendingPhoto>,
-    nowEpochMs: Long,
     counterValue: String,
     counterAutoDetected: Boolean,
     counterFromServerField: Boolean = false,
@@ -2103,7 +1711,6 @@ private fun AttachmentsCard(
                     docType = docType,
                     pendingPhotos = catPending,
                     existingAttachments = catExisting,
-                    nowEpochMs = nowEpochMs,
                     canAttachFiles = detail.canAttachFiles,
                     isRequiredOverride = if (docType == PhotoDocumentType.TEST_LIST && skipTestListAndCounter) false else docType.isRequired,
                     isSaving = isSaving,
@@ -2190,7 +1797,7 @@ private fun AttachmentsCard(
 
                 if (otherImages.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(otherImages, key = { it.id }) { img ->
+                        items(otherImages, key = { it.id }, contentType = { "other_image" }) { img ->
                             Box(
                                 modifier = Modifier
                                     .size(90.dp)
@@ -2263,7 +1870,6 @@ private fun PhotoCategoryBlock(
     docType: PhotoDocumentType,
     pendingPhotos: List<PendingPhoto>,
     existingAttachments: List<TaskAttachment>,
-    nowEpochMs: Long,
     canAttachFiles: Boolean,
     isRequiredOverride: Boolean = docType.isRequired,
     isSaving: Boolean,
@@ -2378,15 +1984,7 @@ private fun PhotoCategoryBlock(
 
             if (pendingPhotos.isNotEmpty() || existingAttachments.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(pendingPhotos, key = { it.id }) { pending ->
-                        val canSwitchType = PhotoDocumentTypeLock.canChangeType(
-                            pending.createdAtEpochMs,
-                            nowEpochMs
-                        )
-                        val remainingLabel = PhotoDocumentTypeLock.formatRemainingMmSs(
-                            pending.createdAtEpochMs,
-                            nowEpochMs
-                        )
+                    items(pendingPhotos, key = { it.id }, contentType = { "pending_photo" }) { pending ->
                         Column(
                             modifier = Modifier.width(126.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2456,49 +2054,15 @@ private fun PhotoCategoryBlock(
                                 }
                             }
 
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = canSwitchType && !isSaving) {
-                                        onChangePhotoType(pending)
-                                    },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (canSwitchType) {
-                                    IntraColors.BrandPrimary.copy(alpha = 0.12f)
-                                } else {
-                                    IntraColors.EmeraldTint
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (canSwitchType) Icons.Rounded.SwapHoriz else Icons.Rounded.Lock,
-                                        contentDescription = null,
-                                        tint = if (canSwitchType) IntraColors.BrandPrimary else IntraColors.EmeraldDeep,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (canSwitchType) {
-                                            "Сменить ($remainingLabel)"
-                                        } else {
-                                            "Зафиксировано"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (canSwitchType) IntraColors.BrandPrimary else IntraColors.EmeraldDeep,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            PhotoTypeCountdownChip(
+                                createdAtEpochMs = pending.createdAtEpochMs,
+                                isSaving = isSaving,
+                                onClick = { onChangePhotoType(pending) }
+                            )
                         }
                     }
 
-                    items(existingAttachments, key = { it.id }) { att ->
+                    items(existingAttachments, key = { it.id }, contentType = { "existing_attachment" }) { att ->
                         Box(
                             modifier = Modifier
                                 .size(100.dp, 108.dp)
@@ -3003,194 +2567,6 @@ private fun AvrSerialBanner(
                     style = MaterialTheme.typography.labelSmall,
                     color = IntraColors.TextSecondary
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryCard(
-    detail: TicketDetail,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = IntraColors.SurfaceWhite,
-        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        shadowElevation = 1.dp
-    ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                        tint = IntraColors.BrandPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "История (${detail.history.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IntraColors.TextPrimary
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = IntraColors.TextSecondary
-                )
-            }
-
-            var showAllHistory by remember(detail.id) { mutableStateOf(false) }
-            val visibleEvents = if (showAllHistory) detail.history else detail.history.take(25)
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    visibleEvents.forEach { ev ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = IntraColors.BackgroundIce
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = ev.editorName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = IntraColors.TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = ev.dateText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = IntraColors.TextTertiary
-                                    )
-                                }
-
-                                if (ev.statusName.isNotBlank()) {
-                                    Text(
-                                        text = "Статус: ${ev.statusName}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (ev.statusName.contains("починил", ignoreCase = true)) {
-                                            IntraColors.EmeraldDeep
-                                        } else {
-                                            IntraColors.BrandPrimary
-                                        }
-                                    )
-                                }
-
-                                if (ev.addedFiles.isNotEmpty()) {
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AddCircleOutline,
-                                            contentDescription = null,
-                                            tint = IntraColors.EmeraldDeep,
-                                            modifier = Modifier
-                                                .padding(top = 1.dp)
-                                                .size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = "Добавлены файлы: ${ev.addedFiles.joinToString(", ")}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = IntraColors.EmeraldDeep
-                                        )
-                                    }
-                                }
-
-                                if (ev.removedFiles.isNotEmpty()) {
-                                    Row(verticalAlignment = Alignment.Top) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = IntraColors.ErrorRed,
-                                            modifier = Modifier
-                                                .padding(top = 1.dp)
-                                                .size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = "Удалены файлы: ${ev.removedFiles.joinToString(", ")}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = IntraColors.ErrorRed
-                                        )
-                                    }
-                                }
-
-                                ev.changes.forEach { changeLine ->
-                                    Text(
-                                        text = changeLine,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = IntraColors.TextPrimary
-                                    )
-                                }
-
-                                if (ev.comment.isNotBlank()) {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = IntraColors.SurfaceWhite
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            if (ev.isPublic != null) {
-                                                Text(
-                                                    text = if (ev.isPublic) "Комментарий (публичный)" else "Комментарий (внутренний)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = IntraColors.TextTertiary
-                                                )
-                                            }
-                                            Text(
-                                                text = ev.comment,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = IntraColors.TextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!showAllHistory && detail.history.size > 25) {
-                        TextButton(
-                            onClick = { showAllHistory = true },
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text("Показать всю историю (${detail.history.size})")
-                        }
-                    }
-                }
             }
         }
     }
@@ -3819,13 +3195,16 @@ private fun AvrCounterCropDialog(
     onDismiss: () -> Unit,
     onRecognizeRegion: (NormalizedRect, Boolean) -> Unit
 ) {
-    val imageAspectRatio = remember(photo.file.absolutePath) {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(photo.file.absolutePath, opts)
-        if (opts.outWidth > 0 && opts.outHeight > 0) {
-            (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.45f, 1.8f)
-        } else {
-            0.71f
+    var imageAspectRatio by remember(photo.file.absolutePath) { mutableFloatStateOf(0.71f) }
+    LaunchedEffect(photo.file.absolutePath) {
+        imageAspectRatio = withContext(Dispatchers.IO) {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(photo.file.absolutePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.45f, 1.8f)
+            } else {
+                0.71f
+            }
         }
     }
 
@@ -4502,7 +3881,7 @@ private fun WarehousePickerDialog(
                         .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(filtered, key = { it.id }) { opt ->
+                    items(filtered, key = { it.id }, contentType = { "warehouse_option" }) { opt ->
                         val isSel = opt.id == selectedId
                         Surface(
                             modifier = Modifier

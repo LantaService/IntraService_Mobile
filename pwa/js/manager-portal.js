@@ -334,6 +334,7 @@ export class ManagerPortalController {
     this._lastHistoryDataSig = '';
 
     this._pollTimer = null;
+    this._sliderRafId = null;
     this._mounted = false;
   }
 
@@ -366,6 +367,10 @@ export class ManagerPortalController {
       clearInterval(this._pollTimer);
       this._pollTimer = null;
     }
+    if (this._sliderRafId != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._sliderRafId);
+      this._sliderRafId = null;
+    }
     this._destroyMaps();
   }
 
@@ -392,6 +397,7 @@ export class ManagerPortalController {
   startPolling() {
     if (this._pollTimer) clearInterval(this._pollTimer);
     this._pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (!this._mounted || !this.session || this.tab !== 'LIVE') return;
       this.loadLive({ silent: true });
     }, 15000);
@@ -1459,6 +1465,50 @@ export class ManagerPortalController {
     });
   }
 
+  _patchHistoryActivePointInPlace() {
+    const items = this.getVisibleGeoHistory();
+    const chronological = [...items].reverse();
+    if (chronological.length === 0) return;
+    const safeIdx = Math.min(Math.max(0, this.geoPlayIndex), chronological.length - 1);
+    const activePoint = chronological[safeIdx] || null;
+    const addr = activePoint?.address || `${Number(activePoint?.lat || 0).toFixed(5)}, ${Number(activePoint?.lon || 0).toFixed(5)}`;
+
+    const timelineSlot = document.getElementById('mgr-history-timeline-slot');
+    if (timelineSlot) {
+      const badgeEl = timelineSlot.querySelector('.mgr-timeline-badge');
+      if (badgeEl) badgeEl.textContent = `${safeIdx + 1}/${chronological.length}`;
+      const fioEl = timelineSlot.querySelector('.mgr-timeline-fio');
+      if (fioEl) fioEl.textContent = activePoint?.fio || activePoint?.login || '';
+      const timeEl = timelineSlot.querySelector('.mgr-timeline-time');
+      if (timeEl) timeEl.textContent = activePoint?.createdText || '';
+      const addrEl = timelineSlot.querySelector('.mgr-timeline-addr');
+      if (addrEl) addrEl.textContent = addr;
+      const evtEl = timelineSlot.querySelector('.mgr-point-evt-badge');
+      if (evtEl) evtEl.textContent = activePoint?.eventType || 'GPS';
+      const sliderEl = document.getElementById('mgr-geo-slider');
+      if (sliderEl && Number(sliderEl.value) !== safeIdx) sliderEl.value = String(safeIdx);
+      const prevBtn = document.getElementById('mgr-geo-prev-btn');
+      if (prevBtn) prevBtn.disabled = safeIdx <= 0;
+      const nextBtn = document.getElementById('mgr-geo-next-btn');
+      if (nextBtn) nextBtn.disabled = safeIdx >= chronological.length - 1;
+    }
+
+    const pointsSlot = document.getElementById('mgr-history-points-slot');
+    if (pointsSlot) {
+      pointsSlot.querySelectorAll('.mgr-point-row.active').forEach((row) => {
+        row.classList.remove('active');
+        row.querySelector('.mgr-point-num.active')?.classList.remove('active');
+      });
+      const nextRow = pointsSlot.querySelector(`[data-geo-point-idx="${safeIdx}"]`);
+      if (nextRow) {
+        nextRow.classList.add('active');
+        nextRow.querySelector('.mgr-point-num')?.classList.add('active');
+      }
+    }
+
+    this._mountOrUpdateHistoryMap();
+  }
+
   _bindHistoryDynamicEvents() {
     document.querySelectorAll('[data-geo-scope]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1504,21 +1554,31 @@ export class ManagerPortalController {
     });
     document.getElementById('mgr-geo-slider')?.addEventListener('input', (ev) => {
       this.geoPlayIndex = Number(ev.target.value) || 0;
-      this._notifyUiUpdate();
+      if (this._sliderRafId != null) return;
+      const run = () => {
+        this._sliderRafId = null;
+        if (!this._mounted || this.tab !== 'GEO_HISTORY') return;
+        this._patchHistoryActivePointInPlace();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        this._sliderRafId = requestAnimationFrame(run);
+      } else {
+        run();
+      }
     });
     document.getElementById('mgr-geo-prev-btn')?.addEventListener('click', () => {
       this.geoPlayIndex = Math.max(0, (Number(this.geoPlayIndex) || 0) - 1);
-      this._notifyUiUpdate();
+      this._patchHistoryActivePointInPlace();
     });
     document.getElementById('mgr-geo-next-btn')?.addEventListener('click', () => {
       const total = this.getVisibleGeoHistory().length;
       this.geoPlayIndex = Math.min(Math.max(0, total - 1), (Number(this.geoPlayIndex) || 0) + 1);
-      this._notifyUiUpdate();
+      this._patchHistoryActivePointInPlace();
     });
     document.querySelectorAll('[data-geo-point-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.geoPlayIndex = Number(btn.dataset.geoPointIdx) || 0;
-        this._notifyUiUpdate();
+        this._patchHistoryActivePointInPlace();
       });
     });
   }

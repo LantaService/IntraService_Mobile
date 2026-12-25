@@ -6,6 +6,7 @@ final class OfflineStore {
     private let fm = FileManager.default
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private let ioQueue = DispatchQueue(label: "ru.lantaservice.intramobile.offlinestore", qos: .utility)
 
     private init() {}
 
@@ -82,13 +83,22 @@ final class OfflineStore {
             changedText: ticket.changedText,
             changedRaw: ticket.changedRaw,
             deadlineText: ticket.deadlineText,
+            deadlineRaw: ticket.deadlineRaw,
             isOverdue: ticket.isOverdue,
             attachmentCount: ticket.attachmentCount,
             hasHadRepairedStatus: true,
             isLifetimeChecked: true,
             executors: ticket.executors,
             descriptionFull: ticket.descriptionFull,
-            creatorPhone: ticket.creatorPhone
+            creatorPhone: ticket.creatorPhone,
+            categories: ticket.categories,
+            typeName: ticket.typeName,
+            isClosed: ticket.isClosed,
+            isRejected: ticket.isRejected,
+            hasAvrAttached: ticket.hasAvrAttached,
+            isObserverTicket: ticket.isObserverTicket,
+            typeId: ticket.typeId,
+            serviceId: ticket.serviceId
         )
         existing.insert(updated, at: 0)
         let capped = Array(existing.prefix(300))
@@ -204,16 +214,66 @@ final class OfflineStore {
         writeAtomic(queue, to: queueURL)
     }
 
+    func removeTempUploadFile(at url: URL) {
+        let stdTemp = tempUploadsDir.standardizedFileURL.path
+        let stdTarget = url.standardizedFileURL.path
+        guard stdTarget.hasPrefix(stdTemp) else { return }
+        ioQueue.async { [fm] in
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    func clearAllTempUploads() {
+        let dir = tempUploadsDir
+        ioQueue.async { [fm] in
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+    }
+
+    func sweepStaleTempUploads(olderThanDays days: Int = 7) {
+        let dir = tempUploadsDir
+        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+        ioQueue.async { [fm] in
+            let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey]
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return }
+            for item in items {
+                let vals = try? item.resourceValues(forKeys: Set(keys))
+                let date = vals?.contentModificationDate ?? vals?.creationDate
+                if let date, date < cutoff {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+    }
+
     private func writeAtomic<T: Encodable>(_ value: T, to url: URL) {
-        guard let data = try? encoder.encode(value) else { return }
-        let tmp = url.appendingPathExtension("tmp")
-        try? data.write(to: tmp, options: .atomic)
-        try? fm.removeItem(at: url)
-        try? fm.moveItem(at: tmp, to: url)
+        ioQueue.async { [fm, encoder] in
+            guard let data = try? encoder.encode(value) else { return }
+            let dir = url.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dir.path) {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            let tmp = url.appendingPathExtension("tmp")
+            do {
+                try data.write(to: tmp, options: .atomic)
+                if fm.fileExists(atPath: url.path) {
+                    _ = try fm.replaceItemAt(url, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: url)
+                }
+            } catch {
+                try? fm.removeItem(at: tmp)
+            }
+        }
     }
 
     private func read<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? decoder.decode(T.self, from: data)
+        ioQueue.sync { [decoder] in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? decoder.decode(T.self, from: data)
+        }
     }
 }

@@ -20,8 +20,30 @@ const LS_KEYS = {
 };
 
 const DB_NAME = 'intra_pwa_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_OUTBOX = 'pending_outbox';
+const STORE_DETAIL_CACHE = 'detail_cache';
+
+let _dbPromise = null;
+const _detailCacheMirror = new Map();
+const _lastNotifSeenJson = new Map();
+const _lastAlertedDeadlinesJson = new Map();
+
+function stripDetailForStorage(d) {
+  if (!d || typeof d !== 'object') return d;
+  const copy = { ...d, history: [] };
+  if (d.customFieldsMeta && typeof d.customFieldsMeta === 'object') {
+    const cfCopy = { ...d.customFieldsMeta };
+    delete cfCopy.fieldDefs;
+    if (cfCopy.warehouseField && typeof cfCopy.warehouseField === 'object') {
+      const wfCopy = { ...cfCopy.warehouseField };
+      delete wfCopy.options;
+      cfCopy.warehouseField = wfCopy;
+    }
+    copy.customFieldsMeta = cfCopy;
+  }
+  return copy;
+}
 
 function readJson(key, fallback) {
   try {
@@ -203,10 +225,18 @@ export const StorageService = {
 
   saveNotifSeenIds(userId, ids, seeded = true) {
     if (!userId) return;
-    writeJson(`${LS_KEYS.NOTIF_SEEN_PREFIX}${userId}`, {
+    const key = `${LS_KEYS.NOTIF_SEEN_PREFIX}${userId}`;
+    const serialized = JSON.stringify({
       seeded: Boolean(seeded),
       ids: Array.from(new Set((ids || []).map(Number).filter(Number.isFinite))).slice(-500)
     });
+    if (_lastNotifSeenJson.get(key) === serialized) return;
+    try {
+      localStorage.setItem(key, serialized);
+      _lastNotifSeenJson.set(key, serialized);
+    } catch {
+      // Ignore quota errors
+    }
   },
 
   loadAlertedDeadlines(userId) {
@@ -217,10 +247,17 @@ export const StorageService = {
 
   saveAlertedDeadlines(userId, keys) {
     if (!userId) return;
-    writeJson(
-      `${LS_KEYS.NOTIF_DEADLINE_PREFIX}${userId}`,
+    const key = `${LS_KEYS.NOTIF_DEADLINE_PREFIX}${userId}`;
+    const serialized = JSON.stringify(
       Array.from(new Set((keys || []).map(String))).slice(-300)
     );
+    if (_lastAlertedDeadlinesJson.get(key) === serialized) return;
+    try {
+      localStorage.setItem(key, serialized);
+      _lastAlertedDeadlinesJson.set(key, serialized);
+    } catch {
+      // Ignore quota errors
+    }
   },
 
   loadGeoCache() {
@@ -241,8 +278,34 @@ export const StorageService = {
 
   loadDetailCache(userId) {
     if (!userId) return [];
-    const arr = readJson(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`, []);
-    return Array.isArray(arr) ? arr : [];
+    if (_detailCacheMirror.has(userId)) {
+      return _detailCacheMirror.get(userId);
+    }
+    const legacy = readJson(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`, []);
+    const arr = Array.isArray(legacy) ? legacy.map(stripDetailForStorage) : [];
+    _detailCacheMirror.set(userId, arr);
+    return arr;
+  },
+
+  async loadDetailCacheAsync(userId) {
+    if (!userId) return [];
+    try {
+      const db = await this._openDb();
+      const items = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_DETAIL_CACHE, 'readonly');
+        const store = tx.objectStore(STORE_DETAIL_CACHE);
+        const req = store.get(String(userId));
+        req.onsuccess = () => resolve(Array.isArray(req.result?.items) ? req.result.items : []);
+        req.onerror = () => reject(req.error);
+      });
+      if (items.length > 0) {
+        _detailCacheMirror.set(userId, items);
+        return items;
+      }
+    } catch {
+      // Fallback to in-memory mirror / legacy localStorage
+    }
+    return this.loadDetailCache(userId);
   },
 
   saveDetailCache(userId, map, freshAtMap = null) {
@@ -256,8 +319,43 @@ export const StorageService = {
         return tb - ta;
       })
       .slice(0, 30)
-      .map((d) => ({ ...d, history: [] }));
-    writeJson(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`, sorted);
+      .map(stripDetailForStorage);
+    _detailCacheMirror.set(userId, sorted);
+    if (typeof indexedDB === 'undefined') return;
+    this._openDb()
+      .then((db) => new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_DETAIL_CACHE, 'readwrite');
+        const store = tx.objectStore(STORE_DETAIL_CACHE);
+        const req = store.put({ userId: String(userId), items: sorted, updatedAt: Date.now() });
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => reject(req.error);
+      }))
+      .then(() => {
+        try { localStorage.removeItem(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`); } catch {}
+      })
+      .catch(() => {});
+  },
+
+  async clearDetailCache(userId = null) {
+    if (userId != null) {
+      _detailCacheMirror.delete(userId);
+      try { localStorage.removeItem(`${LS_KEYS.DETAIL_CACHE_PREFIX}${userId}`); } catch {}
+    } else {
+      _detailCacheMirror.clear();
+    }
+    if (typeof indexedDB === 'undefined') return false;
+    try {
+      const db = await this._openDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_DETAIL_CACHE, 'readwrite');
+        const store = tx.objectStore(STORE_DETAIL_CACHE);
+        const req = userId != null ? store.delete(String(userId)) : store.clear();
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      return false;
+    }
   },
 
   putGeoCache(coordKey, addressData) {
@@ -268,9 +366,10 @@ export const StorageService = {
     writeJson(LS_KEYS.GEO_CACHE, pruned);
   },
 
-  // ---------- IndexedDB Outbox ----------
+  // ---------- IndexedDB Outbox & Detail Cache ----------
   _openDb() {
-    return new Promise((resolve, reject) => {
+    if (_dbPromise) return _dbPromise;
+    _dbPromise = new Promise((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
         reject(new Error('IndexedDB unavailable'));
         return;
@@ -281,10 +380,24 @@ export const StorageService = {
         if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
           db.createObjectStore(STORE_OUTBOX, { keyPath: 'storageKey' });
         }
+        if (!db.objectStoreNames.contains(STORE_DETAIL_CACHE)) {
+          db.createObjectStore(STORE_DETAIL_CACHE, { keyPath: 'userId' });
+        }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          try { db.close(); } catch {}
+          _dbPromise = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error || new Error('IndexedDB open error'));
+    }).catch((err) => {
+      _dbPromise = null;
+      throw err;
     });
+    return _dbPromise;
   },
 
   async listOutbox(userId = null) {

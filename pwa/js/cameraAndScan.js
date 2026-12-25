@@ -2,9 +2,67 @@ import { clusterBoxesIntoRows, extractCounterFromLines, extractSerialFromLines, 
 
 let tesseractWorkerPromise = null;
 let zxingModulePromise = null;
+let ocrIdleTimer = null;
+let _canvasFilterSupported = null;
+const OCR_IDLE_TIMEOUT_MS = 90 * 1000;
+
+function resetOcrIdleTimer() {
+  if (ocrIdleTimer) clearTimeout(ocrIdleTimer);
+  ocrIdleTimer = setTimeout(() => {
+    terminateOcrWorker();
+  }, OCR_IDLE_TIMEOUT_MS);
+}
+
+export function terminateOcrWorker() {
+  if (ocrIdleTimer) {
+    clearTimeout(ocrIdleTimer);
+    ocrIdleTimer = null;
+  }
+  const pending = tesseractWorkerPromise;
+  tesseractWorkerPromise = null;
+  if (pending) {
+    pending
+      .then((worker) => {
+        if (worker && typeof worker.terminate === 'function') {
+          return worker.terminate();
+        }
+        return undefined;
+      })
+      .catch(() => {});
+  }
+}
+
+function supportsCanvasFilter() {
+  if (_canvasFilterSupported !== null) return _canvasFilterSupported;
+  try {
+    const tc = document.createElement('canvas');
+    tc.width = 2;
+    tc.height = 1;
+    const tctx = tc.getContext('2d');
+    if (!tctx || typeof tctx.filter !== 'string') {
+      _canvasFilterSupported = false;
+      return false;
+    }
+    tctx.fillStyle = '#00ff00';
+    tctx.fillRect(0, 0, 2, 1);
+    tctx.filter = 'grayscale(1)';
+    tctx.fillStyle = '#ff0000';
+    tctx.fillRect(1, 0, 1, 1);
+    const d = tctx.getImageData(1, 0, 1, 1).data;
+    tc.width = 0;
+    tc.height = 0;
+    _canvasFilterSupported = Math.abs(d[0] - d[1]) < 15 && Math.abs(d[1] - d[2]) < 15;
+  } catch {
+    _canvasFilterSupported = false;
+  }
+  return _canvasFilterSupported;
+}
 
 async function getOcrWorker() {
-  if (tesseractWorkerPromise) return tesseractWorkerPromise;
+  if (tesseractWorkerPromise) {
+    resetOcrIdleTimer();
+    return tesseractWorkerPromise;
+  }
   tesseractWorkerPromise = (async () => {
     if (navigator.onLine === false) return null;
     const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
@@ -13,6 +71,7 @@ async function getOcrWorker() {
     const worker = await createWorker('rus+eng', 1, {
       logger: () => {}
     });
+    resetOcrIdleTimer();
     return worker;
   })().catch(() => {
     tesseractWorkerPromise = null;
@@ -71,14 +130,21 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
   const origCtx = origCanvas.getContext('2d');
   origCtx.drawImage(img, 0, 0, w, h);
 
-  // Color enhanced canvas
+  // Color enhanced canvas (sequential encode + release)
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = w;
   colorCanvas.height = h;
   const colorCtx = colorCanvas.getContext('2d');
-  colorCtx.filter = 'contrast(1.16) saturate(1.06) brightness(1.04)';
+  if (typeof colorCtx.filter === 'string') {
+    colorCtx.filter = 'contrast(1.16) saturate(1.06) brightness(1.04)';
+  }
   colorCtx.drawImage(origCanvas, 0, 0);
-  colorCtx.filter = 'none';
+  if (typeof colorCtx.filter === 'string') {
+    colorCtx.filter = 'none';
+  }
+  const colorBlob = await canvasToJpegBlob(colorCanvas, 0.84);
+  colorCanvas.width = 0;
+  colorCanvas.height = 0;
 
   // B&W Scan illumination-flattened canvas
   const bwCanvas = document.createElement('canvas');
@@ -102,9 +168,13 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
   const bgUpCtx = bgUpCanvas.getContext('2d');
   bgUpCtx.imageSmoothingEnabled = true;
   bgUpCtx.drawImage(smallCanvas, 0, 0, w, h);
+  smallCanvas.width = 0;
+  smallCanvas.height = 0;
 
   const srcData = bwCtx.getImageData(0, 0, w, h);
   const bgData = bgUpCtx.getImageData(0, 0, w, h);
+  bgUpCanvas.width = 0;
+  bgUpCanvas.height = 0;
   const px = srcData.data;
   const bgPx = bgData.data;
 
@@ -128,12 +198,13 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
     px[i + 2] = v;
   }
   bwCtx.putImageData(srcData, 0, 0);
+  const bwBlob = await canvasToJpegBlob(bwCanvas, 0.84);
+  bwCanvas.width = 0;
+  bwCanvas.height = 0;
 
-  const [bwBlob, colorBlob, origBlob] = await Promise.all([
-    canvasToJpegBlob(bwCanvas, 0.84),
-    canvasToJpegBlob(colorCanvas, 0.84),
-    canvasToJpegBlob(origCanvas, 0.85)
-  ]);
+  const origBlob = await canvasToJpegBlob(origCanvas, 0.85);
+  origCanvas.width = 0;
+  origCanvas.height = 0;
 
   return {
     width: w,
@@ -159,6 +230,7 @@ export async function runAvrOcrAnalysis(blob) {
     } catch {
       // Fallback to bbox extent below
     }
+    resetOcrIdleTimer();
     const result = await worker.recognize(blob);
     const words = (result?.data?.words || []).map((w) => ({
       text: w.text,
@@ -199,18 +271,35 @@ export async function recognizeCounterInCropRect(blob, normRect) {
   const sw = Math.max(20, Math.round(normRect.w * img.naturalWidth));
   const sh = Math.max(20, Math.round(normRect.h * img.naturalHeight));
 
-  const scale = 2.5;
+  const scale = Math.min(2.5, 1600 / Math.max(sw, sh));
   const c = document.createElement('canvas');
-  c.width = Math.round(sw * scale);
-  c.height = Math.round(sh * scale);
+  c.width = Math.max(1, Math.round(sw * scale));
+  c.height = Math.max(1, Math.round(sh * scale));
   const ctx = c.getContext('2d');
-  ctx.filter = 'grayscale(1) contrast(1.4)';
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  if (supportsCanvasFilter()) {
+    ctx.filter = 'grayscale(1) contrast(1.4)';
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  } else {
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const imgData = ctx.getImageData(0, 0, c.width, c.height);
+    const px = imgData.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const luma = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      const v = Math.max(0, Math.min(255, Math.round((luma - 128) * 1.4 + 128)));
+      px[i] = v;
+      px[i + 1] = v;
+      px[i + 2] = v;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
 
   const cropBlob = await canvasToJpegBlob(c, 0.92);
+  c.width = 0;
+  c.height = 0;
   const worker = await getOcrWorker();
   if (!worker) return null;
   try {
+    resetOcrIdleTimer();
     const res = await worker.recognize(cropBlob);
     const text = String(res?.data?.text || '').trim();
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);

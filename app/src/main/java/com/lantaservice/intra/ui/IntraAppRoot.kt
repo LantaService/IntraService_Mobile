@@ -121,8 +121,10 @@ fun IntraAppRoot(
         }
     }
 
-    LaunchedEffect(authState, outboxEntries.size) {
-        if (authState is AuthState.Authenticated && outboxEntries.isNotEmpty()) {
+    LaunchedEffect(authState, outboxEntries) {
+        if (authState is AuthState.Authenticated &&
+            IntraRepository.hasAutoRetryableOutboxEntries(outboxEntries)
+        ) {
             while (true) {
                 delay(20_000L)
                 repository.syncPendingOutboxNow()

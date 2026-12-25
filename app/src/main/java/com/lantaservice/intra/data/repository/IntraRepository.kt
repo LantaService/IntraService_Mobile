@@ -44,6 +44,7 @@ import com.lantaservice.intra.data.storage.PendingOutboxStorage
 import com.lantaservice.intra.data.storage.SavedCredentials
 import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.worker.TicketNotificationHelper
+import com.lantaservice.intra.ui.detail.TaskDetailViewModel
 import com.lantaservice.intra.util.AvrCounterParser
 import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.EquipmentScanParser
@@ -55,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -180,9 +182,10 @@ class IntraRepository(
         val completion: Deferred<Result<TicketBucketsSnapshot>>
     )
 
-    val portalClient: ManagerPortalClient = ManagerPortalClient(json)
+    val portalClient: ManagerPortalClient = ManagerPortalClient(json, connectionManager.resilientDns)
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val diskFileLocks = ConcurrentHashMap<String, Any>()
     private val perfPrefs by lazy {
         context.getSharedPreferences("intra_perf_hints", Context.MODE_PRIVATE)
     }
@@ -254,6 +257,7 @@ class IntraRepository(
     }
 
     private fun resetInMemoryCaches() {
+        repoScope.coroutineContext.cancelChildren()
         activePrefetchJob?.completion?.cancel()
         activePrefetchJob = null
         activeBucketsPrefetchJob?.completion?.cancel()
@@ -278,6 +282,7 @@ class IntraRepository(
         detailCache.clear()
         detailFreshAtMs.clear()
         _outboxEntries.value = emptyList()
+        TaskDetailViewModel.clearStaticCaches()
     }
 
     fun clearInMemorySession() {
@@ -906,7 +911,7 @@ class IntraRepository(
                 if (currentSession.shouldOpenManagerPortal) {
                     return@withContext Result.success(Unit)
                 }
-                val res = executeOpenTicketsFetch { }
+                val res = executeOpenTicketsFetch(skipLifetimeCheck = true) { }
                 return@withContext res.map { }
             }
 
@@ -933,7 +938,7 @@ class IntraRepository(
 
             credentialsProvider.setSession(tempSession)
             try {
-                val res = executeOpenTicketsFetch { }
+                val res = executeOpenTicketsFetch(skipLifetimeCheck = true) { }
                 res.map { }
             } finally {
                 if (_authState.value !is AuthState.Authenticated) {
@@ -1058,10 +1063,11 @@ class IntraRepository(
                 return@withContext prefetched
             }
         }
-        executeOpenTicketsFetch(onProgress)
+        executeOpenTicketsFetch(onProgress = onProgress)
     }
 
     private suspend fun executeOpenTicketsFetch(
+        skipLifetimeCheck: Boolean = false,
         onProgress: suspend (TicketListSnapshot) -> Unit
     ): Result<TicketListSnapshot> = withContext(Dispatchers.IO) {
         try {
@@ -1247,7 +1253,7 @@ class IntraRepository(
             saveTicketListCache(session.userId, initialItems)
 
             val needHistoryCheck = initialItems.filter { !it.isLifetimeChecked }
-            if (needHistoryCheck.isEmpty()) {
+            if (skipLifetimeCheck || needHistoryCheck.isEmpty()) {
                 val finalSnap = TicketListSnapshot(initialItems, isResolvingHistory = false)
                 onProgress(finalSnap)
                 repoScope.launch {
@@ -2764,6 +2770,7 @@ class IntraRepository(
                     recordedAtText = recordedAtText,
                     lastError = toIntraException(t).message,
                     attemptCount = (getOutboxEntry(taskId)?.attemptCount ?: 0) + 1,
+                    lastAttemptAtEpochMs = nowEpochMs,
                     noAccess = noAccess,
                     customFields = customFields,
                     customFieldFallbackNames = customFieldFallbackNames,
@@ -2788,7 +2795,7 @@ class IntraRepository(
         }
     }
 
-    suspend fun syncPendingOutboxNow(): Int = withContext(Dispatchers.IO) {
+    suspend fun syncPendingOutboxNow(force: Boolean = false): Int = withContext(Dispatchers.IO) {
         val session = credentialsProvider.currentSession() ?: return@withContext 0
         outboxSyncMutex.withLock {
             val userEntries = PendingOutboxLogic.filterForUser(outboxStorage.loadAll(), session.userId)
@@ -2800,7 +2807,18 @@ class IntraRepository(
             _isSyncingOutbox.value = true
             var syncedCount = 0
             try {
+                val nowEpochMs = System.currentTimeMillis()
                 for (entry in userEntries) {
+                    if (!force) {
+                        if (isPermanentOutboxError(entry.lastError) &&
+                            entry.attemptCount >= MAX_PERMANENT_AUTO_RETRIES
+                        ) {
+                            continue
+                        }
+                        if (!isOutboxEntryBackoffReady(entry, nowEpochMs)) {
+                            continue
+                        }
+                    }
                     val livePhotos = entry.photos.mapIndexedNotNull { idx, p ->
                         val f = File(p.filePath)
                         if (!f.exists()) null
@@ -2907,7 +2925,8 @@ class IntraRepository(
                         val errMsg = toIntraException(t).message ?: "Ошибка синхронизации"
                         val updatedEntry = entry.copy(
                             lastError = errMsg,
-                            attemptCount = entry.attemptCount + 1
+                            attemptCount = entry.attemptCount + 1,
+                            lastAttemptAtEpochMs = System.currentTimeMillis()
                         )
                         val updatedAll = PendingOutboxLogic.upsert(outboxStorage.loadAll(), updatedEntry)
                         outboxStorage.saveAll(updatedAll)
@@ -3558,6 +3577,20 @@ class IntraRepository(
         }.getOrElse { emptyList() }
     }
 
+    private fun writeTextAtomic(file: File, text: String) {
+        val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val lock = diskFileLocks.getOrPut(key) { Any() }
+        synchronized(lock) {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(text, Charsets.UTF_8)
+                runCatching { tmp.delete() }
+            }
+        }
+    }
+
     private fun saveAppCompletedRepairedDiskCache(userId: Int) {
         val snapshot = appCompletedRepairedTickets.values
             .sortedByDescending { it.id }
@@ -3566,7 +3599,7 @@ class IntraRepository(
             runCatching {
                 val file = File(context.filesDir, "cache_app_completed_repaired_$userId.json")
                 val encoded = json.encodeToString(ListSerializer(TicketItem.serializer()), snapshot)
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3588,7 +3621,7 @@ class IntraRepository(
                     TicketBucketsSnapshot.serializer(),
                     snapshot.copy(isResolvingHistory = false)
                 )
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3607,7 +3640,7 @@ class IntraRepository(
             runCatching {
                 val file = File(context.filesDir, "cache_tickets_$userId.json")
                 val encoded = json.encodeToString(ListSerializer(TicketItem.serializer()), items)
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3634,7 +3667,7 @@ class IntraRepository(
                     MapSerializer(String.serializer(), ListSerializer(TaskTypeFieldDef.serializer())),
                     snapshot
                 )
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3656,7 +3689,7 @@ class IntraRepository(
             runCatching {
                 val file = File(context.filesDir, "cache_details_$userId.json")
                 val encoded = json.encodeToString(ListSerializer(TicketDetail.serializer()), snapshot)
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3683,7 +3716,7 @@ class IntraRepository(
                     MapSerializer(String.serializer(), Boolean.serializer()),
                     snapshot
                 )
-                file.writeText(encoded, Charsets.UTF_8)
+                writeTextAtomic(file, encoded)
             }
         }
     }
@@ -3900,7 +3933,7 @@ class IntraRepository(
     private fun saveDiskStatusCatalog(list: List<TaskStatusDto>) {
         runCatching {
             val file = File(context.filesDir, "cache_statuses.json")
-            file.writeText(json.encodeToString(ListSerializer(TaskStatusDto.serializer()), list), Charsets.UTF_8)
+            writeTextAtomic(file, json.encodeToString(ListSerializer(TaskStatusDto.serializer()), list))
         }
     }
 
@@ -4336,6 +4369,33 @@ class IntraRepository(
             }
             val ctxSuffix = if (contextBits.isNotEmpty()) " [${contextBits.joinToString(" | ")}]" else ""
             return "HTTP $code: $bodySummary$ctxSuffix"
+        }
+
+        const val MAX_PERMANENT_AUTO_RETRIES = 1
+        private const val OUTBOX_BACKOFF_BASE_MS = 20_000L
+        private const val OUTBOX_BACKOFF_MAX_MS = 5 * 60_000L
+        private val PERMANENT_HTTP_REGEX = Regex("\\bHTTP\\s+4\\d{2}\\b")
+        private val RECOVERABLE_HTTP_REGEX = Regex("\\bHTTP\\s+(?:408|429|502|503|504)\\b")
+
+        fun isPermanentOutboxError(lastError: String?): Boolean {
+            val msg = lastError.orEmpty()
+            if (msg.isBlank()) return false
+            if (RECOVERABLE_HTTP_REGEX.containsMatchIn(msg)) return false
+            return PERMANENT_HTTP_REGEX.containsMatchIn(msg) ||
+                msg.contains("Документы прикреплены", ignoreCase = true)
+        }
+
+        fun hasAutoRetryableOutboxEntries(entries: List<PendingOutboxEntry>): Boolean {
+            return entries.any { entry ->
+                !(isPermanentOutboxError(entry.lastError) && entry.attemptCount >= MAX_PERMANENT_AUTO_RETRIES)
+            }
+        }
+
+        fun isOutboxEntryBackoffReady(entry: PendingOutboxEntry, nowEpochMs: Long): Boolean {
+            if (entry.lastAttemptAtEpochMs <= 0L) return true
+            val shift = (entry.attemptCount - 1).coerceIn(0, 5)
+            val delayMs = minOf(OUTBOX_BACKOFF_BASE_MS * (1L shl shift), OUTBOX_BACKOFF_MAX_MS)
+            return (nowEpochMs - entry.lastAttemptAtEpochMs) >= delayMs
         }
 
         fun isRecoverableOutboxFailure(t: Throwable, httpCode: Int? = (t as? IntraHttpException)?.httpCode): Boolean {

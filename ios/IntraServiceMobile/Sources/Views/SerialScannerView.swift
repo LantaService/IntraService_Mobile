@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import os
 import SwiftUI
 import UIKit
 
@@ -11,8 +12,9 @@ final class SerialCameraController: NSObject, ObservableObject, AVCaptureVideoDa
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
     private let queue = DispatchQueue(label: "intra.serial.camera")
+    private let ciContext = CIContext()
     private var lastScanTime: Date = .distantPast
-    private var isAnalyzing = false
+    private let isAnalyzingLock = OSAllocatedUnfairLock(initialState: false)
 
     func start() {
         guard !session.isRunning else { return }
@@ -60,26 +62,31 @@ final class SerialCameraController: NSObject, ObservableObject, AVCaptureVideoDa
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = Date()
-        guard !isAnalyzing, now.timeIntervalSince(lastScanTime) > 0.75,
+        guard now.timeIntervalSince(lastScanTime) > 0.75,
               let pixelBuf = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
-        isAnalyzing = true
+        let acquired = isAnalyzingLock.withLock { analyzing -> Bool in
+            if analyzing { return false }
+            analyzing = true
+            return true
+        }
+        guard acquired else { return }
         lastScanTime = now
         let ciImg = CIImage(cvPixelBuffer: pixelBuf)
-        let ctx = CIContext()
-        guard let cgImg = ctx.createCGImage(ciImg, from: ciImg.extent) else {
-            isAnalyzing = false
+        guard let cgImg = ciContext.createCGImage(ciImg, from: ciImg.extent) else {
+            isAnalyzingLock.withLock { $0 = false }
             return
         }
-        Task {
+        Task { [weak self] in
             let res = await EquipmentScanParser.scanBarcodesAndOcr(cgImage: cgImg, orientation: .right)
+            guard let self else { return }
             await MainActor.run {
                 if let res {
                     self.foundSerial = res.serialNumber
                     self.statusText = "Найден S/N: \(res.serialNumber)"
                 }
-                self.isAnalyzing = false
+                self.isAnalyzingLock.withLock { $0 = false }
             }
         }
     }

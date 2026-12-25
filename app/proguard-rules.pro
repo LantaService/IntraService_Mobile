@@ -35,9 +35,14 @@
 -keepclasseswithmembers class com.lantaservice.intra.data.geo.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep class com.lantaservice.intra.data.geo.** { *; }
+-keep @kotlinx.serialization.Serializable class com.lantaservice.intra.data.geo.** { *; }
+-keep class com.lantaservice.intra.data.geo.GeoSource { *; }
+-keep class com.lantaservice.intra.data.geo.GeoCandidate { *; }
+-keep class com.lantaservice.intra.data.geo.GeoAddressSnapshot { *; }
+-keep class com.lantaservice.intra.data.geo.ParsedRussianAddress { *; }
 
--keep class com.lantaservice.intra.data.worker.** { *; }
+-keep class com.lantaservice.intra.data.worker.TicketSyncWorker extends androidx.work.CoroutineWorker { *; }
+-keep class com.lantaservice.intra.data.worker.TicketDeadlineAlertWorker extends androidx.work.CoroutineWorker { *; }
 -keep,includedescriptorclasses class com.lantaservice.intra.util.EquipmentScanResult$$serializer { *; }
 -keep class com.lantaservice.intra.util.EquipmentScanResult { *; }
 -keep,includedescriptorclasses class com.lantaservice.intra.util.PrinterCatalogEntry$$serializer { *; }

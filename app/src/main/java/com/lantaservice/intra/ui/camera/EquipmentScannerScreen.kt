@@ -133,6 +133,18 @@ fun EquipmentScannerScreen(
         EquipmentScanParser.extractExpectedFromTicket(ticketText)
     }
 
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val barcodeScanner = remember {
+        BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+                .build()
+        )
+    }
+    val textRecognizer = remember {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
     fun applyDetectedResult(result: EquipmentScanResult) {
         detectedResult = result
         editSerial = result.serialNumber
@@ -157,9 +169,8 @@ fun EquipmentScannerScreen(
                             }
                         }.getOrNull()
                         val ocrLines = if (inputImg != null) {
-                            val rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                             val txt = suspendCancellableCoroutine { cont ->
-                                rec.process(inputImg)
+                                textRecognizer.process(inputImg)
                                     .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
                                     .addOnFailureListener { if (cont.isActive) cont.resume(null) }
                             }
@@ -192,19 +203,11 @@ fun EquipmentScannerScreen(
         )
     }
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val barcodeScanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
-                .build()
-        )
-    }
-
     DisposableEffect(Unit) {
         onDispose {
             analysisExecutor.shutdown()
             runCatching { barcodeScanner.close() }
+            runCatching { textRecognizer.close() }
         }
     }
 

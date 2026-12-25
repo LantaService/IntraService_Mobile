@@ -43,6 +43,7 @@ data class PendingOutboxEntry(
     val recordedAtText: String,
     val lastError: String? = null,
     val attemptCount: Int = 1,
+    val lastAttemptAtEpochMs: Long = 0L,
     val noAccess: Boolean = false,
     val customFields: Map<String, String> = emptyMap(),
     val customFieldFallbackNames: Map<String, String> = emptyMap(),
@@ -108,7 +109,11 @@ class PendingOutboxStorage(
         if (raw.isBlank()) return emptyList()
         return runCatching {
             json.decodeFromString(ListSerializer(PendingOutboxEntry.serializer()), raw)
-        }.getOrElse { emptyList() }
+        }.getOrElse {
+            val backup = File(outboxRoot, "queue.json.corrupt.${System.currentTimeMillis()}")
+            runCatching { queueFile.renameTo(backup) }
+            emptyList()
+        }
     }
 
     fun saveAll(entries: List<PendingOutboxEntry>) = synchronized(lock) {

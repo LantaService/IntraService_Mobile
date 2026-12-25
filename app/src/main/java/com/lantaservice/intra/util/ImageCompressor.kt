@@ -10,8 +10,6 @@ import androidx.core.content.FileProvider
 import com.lantaservice.intra.data.model.PendingPhoto
 import com.lantaservice.intra.data.model.PhotoDocumentType
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -120,44 +118,56 @@ object ImageCompressor {
         val bwFile = File(uploadsDir, "$bwName.jpg")
         val createdEpochMs = System.currentTimeMillis()
 
-        val (naturalResultPair, enhancedResultPair, scanBwResultPair) = coroutineScope {
-            val origDeferred = async(Dispatchers.Default) {
+        val naturalResultPair: EnhancedPhotoResult
+        val enhancedResultPair: EnhancedPhotoResult
+        val scanBwResultPair: EnhancedPhotoResult
+        try {
+            naturalResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(oriented, EnhanceMode.NATURAL)
-                FileOutputStream(origFile).use { out ->
-                    res.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                }
-                if (res.bitmap !== oriented) {
-                    res.bitmap.recycle()
+                try {
+                    FileOutputStream(origFile).use { out ->
+                        res.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                    }
+                } finally {
+                    if (res.bitmap !== oriented) {
+                        res.bitmap.recycle()
+                    }
                 }
                 res
             }
-            val enhDeferred = async(Dispatchers.Default) {
+            enhancedResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(flattenedInput, EnhanceMode.TEXT_CLARITY)
-                FileOutputStream(enhFile).use { out ->
-                    res.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                }
-                if (res.bitmap !== flattenedInput) {
-                    res.bitmap.recycle()
+                try {
+                    FileOutputStream(enhFile).use { out ->
+                        res.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                    }
+                } finally {
+                    if (res.bitmap !== flattenedInput) {
+                        res.bitmap.recycle()
+                    }
                 }
                 res
             }
-            val bwDeferred = async(Dispatchers.Default) {
+            scanBwResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(flattenedInput, EnhanceMode.DOCUMENT_SCAN_BW)
-                FileOutputStream(bwFile).use { out ->
-                    res.bitmap.compress(Bitmap.CompressFormat.JPEG, SCAN_BW_JPEG_QUALITY, out)
-                }
-                if (res.bitmap !== flattenedInput) {
-                    res.bitmap.recycle()
+                try {
+                    FileOutputStream(bwFile).use { out ->
+                        res.bitmap.compress(Bitmap.CompressFormat.JPEG, SCAN_BW_JPEG_QUALITY, out)
+                    }
+                } finally {
+                    if (res.bitmap !== flattenedInput) {
+                        res.bitmap.recycle()
+                    }
                 }
                 res
             }
-            Triple(origDeferred.await(), enhDeferred.await(), bwDeferred.await())
+        } finally {
+            if (flattenedInput !== oriented) {
+                flattenedInput.recycle()
+            }
+            oriented.recycle()
+            runCatching { rawFile.delete() }
         }
-        if (flattenedInput !== oriented) {
-            flattenedInput.recycle()
-        }
-        oriented.recycle()
-        runCatching { rawFile.delete() }
 
         val needsRetake = scanResult.needsRetakeWarning || enhancedResultPair.isBlurryWarning
         val effectiveWarning = scanResult.warningMessage ?: if (enhancedResultPair.isBlurryWarning) {
@@ -293,12 +303,10 @@ object ImageCompressor {
         }.getOrDefault(0f)
     }
 
-    private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+    internal fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
         var inSampleSize = 1
-        if (width <= 0 || height <= 0) return inSampleSize
-        var halfW = width / 2
-        var halfH = height / 2
-        while (halfW / inSampleSize >= maxDim && halfH / inSampleSize >= maxDim) {
+        if (width <= 0 || height <= 0 || maxDim <= 0) return inSampleSize
+        while ((width / inSampleSize) > maxDim || (height / inSampleSize) > maxDim) {
             inSampleSize *= 2
         }
         return inSampleSize

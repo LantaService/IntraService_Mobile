@@ -106,7 +106,7 @@ async function queryPhoton(lat, lon) {
 }
 
 async function queryOverpassBuildingAndEntrance(lat, lon) {
-  const q = `[out:json][timeout:4];(way["addr:housenumber"](around:75,${lat},${lon});node["entrance"](around:55,${lat},${lon});node["addr:housenumber"](around:75,${lat},${lon}););out tags center 6;`;
+  const q = `[out:json][timeout:2];(way["addr:housenumber"](around:75,${lat},${lon});node["entrance"](around:55,${lat},${lon});node["addr:housenumber"](around:75,${lat},${lon}););out tags center 6;`;
   const endpoints = [
     'https://overpass-api.de/api/interpreter',
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
@@ -116,7 +116,7 @@ async function queryOverpassBuildingAndEntrance(lat, lon) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
       body: `data=${encodeURIComponent(q)}`
-    }, 4500);
+    }, 2500);
     if (!data || !Array.isArray(data.elements)) continue;
     let houseNumber = '';
     let street = '';
@@ -152,11 +152,13 @@ export async function reverseGeocodeSnapshot(snapshot) {
     };
   }
 
-  const [nom, photon, overpass] = await Promise.all([
+  const [nom, photon] = await Promise.all([
     queryNominatim(snapshot.latitude, snapshot.longitude),
-    queryPhoton(snapshot.latitude, snapshot.longitude),
-    queryOverpassBuildingAndEntrance(snapshot.latitude, snapshot.longitude)
+    queryPhoton(snapshot.latitude, snapshot.longitude)
   ]);
+  const overpass = nom?.houseNumber
+    ? null
+    : await queryOverpassBuildingAndEntrance(snapshot.latitude, snapshot.longitude);
 
   const primary = nom?.fullAddress ? nom : photon;
   if (!primary && !overpass) {
@@ -202,7 +204,8 @@ export async function reverseGeocodeSnapshot(snapshot) {
   };
 }
 
-export async function captureFreshGeoSnapshot() {
+export async function captureFreshGeoSnapshot(opts = {}) {
+  const { fastForLogin = false, maxWaitMs = 4000, onAddressResolved = null } = opts || {};
   if (!('geolocation' in navigator)) {
     throw new Error('Браузер не поддерживает геолокацию');
   }
@@ -221,14 +224,18 @@ export async function captureFreshGeoSnapshot() {
   let jammerSuspected = false;
   let warningNote = null;
 
+  const startedAt = Date.now();
+  const highTimeout = fastForLogin ? Math.max(800, Math.min(3000, maxWaitMs)) : 9000;
   try {
-    pos = await getPos(true, 9000);
+    pos = await getPos(true, highTimeout);
   } catch (errHigh) {
     if (errHigh && errHigh.code === 1) {
       throw new Error('Доступ к геолокации запрещён. Разрешите геолокацию в настройках Safari / iPhone.');
     }
+    const elapsed = Date.now() - startedAt;
+    const lowTimeout = fastForLogin ? Math.max(600, maxWaitMs - elapsed) : 7000;
     try {
-      pos = await getPos(false, 7000);
+      pos = await getPos(false, lowTimeout);
       sourceLabel = 'Wi-Fi / сотовая сеть';
     } catch (errLow) {
       const cached = StorageService.loadLastGoodGeo();
@@ -286,6 +293,19 @@ export async function captureFreshGeoSnapshot() {
 
   if (!jammerSuspected) {
     StorageService.saveLastGoodGeo(baseSnapshot);
+  }
+  if (fastForLogin) {
+    reverseGeocodeSnapshot(baseSnapshot)
+      .then((enriched) => {
+        if (!jammerSuspected && enriched) {
+          StorageService.saveLastGoodGeo(enriched);
+        }
+        if (typeof onAddressResolved === 'function' && enriched) {
+          onAddressResolved(enriched);
+        }
+      })
+      .catch(() => {});
+    return baseSnapshot;
   }
   const enriched = await reverseGeocodeSnapshot(baseSnapshot);
   if (!jammerSuspected) {

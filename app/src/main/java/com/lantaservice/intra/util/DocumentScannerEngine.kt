@@ -1603,7 +1603,7 @@ object DocumentScannerEngine {
             if (scaled !== bitmap) scaled.recycle()
             return null
         }
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val recognizer = SharedTextRecognizer.client
         return try {
             suspendCancellableCoroutine { cont ->
                 recognizer.process(inputImage)
@@ -1629,4 +1629,8 @@ object DocumentScannerEngine {
         val matrix = Matrix().apply { postRotate(degrees) }
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
     }
+}
+
+internal object SharedTextRecognizer {
+    val client by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 }

@@ -916,4 +916,62 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus("СПВ"))
         XCTAssertFalse(IntraDomainLogic.isSafeIntermediateHopStatus(""))
     }
+
+    func testMergeActiveWithAppCompletedRepairedPreservesMetadata() {
+        let active = TicketItem(
+            id: 501, name: "Замена узла", descriptionPreview: "p",
+            statusId: 2, statusName: "В работе", priorityId: 1, priorityName: "Норм",
+            serviceName: "ТО", creatorName: "Иванов", createdText: "01.12.2026",
+            changedText: "02.12.2026", changedRaw: "2026-12-02T10:00:00",
+            deadlineText: "05.12.2026", deadlineRaw: "2026-12-05T18:00:00",
+            isOverdue: false, attachmentCount: 1, hasHadRepairedStatus: false, isLifetimeChecked: true,
+            categories: "Ремонт", typeName: "Выезд", isClosed: false, isRejected: false,
+            hasAvrAttached: true, isObserverTicket: false, typeId: 44, serviceId: 9
+        )
+        let localDoneOnly = TicketItem(
+            id: 502, name: "Проверка", descriptionPreview: "p2",
+            statusId: 21, statusName: "Починил", priorityId: 2, priorityName: "Высокий",
+            serviceName: "Выездной сервис", creatorName: "Петров", createdText: "01.12.2026",
+            changedText: "02.12.2026", changedRaw: "2026-12-02T12:00:00",
+            deadlineText: "04.12.2026", deadlineRaw: "2026-12-04T18:00:00",
+            isOverdue: false, attachmentCount: 2, hasHadRepairedStatus: true, isLifetimeChecked: true,
+            categories: "Картридж", typeName: "Доставка", isClosed: true, isRejected: false,
+            hasAvrAttached: true, isObserverTicket: false, typeId: 77, serviceId: 12
+        )
+        let merged = IntraDomainLogic.mergeActiveWithAppCompletedRepaired(
+            activeTickets: [active],
+            appCompletedRepaired: [active, localDoneOnly]
+        )
+        XCTAssertEqual(merged.count, 2)
+
+        let m1 = merged.first { $0.id == 501 }
+        XCTAssertEqual(m1?.typeId, 44)
+        XCTAssertEqual(m1?.serviceId, 9)
+        XCTAssertEqual(m1?.categories, "Ремонт")
+        XCTAssertEqual(m1?.typeName, "Выезд")
+        XCTAssertEqual(m1?.deadlineRaw, "2026-12-05T18:00:00")
+        XCTAssertEqual(m1?.hasAvrAttached, true)
+        XCTAssertEqual(m1?.hasHadRepairedStatus, true)
+
+        let m2 = merged.first { $0.id == 502 }
+        XCTAssertEqual(m2?.typeId, 77)
+        XCTAssertEqual(m2?.serviceId, 12)
+        XCTAssertEqual(m2?.categories, "Картридж")
+        XCTAssertEqual(m2?.typeName, "Доставка")
+        XCTAssertEqual(m2?.isClosed, true)
+        XCTAssertEqual(m2?.hasAvrAttached, true)
+        XCTAssertEqual(m2?.deadlineRaw, "2026-12-04T18:00:00")
+    }
+
+    func testSerialMatchesTicketNormalizationAndMismatch() {
+        XCTAssertTrue(IntraDomainLogic.serialMatchesTicket(scanned: "cng9d4vOg3", expected: "CNG9D4V0G3"))
+        XCTAssertTrue(IntraDomainLogic.serialMatchesTicket(scanned: "  CNG9D4VОG3  ", expected: "CNG9D4V0G3"))
+        XCTAssertFalse(IntraDomainLogic.serialMatchesTicket(scanned: "CNG9D4V0G3", expected: "CNG9D4V0G4"))
+        XCTAssertFalse(IntraDomainLogic.serialMatchesTicket(scanned: "", expected: "CNG9D4V0G3"))
+        XCTAssertFalse(IntraDomainLogic.serialMatchesTicket(scanned: "CNG9D4V0G3", expected: ""))
+    }
+
+    func testIntraConfigAppVersionFallback() {
+        XCTAssertEqual(IntraConfig.appVersion, "2.14.0")
+    }
 }

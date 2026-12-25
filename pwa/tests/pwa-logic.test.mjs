@@ -262,9 +262,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.13.4'));
+  assert.ok(indexHtml.includes('?v=2.14.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.13.4"));
+  assert.ok(swJs.includes("'intra-pwa-2.14.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1248,4 +1248,167 @@ test('2.13.4 save diagnostics, ValidationErrors/Data parsing, and safe intermedi
   assert.equal(isSafeIntermediateHopStatus('Доработка ОК'), false);
   assert.equal(isSafeIntermediateHopStatus('СПВ'), false);
   assert.equal(isSafeIntermediateHopStatus(''), false);
+});
+
+test('2.14.0 SW reload precache, non-navigation error fallback, and zero geoSnapshot.addressText', () => {
+  const pwaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+
+  assert.ok(swJs.includes("new Request(u, { cache: 'reload' })"));
+  assert.ok(swJs.includes("if (!self.registration.active)"));
+  assert.ok(swJs.includes("event.data.type === 'SKIP_WAITING'"));
+  assert.ok(!swJs.includes("resp || caches.match('./index.html'"));
+  assert.ok(swJs.includes("req.mode === 'navigate'"));
+
+  assert.equal(/geoSnapshot\??\.addressText\b/.test(appJs), false);
+});
+
+test('2.14.0 syncTicketsSnapshot includes COMPLETED and uses keepalive: false', async () => {
+  const prevFetch = globalThis.fetch;
+  let capturedInit = null;
+  let capturedBody = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/api/telemetry/tickets')) {
+        capturedInit = init;
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+      }
+      return { ok: true };
+    };
+    const ok = await TelemetryClient.syncTicketsSnapshot({
+      login: 'eng1',
+      fio: 'Иванов Иван',
+      buckets: {
+        IN_WORK: [{ id: 1, name: 'Work 1', statusName: 'В работе' }],
+        COMPLETED: [{ id: 2, name: 'Done 2', statusName: 'Починил' }],
+        REQUIRES_DOCUMENT: [],
+        REJECTED: []
+      }
+    });
+    assert.equal(ok, true);
+    assert.equal(capturedInit?.keepalive, false);
+    const doneEntry = (capturedBody?.tickets || []).find((t) => t.id === 2);
+    assert.ok(doneEntry, 'COMPLETED ticket must be included in snapshot');
+    assert.equal(doneEntry.bucket, 'COMPLETED');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('2.14.0 attachedFilesSaved is true on Stage 1-3 PUT success before status verify failure', async () => {
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+
+  try {
+    const scenarios = [
+      { name: 'Stage 1', putStatuses: [200] },
+      { name: 'Stage 1b', putStatuses: [400, 200], fallbackNames: { Field105: 'Склад 1' } },
+      { name: 'Stage 2', putStatuses: [500, 200], fallbackNames: {} },
+      {
+        name: 'Stage 3',
+        putStatuses: [500, 500, 200],
+        fallbackNames: {},
+        transitions: [{ Id: 12, Name: 'В работе' }]
+      }
+    ];
+
+    for (const sc of scenarios) {
+      const repo = new IntraRepository();
+      repo.session = { userId: 7, login: 'eng', password: 'pw' };
+      repo.statusesById = new Map([
+        [11, { Id: 11, Name: 'Доведена до СП' }],
+        [12, { Id: 12, Name: 'В работе' }],
+        [21, { Id: 21, Name: 'Починил' }]
+      ]);
+      const detailResp = {
+        Task: { Id: 500, StatusId: 11, StatusName: 'Доведена до СП', Name: 'Printer' },
+        Statuses: Array.from(repo.statusesById.values()),
+        ToStatuses: sc.transitions || []
+      };
+      let putIdx = 0;
+      repo._request = async (reqPath, opts = {}) => {
+        if (reqPath === 'api/TaskFile' && opts.method === 'POST') {
+          return { ok: true, status: 200, text: async () => '{"FileTokens":"tok1"}' };
+        }
+        if (reqPath.startsWith('api/task/500') && opts.method === 'PUT') {
+          const st = putIdx < sc.putStatuses.length ? sc.putStatuses[putIdx] : 500;
+          putIdx += 1;
+          return { ok: st >= 200 && st < 300, status: st, text: async () => (st >= 400 ? '{"Message":"err"}' : '{}') };
+        }
+        if (reqPath.startsWith('api/task/500')) {
+          return { ok: true, status: 200, json: async () => detailResp, text: async () => JSON.stringify(detailResp) };
+        }
+        return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+      };
+      repo.transitionTicketStatus = async () => ({});
+
+      await assert.rejects(
+        () => repo._uploadFilesAndPutTask({
+          taskId: 500,
+          newStatusId: 21,
+          commentText: 'ok',
+          photos: [{ nameWithoutExt: 'AVR_500_01', blob: new Blob(['x'], { type: 'image/jpeg' }) }],
+          availableTransitions: sc.transitions || [],
+          currentStatusId: 11,
+          currentStatusName: 'Доведена до СП',
+          customFields: { Field105: '100' },
+          customFieldFallbackNames: sc.fallbackNames || {}
+        }),
+        (err) => {
+          assert.equal(err.attachedFilesSaved, true, `${sc.name}: attachedFilesSaved must be true`);
+          assert.equal(err.attachedCount, 1, `${sc.name}: attachedCount must be 1`);
+          return true;
+        }
+      );
+    }
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('2.14.0 logoutImmediate clears all caches, flags, and calls onLogoutCleanup', () => {
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+  try {
+    const repo = new IntraRepository();
+    repo.session = { userId: 99, login: 'u', password: 'p' };
+    repo.lastBuckets = { IN_WORK: [{ id: 1 }] };
+    repo.statusesById.set(1, { Id: 1, Name: 'В работе' });
+    repo.hasFullStatusCatalog = true;
+    repo._bgStatusRefreshStarted = true;
+    repo.taskTypeFieldsCache.set('1:1', [{ Id: 10 }]);
+    repo.taskTypeFetchedKeys.add('1:1');
+    repo._ticketCacheRam = { userId: 99, items: [{ id: 1 }] };
+    repo.detailCache.set(1, { id: 1 });
+    let cleanupCalled = 0;
+    repo.onLogoutCleanup = () => { cleanupCalled += 1; };
+
+    repo.logoutImmediate();
+
+    assert.equal(repo.session, null);
+    assert.equal(repo.lastBuckets, null);
+    assert.equal(repo.statusesById.size, 0);
+    assert.equal(repo.hasFullStatusCatalog, false);
+    assert.equal(repo._bgStatusRefreshStarted, false);
+    assert.equal(repo.taskTypeFieldsCache.size, 0);
+    assert.equal(repo.taskTypeFetchedKeys.size, 0);
+    assert.equal(repo._ticketCacheRam, null);
+    assert.equal(repo.detailCache.size, 0);
+    assert.equal(cleanupCalled, 1);
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
 });

@@ -108,7 +108,6 @@ function startLivePolling() {
       renderLiveMarkers();
       const listEl = document.getElementById('live-engineers-slot');
       if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
-      bindLiveEngineerCardClicks();
     } catch {}
   }, 15000);
 }
@@ -252,7 +251,9 @@ function renderSelectedEngineerDetailHtml() {
           <div style="font-size:12px;color:var(--muted);">${esc(t.deadlineText || 'Без срока')} ${t.serviceName ? `- ${esc(t.serviceName)}` : ''}</div>
         </div>
       `).join('')
-    : '<div style="color:var(--muted);">Активных заявок в снимке нет.</div>';
+    : (eng.ticketsStripped && eng.isHidden
+        ? '<div style="color:var(--muted);">Добавьте инженера в «Мои», чтобы видеть список заявок.</div>'
+        : '<div style="color:var(--muted);">Активных заявок в снимке нет.</div>');
 
   return `
     <div style="margin-top:14px;">
@@ -519,77 +520,59 @@ function render() {
 }
 
 function bindLiveEngineerCardClicks() {
-  document.querySelectorAll('[data-eng-login]').forEach((card) => {
-    card.addEventListener('click', () => {
-      state.selectedEngineerLogin = card.dataset.engLogin;
-      document.querySelectorAll('[data-eng-login]').forEach((c) => {
-        c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
-      });
-      const detailSlot = document.getElementById('selected-eng-slot');
-      if (detailSlot) {
-        detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-        document.querySelectorAll('[data-portal-add]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
+  const listEl = document.getElementById('live-engineers-slot');
+  if (!listEl || listEl.dataset.delegatedBound === '1') return;
+  listEl.dataset.delegatedBound = '1';
+  listEl.addEventListener('click', async (ev) => {
+    const addBtn = ev.target.closest('[data-portal-add]');
+    if (addBtn && listEl.contains(addBtn)) {
       ev.stopPropagation();
-      const login = btn.dataset.portalAdd;
+      const login = addBtn.dataset.portalAdd;
       await apiJson('/manager/preferences', {
         method: 'POST',
         body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
       }).catch(() => {});
       await loadLiveSnapshot().catch(() => {});
       render();
-    });
-  });
-  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
+      return;
+    }
+    const hideBtn = ev.target.closest('[data-portal-hide]');
+    if (hideBtn && listEl.contains(hideBtn)) {
       ev.stopPropagation();
-      const login = btn.dataset.portalHide;
+      const login = hideBtn.dataset.portalHide;
       await apiJson('/manager/preferences', {
         method: 'POST',
         body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
       }).catch(() => {});
       await loadLiveSnapshot().catch(() => {});
       render();
+      return;
+    }
+    const card = ev.target.closest('[data-eng-login]');
+    if (!card || !listEl.contains(card)) return;
+    state.selectedEngineerLogin = card.dataset.engLogin;
+    listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
+      c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
     });
+    const detailSlot = document.getElementById('selected-eng-slot');
+    if (detailSlot) {
+      detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
+    }
+    const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
+    if (eng && eng.lastLat != null && eng.lastLon != null && liveMap) {
+      liveMap.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
+    }
   });
-  bindDetailHistoryButton();
-      }
-      const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
-      if (eng && eng.lastLat != null && eng.lastLon != null && liveMap) {
-        liveMap.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
-      }
-    });
-  });
-  document.querySelectorAll('[data-portal-add]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      const login = btn.dataset.portalAdd;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
-    });
-  });
-  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      const login = btn.dataset.portalHide;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
-    });
-  });
-  bindDetailHistoryButton();
 }
 
 function bindDetailHistoryButton() {
-  document.getElementById('open-eng-history-btn')?.addEventListener('click', async (ev) => {
-    state.geoFilterLogin = ev.currentTarget.dataset.login || '';
+  const detailSlot = document.getElementById('selected-eng-slot');
+  if (!detailSlot || detailSlot.dataset.delegatedBound === '1') return;
+  detailSlot.dataset.delegatedBound = '1';
+  detailSlot.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('#open-eng-history-btn');
+    if (!btn || !detailSlot.contains(btn)) return;
+    state.geoFilterLogin = btn.dataset.login || '';
     state.tab = 'GEO_HISTORY';
     await loadGeoHistory().catch(() => {});
     render();
@@ -635,7 +618,6 @@ function bindPortalEvents() {
     state.liveSearch = ev.target.value;
     const listEl = document.getElementById('live-engineers-slot');
     if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
-    bindLiveEngineerCardClicks();
     renderLiveMarkers();
   });
 
@@ -646,6 +628,7 @@ function bindPortalEvents() {
   });
 
   bindLiveEngineerCardClicks();
+  bindDetailHistoryButton();
 
   document.querySelectorAll('[data-geo-portal-scope]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -725,34 +708,15 @@ function renderLiveMarkers() {
     `);
     marker.on('click', () => {
       state.selectedEngineerLogin = eng.login;
+      const listEl = document.getElementById('live-engineers-slot');
+      if (listEl) {
+        listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
+          c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
+        });
+      }
       const detailSlot = document.getElementById('selected-eng-slot');
       if (detailSlot) {
         detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-        document.querySelectorAll('[data-portal-add]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      const login = btn.dataset.portalAdd;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
-    });
-  });
-  document.querySelectorAll('[data-portal-hide]').forEach((btn) => {
-    btn.addEventListener('click', async (ev) => {
-      ev.stopPropagation();
-      const login = btn.dataset.portalHide;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
-    });
-  });
-  bindDetailHistoryButton();
       }
     });
     marker.addTo(liveLayerGroup);

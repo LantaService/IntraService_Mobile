@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import os
 
 enum LocationAccessStatus: Equatable {
     case ready
@@ -15,9 +16,92 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     @Published private(set) var isUpdating: Bool = false
     @Published private(set) var lastError: String?
 
+    private enum LocationServiceError: LocalizedError {
+        case timeout
+        var errorDescription: String? { "Время ожидания GPS истекло (6 с)" }
+    }
+
+    private final class SingleLocationWaiter: Identifiable, @unchecked Sendable {
+        private struct WaiterState: @unchecked Sendable {
+            var hasResumed = false
+            var timeoutTask: Task<Void, Never>?
+        }
+
+        let id = UUID()
+        private let stateLock = OSAllocatedUnfairLock(initialState: WaiterState())
+        private let continuation: CheckedContinuation<CLLocation, Error>
+
+        init(continuation: CheckedContinuation<CLLocation, Error>) {
+            self.continuation = continuation
+        }
+
+        func startTimeout(seconds: Double, onTimeout: @escaping @Sendable () -> Void) {
+            let task = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                if self.resumeOnce(throwing: LocationServiceError.timeout) {
+                    onTimeout()
+                }
+            }
+            let cancelImmediately: Task<Void, Never>? = stateLock.withLock { state in
+                if state.hasResumed {
+                    return task
+                }
+                state.timeoutTask = task
+                return nil
+            }
+            cancelImmediately?.cancel()
+        }
+
+        @discardableResult
+        func resumeOnce(returning location: CLLocation) -> Bool {
+            let outcome: (shouldResume: Bool, taskToCancel: Task<Void, Never>?) = stateLock.withLock { state in
+                if state.hasResumed { return (false, nil) }
+                state.hasResumed = true
+                let t = state.timeoutTask
+                state.timeoutTask = nil
+                return (true, t)
+            }
+            guard outcome.shouldResume else { return false }
+            outcome.taskToCancel?.cancel()
+            continuation.resume(returning: location)
+            return true
+        }
+
+        @discardableResult
+        func resumeOnce(throwing error: Error) -> Bool {
+            let outcome: (shouldResume: Bool, taskToCancel: Task<Void, Never>?) = stateLock.withLock { state in
+                if state.hasResumed { return (false, nil) }
+                state.hasResumed = true
+                let t = state.timeoutTask
+                state.timeoutTask = nil
+                return (true, t)
+            }
+            guard outcome.shouldResume else { return false }
+            outcome.taskToCancel?.cancel()
+            continuation.resume(throwing: error)
+            return true
+        }
+    }
+
+    private struct CachedGeocodeAddress {
+        let postalCode: String
+        let region: String
+        let district: String
+        let suburb: String
+        let locality: String
+        let street: String
+        let houseNumber: String
+        let placeName: String
+        let fullAddress: String
+        let geocoderProvider: String
+        let entrance: String
+    }
+
     private let manager = CLLocationManager()
-    private var locationContinuations: [CheckedContinuation<CLLocation, Error>] = []
+    private var locationWaiters: [SingleLocationWaiter] = []
     private let geocoder = CLGeocoder()
+    private var geocodeCache: [String: CachedGeocodeAddress] = [:]
 
     override init() {
         super.init()
@@ -133,13 +217,43 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     private func requestSingleLocation() async throws -> CLLocation {
         try await withCheckedThrowingContinuation { cont in
-            locationContinuations.append(cont)
+            let waiter = SingleLocationWaiter(continuation: cont)
+            locationWaiters.append(waiter)
+            waiter.startTimeout(seconds: 6.0) { [weak self, id = waiter.id] in
+                Task { @MainActor [weak self] in
+                    self?.locationWaiters.removeAll { $0.id == id }
+                }
+            }
             manager.requestLocation()
         }
     }
 
+    private static func geocodeGridKey(lat: Double, lon: Double) -> String {
+        // ~33m latitude grid cell (0.0003 deg)
+        let latBucket = Int((lat / 0.0003).rounded())
+        let lonBucket = Int((lon / 0.0003).rounded())
+        return "\(latBucket)_\(lonBucket)"
+    }
+
     func reverseGeocode(_ input: GeoAddressSnapshot) async -> GeoAddressSnapshot {
         var snap = input
+        let cacheKey = Self.geocodeGridKey(lat: snap.latitude, lon: snap.longitude)
+        if let cached = geocodeCache[cacheKey] {
+            snap.postalCode = cached.postalCode
+            snap.region = cached.region
+            snap.district = cached.district
+            snap.suburb = cached.suburb
+            snap.locality = cached.locality
+            snap.street = cached.street
+            snap.houseNumber = cached.houseNumber
+            snap.placeName = cached.placeName
+            snap.fullAddress = cached.fullAddress
+            snap.addressResolved = !cached.fullAddress.isEmpty
+            snap.geocoderProvider = cached.geocoderProvider
+            snap.entrance = cached.entrance
+            return snap
+        }
+
         let clLoc = CLLocation(latitude: snap.latitude, longitude: snap.longitude)
         let placemarks = try? await geocoder.reverseGeocodeLocation(clLoc, preferredLocale: Locale(identifier: "ru_RU"))
         if let pm = placemarks?.first {
@@ -160,23 +274,44 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             }
         }
 
-        // Enrich entrance and missing house number from Overpass / Nominatim if online
-        if let osm = await queryOverpassBuilding(lat: snap.latitude, lon: snap.longitude) {
-            if snap.houseNumber.isEmpty, let h = osm.houseNumber { snap.houseNumber = h }
-            if snap.street.isEmpty, let s = osm.street { snap.street = s }
-            if let ent = osm.entrance, !ent.isEmpty { snap.entrance = ent }
-            let rebuilt = [snap.postalCode, snap.region, snap.district, snap.locality, snap.street, snap.houseNumber]
-                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                .joined(separator: ", ")
-            if !rebuilt.isEmpty {
-                snap.fullAddress = rebuilt
-                snap.addressResolved = true
+        // Skip Overpass when CLGeocoder already resolved both street and house number
+        if snap.street.isEmpty || snap.houseNumber.isEmpty {
+            if let osm = await queryOverpassBuilding(lat: snap.latitude, lon: snap.longitude) {
+                if snap.houseNumber.isEmpty, let h = osm.houseNumber { snap.houseNumber = h }
+                if snap.street.isEmpty, let s = osm.street { snap.street = s }
+                if let ent = osm.entrance, !ent.isEmpty { snap.entrance = ent }
+                let rebuilt = [snap.postalCode, snap.region, snap.district, snap.locality, snap.street, snap.houseNumber]
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .joined(separator: ", ")
+                if !rebuilt.isEmpty {
+                    snap.fullAddress = rebuilt
+                    snap.addressResolved = true
+                }
+                if !snap.geocoderProvider.isEmpty {
+                    snap.geocoderProvider += " + Overpass"
+                } else {
+                    snap.geocoderProvider = "Overpass OSM"
+                }
             }
-            if !snap.geocoderProvider.isEmpty {
-                snap.geocoderProvider += " + Overpass"
-            } else {
-                snap.geocoderProvider = "Overpass OSM"
+        }
+
+        if snap.addressResolved {
+            if geocodeCache.count >= 100, let firstKey = geocodeCache.keys.first {
+                geocodeCache.removeValue(forKey: firstKey)
             }
+            geocodeCache[cacheKey] = CachedGeocodeAddress(
+                postalCode: snap.postalCode,
+                region: snap.region,
+                district: snap.district,
+                suburb: snap.suburb,
+                locality: snap.locality,
+                street: snap.street,
+                houseNumber: snap.houseNumber,
+                placeName: snap.placeName,
+                fullAddress: snap.fullAddress,
+                geocoderProvider: snap.geocoderProvider,
+                entrance: snap.entrance
+            )
         }
         return snap
     }
@@ -222,17 +357,17 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last else { return }
         Task { @MainActor in
-            let pending = locationContinuations
-            locationContinuations.removeAll()
-            pending.forEach { $0.resume(returning: latest) }
+            let pending = locationWaiters
+            locationWaiters.removeAll()
+            pending.forEach { $0.resumeOnce(returning: latest) }
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         Task { @MainActor in
-            let pending = locationContinuations
-            locationContinuations.removeAll()
-            pending.forEach { $0.resume(throwing: error) }
+            let pending = locationWaiters
+            locationWaiters.removeAll()
+            pending.forEach { $0.resumeOnce(throwing: error) }
         }
     }
 }

@@ -330,10 +330,6 @@ class TaskDetailViewModel(
         _uiState.update { it.copy(isDocsExpanded = !it.isDocsExpanded) }
     }
 
-    fun toggleHistoryExpanded() {
-        _uiState.update { it.copy(isHistoryExpanded = !it.isHistoryExpanded) }
-    }
-
     fun togglePartsExpanded() {
         _uiState.update { it.copy(isPartsExpanded = !it.isPartsExpanded) }
     }
@@ -717,10 +713,6 @@ class TaskDetailViewModel(
                 _uiState.update { it.copy(isRecognizingCounter = false) }
             }
         }
-    }
-
-    fun toggleGeoExpanded() {
-        _uiState.update { it.copy(isGeoExpanded = !it.isGeoExpanded) }
     }
 
     fun transitionToIntermediateStatus(status: com.lantaservice.intra.data.model.TaskStatusSimpleViewDto) {
@@ -1456,6 +1448,12 @@ class TaskDetailViewModel(
         private val serverOcrSnapshotsCache = ConcurrentHashMap<String, List<DocumentOcrSnapshot>>()
         private val serverCropPhotoCache = ConcurrentHashMap<String, PendingPhoto>()
         private val ocrTemplatesCache = ConcurrentHashMap<String, List<OcrLayoutTemplate>>()
+
+        fun clearStaticCaches() {
+            serverOcrSnapshotsCache.clear()
+            serverCropPhotoCache.clear()
+            ocrTemplatesCache.clear()
+        }
     }
 }
 

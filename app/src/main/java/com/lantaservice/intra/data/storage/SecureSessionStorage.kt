@@ -66,6 +66,16 @@ class SecureSessionStorage(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile
+    private var cachedCredentials: SavedCredentials? = null
+
+    @Volatile
+    private var isWarmed: Boolean = false
+
+    fun warmCache() {
+        load()
+    }
+
     @Synchronized
     fun save(credentials: SavedCredentials) {
         if (!credentials.rememberMe) {
@@ -74,47 +84,73 @@ class SecureSessionStorage(context: Context) {
         }
         val payload = CredentialsPayloadCodec.encode(credentials)
         val encrypted = encryptWithKeyRecovery(payload)
+        cachedCredentials = credentials
+        isWarmed = true
         prefs.edit()
             .putString(KEY_PAYLOAD, encrypted)
             .putBoolean(KEY_REMEMBER_ME, true)
-            .commit()
+            .apply()
     }
 
-    @Synchronized
     fun load(): SavedCredentials? {
-        val hasRememberFlag = prefs.contains(KEY_REMEMBER_ME)
-        val rememberFlag = prefs.getBoolean(KEY_REMEMBER_ME, true)
-        if (hasRememberFlag && !rememberFlag) {
-            if (prefs.contains(KEY_PAYLOAD)) {
-                prefs.edit().remove(KEY_PAYLOAD).commit()
+        if (isWarmed) return cachedCredentials
+        synchronized(this) {
+            if (isWarmed) return cachedCredentials
+            val hasRememberFlag = prefs.contains(KEY_REMEMBER_ME)
+            val rememberFlag = prefs.getBoolean(KEY_REMEMBER_ME, true)
+            if (hasRememberFlag && !rememberFlag) {
+                if (prefs.contains(KEY_PAYLOAD)) {
+                    prefs.edit().remove(KEY_PAYLOAD).apply()
+                }
+                val empty = SavedCredentials(
+                    baseUrl = SessionCredentialsProvider.FIXED_BASE_URL,
+                    login = "",
+                    password = "",
+                    rememberMe = false
+                )
+                cachedCredentials = empty
+                isWarmed = true
+                return empty
             }
-            return SavedCredentials(
-                baseUrl = SessionCredentialsProvider.FIXED_BASE_URL,
-                login = "",
-                password = "",
-                rememberMe = false
-            )
-        }
 
-        val encrypted = prefs.getString(KEY_PAYLOAD, null) ?: return null
-        val decrypted = runCatching { decrypt(encrypted) }.getOrElse {
-            prefs.edit().remove(KEY_PAYLOAD).commit()
-            return null
+            val encrypted = prefs.getString(KEY_PAYLOAD, null)
+            if (encrypted == null) {
+                cachedCredentials = null
+                isWarmed = true
+                return null
+            }
+            val decrypted = runCatching { decrypt(encrypted) }.getOrElse {
+                prefs.edit().remove(KEY_PAYLOAD).apply()
+                cachedCredentials = null
+                isWarmed = true
+                return null
+            }
+            val decoded = CredentialsPayloadCodec.decode(decrypted)
+            if (decoded == null || !decoded.rememberMe) {
+                prefs.edit().remove(KEY_PAYLOAD).apply()
+                cachedCredentials = null
+                isWarmed = true
+                return null
+            }
+            cachedCredentials = decoded
+            isWarmed = true
+            return decoded
         }
-        val decoded = CredentialsPayloadCodec.decode(decrypted)
-        if (decoded == null || !decoded.rememberMe) {
-            prefs.edit().remove(KEY_PAYLOAD).commit()
-            return null
-        }
-        return decoded
     }
 
     @Synchronized
     fun clear() {
+        cachedCredentials = SavedCredentials(
+            baseUrl = SessionCredentialsProvider.FIXED_BASE_URL,
+            login = "",
+            password = "",
+            rememberMe = false
+        )
+        isWarmed = true
         prefs.edit()
             .remove(KEY_PAYLOAD)
             .putBoolean(KEY_REMEMBER_ME, false)
-            .commit()
+            .apply()
     }
 
     @Synchronized
@@ -128,7 +164,7 @@ class SecureSessionStorage(context: Context) {
         val clean = url.trim()
         prefs.edit().apply {
             if (clean.isEmpty()) remove(KEY_PORTAL_BASE_URL) else putString(KEY_PORTAL_BASE_URL, clean)
-        }.commit()
+        }.apply()
     }
 
     @Synchronized
@@ -141,7 +177,7 @@ class SecureSessionStorage(context: Context) {
         val clean = key.trim()
         prefs.edit().apply {
             if (clean.isEmpty()) remove(KEY_TELEMETRY_KEY) else putString(KEY_TELEMETRY_KEY, clean)
-        }.commit()
+        }.apply()
     }
 
     private fun encryptWithKeyRecovery(plainText: String): String {

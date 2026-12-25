@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { formatRuDateTime, sanitizeDetails } from '../src/db.js';
+import { parseCookies, signSessionCookie, verifyPassword } from '../src/auth.js';
+import { PortalDb, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
 
@@ -17,6 +18,7 @@ function startTestServer(extraOpts = {}) {
     sessionSecret: 'test-session-secret-0123456789abcdef',
     adminUsername: 'reikatari',
     adminPassword: 'AdminStrongPassword!1',
+    telemetryKey: '',
     managers: [
       { username: 'mgr1', password: 'ManagerPassword!1', displayName: 'Менеджер Иван' }
     ],
@@ -721,6 +723,209 @@ test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Confi
     assert.equal(dBrand.templates[0].anchorLabel, 'Machine Serial Number');
   } finally {
     await app.close();
+  }
+});
+
+test('2.14.0 TELEMETRY_KEY enforcement accepts valid key or authenticated Bearer session and rejects missing/wrong key with 401', async () => {
+  const secret = 'test-session-secret-0123456789abcdef';
+  const app = await startTestServer({ telemetryKey: 'tel-secret-key-2140', sessionSecret: secret });
+  try {
+    const body = JSON.stringify({
+      eventType: 'PING',
+      level: 'info',
+      login: 'eng.one',
+      fio: 'Инженер Один',
+      message: 'ok'
+    });
+    const noKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body
+    });
+    assert.equal(noKey.status, 401);
+
+    const wrongKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'wrong-key' },
+      body
+    });
+    assert.equal(wrongKey.status, 401);
+
+    const okKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'tel-secret-key-2140' },
+      body
+    });
+    assert.equal(okKey.status, 200);
+
+    const engToken = signSessionCookie({ username: 'eng.one', displayName: 'Инженер Один', role: 'engineer' }, secret);
+    const okBearer = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engToken}` },
+      body
+    });
+    assert.equal(okBearer.status, 200);
+
+    const noKeyOcr = await fetch(`${app.baseUrl}/api/ocr/templates?model=kyocera`);
+    assert.equal(noKeyOcr.status, 401);
+
+    const okBearerOcr = await fetch(`${app.baseUrl}/api/ocr/templates?model=kyocera`, {
+      headers: { Authorization: `Bearer ${engToken}` }
+    });
+    assert.equal(okBearerOcr.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('2.14.0 RBAC blocks engineer role from /api/manager/* with 403 and manager login returns canSwitchToEngineer=true', async () => {
+  const secret = 'test-session-secret-0123456789abcdef';
+  const app = await startTestServer({
+    sessionSecret: secret,
+    managers: [
+      { username: 'k.vorobeva', displayName: 'Воробьева Ксения' }
+    ],
+    verifyIntraCredentials: async (login, password) => {
+      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+        return { ok: true, status: 200, userId: 77, login: 'k.vorobeva', displayName: 'Воробьева Ксения' };
+      }
+      return { ok: false, status: 401, error: 'Неверный логин или пароль' };
+    }
+  });
+  try {
+    const engToken = signSessionCookie({ username: 'eng.worker', displayName: 'Инженер', role: 'engineer' }, secret);
+    for (const urlPath of ['/api/manager/live', '/api/manager/engineers', '/api/manager/geo-history', '/api/manager/preferences']) {
+      const resp = await fetch(`${app.baseUrl}${urlPath}`, {
+        headers: { Authorization: `Bearer ${engToken}` }
+      });
+      assert.equal(resp.status, 403, `Expected 403 for engineer on ${urlPath}`);
+    }
+
+    const mgrLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'k.vorobeva', password: 'IntraPass!1' })
+    });
+    assert.equal(mgrLogin.status, 200);
+    const mgrData = await mgrLogin.json();
+    assert.equal(mgrData.user.role, 'manager');
+    assert.equal(mgrData.user.canSwitchToEngineer, true);
+
+    // Malformed Cookie header must not crash with HTTP 500
+    assert.deepEqual(parseCookies('a=%ZZ; ok=hello%20world'), { a: '%ZZ', ok: 'hello world' });
+    const badCookieResp = await fetch(`${app.baseUrl}/api/auth/me`, {
+      headers: { Cookie: 'a=%ZZ; intra_portal_sid=%E0%A4%A' }
+    });
+    assert.equal(badCookieResp.status, 401);
+
+    // Malformed scrypt hash must return false instead of throwing
+    assert.equal(verifyPassword('secret', 'scrypt$salt$zzzz'), false);
+    assert.equal(verifyPassword('secret', 'scrypt$salt$abc'), false);
+    assert.equal(verifyPassword('secret', 'scrypt$salt$'), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CSV formula neutralization, hidden ticket stripping, transaction safety, and pruneOldRecords', async () => {
+  const db = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+  try {
+    // 1. Nested transaction check: upsertDirectoryEngineers seeding tickets must not throw
+    const seeded = db.upsertDirectoryEngineers([
+      {
+        login: 'Eng.Hidden',
+        fio: 'Скрытый Инженер',
+        department: 'Подрядчики',
+        tickets: [
+          { id: 101, name: 'Заявка 1', statusName: 'В работе', bucket: 'IN_WORK', isOverdue: true },
+          { id: 102, name: 'Заявка 2', statusName: 'Закрыта', bucket: 'COMPLETED', isOverdue: false }
+        ]
+      }
+    ], Date.now(), { pruneStale: false });
+    assert.equal(seeded, 1);
+
+    // 2. isHidden engineer tickets stripped while counts remain intact
+    db.saveManagerPrefs('mgr1', { filterConfigured: true, selectedLogins: ['eng.other'] });
+    const snap = db.getLiveSnapshot(Date.now(), { managerLogin: 'mgr1' });
+    const hiddenEng = snap.find((e) => e.login === 'eng.hidden');
+    assert.ok(hiddenEng);
+    assert.equal(hiddenEng.isHidden, true);
+    assert.equal(hiddenEng.ticketsStripped, true);
+    assert.deepEqual(hiddenEng.tickets, []);
+    assert.equal(hiddenEng.inWorkCount, 1);
+    assert.equal(hiddenEng.overdueCount, 1);
+    assert.equal(hiddenEng.completedCount, 1);
+
+    // 3. Past-date SQL filtering when newer rows exceed limit
+    const pastMs = Date.UTC(2026, 0, 10, 9, 0, 0); // 10.01.2026 12:00 MSK
+    const newerBaseMs = Date.UTC(2026, 11, 20, 9, 0, 0);
+    db.insertGeo({ login: 'Mixed.User', lat: 55.7, lon: 37.6, address: 'PastGeo', timestampMs: pastMs });
+    db.insertLog({ login: 'Mixed.User', eventType: 'OLD_EVT', level: 'info', message: 'PastLog', timestampMs: pastMs });
+    for (let i = 0; i < 15; i++) {
+      db.insertGeo({ login: 'mixed.user', lat: 55.7, lon: 37.6, address: `NewGeo${i}`, timestampMs: newerBaseMs + i * 1000 });
+      db.insertLog({ login: 'mixed.user', eventType: 'NEW_EVT', level: 'info', message: `NewLog${i}`, timestampMs: newerBaseMs + i * 1000 });
+    }
+    const geoPast = db.queryGeoHistory({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 });
+    assert.equal(geoPast.length, 1);
+    assert.equal(geoPast[0].address, 'PastGeo');
+    const logPast = db.queryLogs({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 });
+    assert.equal(logPast.length, 1);
+    assert.equal(logPast[0].message, 'PastLog');
+
+    // 4. OCR template SQL filtering ensures unrelated popular brand rows do not crowd out requested model/brand
+    for (let i = 0; i < 420; i++) {
+      db.saveOcrLearningBatch({
+        printerModel: `HP LaserJet ${1000 + i}`,
+        items: [{ docType: 'TEST_LIST', fieldType: 'COUNTER_BW', value: String(i + 1), anchorLabel: `HP Anchor ${i}` }]
+      });
+    }
+    db.saveOcrLearningBatch({
+      printerModel: 'Kyocera ECOSYS P2040dn',
+      items: [{ docType: 'TEST_LIST', fieldType: 'COUNTER_BW', value: '999', anchorLabel: 'Kyocera Total' }]
+    });
+    const kyoRes = db.queryOcrTemplates({ model: 'Kyocera TASKalfa 2553ci', docType: 'TEST_LIST', limit: 10 });
+    assert.ok(kyoRes.templates.some((t) => t.anchorLabel === 'Kyocera Total'));
+
+    // 5. CSV formula injection neutralization
+    const csv = formatLogsCsv([
+      { createdText: '25.12.2026 10:00', level: 'info', eventType: 'TEST', login: '=1+1', fio: '+cmd', platform: '-1', appVersion: '@SUM(A1)', message: '\tTab', detailsJson: '' }
+    ]);
+    assert.ok(csv.includes('"\'=1+1"'));
+    assert.ok(csv.includes('"\'+cmd"'));
+    assert.ok(csv.includes('"\'-1"'));
+    assert.ok(csv.includes('"\'@SUM(A1)"'));
+    assert.ok(csv.includes('"\'\tTab"'));
+
+    // 6. pruneOldRecords deletes old rows and preserves recent rows
+    const refNow = Date.UTC(2026, 11, 25, 12, 0, 0);
+    const oldLogMs = refNow - 100 * 24 * 60 * 60_000;
+    const recentLogMs = refNow - 10 * 24 * 60 * 60_000;
+    const oldGeoMs = refNow - 200 * 24 * 60 * 60_000;
+    const recentGeoMs = refNow - 100 * 24 * 60 * 60_000;
+    const db2 = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+    try {
+      db2.insertLog({ login: 'u1', eventType: 'OLD', level: 'info', message: 'old', timestampMs: oldLogMs });
+      db2.insertLog({ login: 'u1', eventType: 'NEW', level: 'info', message: 'new', timestampMs: recentLogMs });
+      db2.insertGeo({ login: 'u1', lat: 55.7, lon: 37.6, address: 'old', timestampMs: oldGeoMs });
+      db2.insertGeo({ login: 'u1', lat: 55.7, lon: 37.6, address: 'new', timestampMs: recentGeoMs });
+      db2.db.prepare(`
+        INSERT INTO ocr_extractions (doc_type, field_type, value, created_ms, created_text)
+        VALUES ('TEST_LIST', 'COUNTER_BW', '100', ?, 'old'),
+               ('TEST_LIST', 'COUNTER_BW', '200', ?, 'new')
+      `).run(oldLogMs, recentLogMs);
+
+      const pruned = db2.pruneOldRecords({ logRetentionDays: 90, ocrRetentionDays: 90, geoRetentionDays: 180, nowMs: refNow });
+      assert.equal(pruned.logsDeleted, 1);
+      assert.equal(pruned.ocrDeleted, 1);
+      assert.equal(pruned.geoDeleted, 1);
+      assert.equal(db2.queryLogs({ limit: 10 }).length, 1);
+      assert.equal(db2.queryGeoHistory({ limit: 10 }).length, 1);
+      assert.equal(db2.db.prepare('SELECT COUNT(*) AS cnt FROM ocr_extractions').get().cnt, 1);
+    } finally {
+      db2.close();
+    }
+  } finally {
+    db.close();
   }
 });
 

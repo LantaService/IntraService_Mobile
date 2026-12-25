@@ -1,12 +1,12 @@
-const CACHE_NAME = 'intra-pwa-2.13.4';
+const CACHE_NAME = 'intra-pwa-2.14.0';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=2.13.4',
-  './vendor/leaflet/leaflet.css?v=2.13.4',
-  './vendor/leaflet/leaflet.js?v=2.13.4',
-  './css/app.css?v=2.13.4',
+  './manifest.webmanifest?v=2.14.0',
+  './vendor/leaflet/leaflet.css?v=2.14.0',
+  './vendor/leaflet/leaflet.js?v=2.14.0',
+  './css/app.css?v=2.14.0',
   './js/constants.js',
   './js/icons.js',
   './js/formatters.js',
@@ -17,7 +17,7 @@ const PRECACHE_URLS = [
   './js/api.js',
   './js/manager-portal.js',
   './js/cameraAndScan.js',
-  './js/app.js?v=2.13.4',
+  './js/app.js?v=2.14.0',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -28,9 +28,20 @@ const PRECACHE_URLS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
+      .then((cache) => cache.addAll(PRECACHE_URLS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => {
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+        return undefined;
+      })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -120,7 +131,13 @@ self.addEventListener('fetch', (event) => {
         event.waitUntil(networkPromise);
         return cached;
       }
-      return networkPromise.then((resp) => resp || caches.match('./index.html', { ignoreSearch: true }));
+      return networkPromise.then((resp) => {
+        if (resp) return resp;
+        if (req.mode === 'navigate') {
+          return caches.match('./index.html', { ignoreSearch: true }).then((fb) => fb || Response.error());
+        }
+        return Response.error();
+      });
     })
   );
 });

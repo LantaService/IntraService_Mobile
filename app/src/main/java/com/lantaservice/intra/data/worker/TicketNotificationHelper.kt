@@ -91,6 +91,7 @@ object TicketNotificationHelper {
     private const val KEY_SEEN_IDS_PREFIX = "seen_ids_"
     private const val KEY_ALERTED_DEADLINES_PREFIX = "alerted_deadlines_"
     private const val KEY_SCHEDULED_IDS_PREFIX = "scheduled_deadlines_"
+    private const val KEY_SCHEDULED_MAP_PREFIX = "scheduled_deadline_map_"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -214,10 +215,13 @@ object TicketNotificationHelper {
         val wm = runCatching { WorkManager.getInstance(context.applicationContext) }.getOrNull() ?: return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val schedKey = "$KEY_SCHEDULED_IDS_PREFIX$userId"
+        val mapKey = "$KEY_SCHEDULED_MAP_PREFIX$userId"
         val prevScheduledIds = prefs.getStringSet(schedKey, emptySet()).orEmpty()
+        val prevScheduledMap = parseScheduledDeadlineMap(prefs.getString(mapKey, null))
         val zone = ZoneId.systemDefault()
         val nowMs = System.currentTimeMillis()
         val nextScheduledIds = mutableSetOf<String>()
+        val nextScheduledMap = LinkedHashMap<String, Long>()
 
         for (ticket in tickets) {
             if (ticket.hasHadRepairedStatus || ticket.isClosed || ticket.isObserverTicket) continue
@@ -229,6 +233,10 @@ object TicketNotificationHelper {
             if (delayMs > 60_000L && delayMs <= 30L * 86_400_000L) {
                 val idStr = ticket.id.toString()
                 nextScheduledIds += idStr
+                nextScheduledMap[idStr] = deadlineMs
+                if (prevScheduledMap[idStr] == deadlineMs) {
+                    continue
+                }
                 val input = Data.Builder()
                     .putInt(TicketDeadlineAlertWorker.KEY_TASK_ID, ticket.id)
                     .putInt(TicketDeadlineAlertWorker.KEY_USER_ID, userId)
@@ -251,11 +259,34 @@ object TicketNotificationHelper {
             }
         }
 
-        val staleIds = prevScheduledIds - nextScheduledIds
+        val staleIds = (prevScheduledIds + prevScheduledMap.keys) - nextScheduledIds
         staleIds.forEach { staleId ->
             runCatching { wm.cancelUniqueWork("intra_deadline_alert_$staleId") }
         }
-        prefs.edit().putStringSet(schedKey, nextScheduledIds).apply()
+        prefs.edit()
+            .putStringSet(schedKey, nextScheduledIds)
+            .putString(mapKey, formatScheduledDeadlineMap(nextScheduledMap))
+            .apply()
+    }
+
+    private fun parseScheduledDeadlineMap(raw: String?): Map<String, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = LinkedHashMap<String, Long>()
+        raw.split(';').forEach { entry ->
+            val parts = entry.split(':')
+            if (parts.size == 2) {
+                val id = parts[0].trim()
+                val ms = parts[1].trim().toLongOrNull()
+                if (id.isNotEmpty() && ms != null && ms > 0L) {
+                    result[id] = ms
+                }
+            }
+        }
+        return result
+    }
+
+    private fun formatScheduledDeadlineMap(map: Map<String, Long>): String {
+        return map.entries.joinToString(";") { "${it.key}:${it.value}" }
     }
 
     private fun Set<String>.takeLastCompat(limit: Int): Set<String> {

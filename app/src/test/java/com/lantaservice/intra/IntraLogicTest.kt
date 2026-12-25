@@ -3155,4 +3155,53 @@ class IntraLogicTest {
         assertFalse(IntraRepository.isRecoverableOutboxFailure(partial, httpCode = 400))
         assertFalse(IntraRepository.isRecoverableOutboxFailure(partial, httpCode = null))
     }
+
+    @Test
+    fun imageCompressorCalculateInSampleSizeDownscales12MpAnd48Mp() {
+        assertEquals(1, com.lantaservice.intra.util.ImageCompressor.calculateInSampleSize(1920, 1080, 2200))
+        assertEquals(1, com.lantaservice.intra.util.ImageCompressor.calculateInSampleSize(2200, 1600, 2200))
+        assertTrue(com.lantaservice.intra.util.ImageCompressor.calculateInSampleSize(4000, 3000, 2200) >= 2)
+        assertTrue(com.lantaservice.intra.util.ImageCompressor.calculateInSampleSize(8000, 6000, 2200) >= 4)
+        assertEquals(1, com.lantaservice.intra.util.ImageCompressor.calculateInSampleSize(0, 0, 2200))
+    }
+
+    @Test
+    fun outboxAutoRetryCapStopsPermanent4xxAndAllowsTransientErrors() {
+        val perm400Tried = PendingOutboxEntry(
+            taskId = 1,
+            userId = 10,
+            recordedAtEpochMs = 1000L,
+            recordedAtText = "01.01.2026 10:00",
+            lastError = "HTTP 400: Неверный статус [PUT api/task/1]",
+            attemptCount = 1
+        )
+        val perm400NotTried = perm400Tried.copy(attemptCount = 0)
+        val transient503 = perm400Tried.copy(
+            taskId = 2,
+            lastError = "HTTP 503: Service Unavailable",
+            attemptCount = 5
+        )
+        val transientIo = perm400Tried.copy(
+            taskId = 3,
+            lastError = "Нет соединения с сервером",
+            attemptCount = 4
+        )
+        val perm429 = perm400Tried.copy(
+            taskId = 4,
+            lastError = "HTTP 429: Too Many Requests",
+            attemptCount = 3
+        )
+
+        assertFalse(IntraRepository.hasAutoRetryableOutboxEntries(listOf(perm400Tried)))
+        assertFalse(IntraRepository.hasAutoRetryableOutboxEntries(emptyList()))
+        assertTrue(IntraRepository.hasAutoRetryableOutboxEntries(listOf(perm400NotTried)))
+        assertTrue(IntraRepository.hasAutoRetryableOutboxEntries(listOf(perm400Tried, transient503)))
+        assertTrue(IntraRepository.hasAutoRetryableOutboxEntries(listOf(transientIo)))
+        assertTrue(IntraRepository.hasAutoRetryableOutboxEntries(listOf(perm429)))
+
+        // Exponential backoff checks
+        val backoffEntry = transientIo.copy(attemptCount = 2, lastAttemptAtEpochMs = 100_000L)
+        assertFalse(IntraRepository.isOutboxEntryBackoffReady(backoffEntry, 130_000L))
+        assertTrue(IntraRepository.isOutboxEntryBackoffReady(backoffEntry, 140_000L))
+    }
 }

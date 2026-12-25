@@ -45,7 +45,7 @@ class VpnBlockedConnectionException(
  */
 class IntraConnectionManager(
     context: Context,
-    private val resilientDns: IntraResilientDns
+    val resilientDns: IntraResilientDns
 ) {
 
     private enum class VpnRouteStrategy(val tag: String) {
@@ -70,7 +70,11 @@ class IntraConnectionManager(
     private val preferredVpnStrategyRef = AtomicReference<VpnRouteStrategy?>(null)
     private val firstNonVpnLatch = CountDownLatch(1)
     private val discoveredNonVpnNetworks = ConcurrentHashMap<String, Network>()
-    private val boundClients = ConcurrentHashMap<String, OkHttpClient>()
+    private val boundClientsLock = Any()
+    private val boundClients = LinkedHashMap<String, OkHttpClient>(8, 0.75f, true)
+    private val baseOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
+        .build()
 
     private val raceExecutor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "intra-vpn-race-${raceThreadCounter.incrementAndGet()}").apply {
@@ -102,7 +106,7 @@ class IntraConnectionManager(
                         val key = network.toString()
                         discoveredNonVpnNetworks.remove(key)
                         preferredDirectNetworkRef.compareAndSet(network, null)
-                        boundClients.keys.filter { it.startsWith("$key|") }.forEach { boundClients.remove(it) }
+                        evictBoundClientsForNetwork(key)
                     }
                 }
             )
@@ -133,7 +137,7 @@ class IntraConnectionManager(
                         targetRef.compareAndSet(network, null)
                         discoveredNonVpnNetworks.remove(key)
                         preferredDirectNetworkRef.compareAndSet(network, null)
-                        boundClients.keys.filter { it.startsWith("$key|") }.forEach { boundClients.remove(it) }
+                        evictBoundClientsForNetwork(key)
                     }
                 }
             )
@@ -198,13 +202,33 @@ class IntraConnectionManager(
         return candidates.values.sortedBy { it.first }.map { it.second }
     }
 
+    private fun evictBoundClientsForNetwork(networkKey: String) {
+        val evicted = mutableListOf<OkHttpClient>()
+        synchronized(boundClientsLock) {
+            val it = boundClients.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (entry.key.startsWith("$networkKey|")) {
+                    evicted += entry.value
+                    it.remove()
+                }
+            }
+        }
+        evicted.forEach { client -> runCatching { client.connectionPool.evictAll() } }
+    }
+
     private fun getOrCreateBoundClient(
         network: Network,
         followRedirects: Boolean,
         directFixedHost: Boolean
     ): OkHttpClient {
         val key = "$network|$followRedirects|$directFixedHost"
-        return boundClients.getOrPut(key) {
+        var evictedClient: OkHttpClient? = null
+        val client = synchronized(boundClientsLock) {
+            val existing = boundClients[key]
+            if (existing != null) {
+                return existing
+            }
             val dnsImpl = if (directFixedHost) {
                 IntraResilientDns.buildDirectFallbackDns(resilientDns)
             } else {
@@ -213,7 +237,7 @@ class IntraConnectionManager(
                         resilientDns.lookupOnNetwork(hostname, network)
                 }
             }
-            OkHttpClient.Builder()
+            val created = OkHttpClient.Builder()
                 .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
                 .proxy(Proxy.NO_PROXY)
                 .dns(dnsImpl)
@@ -227,7 +251,18 @@ class IntraConnectionManager(
                 .writeTimeout(45, TimeUnit.SECONDS)
                 .callTimeout(8, TimeUnit.SECONDS)
                 .build()
+            boundClients[key] = created
+            if (boundClients.size > MAX_BOUND_CLIENTS) {
+                val oldest = boundClients.entries.iterator()
+                if (oldest.hasNext()) {
+                    evictedClient = oldest.next().value
+                    oldest.remove()
+                }
+            }
+            created
         }
+        evictedClient?.let { evicted -> runCatching { evicted.connectionPool.evictAll() } }
+        return client
     }
 
     private fun isUsableResponse(resp: Response, vpnActive: Boolean): Boolean {
@@ -331,14 +366,16 @@ class IntraConnectionManager(
             VpnRouteStrategy.TLS12_SYS_NO_PROXY -> false
         }
         val compactTls12 = strategy != VpnRouteStrategy.STD_TLS_SYS_PROXY
+        val connectTimeoutSec = 9L
+        val effectiveCallTimeout = callTimeoutSec?.let { maxOf(it, connectTimeoutSec + 10L) }
         val client = buildClient(
             dns = dns,
             network = null,
-            connectTimeoutSec = 9,
+            connectTimeoutSec = connectTimeoutSec,
             followRedirects = followRedirects,
             useSystemProxy = useSystemProxy,
             compactTls12 = compactTls12,
-            callTimeoutSec = callTimeoutSec
+            callTimeoutSec = effectiveCallTimeout
         )
         return executeOnClientCheckingBlock(
             client = client,
@@ -661,7 +698,7 @@ class IntraConnectionManager(
         compactTls12: Boolean = true,
         callTimeoutSec: Long? = null
     ): OkHttpClient {
-        return OkHttpClient.Builder()
+        return baseOkHttpClient.newBuilder()
             .dns(dns)
             .apply {
                 if (!useSystemProxy) {
@@ -691,6 +728,7 @@ class IntraConnectionManager(
     }
 
     companion object {
+        private const val MAX_BOUND_CLIENTS = 6
         private val VPN_SUSPECT_HTTP_CODES = setOf(403, 451, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526)
         private val raceThreadCounter = AtomicInteger(0)
 

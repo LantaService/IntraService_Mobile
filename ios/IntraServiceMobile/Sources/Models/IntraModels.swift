@@ -4,7 +4,7 @@ enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let defaultPortalBaseURL = "https://intraservice-mobile.lantaservice.ru"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.12.0"
+    static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.14.0"
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
         "направлен си",

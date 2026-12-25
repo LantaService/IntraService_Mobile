@@ -3,6 +3,7 @@ package com.lantaservice.intra.ui.manager
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -86,6 +87,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -104,6 +106,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
 import androidx.core.content.FileProvider
 import com.lantaservice.intra.data.model.AdminDiagnosticLog
@@ -115,39 +120,16 @@ import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.ui.theme.IntraColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private enum class ManagerPortalTab {
-    LIVE,
-    GEO_HISTORY,
-    ADMIN_LOGS
-}
-
-private enum class LiveFilterChip(val label: String) {
-    ALL("Все"),
-    ONLINE("Онлайн"),
-    OVERDUE("Просрочка"),
-    OFFLINE("Офлайн")
-}
-
-private enum class ManagerTeamScope(val label: String) {
-    MINE("Мои"),
-    HIDDEN("Скрытые"),
-    ALL("Все")
-}
-
-private enum class MobileMapPaneMode {
-    SPLIT,
-    MAP_FULL,
-    LIST_FULL
-}
 
 private val mapBridgeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -164,39 +146,48 @@ fun ManagerPortalScreen(
     val portalBaseUrl = session.portalBaseUrl.orEmpty().ifBlank { repository.getPortalBaseUrl() }
     val portalToken = session.portalToken.orEmpty()
 
-    var selectedTab by remember { mutableStateOf(ManagerPortalTab.LIVE) }
-    var mapStyle by remember { mutableStateOf("yandex") }
-    var paneMode by remember { mutableStateOf(MobileMapPaneMode.SPLIT) }
-    var fitMapTrigger by remember { mutableIntStateOf(0) }
+    val portalViewModel: ManagerPortalViewModel = viewModel(
+        key = "manager_${session.userId}",
+        factory = ManagerPortalViewModel.Factory(
+            repository = repository,
+            portalBaseUrl = portalBaseUrl,
+            portalToken = portalToken,
+            isAdmin = isAdmin
+        )
+    )
+    val uiState by portalViewModel.uiState.collectAsStateWithLifecycle()
 
-    var engineers by remember { mutableStateOf<List<ManagerLiveEngineer>>(emptyList()) }
-    var teamPrefs by remember { mutableStateOf(ManagerTeamPrefs()) }
-    var canSyncDirectory by remember { mutableStateOf(false) }
-    var teamScope by remember { mutableStateOf<ManagerTeamScope?>(null) }
-    var isSelectMode by remember { mutableStateOf(false) }
-    var draftSelectedLogins by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isSavingPrefs by remember { mutableStateOf(false) }
-    var isSyncingDir by remember { mutableStateOf(false) }
-    var isLiveLoading by remember { mutableStateOf(false) }
-    var liveError by remember { mutableStateOf<String?>(null) }
-    var liveSearch by remember { mutableStateOf("") }
-    var liveChip by remember { mutableStateOf(LiveFilterChip.ALL) }
-    var selectedEngineerLogin by remember { mutableStateOf<String?>(null) }
-    var lastUpdatedText by remember { mutableStateOf("") }
-
-    var geoPoints by remember { mutableStateOf<List<ManagerGeoPoint>>(emptyList()) }
-    var geoFilterLogin by remember { mutableStateOf("") }
-    var geoFilterDate by remember { mutableStateOf("") }
-    var geoPlayIndex by remember { mutableIntStateOf(0) }
-    var isGeoLoading by remember { mutableStateOf(false) }
-
-    var adminLogs by remember { mutableStateOf<List<AdminDiagnosticLog>>(emptyList()) }
-    var logFilterLogin by remember { mutableStateOf("") }
-    var logFilterLevel by remember { mutableStateOf("") }
-    var logFilterSearch by remember { mutableStateOf("") }
-    var logFilterDate by remember { mutableStateOf("") }
-    var isLogsLoading by remember { mutableStateOf(false) }
-    var expandedLogId by remember { mutableStateOf<Long?>(null) }
+    val selectedTab = uiState.selectedTab
+    val mapStyle = uiState.mapStyle
+    val paneMode = uiState.paneMode
+    val fitMapTrigger = uiState.fitMapTrigger
+    val engineers = uiState.engineers
+    val teamPrefs = uiState.teamPrefs
+    val canSyncDirectory = uiState.canSyncDirectory
+    val teamScope = uiState.teamScope
+    val isSelectMode = uiState.isSelectMode
+    val draftSelectedLogins = uiState.draftSelectedLogins
+    val isSavingPrefs = uiState.isSavingPrefs
+    val isSyncingDir = uiState.isSyncingDir
+    val isLiveLoading = uiState.isLiveLoading
+    val liveError = uiState.liveError
+    val liveSearch = uiState.liveSearch
+    val liveChip = uiState.liveChip
+    val selectedEngineerLogin = uiState.selectedEngineerLogin
+    val lastUpdatedText = uiState.lastUpdatedText
+    val geoPoints = uiState.geoPoints
+    val geoFilterLogin = uiState.geoFilterLogin
+    val geoFilterDate = uiState.geoFilterDate
+    val geoPlayIndex = uiState.geoPlayIndex
+    val isGeoLoading = uiState.isGeoLoading
+    val geoMapExpanded = uiState.geoMapExpanded
+    val adminLogs = uiState.adminLogs
+    val logFilterLogin = uiState.logFilterLogin
+    val logFilterLevel = uiState.logFilterLevel
+    val logFilterSearch = uiState.logFilterSearch
+    val logFilterDate = uiState.logFilterDate
+    val isLogsLoading = uiState.isLogsLoading
+    val expandedLogId = uiState.expandedLogId
 
     var showLogoutDialog by remember { mutableStateOf(false) }
     var isSwitchingToEngineer by remember { mutableStateOf(false) }
@@ -209,33 +200,7 @@ fun ManagerPortalScreen(
     }
 
     fun loadLive(silent: Boolean = false) {
-        if (portalBaseUrl.isBlank() || portalToken.isBlank()) {
-            liveError = "Не настроен адрес сервера VPS"
-            return
-        }
-        scope.launch {
-            if (!silent) {
-                isLiveLoading = true
-                liveError = null
-            }
-            runCatching {
-                repository.portalClient.fetchLive(portalBaseUrl, portalToken)
-            }.onSuccess { live ->
-                engineers = live.engineers
-                teamPrefs = live.prefs
-                canSyncDirectory = live.canSyncDirectory
-                if (teamScope == null) {
-                    teamScope = if (live.prefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
-                }
-                lastUpdatedText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-                isLiveLoading = false
-                liveError = null
-            }.onFailure { err ->
-                isLiveLoading = false
-                handleUnauthorized(err)
-                if (!silent) liveError = err.message ?: "Ошибка загрузки данных"
-            }
-        }
+        portalViewModel.loadLive(silent = silent, onUnauthorized = ::handleUnauthorized)
     }
 
     fun updateTeamPrefs(
@@ -245,118 +210,41 @@ fun ManagerPortalScreen(
         removeLogins: List<String>? = null,
         toastMsg: String = ""
     ) {
-        if (portalBaseUrl.isBlank() || portalToken.isBlank() || isSavingPrefs) return
-        scope.launch {
-            isSavingPrefs = true
-            runCatching {
-                repository.portalClient.savePreferences(
-                    baseUrl = portalBaseUrl,
-                    token = portalToken,
-                    filterConfigured = filterConfigured,
-                    selectedLogins = selectedLogins,
-                    addLogins = addLogins,
-                    removeLogins = removeLogins
-                )
-            }.onSuccess { updated ->
-                teamPrefs = updated
-                isSavingPrefs = false
-                if (toastMsg.isNotBlank()) Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                isSavingPrefs = false
-                handleUnauthorized(err)
-                Toast.makeText(context, err.message ?: "Ошибка сохранения списка", Toast.LENGTH_SHORT).show()
-            }
-        }
+        portalViewModel.updateTeamPrefs(
+            filterConfigured = filterConfigured,
+            selectedLogins = selectedLogins,
+            addLogins = addLogins,
+            removeLogins = removeLogins,
+            onResult = { ok, errMsg ->
+                if (ok) {
+                    if (toastMsg.isNotBlank()) Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, errMsg ?: "Ошибка сохранения списка", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onUnauthorized = ::handleUnauthorized
+        )
     }
 
     fun syncDirectoryNow() {
-        if (portalBaseUrl.isBlank() || portalToken.isBlank() || isSyncingDir) return
-        scope.launch {
-            isSyncingDir = true
-            runCatching {
-                repository.portalClient.syncDirectory(portalBaseUrl, portalToken)
-            }.onSuccess { total ->
-                isSyncingDir = false
-                Toast.makeText(context, "Синхронизировано инженеров: $total", Toast.LENGTH_SHORT).show()
-                loadLive(silent = true)
-            }.onFailure { err ->
-                isSyncingDir = false
-                handleUnauthorized(err)
-                Toast.makeText(context, err.message ?: "Ошибка синхронизации", Toast.LENGTH_SHORT).show()
-            }
-        }
+        portalViewModel.syncDirectoryNow(
+            onResult = { total, errMsg ->
+                if (total != null) {
+                    Toast.makeText(context, "Синхронизировано инженеров: $total", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, errMsg ?: "Ошибка синхронизации", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onUnauthorized = ::handleUnauthorized
+        )
     }
 
     fun loadGeoHistory(scopeOverride: ManagerTeamScope? = null) {
-        if (portalBaseUrl.isBlank() || portalToken.isBlank()) return
-        val effScope = scopeOverride ?: (teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL)
-        val isMineOnly = effScope != ManagerTeamScope.ALL
-        if (isMineOnly && teamPrefs.selectedLogins.isEmpty()) {
-            geoPoints = emptyList()
-            geoPlayIndex = 0
-            isGeoLoading = false
-            return
-        }
-        if (isMineOnly && geoFilterLogin.isNotBlank() && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercase())) {
-            geoFilterLogin = ""
-        }
-        val queryLogin = geoFilterLogin
-        val queryDate = geoFilterDate
-        val queryScope = if (isMineOnly) "mine" else "all"
-        scope.launch {
-            isGeoLoading = true
-            liveError = null
-            runCatching {
-                repository.portalClient.fetchGeoHistory(
-                    baseUrl = portalBaseUrl,
-                    token = portalToken,
-                    login = queryLogin,
-                    date = queryDate,
-                    scope = queryScope,
-                    limit = 500
-                )
-            }.onSuccess { list ->
-                val scopedList = if (isMineOnly) {
-                    if (teamPrefs.selectedLogins.isEmpty()) emptyList()
-                    else list.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-                } else {
-                    list
-                }
-                geoPoints = scopedList
-                geoPlayIndex = if (scopedList.isNotEmpty()) scopedList.size - 1 else 0
-                isGeoLoading = false
-            }.onFailure { err ->
-                isGeoLoading = false
-                handleUnauthorized(err)
-                liveError = err.message ?: "Ошибка загрузки истории GPS"
-            }
-        }
+        portalViewModel.loadGeoHistory(scopeOverride = scopeOverride, onUnauthorized = ::handleUnauthorized)
     }
 
     fun loadAdminLogs() {
-        if (!isAdmin || portalBaseUrl.isBlank() || portalToken.isBlank()) return
-        scope.launch {
-            isLogsLoading = true
-            liveError = null
-            runCatching {
-                repository.portalClient.fetchAdminLogs(
-                    baseUrl = portalBaseUrl,
-                    token = portalToken,
-                    login = logFilterLogin,
-                    search = logFilterSearch,
-                    level = logFilterLevel,
-                    date = logFilterDate,
-                    limit = 500
-                )
-            }.onSuccess { list ->
-                adminLogs = list
-                isLogsLoading = false
-            }.onFailure { err ->
-                isLogsLoading = false
-                handleUnauthorized(err)
-                liveError = err.message ?: "Ошибка загрузки скрытых логов"
-            }
-        }
+        portalViewModel.loadAdminLogs(onUnauthorized = ::handleUnauthorized)
     }
 
     fun shareAdminCsv() {
@@ -580,14 +468,14 @@ fun ManagerPortalScreen(
                             label = "Карта",
                             icon = Icons.Rounded.Map,
                             selected = selectedTab == ManagerPortalTab.LIVE,
-                            onClick = { selectedTab = ManagerPortalTab.LIVE },
+                            onClick = { portalViewModel.selectTab(ManagerPortalTab.LIVE) },
                             modifier = Modifier.weight(1f)
                         )
                         CompactBottomNavItem(
                             label = "История GPS",
                             icon = Icons.Rounded.History,
                             selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
-                            onClick = { selectedTab = ManagerPortalTab.GEO_HISTORY },
+                            onClick = { portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY) },
                             modifier = Modifier.weight(1f)
                         )
                         if (isAdmin) {
@@ -595,7 +483,7 @@ fun ManagerPortalScreen(
                                 label = "Логи",
                                 icon = Icons.Rounded.Terminal,
                                 selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
-                                onClick = { selectedTab = ManagerPortalTab.ADMIN_LOGS },
+                                onClick = { portalViewModel.selectTab(ManagerPortalTab.ADMIN_LOGS) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -640,8 +528,9 @@ fun ManagerPortalScreen(
                 }
             }
 
-            when (selectedTab) {
-                ManagerPortalTab.LIVE -> {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                run {
+                    val isLiveTab = selectedTab == ManagerPortalTab.LIVE
                     val activeScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
                     val selectedSet = teamPrefs.selectedLogins
                     val myCount = remember(engineers, selectedSet) {
@@ -705,6 +594,13 @@ fun ManagerPortalScreen(
                     val selectedEngineer = if (isSelectMode) null else engineers.firstOrNull { it.login == selectedEngineerLogin }
                     val effectivePane = if (isSelectMode) MobileMapPaneMode.LIST_FULL else paneMode
 
+                    Surface(
+                        color = IntraColors.BackgroundIce,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (isLiveTab) 1f else 0f)
+                            .alpha(if (isLiveTab) 1f else 0f)
+                    ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         // Compact search & quick filter bar
                         Column(
@@ -720,11 +616,11 @@ fun ManagerPortalScreen(
                             ) {
                                 CompactSearchInput(
                                     value = liveSearch,
-                                    onValueChange = { liveSearch = it },
+                                    onValueChange = portalViewModel::setLiveSearch,
                                     placeholder = "ФИО, логин, СЦ, адрес...",
                                     modifier = Modifier.weight(1f)
                                 )
-                                MapStyleToggle(mapStyle = mapStyle, onStyleChange = { mapStyle = it })
+                                MapStyleToggle(mapStyle = mapStyle, onStyleChange = portalViewModel::setMapStyle)
                             }
                             Row(
                                 modifier = Modifier
@@ -742,7 +638,7 @@ fun ManagerPortalScreen(
                                     FilterChipPill(
                                         label = "${chip.label} ($count)",
                                         selected = liveChip == chip,
-                                        onClick = { liveChip = chip }
+                                        onClick = { portalViewModel.setLiveChip(chip) }
                                     )
                                 }
                             }
@@ -755,8 +651,8 @@ fun ManagerPortalScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        isSelectMode = false
-                                        paneMode = MobileMapPaneMode.SPLIT
+                                        portalViewModel.setSelectMode(false)
+                                        portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT)
                                     }
                             ) {
                                 Row(
@@ -806,11 +702,12 @@ fun ManagerPortalScreen(
                                     mapStyle = mapStyle,
                                     fitTrigger = fitMapTrigger,
                                     layoutKey = effectivePane.name,
+                                    isVisible = isLiveTab,
                                     onSelectEngineer = { login ->
-                                        isSelectMode = false
-                                        selectedEngineerLogin = login
+                                        portalViewModel.setSelectMode(false)
+                                        portalViewModel.setSelectedEngineerLogin(login)
                                         if (paneMode == MobileMapPaneMode.MAP_FULL) {
-                                            paneMode = MobileMapPaneMode.SPLIT
+                                            portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT)
                                         }
                                     },
                                     modifier = Modifier.fillMaxSize()
@@ -826,7 +723,7 @@ fun ManagerPortalScreen(
                                         color = Color.White.copy(alpha = 0.96f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
-                                        modifier = Modifier.clickable { fitMapTrigger += 1 }
+                                        modifier = Modifier.clickable { portalViewModel.triggerFitMap() }
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -855,11 +752,9 @@ fun ManagerPortalScreen(
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
                                         modifier = Modifier.clickable {
-                                            paneMode = if (paneMode == MobileMapPaneMode.MAP_FULL) {
-                                                MobileMapPaneMode.SPLIT
-                                            } else {
-                                                MobileMapPaneMode.MAP_FULL
-                                            }
+                                            portalViewModel.setPaneMode(
+                                                if (paneMode == MobileMapPaneMode.MAP_FULL) MobileMapPaneMode.SPLIT else MobileMapPaneMode.MAP_FULL
+                                            )
                                         }
                                     ) {
                                         Row(
@@ -895,7 +790,7 @@ fun ManagerPortalScreen(
                                 shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { paneMode = MobileMapPaneMode.SPLIT }
+                                    .clickable { portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT) }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -957,10 +852,10 @@ fun ManagerPortalScreen(
                                                 border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.5f)),
                                                 modifier = Modifier.clickable {
                                                     if (!isSelectMode) {
-                                                        draftSelectedLogins = selectedSet
-                                                        isSelectMode = true
+                                                        portalViewModel.setDraftSelectedLogins(selectedSet)
+                                                        portalViewModel.setSelectMode(true)
                                                     } else {
-                                                        isSelectMode = false
+                                                        portalViewModel.setSelectMode(false)
                                                     }
                                                 }
                                             ) {
@@ -999,11 +894,11 @@ fun ManagerPortalScreen(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = Color(0xFFF1F5F9),
                                                 modifier = Modifier.clickable {
-                                                    paneMode = if (effectivePane == MobileMapPaneMode.LIST_FULL) {
+                                                    portalViewModel.setPaneMode(if (effectivePane == MobileMapPaneMode.LIST_FULL) {
                                                         MobileMapPaneMode.SPLIT
                                                     } else {
                                                         MobileMapPaneMode.LIST_FULL
-                                                    }
+                                                    })
                                                 }
                                             ) {
                                                 Text(
@@ -1040,7 +935,7 @@ fun ManagerPortalScreen(
                                                     color = if (isSel) IntraColors.BrandPrimary else Color.Transparent,
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clickable { teamScope = sc }
+                                                        .clickable { portalViewModel.setTeamScope(sc) }
                                                 ) {
                                                     Text(
                                                         text = title,
@@ -1063,10 +958,10 @@ fun ManagerPortalScreen(
                                     if (selectedEngineer != null) {
                                         SelectedEngineerSheetBody(
                                             engineer = selectedEngineer,
-                                            onBack = { selectedEngineerLogin = null },
+                                            onBack = { portalViewModel.setSelectedEngineerLogin(null) },
                                             onOpenRoute = {
-                                                geoFilterLogin = selectedEngineer.login
-                                                selectedTab = ManagerPortalTab.GEO_HISTORY
+                                                portalViewModel.setGeoFilterLogin(selectedEngineer.login)
+                                                portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY)
                                             }
                                         )
                                     } else if (isLiveLoading && engineers.isEmpty()) {
@@ -1109,7 +1004,7 @@ fun ManagerPortalScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clickable {
-                                                            draftSelectedLogins = if (checked) draftSelectedLogins - canon else draftSelectedLogins + canon
+                                                            portalViewModel.setDraftSelectedLogins(if (checked) draftSelectedLogins - canon else draftSelectedLogins + canon)
                                                         }
                                                 ) {
                                                     Row(
@@ -1119,7 +1014,7 @@ fun ManagerPortalScreen(
                                                         Checkbox(
                                                             checked = checked,
                                                             onCheckedChange = { isChk ->
-                                                                draftSelectedLogins = if (isChk) draftSelectedLogins + canon else draftSelectedLogins - canon
+                                                                portalViewModel.setDraftSelectedLogins(if (isChk) draftSelectedLogins + canon else draftSelectedLogins - canon)
                                                             }
                                                         )
                                                         Column(modifier = Modifier.weight(1f)) {
@@ -1138,7 +1033,7 @@ fun ManagerPortalScreen(
                                                     selected = eng.login == selectedEngineerLogin,
                                                     isMine = isMine,
                                                     filterConfigured = teamPrefs.filterConfigured,
-                                                    onClick = { selectedEngineerLogin = eng.login },
+                                                    onClick = { portalViewModel.setSelectedEngineerLogin(eng.login) },
                                                     onAddMine = {
                                                         updateTeamPrefs(
                                                             filterConfigured = true,
@@ -1168,8 +1063,8 @@ fun ManagerPortalScreen(
                                             Button(
                                                 onClick = {
                                                     val chosen = draftSelectedLogins
-                                                    isSelectMode = false
-                                                    teamScope = ManagerTeamScope.MINE
+                                                    portalViewModel.setSelectMode(false)
+                                                    portalViewModel.setTeamScope(ManagerTeamScope.MINE)
                                                     updateTeamPrefs(
                                                         filterConfigured = true,
                                                         selectedLogins = chosen,
@@ -1185,8 +1080,8 @@ fun ManagerPortalScreen(
                                             if (teamPrefs.filterConfigured) {
                                                 OutlinedButton(
                                                     onClick = {
-                                                        isSelectMode = false
-                                                        teamScope = ManagerTeamScope.ALL
+                                                        portalViewModel.setSelectMode(false)
+                                                        portalViewModel.setTeamScope(ManagerTeamScope.ALL)
                                                         updateTeamPrefs(
                                                             filterConfigured = false,
                                                             selectedLogins = draftSelectedLogins,
@@ -1206,9 +1101,11 @@ fun ManagerPortalScreen(
                             }
                         }
                     }
+                    }
                 }
 
-                ManagerPortalTab.GEO_HISTORY -> {
+                run {
+                    val isHistoryTab = selectedTab == ManagerPortalTab.GEO_HISTORY
                     val isMineScope = resolvedTeamScope != ManagerTeamScope.ALL
                     val myCount = remember(engineers, teamPrefs) {
                         engineers.count { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
@@ -1231,8 +1128,14 @@ fun ManagerPortalScreen(
                     }
                     var engMenuOpen by remember { mutableStateOf(false) }
                     var geoFiltersOpen by remember { mutableStateOf(false) }
-                    var geoMapExpanded by remember { mutableStateOf(false) }
 
+                    Surface(
+                        color = IntraColors.BackgroundIce,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (isHistoryTab) 1f else 0f)
+                            .alpha(if (isHistoryTab) 1f else 0f)
+                    ) {
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -1271,9 +1174,9 @@ fun ManagerPortalScreen(
                                                     label = "Мои ($myCount)",
                                                     active = isMineScope,
                                                     onClick = {
-                                                        teamScope = ManagerTeamScope.MINE
+                                                        portalViewModel.setTeamScope(ManagerTeamScope.MINE)
                                                         if (geoFilterLogin.isNotBlank() && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercase())) {
-                                                            geoFilterLogin = ""
+                                                            portalViewModel.setGeoFilterLogin("")
                                                         }
                                                         loadGeoHistory(ManagerTeamScope.MINE)
                                                     }
@@ -1282,7 +1185,7 @@ fun ManagerPortalScreen(
                                                     label = "Все (${engineers.size})",
                                                     active = !isMineScope,
                                                     onClick = {
-                                                        teamScope = ManagerTeamScope.ALL
+                                                        portalViewModel.setTeamScope(ManagerTeamScope.ALL)
                                                         loadGeoHistory(ManagerTeamScope.ALL)
                                                     }
                                                 )
@@ -1339,7 +1242,7 @@ fun ManagerPortalScreen(
                                                         text = { Text(defaultEngLabel) },
                                                         onClick = {
                                                             engMenuOpen = false
-                                                            geoFilterLogin = ""
+                                                            portalViewModel.setGeoFilterLogin("")
                                                             loadGeoHistory()
                                                         }
                                                     )
@@ -1348,14 +1251,14 @@ fun ManagerPortalScreen(
                                                             text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
                                                             onClick = {
                                                                 engMenuOpen = false
-                                                                geoFilterLogin = e.login
+                                                                portalViewModel.setGeoFilterLogin(e.login)
                                                                 loadGeoHistory()
                                                             }
                                                         )
                                                     }
                                                 }
                                             }
-                                            MapStyleToggle(mapStyle = mapStyle, onStyleChange = { mapStyle = it })
+                                            MapStyleToggle(mapStyle = mapStyle, onStyleChange = portalViewModel::setMapStyle)
                                         }
 
                                         Row(
@@ -1364,15 +1267,15 @@ fun ManagerPortalScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             FilterChipPill("Сегодня", geoFilterDate == todayStr) {
-                                                geoFilterDate = todayStr
+                                                portalViewModel.setGeoFilterDate(todayStr)
                                                 loadGeoHistory()
                                             }
                                             FilterChipPill("Вчера", geoFilterDate == yesterdayStr) {
-                                                geoFilterDate = yesterdayStr
+                                                portalViewModel.setGeoFilterDate(yesterdayStr)
                                                 loadGeoHistory()
                                             }
                                             FilterChipPill("Все даты", geoFilterDate.isBlank()) {
-                                                geoFilterDate = ""
+                                                portalViewModel.setGeoFilterDate("")
                                                 loadGeoHistory()
                                             }
                                             if (hasActiveFilter) {
@@ -1401,7 +1304,8 @@ fun ManagerPortalScreen(
                                         points = chronological,
                                         activeIndex = safeIdx,
                                         mapStyle = mapStyle,
-                                        onSelectPoint = { idx -> geoPlayIndex = idx },
+                                        isVisible = isHistoryTab,
+                                        onSelectPoint = portalViewModel::setGeoPlayIndex,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Surface(
@@ -1412,7 +1316,7 @@ fun ManagerPortalScreen(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .padding(7.dp)
-                                            .clickable { geoMapExpanded = !geoMapExpanded }
+                                            .clickable { portalViewModel.toggleGeoMapExpanded() }
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1491,7 +1395,7 @@ fun ManagerPortalScreen(
                                             CompactRouteScrubber(
                                                 currentIndex = safeIdx,
                                                 totalCount = chronological.size,
-                                                onIndexChange = { geoPlayIndex = it }
+                                                onIndexChange = portalViewModel::setGeoPlayIndex
                                             )
                                         }
                                         Row(
@@ -1557,7 +1461,7 @@ fun ManagerPortalScreen(
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             OutlinedButton(
-                                                onClick = { selectedTab = ManagerPortalTab.LIVE },
+                                                onClick = { portalViewModel.selectTab(ManagerPortalTab.LIVE) },
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                                 shape = RoundedCornerShape(9.dp),
                                                 modifier = Modifier.height(34.dp)
@@ -1566,7 +1470,7 @@ fun ManagerPortalScreen(
                                             }
                                             Button(
                                                 onClick = {
-                                                    teamScope = ManagerTeamScope.ALL
+                                                    portalViewModel.setTeamScope(ManagerTeamScope.ALL)
                                                     loadGeoHistory(ManagerTeamScope.ALL)
                                                 },
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -1613,7 +1517,7 @@ fun ManagerPortalScreen(
                                     border = BorderStroke(1.dp, if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { geoPlayIndex = chronoIdx }
+                                        .clickable { portalViewModel.setGeoPlayIndex(chronoIdx) }
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1699,12 +1603,17 @@ fun ManagerPortalScreen(
                             }
                         }
                     }
+                    }
                 }
 
-                ManagerPortalTab.ADMIN_LOGS -> {
-                    if (!isAdmin) return@Column
+                if (isAdmin && selectedTab == ManagerPortalTab.ADMIN_LOGS) {
                     var userMenuOpen by remember { mutableStateOf(false) }
-
+                    Surface(
+                        color = IntraColors.BackgroundIce,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(2f)
+                    ) {
                     LazyColumn(
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1736,7 +1645,7 @@ fun ManagerPortalScreen(
                                                     text = { Text("Все пользователи") },
                                                     onClick = {
                                                         userMenuOpen = false
-                                                        logFilterLogin = ""
+                                                        portalViewModel.setLogFilterLogin("")
                                                         loadAdminLogs()
                                                     }
                                                 )
@@ -1745,7 +1654,7 @@ fun ManagerPortalScreen(
                                                         text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
                                                         onClick = {
                                                             userMenuOpen = false
-                                                            logFilterLogin = e.login
+                                                            portalViewModel.setLogFilterLogin(e.login)
                                                             loadAdminLogs()
                                                         }
                                                     )
@@ -1769,7 +1678,7 @@ fun ManagerPortalScreen(
                                     ) {
                                         listOf("" to "Все", "error" to "ERROR", "warn" to "WARN", "info" to "INFO").forEach { (lvl, lbl) ->
                                             FilterChipPill(lbl, logFilterLevel == lvl) {
-                                                logFilterLevel = lvl
+                                                portalViewModel.setLogFilterLevel(lvl)
                                                 loadAdminLogs()
                                             }
                                         }
@@ -1781,7 +1690,7 @@ fun ManagerPortalScreen(
                                     ) {
                                         OutlinedTextField(
                                             value = logFilterSearch,
-                                            onValueChange = { logFilterSearch = it },
+                                            onValueChange = portalViewModel::setLogFilterSearch,
                                             singleLine = true,
                                             placeholder = { Text("Поиск (TIMEOUT, HTTP 400...)", fontSize = 12.sp) },
                                             modifier = Modifier.weight(1f),
@@ -1820,7 +1729,7 @@ fun ManagerPortalScreen(
                                     border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { expandedLogId = if (expanded) null else row.id }
+                                        .clickable { portalViewModel.setExpandedLogId(if (expanded) null else row.id) }
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(10.dp),
@@ -1862,6 +1771,7 @@ fun ManagerPortalScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2427,6 +2337,7 @@ private fun LeafletLiveMapWebView(
     mapStyle: String,
     fitTrigger: Int,
     layoutKey: String,
+    isVisible: Boolean,
     onSelectEngineer: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2451,20 +2362,20 @@ private fun LeafletLiveMapWebView(
         }
     }
 
-    fun pushData(wv: WebView?) {
-        if (wv == null || !pageReady.value) return
-        val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(markers))
-        val selJson = escapeForJsEval(mapBridgeJson.encodeToString(selectedLogin.orEmpty()))
-        val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
-        wv.evaluateJavascript("window.renderLiveMap && window.renderLiveMap($payloadJson, $selJson, $styleJson);", null)
-    }
-
     LaunchedEffect(markers, selectedLogin, mapStyle, pageReady.value) {
-        pushData(webViewRef.value)
+        val wv = webViewRef.value ?: return@LaunchedEffect
+        if (!pageReady.value) return@LaunchedEffect
+        val js = withContext(Dispatchers.Default) {
+            val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(markers))
+            val selJson = escapeForJsEval(mapBridgeJson.encodeToString(selectedLogin.orEmpty()))
+            val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+            "window.renderLiveMap && window.renderLiveMap($payloadJson, $selJson, $styleJson);"
+        }
+        wv.evaluateJavascript(js, null)
     }
 
-    LaunchedEffect(layoutKey, pageReady.value) {
-        if (pageReady.value) {
+    LaunchedEffect(layoutKey, isVisible, pageReady.value) {
+        if (isVisible && pageReady.value) {
             webViewRef.value?.evaluateJavascript("window.invalidateMapSize && window.invalidateMapSize();", null)
         }
     }
@@ -2497,10 +2408,19 @@ private fun LeafletLiveMapWebView(
                     }
                 },
                 onPageReady = { view ->
+                    webViewRef.value = view
                     pageReady.value = true
-                    pushData(view)
                 }
-            ).also { webViewRef.value = it }
+            ).also {
+                it.visibility = if (isVisible) View.VISIBLE else View.GONE
+                webViewRef.value = it
+            }
+        },
+        update = { wv ->
+            val desired = if (isVisible) View.VISIBLE else View.GONE
+            if (wv.visibility != desired) {
+                wv.visibility = desired
+            }
         }
     )
 }
@@ -2634,21 +2554,28 @@ private fun LeafletHistoryMapWebView(
     points: List<ManagerGeoPoint>,
     activeIndex: Int,
     mapStyle: String,
+    isVisible: Boolean,
     onSelectPoint: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val pageReady = remember { mutableStateOf(false) }
 
-    fun pushData(wv: WebView?) {
-        if (wv == null || !pageReady.value) return
-        val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(points))
-        val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
-        wv.evaluateJavascript("window.renderHistoryMap && window.renderHistoryMap($payloadJson, $activeIndex, $styleJson);", null)
+    LaunchedEffect(points, activeIndex, mapStyle, pageReady.value) {
+        val wv = webViewRef.value ?: return@LaunchedEffect
+        if (!pageReady.value) return@LaunchedEffect
+        val js = withContext(Dispatchers.Default) {
+            val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(points))
+            val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+            "window.renderHistoryMap && window.renderHistoryMap($payloadJson, $activeIndex, $styleJson);"
+        }
+        wv.evaluateJavascript(js, null)
     }
 
-    LaunchedEffect(points, activeIndex, mapStyle, pageReady.value) {
-        pushData(webViewRef.value)
+    LaunchedEffect(isVisible, pageReady.value) {
+        if (isVisible && pageReady.value) {
+            webViewRef.value?.evaluateJavascript("window.invalidateMapSize && window.invalidateMapSize();", null)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -2673,10 +2600,19 @@ private fun LeafletHistoryMapWebView(
                     }
                 },
                 onPageReady = { view ->
+                    webViewRef.value = view
                     pageReady.value = true
-                    pushData(view)
                 }
-            ).also { webViewRef.value = it }
+            ).also {
+                it.visibility = if (isVisible) View.VISIBLE else View.GONE
+                webViewRef.value = it
+            }
+        },
+        update = { wv ->
+            val desired = if (isVisible) View.VISIBLE else View.GONE
+            if (wv.visibility != desired) {
+                wv.visibility = desired
+            }
         }
     )
 }

@@ -93,6 +93,8 @@ export class IntraRepository {
     this.isSyncingOutbox = false;
     this.onUnauthorized = null;
     this.onOutboxSynced = null;
+    this.onLogoutCleanup = null;
+    this._ticketCacheRam = null;
   }
 
   _hydratePersistentDetailCaches() {
@@ -104,11 +106,24 @@ export class IntraRepository {
       }
     }
     if (this.session?.userId) {
-      const savedDetails = StorageService.loadDetailCache(this.session.userId);
+      const uid = this.session.userId;
+      const savedDetails = StorageService.loadDetailCache(uid);
       for (const d of savedDetails) {
         if (d && d.id != null && !this.detailCache.has(Number(d.id))) {
           this.detailCache.set(Number(d.id), d);
         }
+      }
+      if (savedDetails.length === 0 && typeof StorageService.loadDetailCacheAsync === 'function') {
+        StorageService.loadDetailCacheAsync(uid)
+          .then((asyncDetails) => {
+            if (this.session?.userId !== uid) return;
+            for (const d of asyncDetails) {
+              if (d && d.id != null && !this.detailCache.has(Number(d.id))) {
+                this.detailCache.set(Number(d.id), d);
+              }
+            }
+          })
+          .catch(() => {});
       }
     }
   }
@@ -327,6 +342,7 @@ export class IntraRepository {
           workspaceMode: 'engineer'
         };
         this.session = session;
+        this._ticketCacheRam = null;
         StorageService.saveSession(session);
         StorageService.saveRememberedCredentials(cleanLogin, password, rememberMe);
         this._hydratePersistentDetailCaches();
@@ -370,6 +386,7 @@ export class IntraRepository {
       workspaceMode: 'manager'
     };
     this.session = session;
+    this._ticketCacheRam = null;
     StorageService.saveSession(session);
     StorageService.saveRememberedCredentials(cleanLogin, password, rememberMe);
     return session;
@@ -408,20 +425,40 @@ export class IntraRepository {
   }
 
   logoutImmediate() {
+    const prevUserId = this.session?.userId;
     this.session = null;
+    this.lastBuckets = null;
+    this.statusesById.clear();
+    this.hasFullStatusCatalog = false;
+    this._bgStatusRefreshStarted = false;
+    this.taskTypeFieldsCache.clear();
+    this.taskTypeFetchedKeys.clear();
+    this._ticketCacheRam = null;
     this._activeBucketsPrefetch = null;
     this._activeDetailPrefetch = null;
     this.detailCache.clear();
     this.detailFreshAtMs.clear();
     this.inFlightDetailFetches.clear();
+    if (prevUserId) {
+      StorageService.clearDetailCache(prevUserId);
+    }
     StorageService.clearSession();
+    this.onLogoutCleanup?.();
   }
 
   getCachedTickets() {
-    if (!this.session) return [];
+    if (!this.session) {
+      this._ticketCacheRam = null;
+      return [];
+    }
+    if (this._ticketCacheRam && this._ticketCacheRam.userId === this.session.userId) {
+      return this._ticketCacheRam.items;
+    }
     const base = StorageService.loadTicketCache(this.session.userId);
     const completed = StorageService.loadAppCompletedRepaired(this.session.userId);
-    return mergeActiveWithAppCompletedRepaired(base, completed);
+    const merged = mergeActiveWithAppCompletedRepaired(base, completed);
+    this._ticketCacheRam = { userId: this.session.userId, items: merged };
+    return merged;
   }
 
   getCachedBuckets() {
@@ -575,15 +612,22 @@ export class IntraRepository {
     const paginator = parsePaginator(data1.Paginator);
     const totalPages = Math.min(maxPages, Math.max(1, Number(paginator?.PageCount || 1)));
     if (totalPages > 1 && list1.length > 0) {
-      const pagePromises = [];
-      for (let p = 2; p <= totalPages; p += 1) {
-        pagePromises.push(
-          this._request(`api/task?${baseQuery}&page=${p}`)
+      const pageNums = [];
+      for (let p = 2; p <= totalPages; p += 1) pageNums.push(p);
+      const extraPages = new Array(pageNums.length).fill(null);
+      let cursor = 0;
+      const workerCount = Math.min(3, pageNums.length);
+      const runPageWorker = async () => {
+        while (cursor < pageNums.length) {
+          const idx = cursor;
+          cursor += 1;
+          const p = pageNums[idx];
+          extraPages[idx] = await this._request(`api/task?${baseQuery}&page=${p}`)
             .then(async (r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        );
-      }
-      const extraPages = await Promise.all(pagePromises);
+            .catch(() => null);
+        }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => runPageWorker()));
       for (const data of extraPages) {
         if (!data) continue;
         if (Array.isArray(data.Statuses) && data.Statuses.length > 0) {
@@ -728,6 +772,7 @@ export class IntraRepository {
       .map((t) => ({ ...t, hasHadRepairedStatus: true, isLifetimeChecked: true }));
 
     StorageService.saveTicketCache(this.session.userId, activeItems);
+    this._ticketCacheRam = null;
     const localCompleted = StorageService.loadAppCompletedRepaired(this.session.userId)
       .filter((t) => isWithinLast30Days(t.changedRaw, t.changedText));
     return mergeActiveWithAppCompletedRepaired(activeItems, [...serverCompletedItems, ...localCompleted]);
@@ -944,6 +989,7 @@ export class IntraRepository {
       );
       if (!isPartial && localCompleted.length !== rawLocalCompleted.length) {
         StorageService.saveAppCompletedRepaired(this.session.userId, localCompleted);
+        this._ticketCacheRam = null;
       }
 
       const cachedDone30 = (prevCached?.COMPLETED || [])
@@ -1074,6 +1120,7 @@ export class IntraRepository {
     StorageService.saveTicketCache(this.session.userId, [...finalBuckets.IN_WORK, ...finalBuckets.COMPLETED]);
     StorageService.saveAppCompletedRepaired(this.session.userId, finalBuckets.COMPLETED);
     StorageService.saveBucketCache(this.session.userId, finalBuckets);
+    this._ticketCacheRam = null;
 
     this.lastBuckets = finalBuckets;
     if (typeof onProgress === 'function') {
@@ -1176,6 +1223,7 @@ export class IntraRepository {
       return it;
     });
     StorageService.saveTicketCache(this.session.userId, refreshed);
+    this._ticketCacheRam = null;
     return refreshed;
   }
 
@@ -1759,6 +1807,7 @@ export class IntraRepository {
       const cleaned = StorageService.loadAppCompletedRepaired(this.session.userId)
         .filter((t) => Number(t.id) !== Number(taskId));
       StorageService.saveAppCompletedRepaired(this.session.userId, cleaned);
+      this._ticketCacheRam = null;
     }
     const finalDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => currentDetail);
     if (isAtTarget(finalDetail)) return;
@@ -1837,6 +1886,11 @@ export class IntraRepository {
     let stage1Attempt = null;
     let stage1ErrorText = '';
     let attachedFilesSaved = false;
+    const markAttachedSaved = () => {
+      if (Array.isArray(photos) && photos.length > 0) {
+        attachedFilesSaved = true;
+      }
+    };
 
     const trySafeHops = async ({ statusOnlyComment = null, tryFullAndCore = true, fullBody = null, coreComment = null, stagePrefix = 'после промежуточного статуса' }) => {
       if (newStatusId == null) return { ok: false, attempt: null };
@@ -1913,7 +1967,10 @@ export class IntraRepository {
         numericFieldKeys
       });
       let lastAttempt = await this._sendTaskPutStage(taskId, 'основное сохранение', fullBody);
-      if (lastAttempt.ok) return;
+      if (lastAttempt.ok) {
+        markAttachedSaved();
+        return;
+      }
       stage1Attempt = lastAttempt;
       stage1ErrorText = formatDetailedApiError(lastAttempt.status, lastAttempt.rawText, {
         stage: lastAttempt.stage,
@@ -1943,7 +2000,10 @@ export class IntraRepository {
               numericFieldKeys
             })
           );
-          if (altAttempt.ok) return;
+          if (altAttempt.ok) {
+            markAttachedSaved();
+            return;
+          }
           lastAttempt = altAttempt;
           stagesTrace.push(`S1b:${altAttempt.status}`);
         }
@@ -1958,6 +2018,7 @@ export class IntraRepository {
           this._buildTaskUpdateBody({ newStatusId, fileTokens, commentText: coreComment })
         );
         if (coreAttempt.ok) {
+          markAttachedSaved();
           await this._tryPutCustomFieldsBestEffort(taskId, customFields, customFieldFallbackNames, numericFieldKeys);
           return;
         }
@@ -1973,7 +2034,10 @@ export class IntraRepository {
           coreComment,
           stagePrefix: 'после промежуточного статуса'
         });
-        if (hopRes.ok) return;
+        if (hopRes.ok) {
+          markAttachedSaved();
+          return;
+        }
         if (hopRes.attempt) lastAttempt = hopRes.attempt;
       }
 
@@ -1985,7 +2049,7 @@ export class IntraRepository {
           this._buildTaskUpdateBody({ newStatusId: null, fileTokens, commentText: coreComment || commentText })
         );
         if (filesAttempt.ok) {
-          attachedFilesSaved = true;
+          markAttachedSaved();
           stagesTrace.push('S4a:200');
           const statusFallbackComment = 'Статус обновлён после прикрепления документов';
           let statusApplied = false;
@@ -2134,6 +2198,7 @@ export class IntraRepository {
       isLifetimeChecked: true
     };
     StorageService.recordAppCompletedRepaired(this.session.userId, item);
+    this._ticketCacheRam = null;
     return true;
   }
 

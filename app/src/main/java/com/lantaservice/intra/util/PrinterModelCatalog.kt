@@ -179,6 +179,12 @@ object PrinterModelCatalog {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loadLock = Any()
+    private val baseHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
 
     @Volatile
     private var loaded = false
@@ -224,10 +230,8 @@ object PrinterModelCatalog {
         scope.launch {
             runCatching {
                 ensureLoaded(appCtx)
-                val client = OkHttpClient.Builder()
+                val client = baseHttpClient.newBuilder()
                     .dns(resilientDns)
-                    .connectTimeout(5, TimeUnit.SECONDS)
-                    .readTimeout(6, TimeUnit.SECONDS)
                     .build()
                 val req = Request.Builder()
                     .url(REMOTE_CATALOG_URL)

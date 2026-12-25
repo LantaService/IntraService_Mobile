@@ -46,6 +46,11 @@ def ensure_portal_secrets(env_path: Path, cfg: dict) -> dict:
         cfg["PORTAL_ADMIN_PASSWORD"] = val
         additions.append(f"PORTAL_ADMIN_PASSWORD={val}")
         changed = True
+    if not cfg.get("PORTAL_TELEMETRY_KEY"):
+        val = secrets.token_hex(24)
+        cfg["PORTAL_TELEMETRY_KEY"] = val
+        additions.append(f"PORTAL_TELEMETRY_KEY={val}")
+        changed = True
     if changed:
         existing = env_path.read_text(encoding="utf-8").rstrip("\r\n")
         env_path.write_text(existing + "\n" + "\n".join(additions) + "\n", encoding="utf-8")
@@ -155,31 +160,94 @@ if ! id -u intraservice >/dev/null 2>&1; then
   useradd --system --no-create-home --shell /usr/sbin/nologin intraservice
 fi
 
-mkdir -p /opt/intraservice-mobile /var/lib/intraservice-mobile /etc/intraservice-mobile
+mkdir -p /opt/intraservice-mobile /opt/intraservice-mobile/releases /var/lib/intraservice-mobile /etc/intraservice-mobile /var/backups/intraservice-mobile /var/log/intraservice-mobile
+chown intraservice:intraservice /var/backups/intraservice-mobile /var/log/intraservice-mobile
+chmod 750 /var/backups/intraservice-mobile /var/log/intraservice-mobile
 
-rm -rf /opt/intraservice-mobile.staging
-mkdir -p /opt/intraservice-mobile.staging
-tar -xzf /tmp/intraservice-bundle.tar.gz -C /opt/intraservice-mobile.staging
+DB_FILE="/var/lib/intraservice-mobile/intraservice-portal.db"
+BACKUP_DIR="/var/backups/intraservice-mobile"
+TS=$(date -u +%Y%m%d-%H%M%S)
+if [ -f "$DB_FILE" ]; then
+  BACKUP_FILE="${BACKUP_DIR}/intraservice-portal-${TS}.db"
+  if command -v /usr/local/bin/node >/dev/null 2>&1; then
+    sudo -u intraservice /usr/local/bin/node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec(\"VACUUM INTO '\" + process.argv[2].replace(/'/g, \"''\") + \"'\"); db.close();" "$DB_FILE" "$BACKUP_FILE" 2>/dev/null || {
+      if command -v sqlite3 >/dev/null 2>&1; then
+        sudo -u intraservice sqlite3 "$DB_FILE" ".backup '${BACKUP_FILE}'"
+      else
+        echo "WARN: SQLite pre-deploy backup skipped (VACUUM INTO failed and sqlite3 missing)" >&2
+      fi
+    }
+  elif command -v sqlite3 >/dev/null 2>&1; then
+    sudo -u intraservice sqlite3 "$DB_FILE" ".backup '${BACKUP_FILE}'"
+  fi
+  if [ -f "$BACKUP_FILE" ]; then
+    chmod 640 "$BACKUP_FILE"
+    echo "Pre-deploy DB backup created: $(basename "$BACKUP_FILE")"
+  fi
+  ls -1t "${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f
+fi
+
+REL_DIR="/opt/intraservice-mobile/releases/${TS}"
+rm -rf "$REL_DIR"
+mkdir -p "$REL_DIR"
+tar -xzf /tmp/intraservice-bundle.tar.gz -C "$REL_DIR"
 rm -f /tmp/intraservice-bundle.tar.gz
 
-rm -rf /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa
-mv /opt/intraservice-mobile.staging/server /opt/intraservice-mobile/server
-mv /opt/intraservice-mobile.staging/pwa /opt/intraservice-mobile/pwa
-rmdir /opt/intraservice-mobile.staging
+chown root:intraservice /opt/intraservice-mobile /opt/intraservice-mobile/releases
+chown -R root:intraservice "$REL_DIR"
+chmod -R a+rX "$REL_DIR"
 
-chown -R root:intraservice /opt/intraservice-mobile
-chmod -R a+rX /opt/intraservice-mobile
+atomic_swap() {
+  local link_path="$1"
+  local target_path="$2"
+  local tmp_link="${link_path}.tmp-${TS}"
+  ln -sfn "$target_path" "$tmp_link"
+  if [ -d "$link_path" ] && [ ! -L "$link_path" ]; then
+    mv "$link_path" "${link_path}.prev-${TS}"
+  fi
+  mv -Tf "$tmp_link" "$link_path"
+}
+
+atomic_swap /opt/intraservice-mobile/app "${REL_DIR}/server"
+atomic_swap /opt/intraservice-mobile/server "${REL_DIR}/server"
+atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa"
+chown -h root:intraservice /opt/intraservice-mobile/app /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa
+
+ls -1dt /opt/intraservice-mobile/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+ls -1dt /opt/intraservice-mobile/*.prev-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
 
 if [ ! -f /etc/intraservice-mobile/server.env ] || [ "__SYNC_ENV__" = "1" ]; then
   mv /tmp/intraservice-runtime.env /etc/intraservice-mobile/server.env
 else
+  NEW_TK=$(grep '^TELEMETRY_KEY=' /tmp/intraservice-runtime.env | head -n 1 | cut -d= -f2- || true)
   rm -f /tmp/intraservice-runtime.env
+  CUR_TK=$(grep '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env | head -n 1 | cut -d= -f2- || true)
+  if [ -n "$NEW_TK" ] && [ -z "$CUR_TK" ]; then
+    if grep -q '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env; then
+      sed -i "s|^TELEMETRY_KEY=.*|TELEMETRY_KEY=${NEW_TK}|" /etc/intraservice-mobile/server.env
+    else
+      printf '\nTELEMETRY_KEY=%s\n' "$NEW_TK" >> /etc/intraservice-mobile/server.env
+    fi
+    echo "Backfilled empty TELEMETRY_KEY in remote server.env"
+  fi
 fi
 chown root:intraservice /etc/intraservice-mobile/server.env
 chmod 640 /etc/intraservice-mobile/server.env
 
 chown -R intraservice:intraservice /var/lib/intraservice-mobile
 chmod 750 /var/lib/intraservice-mobile
+
+cat >/etc/logrotate.d/intraservice-mobile <<'EOF'
+/var/log/intraservice-mobile/*.log {
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
+EOF
 
 cat >/etc/systemd/system/intraservice-api.service <<'EOF'
 [Unit]
@@ -196,6 +264,7 @@ EnvironmentFile=/etc/intraservice-mobile/server.env
 ExecStart=/usr/local/bin/node /opt/intraservice-mobile/server/src/server.js
 Restart=always
 RestartSec=3
+LimitNOFILE=65536
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
