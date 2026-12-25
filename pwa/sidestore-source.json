@@ -25,7 +25,7 @@
           "date": "2026-12-25T12:00:00+03:00",
           "localizedDescription": "IntraService Mobile 2.14.0: масштабная оптимизация скорости и плавности интерфейса (60 FPS), ускоренное открытие и кэширование миниатюр, снижение расхода памяти, безопасная очистка временных файлов, надёжная офлайн-очередь без лишних повторов, сверка серийного номера с заявкой и кнопка «Готово» над клавиатурой.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.14.0/IntraService-Mobile-iOS-2.14.0.ipa",
-          "size": 3913264,
+          "size": 4046165,
           "minOSVersion": "16.0",
           "buildVersion": "55"
         },
