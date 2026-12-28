@@ -981,7 +981,8 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(StormHyperionAccent.allCases.count, 13)
         XCTAssertEqual(StormHyperionTheme.t01.displayName, "STORM DAY")
         XCTAssertEqual(StormHyperionTheme.t05.displayName, "STORM ELEMENTS")
-        XCTAssertEqual(StormHyperionTheme.t05.bg2Hex, 0xE8E4D4)
+        XCTAssertEqual(StormHyperionTheme.t05.bgHex, 0xEFEDE4)
+        XCTAssertEqual(StormHyperionTheme.t05.bg2Hex, 0xE4E1D5)
         XCTAssertEqual(StormHyperionTheme.t13.displayName, "STORM CITY")
         XCTAssertEqual(StormHyperionAccent.electricBlue.hex, 0x2563EB)
 
