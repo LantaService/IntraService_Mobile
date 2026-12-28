@@ -56,4 +56,6 @@ jobs:
         uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
 
       - name: Run Android debug unit tests
-        run: ./gradlew testDebugUnitTest --max-workers=2 --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --max-workers=2 --no-daemon
