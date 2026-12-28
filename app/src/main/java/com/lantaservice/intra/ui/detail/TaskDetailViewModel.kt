@@ -72,6 +72,7 @@ data class TaskDetailUiState(
     val counterPromptReason: String? = null,
     val showManualColorCounterPrompt: Boolean = false,
     val colorCounterPromptReason: String? = null,
+    val printerModelInput: String = "",
     val equipmentScan: EquipmentScanResult? = null,
     val noAccess: Boolean = false,
     val postponeDeadline: Boolean = false,
@@ -180,6 +181,8 @@ class TaskDetailViewModel(
                 colorCounterValue = initialOutbox?.colorCounterValue.orEmpty(),
                 showColorCounter = !initialOutbox?.colorCounterValue.isNullOrBlank(),
                 counterAutoDetected = false,
+                printerModelInput = initialOutbox?.equipmentScan?.modelName.orEmpty()
+                    .ifBlank { initialDetail?.customFieldsMeta?.deviceModel.orEmpty() },
                 equipmentScan = initialOutbox?.equipmentScan,
                 noAccess = initialOutbox?.noAccess ?: false
             )
@@ -189,6 +192,11 @@ class TaskDetailViewModel(
     val uiState: StateFlow<TaskDetailUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            _uiState.collect { st ->
+                repository.setHasActiveDetailDraft(st.hasChangesToSave || st.pendingPhotos.isNotEmpty())
+            }
+        }
         viewModelScope.launch {
             repository.outboxEntries.collect { entries ->
                 val currentOutbox = entries.firstOrNull { it.taskId == taskId }
@@ -459,6 +467,9 @@ class TaskDetailViewModel(
             state.colorCounterValue
         }
         val hydratedShowColor = state.showColorCounter || hydratedColorCounter.isNotBlank()
+        val hydratedModel = state.printerModelInput.ifBlank {
+            state.equipmentScan?.modelName.orEmpty().ifBlank { meta.deviceModel }
+        }
         return state.copy(
             partItems = parsedRows,
             isPartsExpanded = expandParts,
@@ -469,7 +480,8 @@ class TaskDetailViewModel(
             counterValue = hydratedCounter,
             counterFromServerField = hydratedCounterFromServer,
             colorCounterValue = hydratedColorCounter,
-            showColorCounter = hydratedShowColor
+            showColorCounter = hydratedShowColor,
+            printerModelInput = hydratedModel
         )
     }
 
@@ -500,7 +512,9 @@ class TaskDetailViewModel(
 
     private suspend fun ensureOcrTemplatesLoaded(): List<OcrLayoutTemplate> {
         if (ocrTemplates.isNotEmpty()) return ocrTemplates
-        val model = _uiState.value.detail?.customFieldsMeta?.deviceModel.orEmpty().trim()
+        val model = _uiState.value.printerModelInput
+            .ifBlank { _uiState.value.detail?.customFieldsMeta?.deviceModel.orEmpty() }
+            .trim()
         val cacheKey = model.lowercase().ifBlank { "_generic_" }
         ocrTemplatesCache[cacheKey]?.let {
             ocrTemplates = it
@@ -855,11 +869,39 @@ class TaskDetailViewModel(
         }
     }
 
+    fun updatePrinterModel(model: String) {
+        val clean = model.take(160)
+        val cur = _uiState.value
+        val curScan = cur.equipmentScan
+        val nextScan = if (clean.isBlank() && curScan == null) {
+            null
+        } else {
+            EquipmentScanParser.buildManualResult(
+                modelName = clean,
+                serialNumber = curScan?.serialNumber.orEmpty(),
+                inventoryNumber = curScan?.inventoryNumber.orEmpty(),
+                ticketText = cur.detail?.serialSearchText().orEmpty(),
+                rawSource = curScan?.rawSource?.ifBlank { "Справочник моделей" } ?: "Справочник моделей"
+            )
+        }
+        _uiState.update {
+            it.copy(
+                printerModelInput = clean,
+                equipmentScan = nextScan,
+                actionMessage = null
+            )
+        }
+        if (clean.trim().length >= 3) {
+            prefetchOcrTemplatesForModel(clean.trim())
+        }
+    }
+
     fun onEquipmentScanned(result: EquipmentScanResult) {
         val detail = _uiState.value.detail
         val ticketText = detail?.serialSearchText().orEmpty()
+        val resolvedModel = result.modelName.ifBlank { _uiState.value.printerModelInput }
         val serialOnly = EquipmentScanParser.buildManualResult(
-            modelName = "",
+            modelName = resolvedModel,
             serialNumber = result.serialNumber,
             inventoryNumber = "",
             ticketText = ticketText,
@@ -868,6 +910,7 @@ class TaskDetailViewModel(
         serialEditedByUser = true
         _uiState.update {
             it.copy(
+                printerModelInput = resolvedModel,
                 equipmentScan = serialOnly,
                 actionMessage = null
             )
@@ -876,7 +919,7 @@ class TaskDetailViewModel(
 
     fun updateSerialNumberManual(serialNumber: String) {
         updateEquipmentManual(
-            modelName = "",
+            modelName = _uiState.value.printerModelInput,
             serialNumber = serialNumber,
             inventoryNumber = "",
             rawSource = "Ручной ввод"
@@ -1163,7 +1206,9 @@ class TaskDetailViewModel(
     }
 
     fun cancelDeferredSend() {
-        repository.cancelOutboxEntry(taskId)
+        viewModelScope.launch {
+            repository.cancelOutboxEntry(taskId)
+        }
         repository.cleanupTemporaryPhotos(_uiState.value.pendingPhotos)
         _uiState.update {
             it.copy(
@@ -1394,7 +1439,7 @@ class TaskDetailViewModel(
             manualCropDocType = lastManualCropInfo?.first
         )
         if (learningItems.isEmpty()) return
-        val model = detail.customFieldsMeta.deviceModel
+        val model = state.printerModelInput.ifBlank { detail.customFieldsMeta.deviceModel }
         val login = (repository.authState.value as? AuthState.Authenticated)?.session?.login.orEmpty()
         viewModelScope.launch {
             repository.portalClient.sendOcrLearningBatch(
@@ -1412,6 +1457,7 @@ class TaskDetailViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        repository.setHasActiveDetailDraft(false)
         repository.cleanupTemporaryPhotos(_uiState.value.pendingPhotos)
     }
 

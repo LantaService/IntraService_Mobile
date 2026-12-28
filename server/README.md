@@ -1,23 +1,45 @@
 # Серверный шлюз и портал IntraService Mobile
 
 Единый серверный стек для **IntraService Mobile**:
-1. **Обратный HTTPS-прокси (`/intra-api/`)**: принимает соединения от пользователей по современному **TLS 1.3 + HTTP/2** (работает через любой VPN, корпоративные прокси, мобильных операторов, iPhone Safari, Chrome и Android/iOS) и передаёт их на `intra.lantaservice.com` (IIS 8.5) по стабильному **TLS 1.2** без лишних CORS-префлайтов.
-2. **Скрытая таблица логов (`/api/admin/logs` и вкладка «Скрытые логи (Админ)»)**: приём событий запуска, входа, работы с заявками и сетевых ошибок; фильтр по логину/ФИО/дате/уровню и экспорт в CSV для Excel; доступ строго по роли `admin` (для менеджеров возвращается `HTTP 403`).
+1. **Обратный HTTPS-прокси (`/intra-api/`)**: принимает соединения от пользователей по современному **TLS 1.3 + HTTP/2** (работает через любой VPN, корпоративные прокси, мобильных операторов, iPhone Safari, Chrome и Android/iOS) и передает их на `intra.lantaservice.com` (IIS 8.5) по строгому **TLS 1.2** с проверкой сертификата (`proxy_ssl_verify on`) и keepalive upstream (`intra_upstream`).
+2. **Скрытая таблица логов (`/api/admin/logs` и вкладка «Скрытые логи (Админ)»)**: прием событий запуска, входа, работы с заявками и сетевых ошибок; фильтр по логину/ФИО/дате/уровню и экспорт в CSV для Excel; доступ строго по роли `admin` (для менеджеров возвращается `HTTP 403`).
 3. **История геолокации (`dd.MM.yyyy HH:mm`)**: автоматическая запись координат, точности, адреса и события (`APP_BOOT`, `LOGIN`, `TICKET_SAVE`) с фильтром по логину, ФИО и дате.
-4. **Портал менеджеров с картой в стиле Яндекс Go (`/portal/`)**: живые маркеры инженеров (онлайн/офлайн, ФИО, адрес, активные и просроченные заявки) + карта маршрутов перемещения за выбранное время.
+4. **Портал менеджеров с картой в стиле Яндекс Go (`/portal/`)**: живые маркеры инженеров (онлайн/офлайн, ФИО, адрес, активные и просроченные заявки), карта маршрутов перемещения за выбранное время, светлая/темная тема и панель конфиденциальности.
+5. **Self-service Privacy API**: аутентифицированные эндпоинты `GET /api/privacy/export` (выгрузка профиля, геоистории, заявок и логов пользователя) и `DELETE /api/privacy/data` (удаление геоистории, логов, кэшированных заявок и опциональная очистка профиля с возвратом счетчиков удаленных записей).
 
 ---
 
 ## Требования к серверу
 
 - **ОС**: Ubuntu 22.04 / 24.04 LTS или Debian 12 (российский VPS или внутренний сервер с белым IP).
+- **Node.js**: версия `>= 22.5` (используется встроенный `node:sqlite`).
 - **Ресурсы**: от `1 vCPU`, `1 GB RAM`, `10 GB SSD`.
 - **Порты**: порт `80/tcp` за корпоративным обратным HTTPS-прокси (`nginx/nginx.port80.conf`) либо `80/tcp` + `443/tcp` с собственным TLS (`nginx/nginx.conf`).
 - **DNS**: A-запись домена (`intraservice-mobile.lantaservice.ru`) направлена на корпоративный прокси или IP этого сервера.
 
 ---
 
-## Пошаговый запуск на сервере
+## Вариант 1: Деплой на VPS через `deploy.py` (рекомендуемый production-режим)
+
+Скрипт `server/deploy.py` разворачивает релиз на Ubuntu/Debian через `systemd` + `Nginx` (`nginx/nginx.port80.conf`):
+- Читает внешние секреты и SSH-параметры строго из `~/.intraservice-mobile/server.env` (или пути из `INTRASERVICE_SERVER_ENV`) вне Git; на сервере файл окружения сохраняется в `/etc/intraservice-mobile/server.env` с правами `640` (`root:intraservice`).
+- База SQLite хранится в `/var/lib/intraservice-mobile/intraservice-portal.db` (WAL-режим).
+- Перед переключением релиза выполняет горячий бэкап SQLite через `VACUUM INTO` (`PRAGMA busy_timeout=5000`) и прерывает деплой при ошибке бэкапа (если не передан флаг `--skip-backup`).
+- Устанавливает ежедневный таймер `systemd` (`intraservice-db-backup.service` + `intraservice-db-backup.timer`) с хранением 14 последних бэкапов в `/var/backups/intraservice-mobile/`.
+- Настраивает лимит логов `journald` (`/etc/systemd/journald.conf.d/intraservice-mobile.conf`).
+- При ошибке рестарта или провале `curl -f http://127.0.0.1/api/health` автоматически откатывает симлинки релиза (`/opt/intraservice-mobile/{app,server,pwa}`) и конфигурацию Nginx.
+
+```bash
+python server/deploy.py
+# Для принудительного обновления /etc/intraservice-mobile/server.env:
+python server/deploy.py --sync-env
+```
+
+Опциональный параметр `SERVER_LAN_HOST` в `~/.intraservice-mobile/server.env` добавляет внутренний LAN-хост в `server_name` на целевом сервере без хранения внутренних IP в репозитории.
+
+---
+
+## Вариант 2: Запуск в Docker Compose (TLS 1.3 + Certbot)
 
 ```bash
 git clone https://github.com/LantaService/IntraService_Mobile.git
@@ -27,22 +49,26 @@ cp .env.example .env
 nano .env
 ```
 
-В файле `.env` обязательно замените:
-- `DOMAIN` - ваш домен (например, `intraservice-mobile.lantaservice.ru`);
-- `CERTBOT_EMAIL` - ваша почта для уведомлений Let's Encrypt;
+Основные переменные окружения в `.env` / `/etc/intraservice-mobile/server.env`:
+- `DOMAIN` - публичный домен (например, `intraservice-mobile.lantaservice.ru`);
+- `CERTBOT_EMAIL` - почта для уведомлений Let's Encrypt;
 - `SESSION_SECRET` - длинная случайная строка (`openssl rand -hex 32`);
-- `ADMIN_USERNAME` / `ADMIN_PASSWORD` - логин и пароль только для вас (суперадмин);
-- `MANAGERS_JSON` - учётные записи менеджеров (видят карту, заявки и историю GPS, но не видят логи).
+- `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_INTRA_LOGINS` - суперадмин и список логинов IntraService с правами администратора;
+- `MANAGERS_JSON` - учетные записи менеджеров;
+- `INTRA_SYNC_USERNAME` / `INTRA_SYNC_PASSWORD` - опциональная сервисная учетка для синхронизации справочника Подрядчиков и СЦ;
+- `TELEMETRY_KEY` - ключ заголовка `X-Telemetry-Key` (при пустом ключе неавторизованная телеметрия отклоняется с `401`, если не задано `ALLOW_ANONYMOUS_TELEMETRY=true`);
+- `EXTRA_SYSTEM_LOGINS` - дополнительные служебные/тестовые логины для исключения из каталога инженеров;
+- `GEO_RETENTION_DAYS` (по умолчанию `180`), `LOG_RETENTION_DAYS` (по умолчанию `90`), `OCR_RETENTION_DAYS` (по умолчанию `90`).
 
-Выпустите TLS-сертификат и запустите контейнеры (`Nginx` + `Node 24 API + SQLite`):
+Выпустите TLS-сертификат и запустите контейнеры (`Nginx` + `Node 24 API` под non-root `USER node` + `Certbot` автообновление):
 
 ```bash
 chmod +x nginx/init-ssl.sh
 ./nginx/init-ssl.sh
 ```
 
+Скрипт `nginx/init-ssl.sh` генерирует `nginx/nginx.rendered.conf` без изменения отслеживаемого `nginx/nginx.conf`.
+
 После запуска:
-- PWA для инженеров и встроенный Отдел менеджера откроются по адресу `https://intraservice-mobile.lantaservice.ru/` (однодоменный режим включается автоматически).
+- PWA для инженеров и встроенный Отдел менеджера откроются по адресу `https://intraservice-mobile.lantaservice.ru/`.
 - Веб-портал менеджеров и админ-логи откроются по адресу `https://intraservice-mobile.lantaservice.ru/portal/`.
-- При развёртывании за корпоративным HTTPS-прокси используйте `nginx/nginx.port80.conf` (порт 80) и сервис `systemd` (`node src/server.js` на `127.0.0.1:8080`).
-- Все секреты и пароли хранятся строго во внешнем файле `.env` вне Git (`chmod 640`).

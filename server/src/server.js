@@ -11,19 +11,24 @@ import {
   extractBearerToken,
   findConfiguredRoleEntry,
   getExcludedManagerLogins,
+  hashSessionToken,
   parseCookies,
   signSessionCookie,
   timingSafeStrEqual,
   verifyIntraServiceCredentials,
-  verifySessionCookie
+  verifySessionToken
 } from './auth.js';
 import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
-import { syncIntraServiceDirectory } from './intraSync.js';
+import { parseExtraSystemLogins, syncIntraServiceDirectory } from './intraSync.js';
 
-const MAX_BODY_BYTES = 64 * 1024;
-const SERVER_API_VERSION = '2.14.0';
+const MAX_BODY_BYTES = 256 * 1024;
+const SERVER_VERSION = '2.15.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
-const TEST_DUMMY_LOGINS = ['podrt', 'testsc'];
+const BASE_TEST_DUMMY_LOGINS = ['testsc'];
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://intraservice-mobile.lantaservice.ru',
+  'https://lantaservice.github.io'
+];
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -44,25 +49,65 @@ function buildSessionCookieHeader(token, maxAgeSec, req) {
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${securePart}`;
 }
 
-function buildDirectCorsHeaders(req) {
+function isPrivateOrLoopbackIp(rawIp) {
+  let ip = String(rawIp || '').trim();
+  if (!ip) return false;
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  if (ip === '::1' || ip === 'localhost') return true;
+  if (ip.startsWith('127.')) return true;
+  if (ip.startsWith('10.')) return true;
+  if (ip.startsWith('192.168.')) return true;
+  const m172 = /^172\.(\d+)\./.exec(ip);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  const lower = ip.toLowerCase();
+  if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) return true;
+  return false;
+}
+
+function parseAllowedOrigins(extraOrigins = null) {
+  const list = [...DEFAULT_ALLOWED_ORIGINS];
+  const raw = extraOrigins ?? process.env.ALLOWED_ORIGINS ?? '';
+  const items = Array.isArray(raw) ? raw : String(raw).split(/[,;\s]+/);
+  for (const item of items) {
+    const clean = String(item || '').trim().replace(/\/+$/, '');
+    if (clean && !list.includes(clean)) list.push(clean);
+  }
+  return new Set(list.map((o) => o.toLowerCase()));
+}
+
+function isAllowedCorsOrigin(origin, allowedOriginSet) {
+  const clean = String(origin || '').trim().replace(/\/+$/, '');
+  if (!clean) return false;
+  if (allowedOriginSet.has(clean.toLowerCase())) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean);
+}
+
+function buildDirectCorsHeaders(req, allowedOriginSet) {
   const origin = String(req.headers.origin || '').trim();
-  const behindNginx = String(req.headers['x-forwarded-by'] || '').toLowerCase() === 'nginx';
+  const remoteIp = String(req.socket?.remoteAddress || '').trim();
+  const behindNginx = String(req.headers['x-forwarded-by'] || '').toLowerCase() === 'nginx' && isPrivateOrLoopbackIp(remoteIp);
   if (!origin || behindNginx) return {};
+  if (!isAllowedCorsOrigin(origin, allowedOriginSet)) {
+    return { Vary: 'Origin' };
+  }
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Telemetry-Key',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin'
   };
 }
 
-function sendJson(req, res, status, obj, extraHeaders = {}) {
+function sendJson(req, res, status, obj, extraHeaders = {}, allowedOriginSet = null) {
   const payload = JSON.stringify(obj);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    ...buildDirectCorsHeaders(req),
+    ...(allowedOriginSet ? buildDirectCorsHeaders(req, allowedOriginSet) : {}),
     ...extraHeaders
   });
   res.end(payload);
@@ -121,35 +166,53 @@ function createRateLimiter({ maxRequests, windowMs = 60_000, maxKeys = 10_000 } 
   };
 }
 
-function getClientIp(req) {
+function getClientIp(req, { trustProxy = false } = {}) {
+  const remoteIp = String(req.socket?.remoteAddress || '').trim();
   const behindNginx = String(req.headers['x-forwarded-by'] || '').toLowerCase() === 'nginx';
-  if (behindNginx) {
+  if ((behindNginx || trustProxy) && isPrivateOrLoopbackIp(remoteIp)) {
     const realIp = String(req.headers['x-real-ip'] || '').trim();
     if (realIp) return realIp;
     const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     if (xff) return xff;
   }
-  return String(req.socket?.remoteAddress || 'unknown');
+  return remoteIp || 'unknown';
 }
 
 export function createPortalServer(options = {}) {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const defaultPublicDir = path.resolve(__dirname, '..', 'public');
   const publicDir = options.publicDir || defaultPublicDir;
+  const publicRoot = path.resolve(publicDir);
+  const vendorRoot = path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'leaflet');
   const dbPath = options.dbPath || process.env.DB_PATH || ':memory:';
   const tzOffsetMinutes = Number(options.tzOffsetMinutes ?? process.env.TZ_OFFSET_MINUTES ?? 180);
   const telemetryKey = String(options.telemetryKey ?? process.env.TELEMETRY_KEY ?? '').trim();
+  const allowAnonymousTelemetry = Boolean(
+    options.allowAnonymousTelemetry ??
+    (String(process.env.ALLOW_ANONYMOUS_TELEMETRY || '').trim().toLowerCase() === 'true')
+  );
+  const trustProxy = Boolean(
+    options.trustProxy ??
+    (String(process.env.TRUST_PROXY || '').trim().toLowerCase() === 'true')
+  );
+  const allowedOriginSet = parseAllowedOrigins(options.allowedOrigins);
+  const extraSystemLoginSet = parseExtraSystemLogins(options.extraSystemLogins ?? process.env.EXTRA_SYSTEM_LOGINS);
   const disableRateLimit = Boolean(options.disableRateLimit);
-  const authLimiter = createRateLimiter({ maxRequests: 30, windowMs: 60_000 });
-  const syncLimiter = createRateLimiter({ maxRequests: 12, windowMs: 60_000 });
-  const telemetryLimiter = createRateLimiter({ maxRequests: 180, windowMs: 60_000 });
-  const ocrLimiter = createRateLimiter({ maxRequests: 90, windowMs: 60_000 });
+  const authLimiter = createRateLimiter({ maxRequests: Number(options.authRateLimitMax) || 30, windowMs: 60_000 });
+  const syncLimiter = createRateLimiter({ maxRequests: Number(options.syncRateLimitMax) || 12, windowMs: 60_000 });
+  const telemetryLimiter = createRateLimiter({ maxRequests: Number(options.telemetryRateLimitMax) || 180, windowMs: 60_000 });
+  const ocrLimiter = createRateLimiter({ maxRequests: Number(options.ocrRateLimitMax) || 90, windowMs: 60_000 });
+  const managerLimiter = createRateLimiter({ maxRequests: Number(options.managerRateLimitMax) || 120, windowMs: 60_000 });
+  const adminLimiter = createRateLimiter({ maxRequests: Number(options.adminRateLimitMax) || 120, windowMs: 60_000 });
+
+  const replyJson = (req, res, status, obj, extraHeaders = {}) =>
+    sendJson(req, res, status, obj, extraHeaders, allowedOriginSet);
 
   function enforceRateLimit(limiter, req, res) {
     if (disableRateLimit) return true;
-    const result = limiter(getClientIp(req));
+    const result = limiter(getClientIp(req, { trustProxy }));
     if (!result.ok) {
-      sendJson(req, res, 429, { error: 'Слишком много запросов, попробуйте позже' }, {
+      replyJson(req, res, 429, { error: 'Слишком много запросов, попробуйте позже' }, {
         'Retry-After': String(result.retryAfterSec)
       });
       return false;
@@ -179,7 +242,8 @@ export function createPortalServer(options = {}) {
 
   // Remove any previously recorded manager/admin and known test/dummy accounts from engineers table
   const baseExcludedLogins = getExcludedManagerLogins(authCfg);
-  db.removeEngineersByLogins([...baseExcludedLogins, ...TEST_DUMMY_LOGINS]);
+  const configuredDummyLogins = [...BASE_TEST_DUMMY_LOGINS, ...extraSystemLoginSet];
+  db.removeEngineersByLogins([...baseExcludedLogins, ...configuredDummyLogins]);
 
   // One-time cleanup of unfiltered pre-2.12.1 directory rows (office staff / service accounts)
   if (db.getMeta('directory_schema_version') !== DIRECTORY_SCHEMA_VERSION) {
@@ -215,11 +279,23 @@ export function createPortalServer(options = {}) {
 
   // In-memory-only IntraService Basic Auth cache per active manager session (never written to disk/DB)
   const intraSessionCreds = new Map();
+  const revokedTokens = new Map();
   const envSyncUser = String(options.intraSyncUser ?? process.env.INTRA_SYNC_USERNAME ?? '').trim();
   const envSyncPass = String(options.intraSyncPassword ?? process.env.INTRA_SYNC_PASSWORD ?? '').trim();
   const envSyncBasicAuth = envSyncUser && envSyncPass
     ? Buffer.from(`${envSyncUser}:${envSyncPass}`, 'utf8').toString('base64')
     : '';
+
+  const evictionTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [k, v] of intraSessionCreds.entries()) {
+      if (!v || v.expiresMs <= now) intraSessionCreds.delete(k);
+    }
+    for (const [tokHash, expMs] of revokedTokens.entries()) {
+      if (!expMs || expMs <= now) revokedTokens.delete(tokHash);
+    }
+  }, 15 * 60_000);
+  evictionTimer.unref?.();
 
   const directoryState = {
     syncing: false,
@@ -246,14 +322,10 @@ export function createPortalServer(options = {}) {
     const userKey = canonicalizeLogin(user?.username);
     if (userKey) {
       const own = intraSessionCreds.get(userKey);
-      if (own && own.expiresMs > now) return own;
-    }
-    for (const [k, v] of intraSessionCreds.entries()) {
-      if (v.expiresMs <= now) {
-        intraSessionCreds.delete(k);
-        continue;
+      if (own) {
+        if (own.expiresMs > now) return own;
+        intraSessionCreds.delete(userKey);
       }
-      return v;
     }
     if (envSyncBasicAuth) {
       return { basicAuth: envSyncBasicAuth, companyId: 0, expiresMs: now + 60_000 };
@@ -269,6 +341,7 @@ export function createPortalServer(options = {}) {
     }
     if (activeSyncPromise) return activeSyncPromise;
     directoryState.syncing = true;
+    const syncStartedMs = Date.now();
     activeSyncPromise = (async () => {
       try {
         const excluded = getExcludedManagerLogins(authCfg);
@@ -277,6 +350,7 @@ export function createPortalServer(options = {}) {
           upstreamUrl: authCfg.intraUpstreamUrl,
           currentCompanyId: companyId,
           excludedLogins: excluded,
+          extraSystemLogins: extraSystemLoginSet,
           configuredManagers: authCfg.managers
         });
         if (res && Array.isArray(res.discoveredManagers) && res.discoveredManagers.length > 0) {
@@ -288,9 +362,15 @@ export function createPortalServer(options = {}) {
           );
         }
         const effectiveExcluded = getExcludedManagerLogins(authCfg);
+        const pruneStale = res?.isComplete !== undefined
+          ? Boolean(res.isComplete)
+          : Boolean(res?.ok && !res?.partialFailure);
         if (res && res.ok && Array.isArray(res.engineers) && res.engineers.length > 0) {
-          const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now(), { pruneStale: true });
-          db.removeEngineersByLogins([...effectiveExcluded, ...TEST_DUMMY_LOGINS]);
+          const upserted = db.upsertDirectoryEngineers(res.engineers, Date.now(), {
+            pruneStale,
+            syncStartedMs
+          });
+          db.removeEngineersByLogins([...effectiveExcluded, ...configuredDummyLogins]);
           directoryState.lastSyncedCount = upserted;
           directoryState.lastSyncMs = Date.now();
         }
@@ -300,7 +380,7 @@ export function createPortalServer(options = {}) {
         if (res?.diagnostics) {
           console.log(
             `IntraService sync complete: synced=${directoryState.lastSyncedCount} raw=${directoryState.lastRawUserCount} ` +
-            `groups=${res.diagnostics.userGroupsTotal}(matched:${res.diagnostics.matchedGroups?.length || 0}) ` +
+            `complete=${pruneStale} groups=${res.diagnostics.userGroupsTotal}(matched:${res.diagnostics.matchedGroups?.length || 0}) ` +
             `companies=${res.diagnostics.companiesTotal}(matched:${res.diagnostics.matchedCompanies?.length || 0}) ` +
             `depts=${res.diagnostics.departmentsTotal}(matched:${res.diagnostics.matchedDepartments?.length || 0}) ` +
             `bindings=${res.diagnostics.groupBindingsCount}`
@@ -308,6 +388,7 @@ export function createPortalServer(options = {}) {
         }
         return {
           ok: Boolean(res?.ok),
+          isComplete: pruneStale,
           syncedCount: directoryState.lastSyncedCount,
           rawUserCount: directoryState.lastRawUserCount,
           diagnostics: directoryState.diagnostics,
@@ -336,63 +417,134 @@ export function createPortalServer(options = {}) {
     });
     if (mustWait) {
       // Wait up to 2s on initial/fresh directory sync so login returns quickly while sync completes in background
-      await Promise.race([
-        syncPromise.catch(() => null),
-        new Promise((resolve) => setTimeout(resolve, 2000))
-      ]);
+      let waitTimer = null;
+      try {
+        await Promise.race([
+          syncPromise.catch(() => null),
+          new Promise((resolve) => {
+            waitTimer = setTimeout(resolve, 2000);
+            waitTimer.unref?.();
+          })
+        ]);
+      } finally {
+        if (waitTimer) clearTimeout(waitTimer);
+      }
     } else {
       syncPromise.catch(() => {});
     }
   }
 
-  function getSessionUser(req) {
+  function extractRequestTokens(req) {
+    const tokens = [];
+    const bearer = extractBearerToken(req.headers.authorization);
+    if (bearer) tokens.push(bearer);
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies[SESSION_COOKIE_NAME]) tokens.push(cookies[SESSION_COOKIE_NAME]);
+    return tokens;
+  }
+
+  function authenticateRequest(req) {
     const bearer = extractBearerToken(req.headers.authorization);
     if (bearer) {
-      const fromBearer = verifySessionCookie(bearer, authCfg.secret);
+      const fromBearer = verifySessionToken(bearer, authCfg.secret, revokedTokens);
       if (fromBearer) return fromBearer;
     }
     const cookies = parseCookies(req.headers.cookie);
-    return verifySessionCookie(cookies[SESSION_COOKIE_NAME], authCfg.secret);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      return verifySessionToken(cookies[SESSION_COOKIE_NAME], authCfg.secret, revokedTokens);
+    }
+    return null;
   }
 
   function checkTelemetryKey(req) {
-    if (!telemetryKey) return true;
     const provided = String(req.headers['x-telemetry-key'] || '').trim();
-    if (provided && timingSafeStrEqual(provided, telemetryKey)) return true;
-    return Boolean(getSessionUser(req));
+    if (telemetryKey && provided && timingSafeStrEqual(provided, telemetryKey)) {
+      return true;
+    }
+    if (authenticateRequest(req)) {
+      return true;
+    }
+    if (!telemetryKey && allowAnonymousTelemetry) {
+      return true;
+    }
+    return false;
+  }
+
+  function isManagerTelemetryRequest(req, body) {
+    const authUser = authenticateRequest(req);
+    const excluded = getExcludedManagerLogins(authCfg, authUser);
+    const isAuthManager = Boolean(authUser && (authUser.role === 'manager' || authUser.role === 'admin'));
+    return isAuthManager || excluded.has(canonicalizeLogin(body?.login));
   }
 
   function requireManagerOrAdmin(req, res) {
-    const user = getSessionUser(req);
+    if (!enforceRateLimit(managerLimiter, req, res)) return null;
+    const user = authenticateRequest(req);
     if (!user) {
-      sendJson(req, res, 401, { error: 'Требуется авторизация' });
+      replyJson(req, res, 401, { error: 'Требуется авторизация' });
       return null;
     }
     if (user.role !== 'manager' && user.role !== 'admin') {
-      sendJson(req, res, 403, { error: 'Недостаточно прав' });
+      replyJson(req, res, 403, { error: 'Недостаточно прав' });
       return null;
     }
     return user;
   }
 
+  function streamStaticFile(req, res, filePath) {
+    const ext = path.extname(filePath).toLowerCase();
+    const stream = fs.createReadStream(filePath);
+    stream.on('open', () => {
+      if (!res.headersSent) {
+        res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
+      }
+    });
+    stream.on('error', (err) => {
+      if (!res.headersSent) {
+        const status = err?.code === 'ENOENT' ? 404 : 500;
+        replyJson(req, res, status, { error: status === 404 ? 'Not found' : 'Internal server error' });
+      } else {
+        res.destroy(err);
+      }
+    });
+    stream.pipe(res);
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
-      const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      } catch {
+        replyJson(req, res, 400, { error: 'Bad Request' });
+        return;
+      }
       const pathname = parsedUrl.pathname;
       const method = (req.method || 'GET').toUpperCase();
 
       if (method === 'OPTIONS' && pathname.startsWith('/api/')) {
-        res.writeHead(204, buildDirectCorsHeaders(req));
+        res.writeHead(204, buildDirectCorsHeaders(req, allowedOriginSet));
         res.end();
         return;
       }
 
       if (method === 'GET' && (pathname === '/api/health' || pathname === '/api/app-config')) {
-        sendJson(req, res, 200, {
+        try {
+          db.ping();
+        } catch (dbErr) {
+          console.error('Healthcheck DB ping failed:', dbErr?.message || dbErr);
+          replyJson(req, res, 503, {
+            ok: false,
+            error: 'Database unavailable',
+            version: SERVER_VERSION
+          });
+          return;
+        }
+        replyJson(req, res, 200, {
           ok: true,
           portalEnabled: true,
           supportsUnifiedAuth: true,
-          version: SERVER_API_VERSION,
+          version: SERVER_VERSION,
           time: new Date().toISOString()
         });
         return;
@@ -405,15 +557,15 @@ export function createPortalServer(options = {}) {
         const rawLogin = String(body.login || body.username || '').trim();
         const rawPassword = String(body.password || '');
         if (!rawLogin || !rawPassword) {
-          sendJson(req, res, 400, { error: 'Укажите логин и пароль' });
+          replyJson(req, res, 400, { error: 'Укажите логин и пароль' });
           return;
         }
 
         // 1. Standalone VPS admin/manager account check
-        const standaloneUser = authenticatePortalUser(rawLogin, rawPassword, authCfg);
+        const standaloneUser = await authenticatePortalUser(rawLogin, rawPassword, authCfg);
         if (standaloneUser) {
           const token = signSessionCookie(standaloneUser, authCfg.secret, MOBILE_SESSION_TTL_MS);
-          sendJson(req, res, 200, {
+          replyJson(req, res, 200, {
             ok: true,
             role: standaloneUser.role,
             authMode: 'vps',
@@ -427,6 +579,11 @@ export function createPortalServer(options = {}) {
 
         // 2. IntraService-backed admin/manager login check
         const configured = findConfiguredRoleEntry(rawLogin, authCfg);
+        if (configured?.hasLocalPassword) {
+          // Local VPS account exists -> NEVER fall through to IntraService!
+          replyJson(req, res, 401, { error: 'Неверный логин или пароль' });
+          return;
+        }
         if (configured) {
           const intraRes = await verifyIntra(configured.username || rawLogin, rawPassword);
           if (intraRes?.ok) {
@@ -439,7 +596,7 @@ export function createPortalServer(options = {}) {
             };
             const token = signSessionCookie(resolvedUser, authCfg.secret, MOBILE_SESSION_TTL_MS);
             await syncOnLoginIfPossible(resolvedUser.username, intraRes);
-            sendJson(req, res, 200, {
+            replyJson(req, res, 200, {
               ok: true,
               role: resolvedUser.role,
               authMode: 'intraservice',
@@ -451,16 +608,16 @@ export function createPortalServer(options = {}) {
             });
             return;
           }
-          if (intraRes?.status === 401 || intraRes?.status === 403 || configured.hasLocalPassword) {
-            sendJson(req, res, 401, { error: intraRes?.error || 'Неверный логин или пароль' });
+          if (intraRes?.status === 401 || intraRes?.status === 403) {
+            replyJson(req, res, 401, { error: intraRes?.error || 'Неверный логин или пароль' });
             return;
           }
-          sendJson(req, res, 502, { error: `Не удалось проверить учётную запись в IntraService: ${intraRes?.error || intraRes?.status || 'ошибка сети'}` });
+          replyJson(req, res, 502, { error: `Не удалось проверить учётную запись в IntraService: ${intraRes?.error || intraRes?.status || 'ошибка сети'}` });
           return;
         }
 
         // 3. Regular engineer -> app continues with standard IntraService login + GPS gate
-        sendJson(req, res, 200, {
+        replyJson(req, res, 200, {
           ok: true,
           role: 'engineer',
           authMode: 'intraservice',
@@ -482,9 +639,13 @@ export function createPortalServer(options = {}) {
         const body = await readJsonBody(req);
         const rawLogin = String(body.username || body.login || '').trim();
         const rawPassword = String(body.password || '');
-        let user = authenticatePortalUser(rawLogin, rawPassword, authCfg);
+        let user = await authenticatePortalUser(rawLogin, rawPassword, authCfg);
         if (!user) {
           const configured = findConfiguredRoleEntry(rawLogin, authCfg);
+          if (configured?.hasLocalPassword) {
+            replyJson(req, res, 401, { error: 'Неверный логин или пароль' });
+            return;
+          }
           if (configured) {
             const intraRes = await verifyIntra(configured.username || rawLogin, rawPassword);
             if (intraRes?.ok) {
@@ -500,30 +661,67 @@ export function createPortalServer(options = {}) {
           }
         }
         if (!user) {
-          sendJson(req, res, 401, { error: 'Неверный логин или пароль' });
+          replyJson(req, res, 401, { error: 'Неверный логин или пароль' });
           return;
         }
         const token = signSessionCookie(user, authCfg.secret);
-        sendJson(req, res, 200, { user, token }, {
+        replyJson(req, res, 200, { user, token }, {
           'Set-Cookie': buildSessionCookieHeader(token, 86400, req)
         });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/auth/logout') {
-        sendJson(req, res, 200, { ok: true }, {
+        const user = authenticateRequest(req);
+        if (user?.username) {
+          intraSessionCreds.delete(canonicalizeLogin(user.username));
+        }
+        for (const tok of extractRequestTokens(req)) {
+          const parsed = verifySessionToken(tok, authCfg.secret);
+          const expMs = parsed?.exp || (Date.now() + MOBILE_SESSION_TTL_MS);
+          revokedTokens.set(hashSessionToken(tok), expMs);
+        }
+        replyJson(req, res, 200, { ok: true }, {
           'Set-Cookie': buildSessionCookieHeader('', 0, req)
         });
         return;
       }
 
       if (method === 'GET' && pathname === '/api/auth/me') {
-        const user = getSessionUser(req);
+        const user = authenticateRequest(req);
         if (!user) {
-          sendJson(req, res, 401, { error: 'Требуется авторизация' });
+          replyJson(req, res, 401, { error: 'Требуется авторизация' });
           return;
         }
-        sendJson(req, res, 200, { user });
+        replyJson(req, res, 200, { user });
+        return;
+      }
+
+      // Self-service privacy API (authenticated user exports or deletes own data)
+      if (method === 'GET' && pathname === '/api/privacy/export') {
+        const user = authenticateRequest(req);
+        if (!user) {
+          replyJson(req, res, 401, { error: 'Требуется авторизация' });
+          return;
+        }
+        const exported = db.exportUserData(user.username);
+        replyJson(req, res, 200, { ok: true, ...exported });
+        return;
+      }
+
+      if (method === 'DELETE' && pathname === '/api/privacy/data') {
+        const user = authenticateRequest(req);
+        if (!user) {
+          replyJson(req, res, 401, { error: 'Требуется авторизация' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const scrubProfile = Boolean(
+          body?.scrubProfile ||
+          parsedUrl.searchParams.get('scrubProfile') === 'true'
+        );
+        const deleted = db.deleteUserData(user.username, { scrubProfile });
+        replyJson(req, res, 200, { ok: true, ...deleted });
         return;
       }
 
@@ -531,48 +729,45 @@ export function createPortalServer(options = {}) {
       if (method === 'POST' && pathname === '/api/telemetry/log') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          sendJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
           return;
         }
         const body = await readJsonBody(req);
-        const excluded = getExcludedManagerLogins(authCfg);
-        const isManagerAccount = excluded.has(canonicalizeLogin(body?.login));
+        const isManagerAccount = isManagerTelemetryRequest(req, body);
         const saved = db.insertLog(body || {}, { skipEngineerUpsert: isManagerAccount });
-        sendJson(req, res, 200, { ok: true, ...saved });
+        replyJson(req, res, 200, { ok: true, ...saved });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/telemetry/geo') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          sendJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
           return;
         }
         const body = await readJsonBody(req);
-        const excluded = getExcludedManagerLogins(authCfg);
-        if (excluded.has(canonicalizeLogin(body?.login))) {
-          sendJson(req, res, 200, { ok: true, skippedManager: true });
+        if (isManagerTelemetryRequest(req, body)) {
+          replyJson(req, res, 200, { ok: true, skippedManager: true });
           return;
         }
         const saved = db.insertGeo(body || {});
-        sendJson(req, res, 200, { ok: true, ...saved });
+        replyJson(req, res, 200, { ok: true, ...saved });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/telemetry/tickets') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          sendJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
           return;
         }
         const body = await readJsonBody(req);
-        const excluded = getExcludedManagerLogins(authCfg);
-        if (excluded.has(canonicalizeLogin(body?.login))) {
-          sendJson(req, res, 200, { ok: true, count: 0, skippedManager: true });
+        if (isManagerTelemetryRequest(req, body)) {
+          replyJson(req, res, 200, { ok: true, count: 0, skippedManager: true });
           return;
         }
         const count = db.replaceEngineerTickets(body || {});
-        sendJson(req, res, 200, { ok: true, count });
+        replyJson(req, res, 200, { ok: true, count });
         return;
       }
 
@@ -580,7 +775,7 @@ export function createPortalServer(options = {}) {
       if (method === 'GET' && pathname === '/api/ocr/templates') {
         if (!enforceRateLimit(ocrLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          sendJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
           return;
         }
         const result = db.queryOcrTemplates({
@@ -588,19 +783,19 @@ export function createPortalServer(options = {}) {
           docType: parsedUrl.searchParams.get('docType') || '',
           limit: parsedUrl.searchParams.get('limit') || '60'
         });
-        sendJson(req, res, 200, { ok: true, ...result });
+        replyJson(req, res, 200, { ok: true, ...result });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/ocr/learn') {
         if (!enforceRateLimit(ocrLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          sendJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
           return;
         }
         const body = await readJsonBody(req);
         const saved = db.saveOcrLearningBatch(body || {});
-        sendJson(req, res, 200, { ok: true, ...saved });
+        replyJson(req, res, 200, { ok: true, ...saved });
         return;
       }
 
@@ -609,7 +804,7 @@ export function createPortalServer(options = {}) {
         const user = requireManagerOrAdmin(req, res);
         if (!user) return;
         const excluded = getExcludedManagerLogins(authCfg, user);
-        sendJson(req, res, 200, { engineers: db.listEngineers({ excludedLogins: excluded }) });
+        replyJson(req, res, 200, { engineers: db.listEngineers({ excludedLogins: excluded }) });
         return;
       }
 
@@ -620,16 +815,24 @@ export function createPortalServer(options = {}) {
         const syncCreds = resolveSyncCreds(user);
         let engineers = db.getLiveSnapshot(Date.now(), { excludedLogins: excluded, managerLogin: user.username });
         if (engineers.length === 0 && syncCreds && !directoryState.syncing && (Date.now() - directoryState.lastSyncMs) > 60_000) {
-          await Promise.race([
-            triggerDirectorySync({ basicAuth: syncCreds.basicAuth, companyId: syncCreds.companyId, force: true }).catch(() => null),
-            new Promise((resolve) => setTimeout(resolve, 2500))
-          ]);
+          let waitTimer = null;
+          try {
+            await Promise.race([
+              triggerDirectorySync({ basicAuth: syncCreds.basicAuth, companyId: syncCreds.companyId, force: true }).catch(() => null),
+              new Promise((resolve) => {
+                waitTimer = setTimeout(resolve, 2500);
+                waitTimer.unref?.();
+              })
+            ]);
+          } finally {
+            if (waitTimer) clearTimeout(waitTimer);
+          }
           engineers = db.getLiveSnapshot(Date.now(), { excludedLogins: excluded, managerLogin: user.username });
         }
         const managerPrefs = db.getManagerPrefs(user.username);
         const selectedCount = engineers.filter((e) => e.isSelected).length;
         const hiddenCount = engineers.filter((e) => e.isHidden).length;
-        sendJson(req, res, 200, {
+        replyJson(req, res, 200, {
           engineers,
           managerPrefs,
           directoryMeta: {
@@ -650,7 +853,7 @@ export function createPortalServer(options = {}) {
       if (method === 'GET' && pathname === '/api/manager/preferences') {
         const user = requireManagerOrAdmin(req, res);
         if (!user) return;
-        sendJson(req, res, 200, { managerPrefs: db.getManagerPrefs(user.username) });
+        replyJson(req, res, 200, { managerPrefs: db.getManagerPrefs(user.username) });
         return;
       }
 
@@ -659,7 +862,7 @@ export function createPortalServer(options = {}) {
         if (!user) return;
         const body = await readJsonBody(req);
         const managerPrefs = db.saveManagerPrefs(user.username, body || {});
-        sendJson(req, res, 200, { ok: true, managerPrefs });
+        replyJson(req, res, 200, { ok: true, managerPrefs });
         return;
       }
 
@@ -669,7 +872,7 @@ export function createPortalServer(options = {}) {
         if (!user) return;
         const syncCreds = resolveSyncCreds(user);
         if (!syncCreds) {
-          sendJson(req, res, 200, {
+          replyJson(req, res, 200, {
             ok: false,
             error: 'Для обновления списка Подрядчиков и СЦ выполните повторный вход (нажмите «Выйти» и войдите снова)'
           });
@@ -682,7 +885,7 @@ export function createPortalServer(options = {}) {
         });
         const excluded = getExcludedManagerLogins(authCfg, user);
         const totalCount = db.listEngineers({ excludedLogins: excluded }).length;
-        sendJson(req, res, 200, {
+        replyJson(req, res, 200, {
           ok: result.ok,
           syncedCount: result.syncedCount || 0,
           totalCount,
@@ -702,7 +905,7 @@ export function createPortalServer(options = {}) {
           const prefs = db.getManagerPrefs(user.username);
           allowedLogins = Array.isArray(prefs?.selectedLogins) ? prefs.selectedLogins : [];
           if (allowedLogins.length === 0) {
-            sendJson(req, res, 200, { items: [], scope: 'mine', teamCount: 0 });
+            replyJson(req, res, 200, { items: [], scope: 'mine', teamCount: 0 });
             return;
           }
         }
@@ -714,19 +917,20 @@ export function createPortalServer(options = {}) {
           excludedLogins: excluded,
           allowedLogins
         });
-        sendJson(req, res, 200, { items: rows });
+        replyJson(req, res, 200, { items: rows });
         return;
       }
 
       // Admin-only routes (strictly forbidden for manager role)
       if (method === 'GET' && (pathname === '/api/admin/logs' || pathname === '/api/admin/logs.csv')) {
-        const user = getSessionUser(req);
+        if (!enforceRateLimit(adminLimiter, req, res)) return;
+        const user = authenticateRequest(req);
         if (!user) {
-          sendJson(req, res, 401, { error: 'Требуется авторизация' });
+          replyJson(req, res, 401, { error: 'Требуется авторизация' });
           return;
         }
         if (user.role !== 'admin') {
-          sendJson(req, res, 403, { error: 'Доступ к скрытым логам разрешён только администратору' });
+          replyJson(req, res, 403, { error: 'Доступ к скрытым логам разрешён только администратору' });
           return;
         }
         const rows = db.queryLogs({
@@ -743,47 +947,68 @@ export function createPortalServer(options = {}) {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': 'attachment; filename="intraservice-logs.csv"',
             'Cache-Control': 'no-store',
-            ...buildDirectCorsHeaders(req)
+            ...buildDirectCorsHeaders(req, allowedOriginSet)
           });
           res.end(csv);
           return;
         }
-        sendJson(req, res, 200, { items: rows });
+        replyJson(req, res, 200, { items: rows });
         return;
       }
 
       // Local Leaflet vendor fallback when running Node directly without Nginx
       if (method === 'GET' && pathname.startsWith('/vendor/leaflet/')) {
-        const vendorRoot = path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'leaflet');
-        const safeVendorRel = pathname.slice('/vendor/leaflet/'.length).replace(/^\/+/, '');
-        const resolvedVendor = path.resolve(vendorRoot, safeVendorRel);
-        if (resolvedVendor.startsWith(vendorRoot) && fs.existsSync(resolvedVendor) && fs.statSync(resolvedVendor).isFile()) {
-          const ext = path.extname(resolvedVendor).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
-          fs.createReadStream(resolvedVendor).pipe(res);
+        let decodedRel = '';
+        try {
+          decodedRel = decodeURIComponent(pathname.slice('/vendor/leaflet/'.length)).replace(/^\/+/, '');
+        } catch {
+          replyJson(req, res, 400, { error: 'Bad Request' });
+          return;
+        }
+        const resolvedVendor = path.resolve(vendorRoot, decodedRel);
+        if (
+          (resolvedVendor === vendorRoot || resolvedVendor.startsWith(vendorRoot + path.sep)) &&
+          fs.existsSync(resolvedVendor) &&
+          fs.statSync(resolvedVendor).isFile()
+        ) {
+          streamStaticFile(req, res, resolvedVendor);
           return;
         }
       }
 
       // Static portal fallback
       if (method === 'GET') {
-        const relPath = pathname.startsWith('/portal/')
-          ? pathname.slice('/portal/'.length)
-          : (pathname === '/' || pathname === '/portal' ? 'index.html' : pathname.replace(/^\/+/, ''));
+        let decodedPath = pathname;
+        try {
+          decodedPath = decodeURIComponent(pathname);
+        } catch {
+          replyJson(req, res, 400, { error: 'Bad Request' });
+          return;
+        }
+        const relPath = decodedPath.startsWith('/portal/')
+          ? decodedPath.slice('/portal/'.length)
+          : (decodedPath === '/' || decodedPath === '/portal' ? 'index.html' : decodedPath.replace(/^\/+/, ''));
         const safeRel = relPath || 'index.html';
-        const resolved = path.resolve(publicDir, safeRel);
-        if (resolved.startsWith(path.resolve(publicDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          const ext = path.extname(resolved).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
-          fs.createReadStream(resolved).pipe(res);
+        const resolved = path.resolve(publicRoot, safeRel);
+        if (
+          (resolved === publicRoot || resolved.startsWith(publicRoot + path.sep)) &&
+          fs.existsSync(resolved) &&
+          fs.statSync(resolved).isFile()
+        ) {
+          streamStaticFile(req, res, resolved);
           return;
         }
       }
 
-      sendJson(req, res, 404, { error: 'Not found' });
+      replyJson(req, res, 404, { error: 'Not found' });
     } catch (err) {
       const status = Number(err?.statusCode) || 500;
-      sendJson(req, res, status, { error: err?.message || 'Internal server error' });
+      if (status >= 500) {
+        console.error('Unhandled request error:', err);
+        replyJson(req, res, status, { error: 'Internal server error' });
+      } else {
+        replyJson(req, res, status, { error: err?.message || 'Bad Request' });
+      }
     }
   });
 
@@ -793,6 +1018,7 @@ export function createPortalServer(options = {}) {
       clearInterval(pruneTimer);
       pruneTimer = null;
     }
+    clearInterval(evictionTimer);
     try { db.close(); } catch {}
   });
   return server;
@@ -819,7 +1045,6 @@ if (isEntrypoint) {
       try { server.db?.close(); } catch {}
       process.exit(0);
     });
-    try { server.closeAllConnections?.(); } catch {}
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

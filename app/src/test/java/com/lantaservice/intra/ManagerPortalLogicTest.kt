@@ -2,11 +2,13 @@ package com.lantaservice.intra
 
 import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.UserSession
+import com.lantaservice.intra.data.model.managerPortalViewModelKey
 import com.lantaservice.intra.data.network.ManagerPortalClient
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,10 +41,11 @@ class ManagerPortalLogicTest {
             roleType = null
         )
 
-        val engineer = base.copy(role = ManagerPortalHelper.ROLE_ENGINEER, workspaceMode = ManagerPortalHelper.MODE_ENGINEER)
+        val engineer = base.copy(role = ManagerPortalHelper.ROLE_ENGINEER, workspaceMode = ManagerPortalHelper.MODE_ENGINEER, portalToken = null, canSwitchToEngineer = false)
         assertFalse(engineer.isManagerRole)
         assertFalse(engineer.isAdminRole)
         assertFalse(engineer.shouldOpenManagerPortal)
+        assertFalse(engineer.canSwitchToEngineer)
 
         val manager = base.copy(role = ManagerPortalHelper.ROLE_MANAGER, workspaceMode = ManagerPortalHelper.MODE_MANAGER)
         assertTrue(manager.isManagerRole)
@@ -85,5 +88,35 @@ class ManagerPortalLogicTest {
 
         val neither = buildJsonObject {}
         assertEquals(0L, ManagerPortalClient.parseTimestampMs(neither))
+    }
+
+    @Test
+    fun managerPortalViewModelKey_distinguishesStandaloneVpsManagers() {
+        val baseVpsManager = UserSession(
+            baseUrl = "https://intra.lantaservice.com",
+            login = "k.vorobeva",
+            password = "p",
+            userId = 0,
+            displayName = "Воробьева К.",
+            email = null,
+            phone = null,
+            position = "Менеджер",
+            roleType = null,
+            role = ManagerPortalHelper.ROLE_MANAGER,
+            portalToken = "token-alpha",
+            portalBaseUrl = "https://app.lantaservice.com",
+            canSwitchToEngineer = false,
+            hasIntraSession = false,
+            workspaceMode = ManagerPortalHelper.MODE_MANAGER
+        )
+
+        val secondVpsManagerDifferentLogin = baseVpsManager.copy(login = "a.ivanova")
+        val secondVpsManagerDifferentToken = baseVpsManager.copy(portalToken = "token-beta")
+        val sameManagerUppercase = baseVpsManager.copy(login = "K.VOROBEVA", role = "MANAGER")
+
+        val key1 = managerPortalViewModelKey(baseVpsManager)
+        assertNotEquals(key1, managerPortalViewModelKey(secondVpsManagerDifferentLogin))
+        assertNotEquals(key1, managerPortalViewModelKey(secondVpsManagerDifferentToken))
+        assertEquals(key1, managerPortalViewModelKey(sameManagerUppercase))
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -76,6 +77,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,7 +109,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
 import androidx.core.content.FileProvider
@@ -118,6 +124,7 @@ import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.MapEngineerMarkerDto
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
+import com.lantaservice.intra.data.model.managerPortalViewModelKey
 import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.ui.theme.IntraColors
 import kotlinx.coroutines.Dispatchers
@@ -137,17 +144,18 @@ private val mapBridgeJson = Json { ignoreUnknownKeys = true; encodeDefaults = tr
 fun ManagerPortalScreen(
     session: UserSession,
     repository: IntraRepository,
-    onSwitchToEngineerMode: () -> Unit,
+    onSwitchToEngineerMode: (onComplete: () -> Unit) -> Unit,
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val isAdmin = session.isAdminRole
     val portalBaseUrl = session.portalBaseUrl.orEmpty().ifBlank { repository.getPortalBaseUrl() }
     val portalToken = session.portalToken.orEmpty()
 
     val portalViewModel: ManagerPortalViewModel = viewModel(
-        key = "manager_${session.userId}",
+        key = managerPortalViewModelKey(session),
         factory = ManagerPortalViewModel.Factory(
             repository = repository,
             portalBaseUrl = portalBaseUrl,
@@ -177,6 +185,7 @@ fun ManagerPortalScreen(
     val lastUpdatedText = uiState.lastUpdatedText
     val geoPoints = uiState.geoPoints
     val geoFilterLogin = uiState.geoFilterLogin
+    val geoSearchQuery = uiState.geoSearchQuery
     val geoFilterDate = uiState.geoFilterDate
     val geoPlayIndex = uiState.geoPlayIndex
     val isGeoLoading = uiState.isGeoLoading
@@ -275,19 +284,21 @@ fun ManagerPortalScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        loadLive(silent = false)
-        while (true) {
-            delay(15_000L)
+    LaunchedEffect(lifecycleOwner, selectedTab) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (selectedTab == ManagerPortalTab.LIVE) {
-                loadLive(silent = true)
+                loadLive(silent = engineers.isNotEmpty())
+                while (true) {
+                    delay(15_000L)
+                    loadLive(silent = true)
+                }
             }
         }
     }
 
     LaunchedEffect(selectedTab) {
         when (selectedTab) {
-            ManagerPortalTab.LIVE -> loadLive(silent = engineers.isNotEmpty())
+            ManagerPortalTab.LIVE -> Unit
             ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
             ManagerPortalTab.ADMIN_LOGS -> if (isAdmin) loadAdminLogs()
         }
@@ -378,24 +389,34 @@ fun ManagerPortalScreen(
                                 color = Color.White.copy(alpha = 0.22f),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
                                 modifier = Modifier
-                                    .height(30.dp)
+                                    .heightIn(min = 48.dp)
+                                    .minimumInteractiveComponentSize()
                                     .clickable(enabled = !isSwitchingToEngineer) {
                                         isSwitchingToEngineer = true
-                                        onSwitchToEngineerMode()
-                                        isSwitchingToEngineer = false
+                                        onSwitchToEngineerMode {
+                                            isSwitchingToEngineer = false
+                                        }
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Build,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
-                                    )
+                                    if (isSwitchingToEngineer) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Build,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                     Text(
                                         text = "Инженер",
                                         color = Color.White,
@@ -411,7 +432,8 @@ fun ManagerPortalScreen(
                             shape = RoundedCornerShape(9.dp),
                             color = Color.White.copy(alpha = 0.18f),
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(48.dp)
+                                .minimumInteractiveComponentSize()
                                 .clickable {
                                     when (selectedTab) {
                                         ManagerPortalTab.LIVE -> loadLive(silent = false)
@@ -425,7 +447,7 @@ fun ManagerPortalScreen(
                                     Icons.Rounded.Refresh,
                                     contentDescription = "Обновить",
                                     tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -433,7 +455,8 @@ fun ManagerPortalScreen(
                             shape = RoundedCornerShape(9.dp),
                             color = Color.White.copy(alpha = 0.18f),
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(48.dp)
+                                .minimumInteractiveComponentSize()
                                 .clickable { showLogoutDialog = true }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -441,7 +464,7 @@ fun ManagerPortalScreen(
                                     Icons.AutoMirrored.Rounded.ExitToApp,
                                     contentDescription = "Выйти",
                                     tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -529,8 +552,8 @@ fun ManagerPortalScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                run {
-                    val isLiveTab = selectedTab == ManagerPortalTab.LIVE
+                if (selectedTab == ManagerPortalTab.LIVE) {
+                    val isLiveTab = true
                     val activeScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
                     val selectedSet = teamPrefs.selectedLogins
                     val myCount = remember(engineers, selectedSet) {
@@ -719,11 +742,12 @@ fun ManagerPortalScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Surface(
+                                        onClick = { portalViewModel.triggerFitMap() },
                                         shape = RoundedCornerShape(50),
                                         color = Color.White.copy(alpha = 0.96f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
-                                        modifier = Modifier.clickable { portalViewModel.triggerFitMap() }
+                                        modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -747,15 +771,16 @@ fun ManagerPortalScreen(
                                         }
                                     }
                                     Surface(
+                                        onClick = {
+                                            portalViewModel.setPaneMode(
+                                                if (paneMode == MobileMapPaneMode.MAP_FULL) MobileMapPaneMode.SPLIT else MobileMapPaneMode.MAP_FULL
+                                            )
+                                        },
                                         shape = RoundedCornerShape(50),
                                         color = Color.White.copy(alpha = 0.96f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
-                                        modifier = Modifier.clickable {
-                                            portalViewModel.setPaneMode(
-                                                if (paneMode == MobileMapPaneMode.MAP_FULL) MobileMapPaneMode.SPLIT else MobileMapPaneMode.MAP_FULL
-                                            )
-                                        }
+                                        modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -846,70 +871,90 @@ fun ManagerPortalScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (selectedEngineer == null) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isSelectMode) IntraColors.BrandPrimary else Color(0xFFEFF6FF),
-                                                border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.5f)),
-                                                modifier = Modifier.clickable {
-                                                    if (!isSelectMode) {
-                                                        portalViewModel.setDraftSelectedLogins(selectedSet)
-                                                        portalViewModel.setSelectMode(true)
-                                                    } else {
-                                                        portalViewModel.setSelectMode(false)
-                                                    }
-                                                }
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        if (!isSelectMode) {
+                                                            portalViewModel.setDraftSelectedLogins(selectedSet)
+                                                            portalViewModel.setSelectMode(true)
+                                                        } else {
+                                                            portalViewModel.setSelectMode(false)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = if (isSelectMode) "Отмена" else "Отметить своих",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isSelectMode) Color.White else IntraColors.BrandPrimary,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                            if (canSyncDirectory && !isSelectMode) {
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
-                                                    color = Color(0xFFF1F5F9),
-                                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                                    modifier = Modifier
-                                                        .size(26.dp)
-                                                        .clickable(enabled = !isSyncingDir) { syncDirectoryNow() }
+                                                    color = if (isSelectMode) IntraColors.BrandPrimary else Color(0xFFEFF6FF),
+                                                    border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.5f))
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            Icons.Rounded.Sync,
-                                                            contentDescription = "Синхронизировать из Интры",
-                                                            tint = IntraColors.TextSecondary,
-                                                            modifier = Modifier.size(15.dp)
-                                                        )
+                                                    Text(
+                                                        text = if (isSelectMode) "Отмена" else "Отметить своих",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSelectMode) Color.White else IntraColors.BrandPrimary,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (canSyncDirectory && !isSelectMode) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = !isSyncingDir) { syncDirectoryNow() },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color(0xFFF1F5F9),
+                                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                Icons.Rounded.Sync,
+                                                                contentDescription = "Синхронизировать из Интры",
+                                                                tint = IntraColors.TextSecondary,
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                         if (!isSelectMode) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFF1F5F9),
-                                                modifier = Modifier.clickable {
-                                                    portalViewModel.setPaneMode(if (effectivePane == MobileMapPaneMode.LIST_FULL) {
-                                                        MobileMapPaneMode.SPLIT
-                                                    } else {
-                                                        MobileMapPaneMode.LIST_FULL
-                                                    })
-                                                }
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        portalViewModel.setPaneMode(if (effectivePane == MobileMapPaneMode.LIST_FULL) {
+                                                            MobileMapPaneMode.SPLIT
+                                                        } else {
+                                                            MobileMapPaneMode.LIST_FULL
+                                                        })
+                                                    },
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = if (effectivePane == MobileMapPaneMode.LIST_FULL) "Карта" else "Развернуть",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = IntraColors.BrandPrimary,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFF1F5F9)
+                                                ) {
+                                                    Text(
+                                                        text = if (effectivePane == MobileMapPaneMode.LIST_FULL) "Карта" else "Развернуть",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = IntraColors.BrandPrimary,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -931,11 +976,12 @@ fun ManagerPortalScreen(
                                             ).forEach { (sc, title) ->
                                                 val isSel = activeScope == sc
                                                 Surface(
+                                                    onClick = { portalViewModel.setTeamScope(sc) },
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = if (isSel) IntraColors.BrandPrimary else Color.Transparent,
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clickable { portalViewModel.setTeamScope(sc) }
+                                                        .minimumInteractiveComponentSize()
                                                 ) {
                                                     Text(
                                                         text = title,
@@ -1104,8 +1150,8 @@ fun ManagerPortalScreen(
                     }
                 }
 
-                run {
-                    val isHistoryTab = selectedTab == ManagerPortalTab.GEO_HISTORY
+                if (selectedTab == ManagerPortalTab.GEO_HISTORY) {
+                    val isHistoryTab = true
                     val isMineScope = resolvedTeamScope != ManagerTeamScope.ALL
                     val myCount = remember(engineers, teamPrefs) {
                         engineers.count { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
@@ -1261,6 +1307,24 @@ fun ManagerPortalScreen(
                                             MapStyleToggle(mapStyle = mapStyle, onStyleChange = portalViewModel::setMapStyle)
                                         }
 
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CompactSearchInput(
+                                                value = geoSearchQuery,
+                                                onValueChange = portalViewModel::setGeoSearchQuery,
+                                                placeholder = "Поиск по адресу, логину, заявке...",
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Button(
+                                                onClick = { loadGeoHistory() },
+                                                shape = RoundedCornerShape(9.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Найти", fontSize = 11.5.sp)
+                                            }
+                                        }
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1684,6 +1748,29 @@ fun ManagerPortalScreen(
                                         }
                                     }
 
+                                    val logTodayStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date()) }
+                                    val logYesterdayStr = remember {
+                                        SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(System.currentTimeMillis() - 86_400_000L))
+                                    }
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FilterChipPill("Сегодня", logFilterDate == logTodayStr) {
+                                            portalViewModel.setLogFilterDate(logTodayStr)
+                                            loadAdminLogs()
+                                        }
+                                        FilterChipPill("Вчера", logFilterDate == logYesterdayStr) {
+                                            portalViewModel.setLogFilterDate(logYesterdayStr)
+                                            loadAdminLogs()
+                                        }
+                                        FilterChipPill("Все даты", logFilterDate.isBlank()) {
+                                            portalViewModel.setLogFilterDate("")
+                                            loadAdminLogs()
+                                        }
+                                    }
+
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -1791,7 +1878,8 @@ private fun CompactBottomNavItem(
         shape = RoundedCornerShape(11.dp),
         color = if (selected) Color(0xFFE7F3FD) else Color.Transparent,
         modifier = modifier
-            .height(40.dp)
+            .heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1830,7 +1918,7 @@ private fun CompactSearchInput(
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFFF1F5F9),
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        modifier = modifier.height(36.dp)
+        modifier = modifier.height(48.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1872,14 +1960,19 @@ private fun CompactSearchInput(
                 )
             }
             if (value.isNotEmpty()) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Очистить",
-                    tint = IntraColors.TextSecondary,
+                IconButton(
+                    onClick = { onValueChange("") },
                     modifier = Modifier
-                        .size(16.dp)
-                        .clickable { onValueChange("") }
-                )
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Очистить",
+                        tint = IntraColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -1903,10 +1996,11 @@ private fun HeaderMiniPill(text: String, bg: Color) {
 @Composable
 private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(50),
         color = if (selected) IntraColors.BrandPrimary else Color(0xFFF1F5F9),
         border = BorderStroke(1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
@@ -1935,11 +2029,12 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
             listOf("yandex" to "Яндекс", "osm" to "OSM").forEach { (key, label) ->
                 val active = mapStyle == key
                 Surface(
+                    onClick = { onStyleChange(key) },
                     shape = RoundedCornerShape(8.dp),
                     color = if (active) IntraColors.BrandPrimary else Color.Transparent,
                     modifier = Modifier
-                        .height(30.dp)
-                        .clickable { onStyleChange(key) }
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 32.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -2020,10 +2115,11 @@ private fun EngineerListCard(
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     if (!isMine) {
                         Surface(
+                            onClick = onAddMine,
                             shape = RoundedCornerShape(50),
                             color = Color(0xFFDCFCE7),
                             border = BorderStroke(1.dp, Color(0xFF16A34A)),
-                            modifier = Modifier.clickable(onClick = onAddMine)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
                                 text = "+ Добавить",
@@ -2037,10 +2133,11 @@ private fun EngineerListCard(
                         }
                     } else if (filterConfigured) {
                         Surface(
+                            onClick = onHideEng,
                             shape = RoundedCornerShape(50),
                             color = Color(0xFFF1F5F9),
                             border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                            modifier = Modifier.clickable(onClick = onHideEng)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
                                 text = "Скрыть",
@@ -2277,6 +2374,7 @@ private fun escapeForJsEval(json: String): String {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
+@Suppress("DEPRECATION")
 private fun createConfiguredMapWebView(
     ctx: Context,
     jsBridge: Any,
@@ -2290,14 +2388,24 @@ private fun createConfiguredMapWebView(
         setBackgroundColor(0xFFDCE8F5.toInt())
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.allowFileAccess = true
+        settings.allowFileAccess = false
+        settings.allowFileAccessFromFileURLs = false
+        settings.allowUniversalAccessFromFileURLs = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.userAgentString = buildCleanMobileUserAgent(settings.userAgentString)
         addJavascriptInterface(jsBridge, "AndroidMapBridge")
         webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                return !url.startsWith(MANAGER_MAP_BASE_URL)
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -2324,8 +2432,6 @@ private fun createConfiguredMapWebView(
         }.getOrDefault("")
         if (html.isNotBlank()) {
             loadDataWithBaseURL(MANAGER_MAP_BASE_URL, html, "text/html", "UTF-8", null)
-        } else {
-            loadUrl("file:///android_asset/manager_map/map.html")
         }
     }
 }
@@ -2341,6 +2447,7 @@ private fun LeafletLiveMapWebView(
     onSelectEngineer: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val pageReady = remember { mutableStateOf(false) }
 
@@ -2386,8 +2493,18 @@ private fun LeafletLiveMapWebView(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef.value ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                Lifecycle.Event.ON_RESUME -> wv.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             webViewRef.value?.let { wv ->
                 wv.onPause()
                 wv.destroy()
@@ -2432,9 +2549,10 @@ private fun GeoScopeMiniPill(
     onClick: () -> Unit
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(7.dp),
         color = if (active) IntraColors.BrandPrimary else Color.Transparent,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
@@ -2466,21 +2584,26 @@ private fun CompactRouteScrubber(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (safeIdx > 0) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+        Box(
             modifier = Modifier
-                .size(24.dp)
+                .minimumInteractiveComponentSize()
                 .clip(CircleShape)
-                .clickable(enabled = safeIdx > 0) { onIndexChange((safeIdx - 1).coerceAtLeast(0)) }
+                .clickable(enabled = safeIdx > 0) { onIndexChange((safeIdx - 1).coerceAtLeast(0)) },
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = "Назад",
-                    tint = if (safeIdx > 0) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                    modifier = Modifier.size(16.dp)
-                )
+            Surface(
+                shape = CircleShape,
+                color = if (safeIdx > 0) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+                modifier = Modifier.size(24.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = "Назад",
+                        tint = if (safeIdx > 0) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
         Box(
@@ -2529,21 +2652,26 @@ private fun CompactRouteScrubber(
                     .background(Color.White)
             )
         }
-        Surface(
-            shape = CircleShape,
-            color = if (safeIdx < maxIdx) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+        Box(
             modifier = Modifier
-                .size(24.dp)
+                .minimumInteractiveComponentSize()
                 .clip(CircleShape)
-                .clickable(enabled = safeIdx < maxIdx) { onIndexChange((safeIdx + 1).coerceAtMost(maxIdx)) }
+                .clickable(enabled = safeIdx < maxIdx) { onIndexChange((safeIdx + 1).coerceAtMost(maxIdx)) },
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "Вперёд",
-                    tint = if (safeIdx < maxIdx) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                    modifier = Modifier.size(16.dp)
-                )
+            Surface(
+                shape = CircleShape,
+                color = if (safeIdx < maxIdx) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+                modifier = Modifier.size(24.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Вперёд",
+                        tint = if (safeIdx < maxIdx) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -2558,6 +2686,7 @@ private fun LeafletHistoryMapWebView(
     onSelectPoint: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val pageReady = remember { mutableStateOf(false) }
 
@@ -2578,8 +2707,18 @@ private fun LeafletHistoryMapWebView(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef.value ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                Lifecycle.Event.ON_RESUME -> wv.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             webViewRef.value?.let { wv ->
                 wv.onPause()
                 wv.destroy()

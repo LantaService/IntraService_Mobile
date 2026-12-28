@@ -51,18 +51,22 @@ enum EquipmentScanParser {
         return String(raw.lowercased().replacingOccurrences(of: "ё", with: "е").map { map[$0] ?? $0 })
     }
 
-    static func isNonSerialLabelCode(_ rawToken: String, fullLine: String = "") -> Bool {
+    static func isNonSerialLabelCode(_ rawToken: String, fullLine: String = "", previousLine: String = "") -> Bool {
         let token = normalizePrinterSerial(rawToken)
-        let lineLower = fullLine.lowercased()
+        let contextText = "\(previousLine) \(fullLine)"
+        let lineLower = contextText.lowercased()
         if token.count < 5 { return true }
         if matches(token, urlLikeRegex) { return true }
         if matches(rawToken.trimmingCharacters(in: .whitespacesAndNewlines), ipv4Regex) { return true }
         if matches(token, partDash1Regex) { return true }
         if matches(token, partDash2Regex) { return true }
         if matches(token, nonSerialPrefixRegex) && token.count <= 12 { return true }
-        if matches(token, voltageTokenRegex) || matches(lineLower, voltageLineRegex) { return true }
-        if matches(lineLower, nonSerialLineRegex) {
-            return true
+        if matches(token, voltageTokenRegex) { return true }
+
+        let hasExplicitSerialLabel = matches(contextText, labelRegex) || matches(toCyrillicLookalike(contextText), cyrRegex)
+        if !hasExplicitSerialLabel {
+            if matches(lineLower, voltageLineRegex) { return true }
+            if matches(lineLower, nonSerialLineRegex) { return true }
         }
         return false
     }
@@ -78,32 +82,46 @@ enum EquipmentScanParser {
         let cyrRx = Self.cyrRegex
         let nextLineCueRx = Self.nextLineCueRegex
 
-        for (idx, rawLine) in lines.enumerated() {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
+        let trimmedLines = lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var combinedCandidates: [(line: String, previousLine: String)] = trimmedLines.enumerated().map { idx, cur in
+            (cur, idx > 0 ? trimmedLines[idx - 1] : "")
+        }
+        if trimmedLines.count >= 2 {
+            for idx in 0..<(trimmedLines.count - 1) {
+                let paired = "\(trimmedLines[idx]) \(trimmedLines[idx + 1])"
+                combinedCandidates.append((paired, idx > 0 ? trimmedLines[idx - 1] : ""))
+            }
+        }
 
+        for item in combinedCandidates {
+            let line = item.line
             var extracted: String?
-            if let rx = labelRx, let m = rx.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) {
-                extracted = (line as NSString).substring(with: m.range(at: 1))
+            if let rx = labelRx, let m = rx.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let r = Range(m.range(at: 1), in: line) {
+                extracted = String(line[r])
             } else if let rx = cyrRx {
                 let cyr = toCyrillicLookalike(line)
-                if let m = rx.firstMatch(in: cyr, range: NSRange(cyr.startIndex..., in: cyr)) {
-                    extracted = (cyr as NSString).substring(with: m.range(at: 1))
+                if let m = rx.firstMatch(in: cyr, range: NSRange(cyr.startIndex..., in: cyr)),
+                   let r = Range(m.range(at: 1), in: cyr) {
+                    extracted = String(cyr[r])
                 }
             }
 
             if let token = extracted {
                 let norm = normalizePrinterSerial(token)
-                if isReasonableSerial(norm) && !isNonSerialLabelCode(norm, fullLine: line) {
+                if isReasonableSerial(norm) && !isNonSerialLabelCode(norm, fullLine: line, previousLine: item.previousLine) {
                     return SerialScanResult(serialNumber: norm, source: "OCR_LABELED")
                 }
             }
+        }
 
+        for (idx, line) in trimmedLines.enumerated() {
+            let prev = idx > 0 ? trimmedLines[idx - 1] : ""
             if let cueRx = nextLineCueRx,
                cueRx.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil,
-               idx + 1 < lines.count {
-                let nextToken = normalizePrinterSerial(lines[idx + 1])
-                if isReasonableSerial(nextToken) && !isNonSerialLabelCode(nextToken, fullLine: lines[idx + 1]) {
+               idx + 1 < trimmedLines.count {
+                let nextToken = normalizePrinterSerial(trimmedLines[idx + 1])
+                if isReasonableSerial(nextToken) && !isNonSerialLabelCode(nextToken, fullLine: trimmedLines[idx + 1], previousLine: prev) {
                     return SerialScanResult(serialNumber: nextToken, source: "OCR_NEXT_LINE")
                 }
             }

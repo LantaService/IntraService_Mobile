@@ -88,7 +88,8 @@ class IntraApplication : Application(), ImageLoaderFactory {
         GeoLocationEngine(
             context = applicationContext,
             json = json,
-            reverseGeocoderService = reverseGeocoderService
+            reverseGeocoderService = reverseGeocoderService,
+            sessionStorage = sessionStorage
         )
     }
 
@@ -109,7 +110,8 @@ class IntraApplication : Application(), ImageLoaderFactory {
     val appUpdateManager: AppUpdateManager by lazy {
         AppUpdateManager(
             context = applicationContext,
-            resilientDns = resilientDns
+            resilientDns = resilientDns,
+            baseOkHttpClient = connectionManager.sharedBaseClient()
         )
     }
 
@@ -143,7 +145,13 @@ class IntraApplication : Application(), ImageLoaderFactory {
                 }
             }
             launch {
-                runCatching { PrinterModelCatalog.refreshCatalogInBackgroundAsync(applicationContext, resilientDns) }
+                runCatching {
+                    PrinterModelCatalog.refreshCatalogInBackgroundAsync(
+                        applicationContext,
+                        resilientDns,
+                        connectionManager.sharedBaseClient()
+                    )
+                }
             }
         }
     }

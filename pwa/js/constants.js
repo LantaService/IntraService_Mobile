@@ -1,17 +1,59 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = 'https://intraservice-mobile.lantaservice.ru';
-export const APP_VERSION = '2.14.0';
-export const APP_BUILD = 55;
+export const APP_VERSION = '2.15.0';
+export const APP_BUILD = 56;
 
 const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';
 const LS_TELEMETRY_KEY = 'intra_pwa_telemetry_key';
 
+function isLocalDevHostname(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+export function isTrustedPortalHostname(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  if (!h) return false;
+  if (isLocalDevHostname(h)) return true;
+  if (h === 'intraservice-mobile.lantaservice.ru') return true;
+  if (h === 'lantaservice.ru' || h.endsWith('.lantaservice.ru')) return true;
+  if (h === 'lantaservice.com' || h.endsWith('.lantaservice.com')) return true;
+  return false;
+}
+
+export function isTrustedPortalUrl(rawUrl) {
+  const normalized = normalizePortalBaseUrl(rawUrl);
+  if (!normalized) return false;
+  try {
+    const u = new URL(normalized);
+    if (u.protocol !== 'https:') return false;
+    return isTrustedPortalHostname(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function normalizePortalBaseUrl(rawUrl) {
   const clean = String(rawUrl || '').trim().replace(/\/+$/, '');
   if (!clean) return '';
-  if (/^https?:\/\//i.test(clean)) return clean;
-  return `https://${clean}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(clean) && !/^https?:\/\//i.test(clean)) {
+    return '';
+  }
+  const candidate = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol === 'http:' && !isLocalDevHostname(u.hostname)) {
+      return '';
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return '';
+    }
+    if (!u.hostname) return '';
+    return candidate.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
 }
 
 export function bootstrapPortalUrlFromQuery() {
@@ -19,16 +61,17 @@ export function bootstrapPortalUrlFromQuery() {
   try {
     const params = new URLSearchParams(window.location.search || '');
     const vps = params.get('vps');
-    const tk = params.get('tk');
+    const hasTk = params.has('tk');
     let changed = false;
     if (vps != null) {
-      const normalized = normalizePortalBaseUrl(vps);
-      savePortalBaseUrl(normalized);
+      if (isTrustedPortalUrl(vps)) {
+        savePortalBaseUrl(normalizePortalBaseUrl(vps));
+      }
       params.delete('vps');
       changed = true;
     }
-    if (tk != null) {
-      saveTelemetryKey(String(tk).trim());
+    if (hasTk) {
+      // Security (P0-014): never read or persist ?tk= from URL query string
       params.delete('tk');
       changed = true;
     }

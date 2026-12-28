@@ -45,20 +45,28 @@ enum IntraCustomFieldsLogic {
         buckets: [TicketTab: [TicketItem]],
         selectedTab: TicketTab,
         searchQuery: String,
-        searchScopedToTab: Bool
+        searchScopedToTab: Bool,
+        allowedTabs: [TicketTab] = TicketTab.allCases
     ) -> (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem]) {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowedSet = Set(allowedTabs)
         var counts: [TicketTab: Int] = [:]
         var matchedByTab: [TicketTab: [TicketItem]] = [:]
 
         for tab in TicketTab.allCases {
+            guard allowedSet.contains(tab) else {
+                matchedByTab[tab] = []
+                counts[tab] = 0
+                continue
+            }
             let list = buckets[tab] ?? []
             let matched = q.isEmpty ? list : list.filter { matchesTicketSearch($0, query: q) }
             matchedByTab[tab] = matched
             counts[tab] = q.isEmpty ? list.count : matched.count
         }
 
-        let selectedList = matchedByTab[selectedTab] ?? []
+        let effectiveSelectedTab = allowedSet.contains(selectedTab) ? selectedTab : (allowedTabs.first ?? selectedTab)
+        let selectedList = matchedByTab[effectiveSelectedTab] ?? []
         if q.isEmpty {
             return (counts, selectedList.count, selectedList.count, selectedList)
         }
@@ -68,7 +76,7 @@ enum IntraCustomFieldsLogic {
         for item in selectedList where seen.insert(item.id).inserted {
             allMatched.append(item)
         }
-        for tab in TicketTab.allCases where tab != selectedTab {
+        for tab in allowedTabs where tab != effectiveSelectedTab {
             for item in (matchedByTab[tab] ?? []) where seen.insert(item.id).inserted {
                 allMatched.append(item)
             }

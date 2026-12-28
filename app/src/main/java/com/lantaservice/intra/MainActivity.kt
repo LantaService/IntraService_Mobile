@@ -23,6 +23,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lantaservice.intra.data.repository.AuthState
+import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.worker.TicketNotificationHelper
 import com.lantaservice.intra.data.worker.TicketSyncWorker
 import com.lantaservice.intra.ui.IntraAppRoot
@@ -72,7 +74,14 @@ class MainActivity : ComponentActivity() {
         val appUpdateManager = app.appUpdateManager
 
         setContent {
-            IntraTheme {
+            var themeMode by remember { mutableStateOf(app.sessionStorage.loadThemeMode()) }
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (themeMode) {
+                SecureSessionStorage.THEME_MODE_DARK -> true
+                SecureSessionStorage.THEME_MODE_LIGHT -> false
+                else -> systemDark
+            }
+            IntraTheme(darkTheme = isDarkTheme) {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var locationPermissionGranted by remember {
                     mutableStateOf(LocationPermissionHelper.hasLocationPermission(this))
@@ -314,6 +323,12 @@ class MainActivity : ComponentActivity() {
                 IntraAppRoot(
                     repository = repository,
                     appUpdateManager = appUpdateManager,
+                    sessionStorage = app.sessionStorage,
+                    themeMode = themeMode,
+                    onThemeModeChange = { next ->
+                        themeMode = next
+                        app.sessionStorage.saveThemeMode(next)
+                    },
                     locationPermissionGranted = locationPermissionGranted,
                     locationServiceEnabled = locationServiceEnabled,
                     notificationsEnabled = notificationsEnabled,

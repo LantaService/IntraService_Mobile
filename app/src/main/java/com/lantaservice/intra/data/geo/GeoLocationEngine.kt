@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.LocationPermissionHelper
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
 class GeoLocationEngine(
     private val context: Context,
     private val json: Json,
-    private val reverseGeocoderService: ReverseGeocoderService
+    private val reverseGeocoderService: ReverseGeocoderService,
+    private val sessionStorage: SecureSessionStorage? = null
 ) {
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -361,46 +363,69 @@ class GeoLocationEngine(
         )
     }
 
-    private fun loadSnapshotFromDisk(): GeoAddressSnapshot? {
+    private fun <T> readEncryptedJson(
+        file: File,
+        deserializer: kotlinx.serialization.KSerializer<T>,
+        onMigrated: (T) -> Unit
+    ): T? {
         synchronized(fileLock) {
-            if (!lastSnapshotFile.exists()) return null
-            val raw = runCatching { lastSnapshotFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
+            if (!file.exists()) return null
+            val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
             if (raw.isBlank()) return null
-            return runCatching { json.decodeFromString(GeoAddressSnapshot.serializer(), raw) }.getOrNull()
+            val (plain, needsMigration) = if (sessionStorage != null) {
+                sessionStorage.decryptCachePayloadWithMigrationFlag(raw) ?: return null
+            } else {
+                raw to false
+            }
+            val parsed = runCatching { json.decodeFromString(deserializer, plain) }.getOrNull()
+            if (parsed != null && needsMigration && sessionStorage != null) {
+                onMigrated(parsed)
+            }
+            return parsed
         }
     }
 
-    private fun saveSnapshotToDisk(snapshot: GeoAddressSnapshot) {
+    private fun <T> writeEncryptedJsonAtomic(
+        file: File,
+        serializer: kotlinx.serialization.KSerializer<T>,
+        value: T
+    ) {
         synchronized(fileLock) {
             runCatching {
-                lastSnapshotFile.writeText(
-                    json.encodeToString(GeoAddressSnapshot.serializer(), snapshot),
-                    Charsets.UTF_8
-                )
+                val plain = json.encodeToString(serializer, value)
+                val toWrite = sessionStorage?.encryptCachePayload(plain) ?: plain
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(toWrite, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(toWrite, Charsets.UTF_8)
+                    runCatching { tmp.delete() }
+                }
             }
         }
     }
 
+    private fun loadSnapshotFromDisk(): GeoAddressSnapshot? {
+        return readEncryptedJson(lastSnapshotFile, GeoAddressSnapshot.serializer()) { parsed ->
+            saveSnapshotToDisk(parsed)
+        }
+    }
+
+    private fun saveSnapshotToDisk(snapshot: GeoAddressSnapshot) {
+        writeEncryptedJsonAtomic(lastSnapshotFile, GeoAddressSnapshot.serializer(), snapshot)
+    }
+
     private fun loadBreadcrumbFromDisk(): GeoCandidate? {
-        synchronized(fileLock) {
-            if (!breadcrumbFile.exists()) return null
-            val raw = runCatching { breadcrumbFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
-            if (raw.isBlank()) return null
-            return runCatching { json.decodeFromString(GeoCandidate.serializer(), raw) }.getOrNull()
+        return readEncryptedJson(breadcrumbFile, GeoCandidate.serializer()) { parsed ->
+            if (GeoAntiSpoofSelector.isValidCoordinate(parsed.latitude, parsed.longitude)) {
+                saveBreadcrumb(parsed)
+            }
         }
     }
 
     private fun saveBreadcrumb(candidate: GeoCandidate) {
         if (!GeoAntiSpoofSelector.isValidCoordinate(candidate.latitude, candidate.longitude)) return
         lastVerifiedCandidate = candidate
-        synchronized(fileLock) {
-            runCatching {
-                breadcrumbFile.writeText(
-                    json.encodeToString(GeoCandidate.serializer(), candidate),
-                    Charsets.UTF_8
-                )
-            }
-        }
+        writeEncryptedJsonAtomic(breadcrumbFile, GeoCandidate.serializer(), candidate)
     }
 
     private companion object {

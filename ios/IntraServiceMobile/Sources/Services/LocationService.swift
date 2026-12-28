@@ -9,6 +9,63 @@ enum LocationAccessStatus: Equatable {
     case notDetermined
 }
 
+enum GeoFixRejectionReason: Equatable {
+    case invalidAccuracy
+    case invalidCoordinate
+    case staleLocation
+    case simulatedLocation
+}
+
+enum GeoLocationValidator {
+    static let maxLocationAgeSeconds: TimeInterval = 120
+    static let teleportMinDistanceMeters: Double = 2000.0
+    static let teleportMaxSpeedKmh: Double = 300.0
+
+    static func validateFix(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracy: Double,
+        timestamp: Date,
+        now: Date = Date(),
+        isSimulated: Bool
+    ) -> GeoFixRejectionReason? {
+        if horizontalAccuracy < 0 || !horizontalAccuracy.isFinite {
+            return .invalidAccuracy
+        }
+        if !latitude.isFinite || !longitude.isFinite ||
+            latitude < -90.0 || latitude > 90.0 ||
+            longitude < -180.0 || longitude > 180.0 ||
+            (abs(latitude) < 1e-6 && abs(longitude) < 1e-6) {
+            return .invalidCoordinate
+        }
+        if abs(timestamp.timeIntervalSince(now)) > maxLocationAgeSeconds {
+            return .staleLocation
+        }
+        if isSimulated {
+            return .simulatedLocation
+        }
+        return nil
+    }
+
+    static func isTeleportation(
+        from prevLat: Double,
+        prevLon: Double,
+        prevTimestampMs: Int64,
+        toLat: Double,
+        toLon: Double,
+        nowMs: Int64
+    ) -> Bool {
+        guard nowMs > prevTimestampMs else { return false }
+        let dtHours = Double(nowMs - prevTimestampMs) / 3_600_000.0
+        guard dtHours > 0.0005 && dtHours < 0.25 else { return false }
+        let prevLoc = CLLocation(latitude: prevLat, longitude: prevLon)
+        let curLoc = CLLocation(latitude: toLat, longitude: toLon)
+        let distMeters = curLoc.distance(from: prevLoc)
+        guard distMeters >= teleportMinDistanceMeters else { return false }
+        return (distMeters / 1000.0) / dtHours > teleportMaxSpeedKmh
+    }
+}
+
 @MainActor
 final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var accessStatus: LocationAccessStatus = .notDetermined
@@ -18,7 +75,21 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     private enum LocationServiceError: LocalizedError {
         case timeout
-        var errorDescription: String? { "Время ожидания GPS истекло (6 с)" }
+        case invalidFix(GeoFixRejectionReason)
+        var errorDescription: String? {
+            switch self {
+            case .timeout:
+                return "Время ожидания GPS истекло (6 с)"
+            case .invalidFix(.invalidAccuracy):
+                return "Получена некорректная точность GPS (< 0)"
+            case .invalidFix(.invalidCoordinate):
+                return "Получены некорректные координаты"
+            case .invalidFix(.staleLocation):
+                return "Устаревшие координаты GPS (> 120 с)"
+            case .invalidFix(.simulatedLocation):
+                return "Обнаружена программная имитация координат (GPS-спуфинг)"
+            }
+        }
     }
 
     private final class SingleLocationWaiter: Identifiable, @unchecked Sendable {
@@ -108,16 +179,36 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         latestSnapshot = OfflineStore.shared.loadLastGoodGeo()
+        applyAuthorizationStatus(manager.authorizationStatus, servicesEnabled: true)
         refreshAccessStatus()
     }
 
     func refreshAccessStatus() {
-        let servicesOn = CLLocationManager.locationServicesEnabled()
-        if !servicesOn {
+        let authStatus = manager.authorizationStatus
+        Task { [weak self] in
+            let servicesOn = await Task.detached(priority: .userInitiated) {
+                CLLocationManager.locationServicesEnabled()
+            }.value
+            await MainActor.run {
+                self?.applyAuthorizationStatus(authStatus, servicesEnabled: servicesOn)
+            }
+        }
+    }
+
+    func refreshAccessStatusAsync() async {
+        let authStatus = manager.authorizationStatus
+        let servicesOn = await Task.detached(priority: .userInitiated) {
+            CLLocationManager.locationServicesEnabled()
+        }.value
+        applyAuthorizationStatus(authStatus, servicesEnabled: servicesOn)
+    }
+
+    private func applyAuthorizationStatus(_ authStatus: CLAuthorizationStatus, servicesEnabled: Bool) {
+        if !servicesEnabled {
             accessStatus = .serviceDisabled
             return
         }
-        switch manager.authorizationStatus {
+        switch authStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             accessStatus = .ready
         case .denied, .restricted:
@@ -134,7 +225,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     func captureFreshSnapshot() async -> GeoAddressSnapshot? {
-        refreshAccessStatus()
+        await refreshAccessStatusAsync()
         if accessStatus == .notDetermined {
             requestAuthorization()
             return latestSnapshot
@@ -152,18 +243,34 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
         do {
             let loc = try await requestSingleLocation()
+            let isSimulated = (loc.sourceInformation?.isSimulatedBySoftware == true) ||
+                (loc.sourceInformation?.isProducedByAccessory == true)
+            if let rejection = GeoLocationValidator.validateFix(
+                latitude: loc.coordinate.latitude,
+                longitude: loc.coordinate.longitude,
+                horizontalAccuracy: loc.horizontalAccuracy,
+                timestamp: loc.timestamp,
+                now: Date(),
+                isSimulated: isSimulated
+            ) {
+                throw LocationServiceError.invalidFix(rejection)
+            }
+
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             var jammerSuspected = false
             var warningNote: String? = nil
 
-            if let prev = OfflineStore.shared.loadLastGoodGeo(), nowMs > prev.capturedAtEpochMs {
-                let prevLoc = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
-                let distMeters = loc.distance(from: prevLoc)
-                let dtHours = Double(nowMs - prev.capturedAtEpochMs) / 3_600_000.0
-                if dtHours > 0.0005 && dtHours < 0.25 && (distMeters / 1000.0) / dtHours > 300.0 && loc.horizontalAccuracy > 150 {
-                    jammerSuspected = true
-                    warningNote = "Зафиксирован резкий скачок координат (возможны помехи GPS)"
-                }
+            if let prev = OfflineStore.shared.loadLastGoodGeo(),
+               GeoLocationValidator.isTeleportation(
+                   from: prev.latitude,
+                   prevLon: prev.longitude,
+                   prevTimestampMs: prev.capturedAtEpochMs,
+                   toLat: loc.coordinate.latitude,
+                   toLon: loc.coordinate.longitude,
+                   nowMs: nowMs
+               ) {
+                jammerSuspected = true
+                warningNote = "Зафиксирован резкий скачок координат (возможны помехи GPS)"
             }
 
             let sourceLabel = loc.horizontalAccuracy <= 35
@@ -173,7 +280,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             var snapshot = GeoAddressSnapshot(
                 latitude: loc.coordinate.latitude,
                 longitude: loc.coordinate.longitude,
-                accuracyMeters: max(0, loc.horizontalAccuracy),
+                accuracyMeters: loc.horizontalAccuracy,
                 capturedAtEpochMs: nowMs,
                 capturedAtText: IntraDomainLogic.formatLocalDateTime(Date()),
                 sourceLabel: sourceLabel,
@@ -206,7 +313,11 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
                 var fallback = cached
                 fallback.sourceLabel = "Последняя точка до входа на объект"
                 fallback.jammerSuspected = true
-                fallback.warningNote = "Свежие координаты недоступны - использована сохранённая точка"
+                if case LocationServiceError.invalidFix(.simulatedLocation) = error {
+                    fallback.warningNote = "Обнаружена имитация координат - использована последняя подтверждённая точка"
+                } else {
+                    fallback.warningNote = "Свежие координаты недоступны - использована сохранённая точка"
+                }
                 latestSnapshot = fallback
                 return fallback
             }
@@ -276,7 +387,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
         // Skip Overpass when CLGeocoder already resolved both street and house number
         if snap.street.isEmpty || snap.houseNumber.isEmpty {
-            if let osm = await queryOverpassBuilding(lat: snap.latitude, lon: snap.longitude) {
+            if let osm = await Self.queryOverpassBuilding(lat: snap.latitude, lon: snap.longitude) {
                 if snap.houseNumber.isEmpty, let h = osm.houseNumber { snap.houseNumber = h }
                 if snap.street.isEmpty, let s = osm.street { snap.street = s }
                 if let ent = osm.entrance, !ent.isEmpty { snap.entrance = ent }
@@ -316,7 +427,53 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         return snap
     }
 
-    private func queryOverpassBuilding(lat: Double, lon: Double) async -> (houseNumber: String?, street: String?, entrance: String?)? {
+    nonisolated static func reverseGeocodeIfNeeded(_ input: GeoAddressSnapshot) async -> GeoAddressSnapshot {
+        if input.addressResolved && !input.fullAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return input
+        }
+        var snap = input
+        let geocoder = CLGeocoder()
+        let clLoc = CLLocation(latitude: snap.latitude, longitude: snap.longitude)
+        if let pm = (try? await geocoder.reverseGeocodeLocation(clLoc, preferredLocale: Locale(identifier: "ru_RU")))?.first {
+            snap.postalCode = pm.postalCode ?? ""
+            snap.region = pm.administrativeArea ?? ""
+            snap.district = pm.subAdministrativeArea ?? ""
+            snap.locality = pm.locality ?? ""
+            snap.suburb = pm.subLocality ?? ""
+            snap.street = pm.thoroughfare ?? ""
+            snap.houseNumber = pm.subThoroughfare ?? ""
+            snap.placeName = pm.name ?? ""
+            let parts = [snap.postalCode, snap.region, snap.district, snap.locality, snap.street, snap.houseNumber]
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !parts.isEmpty {
+                snap.fullAddress = parts.joined(separator: ", ")
+                snap.addressResolved = true
+                snap.geocoderProvider = "Apple CLGeocoder"
+            }
+        }
+        if snap.street.isEmpty || snap.houseNumber.isEmpty {
+            if let osm = await queryOverpassBuilding(lat: snap.latitude, lon: snap.longitude) {
+                if snap.houseNumber.isEmpty, let h = osm.houseNumber { snap.houseNumber = h }
+                if snap.street.isEmpty, let s = osm.street { snap.street = s }
+                if let ent = osm.entrance, !ent.isEmpty { snap.entrance = ent }
+                let rebuilt = [snap.postalCode, snap.region, snap.district, snap.locality, snap.street, snap.houseNumber]
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .joined(separator: ", ")
+                if !rebuilt.isEmpty {
+                    snap.fullAddress = rebuilt
+                    snap.addressResolved = true
+                }
+                if !snap.geocoderProvider.isEmpty {
+                    snap.geocoderProvider += " + Overpass"
+                } else {
+                    snap.geocoderProvider = "Overpass OSM"
+                }
+            }
+        }
+        return snap
+    }
+
+    private nonisolated static func queryOverpassBuilding(lat: Double, lon: Double) async -> (houseNumber: String?, street: String?, entrance: String?)? {
         guard let url = URL(string: "https://overpass-api.de/api/interpreter") else { return nil }
         let query = "[out:json][timeout:4];(way[\"addr:housenumber\"](around:75,\(lat),\(lon));node[\"entrance\"](around:55,\(lat),\(lon)););out tags center 5;"
         var req = URLRequest(url: url, timeoutInterval: 4.5)
@@ -355,7 +512,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let latest = locations.last else { return }
+        guard let latest = locations.last(where: { $0.horizontalAccuracy >= 0 }) ?? locations.last else { return }
         Task { @MainActor in
             let pending = locationWaiters
             locationWaiters.removeAll()

@@ -4,7 +4,24 @@ let tesseractWorkerPromise = null;
 let zxingModulePromise = null;
 let ocrIdleTimer = null;
 let _canvasFilterSupported = null;
-const OCR_IDLE_TIMEOUT_MS = 90 * 1000;
+const OCR_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
+
+const TESSERACT_CDN_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
+const ZXING_CDN_URL = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/esm/index.js';
+
+function resolveVendorUrl(key, fallbackUrl) {
+  try {
+    const override = typeof window !== 'undefined' && window.__INTRA_VENDOR_URLS__?.[key];
+    if (typeof override === 'string' && override.trim()) return override.trim();
+  } catch {
+    // Ignore
+  }
+  return fallbackUrl;
+}
+
+function yieldToEventLoop() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 function resetOcrIdleTimer() {
   if (ocrIdleTimer) clearTimeout(ocrIdleTimer);
@@ -64,8 +81,8 @@ async function getOcrWorker() {
     return tesseractWorkerPromise;
   }
   tesseractWorkerPromise = (async () => {
-    if (navigator.onLine === false) return null;
-    const mod = await import('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js');
+    const modUrl = resolveVendorUrl('tesseract', TESSERACT_CDN_URL);
+    const mod = await import(modUrl);
     const createWorker = mod.createWorker || mod.default?.createWorker;
     if (!createWorker) return null;
     const worker = await createWorker('rus+eng', 1, {
@@ -82,7 +99,8 @@ async function getOcrWorker() {
 
 export async function getZxingBrowser() {
   if (zxingModulePromise) return zxingModulePromise;
-  zxingModulePromise = import('https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm').catch(() => {
+  const modUrl = resolveVendorUrl('zxing', ZXING_CDN_URL);
+  zxingModulePromise = import(modUrl).catch(() => {
     zxingModulePromise = null;
     return null;
   });
@@ -105,9 +123,19 @@ function loadImageFromFileOrBlob(fileOrBlob) {
   });
 }
 
-function canvasToJpegBlob(canvas, quality = 0.84) {
-  return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
+export function canvasToJpegBlob(canvas, quality = 0.84) {
+  return new Promise((resolve, reject) => {
+    if (!canvas || typeof canvas.toBlob !== 'function') {
+      reject(new Error('Не удалось подготовить изображение (canvas недоступен)'));
+      return;
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('Не удалось сжать изображение в JPEG'));
+        return;
+      }
+      resolve(blob);
+    }, 'image/jpeg', quality);
   });
 }
 
@@ -130,7 +158,7 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
   const origCtx = origCanvas.getContext('2d');
   origCtx.drawImage(img, 0, 0, w, h);
 
-  // Color enhanced canvas (sequential encode + release)
+  // Color enhanced canvas (sequential encode + immediate release)
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = w;
   colorCanvas.height = h;
@@ -145,6 +173,7 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
   const colorBlob = await canvasToJpegBlob(colorCanvas, 0.84);
   colorCanvas.width = 0;
   colorCanvas.height = 0;
+  await yieldToEventLoop();
 
   // B&W Scan illumination-flattened canvas
   const bwCanvas = document.createElement('canvas');
@@ -180,22 +209,30 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
 
   const whiteClip = 220;
   const blackKnee = 135;
+  const rowStride = w * 4;
 
-  for (let i = 0; i < px.length; i += 4) {
-    const luma = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-    const bgLuma = Math.max(40, 0.299 * bgPx[i] + 0.587 * bgPx[i + 1] + 0.114 * bgPx[i + 2]);
-    let norm = Math.min(255, (luma / bgLuma) * 238);
-    if (norm >= whiteClip) {
-      norm = 255;
-    } else if (norm < blackKnee) {
-      norm = Math.max(0, (norm / blackKnee) * 110);
-    } else {
-      norm = 110 + ((norm - blackKnee) / (whiteClip - blackKnee)) * 145;
+  for (let y = 0; y < h; y += 1) {
+    const rowStart = y * rowStride;
+    const rowEnd = rowStart + rowStride;
+    for (let i = rowStart; i < rowEnd; i += 4) {
+      const luma = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      const bgLuma = Math.max(40, 0.299 * bgPx[i] + 0.587 * bgPx[i + 1] + 0.114 * bgPx[i + 2]);
+      let norm = Math.min(255, (luma / bgLuma) * 238);
+      if (norm >= whiteClip) {
+        norm = 255;
+      } else if (norm < blackKnee) {
+        norm = Math.max(0, (norm / blackKnee) * 110);
+      } else {
+        norm = 110 + ((norm - blackKnee) / (whiteClip - blackKnee)) * 145;
+      }
+      const v = Math.round(Math.max(0, Math.min(255, norm)));
+      px[i] = v;
+      px[i + 1] = v;
+      px[i + 2] = v;
     }
-    const v = Math.round(Math.max(0, Math.min(255, norm)));
-    px[i] = v;
-    px[i + 1] = v;
-    px[i + 2] = v;
+    if (y > 0 && y % 160 === 0) {
+      await yieldToEventLoop();
+    }
   }
   bwCtx.putImageData(srcData, 0, 0);
   const bwBlob = await canvasToJpegBlob(bwCanvas, 0.84);
@@ -219,7 +256,7 @@ export async function processCapturedDocument(fileOrBlob, maxDim = 1600) {
 
 export async function runAvrOcrAnalysis(blob) {
   const worker = await getOcrWorker();
-  if (!worker) return { counter: null, serial: null, normalizedBoxes: [], lines: [], offline: true };
+  if (!worker) return { counter: null, counterBox: null, serial: null, normalizedBoxes: [], lines: [], offline: true };
   try {
     let imgW = 0;
     let imgH = 0;
@@ -258,10 +295,38 @@ export async function runAvrOcrAnalysis(blob) {
     const lines = clusteredLines.length > 0 ? clusteredLines : rawLines;
     const counter = extractCounterFromLines(lines) || extractCounterFromLines(rawLines);
     const serial = extractSerialFromLines(lines) || extractSerialFromLines(rawLines);
-    return { counter, serial, normalizedBoxes, lines, offline: false };
+
+    let counterBox = null;
+    if (counter?.value) {
+      const matched = normalizedBoxes.find((b) => b.text.includes(counter.value));
+      if (matched) {
+        counterBox = { x: matched.x, y: matched.y, w: matched.w, h: matched.h };
+      }
+    }
+    return { counter, counterBox, serial, normalizedBoxes, lines, offline: false };
   } catch {
-    return { counter: null, serial: null, normalizedBoxes: [], lines: [], offline: false };
+    return { counter: null, counterBox: null, serial: null, normalizedBoxes: [], lines: [], offline: false };
   }
+}
+
+export function extractFallbackCropCounter(text) {
+  const cleaned = String(text || '')
+    .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{4}[./-]\d{1,2}[./-]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
+  const digitsMatches = [...cleaned.matchAll(/\b(\d{1,3}(?:[\s.]\d{3})+|\d{1,9})\b/g)];
+  if (digitsMatches.length === 0) return null;
+  const nums = digitsMatches
+    .map((m) => m[1].replace(/\D+/g, ''))
+    .filter((d) => {
+      if (d.length < 1 || d.length > 9) return false;
+      const n = Number(d);
+      // Filter obvious standalone calendar years 1990..2035 when no keyword is present
+      if (d.length === 4 && n >= 1990 && n <= 2035) return false;
+      return true;
+    });
+  if (nums.length === 0) return null;
+  return nums.sort((a, b) => Number(b) - Number(a))[0];
 }
 
 export async function recognizeCounterInCropRect(blob, normRect) {
@@ -305,16 +370,7 @@ export async function recognizeCounterInCropRect(blob, normRect) {
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const structured = extractCounterFromLines(lines);
     if (structured) return structured.value;
-    const digitsMatches = [...text.matchAll(/\b(\d{1,3}(?:[\s.]\d{3})+|\d{1,9})\b/g)];
-    if (digitsMatches.length > 0) {
-      const nums = digitsMatches
-        .map((m) => m[1].replace(/\D+/g, ''))
-        .filter((d) => d.length >= 1 && d.length <= 9);
-      if (nums.length > 0) {
-        return nums.sort((a, b) => Number(b) - Number(a))[0];
-      }
-    }
-    return null;
+    return extractFallbackCropCounter(text);
   } catch {
     return null;
   }

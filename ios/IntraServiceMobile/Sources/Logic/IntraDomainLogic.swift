@@ -291,13 +291,47 @@ enum IntraDomainLogic {
 
     static func isVpnBlockedHttpResponse(statusCode: Int, contentType: String?, vpnActive: Bool) -> Bool {
         guard vpnActive else { return false }
-        if [451, 502, 503, 504].contains(statusCode) || (520...526).contains(statusCode) {
+        if statusCode == 451 || (520...526).contains(statusCode) {
             return true
         }
         if statusCode == 403, let ct = contentType?.lowercased(), ct.contains("text/html") {
             return true
         }
         return false
+    }
+
+    static func isDetailAtTargetStatus(
+        detailStatusId: Int?,
+        detailStatusName: String,
+        targetStatusId: Int,
+        targetStatusName: String?
+    ) -> Bool {
+        if detailStatusId == targetStatusId { return true }
+        if let targetName = targetStatusName?.trimmingCharacters(in: .whitespacesAndNewlines), !targetName.isEmpty {
+            return normalizeStatusName(detailStatusName) == normalizeStatusName(targetName)
+        }
+        return false
+    }
+
+    static func isRepairedStatusTarget(
+        newStatusId: Int?,
+        repairedStatusId: Int?,
+        targetStatusName: String?
+    ) -> Bool {
+        guard let newStatusId else { return false }
+        if let repairedStatusId {
+            return newStatusId == repairedStatusId
+        }
+        guard let targetName = targetStatusName?.trimmingCharacters(in: .whitespacesAndNewlines), !targetName.isEmpty else {
+            return false
+        }
+        return targetName.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword)
+    }
+
+    static func computeOutboxBackoffMs(attemptCount: Int) -> Int64 {
+        let clamped = max(1, min(attemptCount, 5))
+        let seconds = min(300, 20 * (1 << (clamped - 1)))
+        return Int64(seconds) * 1000
     }
 
     static func buildBasicAuthHeader(login: String, password: String) -> String {

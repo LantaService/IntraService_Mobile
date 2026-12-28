@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
@@ -68,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +87,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,7 +101,9 @@ import com.lantaservice.intra.data.model.TicketItem
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.network.IntraConnectionManager
 import com.lantaservice.intra.data.storage.PendingOutboxEntry
+import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.update.UpdateUiState
+import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraHeaderBanner
 import com.lantaservice.intra.ui.components.intraHeaderInsetsPadding
 import com.lantaservice.intra.ui.components.PriorityDotAndLabel
@@ -114,6 +121,8 @@ fun TaskListScreen(
     hasAvailableUpdate: Boolean = false,
     updateState: UpdateUiState = UpdateUiState.Idle,
     notificationsEnabled: Boolean = true,
+    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    onThemeModeChange: (String) -> Unit = {},
     onEnableNotifications: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -127,7 +136,16 @@ fun TaskListScreen(
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
     val listStatesByTab = remember { mutableMapOf<TicketTab, LazyListState>() }
+
+    if (showAboutDialog) {
+        AboutAndPrivacyDialog(
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            onDismiss = { showAboutDialog = false }
+        )
+    }
 
     // Automatic 1-minute refresh while app is in foreground
     LaunchedEffect(lifecycleOwner) {
@@ -240,8 +258,8 @@ fun TaskListScreen(
                         }
                     }
 
-                    val btnSize = 34.dp
-                    val iconSize = 18.dp
+                    val btnSize = 48.dp
+                    val iconSize = 19.dp
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -278,32 +296,39 @@ fun TaskListScreen(
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = Color.White.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                    modifier = Modifier.clickable(onClick = onSwitchToManager)
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable(onClick = onSwitchToManager),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Map,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "Менеджер",
-                                            color = Color.White,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Map,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Менеджер",
+                                                color = Color.White,
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -335,31 +360,38 @@ fun TaskListScreen(
                                 }
                             }
                             if (canSwitchToManager) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                    modifier = Modifier.clickable(onClick = onSwitchToManager)
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onSwitchToManager),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Map,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = "Менеджер",
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Map,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "Менеджер",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -379,6 +411,20 @@ fun TaskListScreen(
                                     modifier = Modifier.size(iconSize)
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = { showAboutDialog = true },
+                            modifier = Modifier.size(btnSize),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                Icons.Rounded.Info,
+                                contentDescription = "О приложении, ПДн и тема",
+                                modifier = Modifier.size(iconSize)
+                            )
                         }
                         IconButton(
                             onClick = {
@@ -926,7 +972,7 @@ private fun CompactSearchField(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val height = if (compact) 36.dp else 40.dp
+    val height = 48.dp
 
     Surface(
         modifier = modifier.height(height),
@@ -980,13 +1026,15 @@ private fun CompactSearchField(
                 Spacer(modifier = Modifier.width(6.dp))
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Очистить",
                         tint = IntraColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1112,7 +1160,11 @@ private fun TabSegmentItem(
 
     Surface(
         modifier = modifier
-            .height(if (compact) 34.dp else 40.dp)
+            .heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$label: $count"
+            }
             .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
@@ -1121,14 +1173,14 @@ private fun TabSegmentItem(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = if (compact) 4.dp else 6.dp),
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 tint = iconColor,
                 modifier = Modifier.size(if (compact) 16.dp else 18.dp)
             )

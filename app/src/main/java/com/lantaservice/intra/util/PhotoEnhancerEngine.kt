@@ -59,14 +59,13 @@ object PhotoEnhancerEngine {
                 yRaw[idx] = argbLuma(pixels[idx])
             }
             val bwPlane = enhanceDocumentScanBwPlane(yRaw, w, h)
-            val bwPixels = IntArray(n)
             for (idx in 0 until n) {
                 val g = bwPlane[idx]
-                bwPixels[idx] = (0xFF shl 24) or (g shl 16) or (g shl 8) or g
+                pixels[idx] = (0xFF shl 24) or (g shl 16) or (g shl 8) or g
             }
             val score = computeSharpnessScore(bwPlane, w, h)
             val outBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            outBitmap.setPixels(bwPixels, 0, w, 0, 0, w, h)
+            outBitmap.setPixels(pixels, 0, w, 0, 0, w, h)
             return@withContext EnhancedPhotoResult(
                 bitmap = outBitmap,
                 sharpnessScore = score,
@@ -167,11 +166,10 @@ object PhotoEnhancerEngine {
         // Tile-based local contrast (CLAHE-lite) with bilinear interpolation
         val yContrast = applyTileClaheLite(yIn, width, height, contrastBlend)
 
-        // Multi-scale separable box blurs on contrast-enhanced luminance
+        // Multi-scale separable box blurs on contrast-enhanced luminance (reuse yContrast buffer in-place)
         val blur1 = separableBoxBlur(yContrast, width, height, radius = 1)
         val blur2 = separableBoxBlur(yContrast, width, height, radius = 2)
 
-        val out = IntArray(n)
         for (i in 0 until n) {
             val base = yContrast[i]
             val b1 = blur1[i]
@@ -187,9 +185,9 @@ object PhotoEnhancerEngine {
                 val boost = (combinedDetail * sharpenAmount).roundToInt().coerceIn(-55, 55)
                 base + boost
             }
-            out[i] = newVal.coerceIn(0, 255)
+            yContrast[i] = newVal.coerceIn(0, 255)
         }
-        return out
+        return yContrast
     }
 
     /**
@@ -286,19 +284,18 @@ object PhotoEnhancerEngine {
             }
         }
 
-        // Light edge sharpening on the B&W scan plane for razor-sharp letters
+        // Light edge sharpening on the B&W scan plane for razor-sharp letters (reuse normalized buffer in-place)
         val blur = separableBoxBlur(normalized, width, height, radius = 1)
-        val out = IntArray(n)
         for (i in 0 until n) {
             val v = normalized[i]
             val d = v - blur[i]
-            out[i] = if (v >= 252 && abs(d) <= 4) {
+            normalized[i] = if (v >= 252 && abs(d) <= 4) {
                 255
             } else {
                 (v + (d * 0.55f).roundToInt()).coerceIn(0, 255)
             }
         }
-        return out
+        return normalized
     }
 
     /**

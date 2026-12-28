@@ -446,15 +446,25 @@ object DocumentOcrLayoutEngine {
     ): LearnedFieldMatch? {
         if (boxes.isEmpty() || templates.isEmpty()) return null
 
-        // Pass 1: Anchor-label matching across any position on the page
+        // Pass 1: Anchor-label matching across any position on the page (supports Latin-OCR Cyrillic confusables)
         for (tpl in templates) {
             val anchor = tpl.anchorLabel.trim().lowercase()
             if (anchor.length < 2) continue
-            val anchorBox = boxes.firstOrNull { it.text.lowercase().contains(anchor) } ?: continue
+            val anchorSkel = AvrCounterParser.normalizeCyrillicHeaderSkeleton(anchor)
+            val anchorBox = boxes.firstOrNull { box ->
+                val low = box.text.lowercase()
+                low.contains(anchor) ||
+                    AvrCounterParser.normalizeCyrillicHeaderSkeleton(low).contains(anchorSkel)
+            } ?: continue
 
             // Check inline tail inside anchor box
-            val idx = anchorBox.text.lowercase().indexOf(anchor)
-            val tail = anchorBox.text.substring((idx + anchor.length).coerceAtMost(anchorBox.text.length))
+            val boxLow = anchorBox.text.lowercase()
+            val idx = boxLow.indexOf(anchor).takeIf { it >= 0 }
+                ?: AvrCounterParser.normalizeCyrillicHeaderSkeleton(boxLow).indexOf(anchorSkel)
+            val matchLen = if (boxLow.indexOf(anchor) >= 0) anchor.length else anchorSkel.length
+            val tail = if (idx >= 0) {
+                anchorBox.text.substring((idx + matchLen).coerceAtMost(anchorBox.text.length))
+            } else ""
             val inlineVal = if (isSerial) extractSerialCandidateFromText(tail) else extractCounterCandidateFromText(tail)
             if (inlineVal != null) {
                 return LearnedFieldMatch(
@@ -535,7 +545,13 @@ object DocumentOcrLayoutEngine {
 
     private fun extractStackedCounter(boxes: List<NormalizedOcrBox>, headerRegex: Regex): LearnedFieldMatch? {
         for (hdr in boxes) {
-            if (!headerRegex.containsMatchIn(hdr.text.trim())) continue
+            val raw = hdr.text.trim()
+            val norm = AvrCounterParser.normalizeCyrillicOcrConfusables(raw)
+            val headerNorm = AvrCounterParser.normalizeCyrillicHeaderSkeleton(raw)
+            if (!headerRegex.containsMatchIn(raw) &&
+                !headerRegex.containsMatchIn(norm) &&
+                !headerRegex.containsMatchIn(headerNorm)
+            ) continue
             val below = findBelowNeighborValue(boxes, hdr, isSerial = false)
             if (below != null) {
                 return LearnedFieldMatch(
@@ -552,7 +568,13 @@ object DocumentOcrLayoutEngine {
 
     private fun extractStackedSerial(boxes: List<NormalizedOcrBox>): LearnedFieldMatch? {
         for (hdr in boxes) {
-            if (!stackedSerialHeaderRegex.containsMatchIn(hdr.text.trim())) continue
+            val raw = hdr.text.trim()
+            val norm = AvrCounterParser.normalizeCyrillicOcrConfusables(raw)
+            val headerNorm = AvrCounterParser.normalizeCyrillicHeaderSkeleton(raw)
+            if (!stackedSerialHeaderRegex.containsMatchIn(raw) &&
+                !stackedSerialHeaderRegex.containsMatchIn(norm) &&
+                !stackedSerialHeaderRegex.containsMatchIn(headerNorm)
+            ) continue
             val right = findRightNeighborValue(boxes, hdr, isSerial = true)
             if (right != null) {
                 return LearnedFieldMatch(

@@ -125,7 +125,7 @@ object GeoAntiSpoofSelector {
 
     private const val EARTH_RADIUS_METERS = 6_371_000.0
     private const val MAX_DIVERGENCE_METERS = 1500.0
-    private const val MAX_NETWORK_ACCURACY_FOR_CHECK = 500f
+    private const val MAX_NETWORK_ACCURACY_FOR_CHECK = 150f
     private const val MAX_PLAUSIBLE_SPEED_MPS = 83.3 // 300 km/h
     private const val TELEPORT_MIN_DISTANCE_METERS = 2000.0
     private const val TELEPORT_MAX_WINDOW_MS = 15L * 60L * 1000L
@@ -163,7 +163,9 @@ object GeoAntiSpoofSelector {
     ): SelectedGeoResult? {
         val validLive = candidates.filter { isValidCoordinate(it.latitude, it.longitude) }
         val nonMockLive = validLive.filter { !it.isMock }
-        val pool = if (nonMockLive.isNotEmpty()) nonMockLive else validLive
+        val mockDetected = validLive.any { it.isMock }
+        // Never use mock-location candidates as clean GNSS/Network fixes
+        val pool = nonMockLive
 
         val gps = pickBestForProvider(pool, "gps")
         val fused = pickBestForProvider(pool, "fused")
@@ -234,8 +236,12 @@ object GeoAntiSpoofSelector {
             return SelectedGeoResult(
                 candidate = exifCandidate,
                 source = GeoSource.EXIF_PHOTO,
-                jammerSuspected = gpsTeleported,
-                warningNote = "Координаты извлечены из метаданных фотографии"
+                jammerSuspected = gpsTeleported || mockDetected,
+                warningNote = if (mockDetected) {
+                    "Обнаружена фиктивная геолокация (Mock Location) - координаты извлечены из метаданных фотографии"
+                } else {
+                    "Координаты извлечены из метаданных фотографии"
+                }
             )
         }
 
@@ -251,26 +257,34 @@ object GeoAntiSpoofSelector {
                     candidate = lastVerified,
                     source = GeoSource.PRE_ENTRY_CACHE,
                     jammerSuspected = true,
-                    warningNote = "На объекте нет сигнала навигации (глушилка или экранирование) - использована последняя подтвержденная точка до входа от $stamp"
+                    warningNote = if (mockDetected) {
+                        "Обнаружена фиктивная геолокация (Mock Location) - использована последняя подтвержденная точка от $stamp"
+                    } else {
+                        "На объекте нет сигнала навигации (глушилка или экранирование) - использована последняя подтвержденная точка до входа от $stamp"
+                    }
                 )
             } else {
                 SelectedGeoResult(
                     candidate = lastVerified,
                     source = GeoSource.PASSIVE_LAST_KNOWN,
-                    jammerSuspected = gpsTeleported,
-                    warningNote = "Сигнал навигации недоступен - использована последняя известная точка от $stamp"
+                    jammerSuspected = gpsTeleported || mockDetected,
+                    warningNote = if (mockDetected) {
+                        "Обнаружена фиктивная геолокация (Mock Location) - использована последняя известная точка от $stamp"
+                    } else {
+                        "Сигнал навигации недоступен - использована последняя известная точка от $stamp"
+                    }
                 )
             }
         }
 
-        // Last resort: return whatever non-zero passive candidate was present even if flagged
+        // Last resort: return whatever real (non-mock) passive candidate was present; reject mock-only fixes
         val fallbackAny = pool.minByOrNull { it.accuracyMeters }
         if (fallbackAny != null) {
             return SelectedGeoResult(
                 candidate = fallbackAny,
                 source = if (gpsTeleported || fusedTeleported) GeoSource.NETWORK_ANTI_JAMMER else GeoSource.PASSIVE_LAST_KNOWN,
-                jammerSuspected = gpsTeleported || fusedTeleported,
-                warningNote = if (gpsTeleported || fusedTeleported) {
+                jammerSuspected = gpsTeleported || fusedTeleported || mockDetected,
+                warningNote = if (gpsTeleported || fusedTeleported || mockDetected) {
                     "Возможны помехи GPS - рекомендуется перепроверить адрес"
                 } else null
             )

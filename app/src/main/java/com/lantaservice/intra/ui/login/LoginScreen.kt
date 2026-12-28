@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Https
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MyLocation
@@ -89,13 +90,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.R
 import com.lantaservice.intra.data.network.IntraConnectionManager
+import com.lantaservice.intra.data.storage.SecureSessionStorage
+import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraWaveBackground
+import com.lantaservice.intra.ui.components.PrivacyConsentRow
 import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.util.LocationAccessStatus
 
 @Composable
 fun LoginScreen(
     viewModel: LoginViewModel,
+    sessionStorage: SecureSessionStorage? = null,
+    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    onThemeModeChange: (String) -> Unit = {},
     locationStatus: LocationAccessStatus,
     forcedLogoutNotice: String? = null,
     onDismissForcedLogoutNotice: () -> Unit = {},
@@ -107,6 +114,18 @@ fun LoginScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var passwordVisible by remember { mutableStateOf(false) }
+    var privacyAccepted by remember {
+        mutableStateOf(sessionStorage?.isPrivacyPolicyAccepted() ?: false)
+    }
+    var showPrivacyAndAboutDialog by remember { mutableStateOf(false) }
+
+    if (showPrivacyAndAboutDialog) {
+        AboutAndPrivacyDialog(
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            onDismiss = { showPrivacyAndAboutDialog = false }
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.syncSavedCredentialsIfNeeded()
@@ -277,9 +296,21 @@ fun LoginScreen(
                         keyboardActions = KeyboardActions(
                             onDone = {
                                 focusManager.clearFocus()
-                                viewModel.submit(locationStatus)
+                                if (privacyAccepted) {
+                                    viewModel.submit(locationStatus)
+                                }
                             }
                         )
+                    )
+
+                    PrivacyConsentRow(
+                        accepted = privacyAccepted,
+                        enabled = !state.isLoading,
+                        onAcceptedChange = { accepted ->
+                            privacyAccepted = accepted
+                            sessionStorage?.setPrivacyPolicyAccepted(accepted)
+                        },
+                        onOpenPolicyDialog = { showPrivacyAndAboutDialog = true }
                     )
 
                     Row(
@@ -491,9 +522,10 @@ fun LoginScreen(
                     Button(
                         onClick = {
                             focusManager.clearFocus()
+                            sessionStorage?.setPrivacyPolicyAccepted(true)
                             viewModel.submit(locationStatus)
                         },
-                        enabled = !state.isLoading && (locationStatus == LocationAccessStatus.READY || state.portalBaseUrl.isNotBlank()),
+                        enabled = !state.isLoading && privacyAccepted && (locationStatus == LocationAccessStatus.READY || state.portalBaseUrl.isNotBlank()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -622,6 +654,30 @@ fun LoginScreen(
                             }
                         }
                     )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.clickable { showPrivacyAndAboutDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "О приложении и ПДн",
+                            tint = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "О приложении / ПДн",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
 
                 Surface(

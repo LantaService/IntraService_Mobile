@@ -4,7 +4,7 @@ enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let defaultPortalBaseURL = "https://intraservice-mobile.lantaservice.ru"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let fallbackAppVersion = "2.14.0"
+    static let fallbackAppVersion = "2.15.0"
     static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? fallbackAppVersion
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
@@ -314,6 +314,12 @@ struct UserSession: Codable, Equatable {
 
     var shouldOpenManagerPortal: Bool {
         return isManagerRole && workspaceMode.lowercased() != "engineer"
+    }
+
+    var managerPortalIdentity: String {
+        let cleanLogin = login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanRole = role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "manager_\(userId)_\(cleanLogin)_\(cleanRole)_\(portalToken ?? "")"
     }
 }
 
@@ -895,6 +901,7 @@ struct PendingOutboxEntry: Codable, Identifiable, Equatable {
     let recordedAtText: String
     var attemptCount: Int
     var lastError: String?
+    var nextRetryAtMs: Int64
     let photos: [PendingOutboxPhotoRef]
     let noAccess: Bool
     let customFields: [String: String]
@@ -919,6 +926,7 @@ struct PendingOutboxEntry: Codable, Identifiable, Equatable {
         recordedAtText: String,
         attemptCount: Int,
         lastError: String?,
+        nextRetryAtMs: Int64 = 0,
         photos: [PendingOutboxPhotoRef],
         noAccess: Bool = false,
         customFields: [String: String] = [:],
@@ -942,6 +950,7 @@ struct PendingOutboxEntry: Codable, Identifiable, Equatable {
         self.recordedAtText = recordedAtText
         self.attemptCount = attemptCount
         self.lastError = lastError
+        self.nextRetryAtMs = nextRetryAtMs
         self.photos = photos
         self.noAccess = noAccess
         self.customFields = customFields
@@ -968,6 +977,7 @@ struct PendingOutboxEntry: Codable, Identifiable, Equatable {
         recordedAtText = try c.decode(String.self, forKey: .recordedAtText)
         attemptCount = try c.decode(Int.self, forKey: .attemptCount)
         lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        nextRetryAtMs = try c.decodeIfPresent(Int64.self, forKey: .nextRetryAtMs) ?? 0
         photos = try c.decode([PendingOutboxPhotoRef].self, forKey: .photos)
         noAccess = try c.decodeIfPresent(Bool.self, forKey: .noAccess) ?? false
         customFields = try c.decodeIfPresent([String: String].self, forKey: .customFields) ?? [:]

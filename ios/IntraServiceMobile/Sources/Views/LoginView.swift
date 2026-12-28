@@ -18,6 +18,7 @@ struct LoginView: View {
     @State private var lastVersionTapTime: Date = .distantPast
     @State private var showVpsSheet: Bool = false
     @State private var vpsStatusMsg: String?
+    @State private var showPrivacySheet: Bool = false
 
     var body: some View {
         ScrollView {
@@ -69,9 +70,10 @@ struct LoginView: View {
                             TextField("ivanov или ivanov@lantaservice.com", text: $login)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .accessibilityIdentifier("login_username_field")
                         }
                         .padding(.horizontal, 12)
-                        .frame(height: 46)
+                        .frame(minHeight: 46)
                         .background(IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(IntraColors.subtleBorder))
@@ -86,8 +88,10 @@ struct LoginView: View {
                                 .foregroundColor(IntraColors.textTertiary)
                             if showPassword {
                                 TextField("Введите пароль", text: $password)
+                                    .accessibilityIdentifier("login_password_field")
                             } else {
                                 SecureField("Введите пароль", text: $password)
+                                    .accessibilityIdentifier("login_password_field")
                             }
                             Button {
                                 showPassword.toggle()
@@ -95,9 +99,10 @@ struct LoginView: View {
                                 Image(systemName: showPassword ? "eye.slash" : "eye")
                                     .foregroundColor(IntraColors.textSecondary)
                             }
+                            .accessibilityLabel(showPassword ? "Скрыть пароль" : "Показать пароль")
                         }
                         .padding(.horizontal, 12)
-                        .frame(height: 46)
+                        .frame(minHeight: 46)
                         .background(IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(IntraColors.subtleBorder))
@@ -113,9 +118,7 @@ struct LoginView: View {
                                  ? "Геолокация на телефоне отключена"
                                  : "Требуется доступ к геолокации")
                                 .font(.subheadline.weight(.bold))
-                            Text(portalBaseUrl.isEmpty
-                                 ? "Авторизация заблокирована до включения геолокации."
-                                 : "Для выездных инженеров нужна геолокация. Менеджеры могут войти без GPS.")
+                            Text("Без геолокации вход выполняется в режиме просмотра заявок. Для отправки ремонта или перевода в СПВ потребуется включить GPS.")
                                 .font(.caption)
                             Button {
                                 if locationService.accessStatus == .notDetermined {
@@ -175,11 +178,27 @@ struct LoginView: View {
                                 .font(.headline)
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 50)
+                        .frame(minHeight: 50)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(IntraColors.brandPrimary)
-                    .disabled((locationService.accessStatus != .ready && portalBaseUrl.isEmpty) || isLoading)
+                    .disabled(isLoading)
+                    .accessibilityIdentifier("login_submit_button")
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Входя в систему, вы подтверждаете ознакомление с условиями обработки корпоративных данных, геолокации и фотодокументов (152-ФЗ).")
+                            .font(.caption2)
+                            .foregroundColor(IntraColors.textSecondary)
+                        Button {
+                            showPrivacySheet = true
+                        } label: {
+                            Label("Политика конфиденциальности и сведения", systemImage: "hand.raised.fill")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(IntraColors.brandPrimary)
+                        .accessibilityIdentifier("login_privacy_button")
+                    }
                 }
                 .intraCard(cornerRadius: 24)
 
@@ -264,13 +283,18 @@ struct LoginView: View {
                 }
             }
         }
+        .sheet(isPresented: $showPrivacySheet) {
+            PrivacyAndAboutSheet(repository: repository)
+        }
         .onChange(of: locationService.accessStatus) { status in
             if status == .ready {
                 errorMessage = nil
             }
         }
+        .task {
+            await locationService.refreshAccessStatusAsync()
+        }
         .onAppear {
-            locationService.refreshAccessStatus()
             portalBaseUrl = repository.getPortalBaseUrl()
             telemetryKey = repository.getTelemetryKey()
             if let creds = KeychainStorage.loadRememberedCreds(), creds.rememberMe {

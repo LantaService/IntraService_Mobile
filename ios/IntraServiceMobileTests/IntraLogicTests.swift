@@ -129,7 +129,11 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(IntraDomainLogic.findBestRepairedTarget(in: enriched)?.id, 21)
 
         XCTAssertTrue(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 403, contentType: "text/html", vpnActive: true))
-        XCTAssertTrue(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 502, contentType: nil, vpnActive: true))
+        XCTAssertTrue(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 451, contentType: nil, vpnActive: true))
+        XCTAssertTrue(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 522, contentType: nil, vpnActive: true))
+        XCTAssertFalse(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 502, contentType: nil, vpnActive: true))
+        XCTAssertFalse(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 503, contentType: nil, vpnActive: true))
+        XCTAssertFalse(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 504, contentType: nil, vpnActive: true))
         XCTAssertFalse(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 403, contentType: "application/json", vpnActive: true))
         XCTAssertFalse(IntraDomainLogic.isVpnBlockedHttpResponse(statusCode: 502, contentType: nil, vpnActive: false))
     }
@@ -972,7 +976,237 @@ final class IntraLogicTests: XCTestCase {
     }
 
     func testIntraConfigAppVersionFallback() {
-        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.14.0")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.15.0")
         XCTAssertFalse(IntraConfig.appVersion.isEmpty)
+    }
+
+    func testFormUrlEncodeEncodesAllReservedCharacters() {
+        let raw = "a+b&c=d/e?f#g%h i"
+        let encoded = IntraApiClient.formUrlEncode(raw)
+        XCTAssertEqual(encoded, "a%2Bb%26c%3Dd%2Fe%3Ff%23g%25h%20i")
+        let pass = "P@ss+w0rd&1=2/3"
+        let passEnc = IntraApiClient.formUrlEncode(pass)
+        XCTAssertFalse(passEnc.contains("+"))
+        XCTAssertFalse(passEnc.contains("&"))
+        XCTAssertFalse(passEnc.contains("="))
+        XCTAssertFalse(passEnc.contains("/"))
+    }
+
+    func testGeoLocationValidatorRejectsNegativeAccuracySimulatedAndStaleFixes() {
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        XCTAssertEqual(
+            GeoLocationValidator.validateFix(
+                latitude: 55.75, longitude: 37.61, horizontalAccuracy: -1,
+                timestamp: now, now: now, isSimulated: false
+            ),
+            .invalidAccuracy
+        )
+        XCTAssertEqual(
+            GeoLocationValidator.validateFix(
+                latitude: 55.75, longitude: 37.61, horizontalAccuracy: 12,
+                timestamp: now, now: now, isSimulated: true
+            ),
+            .simulatedLocation
+        )
+        XCTAssertEqual(
+            GeoLocationValidator.validateFix(
+                latitude: 55.75, longitude: 37.61, horizontalAccuracy: 12,
+                timestamp: now.addingTimeInterval(-125), now: now, isSimulated: false
+            ),
+            .staleLocation
+        )
+        XCTAssertNil(
+            GeoLocationValidator.validateFix(
+                latitude: 55.75, longitude: 37.61, horizontalAccuracy: 15,
+                timestamp: now.addingTimeInterval(-10), now: now, isSimulated: false
+            )
+        )
+        let prevMs = Int64(now.timeIntervalSince1970 * 1000) - 60_000
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        XCTAssertTrue(
+            GeoLocationValidator.isTeleportation(
+                from: 55.7558, prevLon: 37.6173, prevTimestampMs: prevMs,
+                toLat: 55.8200, toLon: 37.6173, nowMs: nowMs
+            )
+        )
+    }
+
+    func testAvrCounterParserHandlesNfdCyrillicSlicing() {
+        // Decomposed NFD characters: е + U+0308 (ё) and и + U+0306 (й)
+        let nfdLine = "Всего напечатано е\u{0308}кранов и\u{0306} счетчик = 45678"
+        let res = AvrCounterParser.extractCounterFromLines([nfdLine])
+        XCTAssertEqual(res.value, "45678")
+    }
+
+    func testSpvVsRepairedIsAtTargetAndOfflineTracking() {
+        XCTAssertFalse(
+            IntraDomainLogic.isDetailAtTargetStatus(
+                detailStatusId: 21,
+                detailStatusName: "Починил",
+                targetStatusId: 99,
+                targetStatusName: "Сервис печати восстановлен"
+            )
+        )
+        XCTAssertTrue(
+            IntraDomainLogic.isDetailAtTargetStatus(
+                detailStatusId: 99,
+                detailStatusName: "Сервис печати восстановлен",
+                targetStatusId: 99,
+                targetStatusName: "Сервис печати восстановлен"
+            )
+        )
+        XCTAssertFalse(
+            IntraDomainLogic.isRepairedStatusTarget(
+                newStatusId: 99,
+                repairedStatusId: 21,
+                targetStatusName: "Сервис печати восстановлен"
+            )
+        )
+        XCTAssertTrue(
+            IntraDomainLogic.isRepairedStatusTarget(
+                newStatusId: 21,
+                repairedStatusId: 21,
+                targetStatusName: "Починил"
+            )
+        )
+    }
+
+    func testOfflineStorePerUserIdScopingAndOrphanedPhotoCleanup() throws {
+        XCTAssertEqual(OfflineStore.outboxFolderName(userId: 10, taskId: 500), "u_10_task_500")
+        XCTAssertEqual(OfflineStore.outboxFolderName(userId: 20, taskId: 500), "u_20_task_500")
+
+        let u1Url = OfflineStore.shared.outboxPhotoURL(userId: 10, taskId: 500, fileName: "a.jpg")
+        let u2Url = OfflineStore.shared.outboxPhotoURL(userId: 20, taskId: 500, fileName: "a.jpg")
+        XCTAssertNotEqual(u1Url, u2Url)
+        XCTAssertTrue(u1Url.path.contains("u_10_task_500"))
+        XCTAssertTrue(u2Url.path.contains("u_20_task_500"))
+
+        let tmp1 = OfflineStore.shared.tempUploadsDir.appendingPathComponent("test_orphan_1.jpg")
+        let tmp2 = OfflineStore.shared.tempUploadsDir.appendingPathComponent("test_orphan_2.jpg")
+        try Data([1, 2, 3]).write(to: tmp1)
+        try Data([4, 5, 6]).write(to: tmp2)
+        defer {
+            OfflineStore.shared.removeOutboxEntry(userId: 9991, taskId: 8881)
+            OfflineStore.shared.removeTempUploadFile(at: tmp1)
+            OfflineStore.shared.removeTempUploadFile(at: tmp2)
+        }
+
+        let entry1 = PendingOutboxEntry(
+            taskId: 8881, userId: 9991, taskTitle: "T", newStatusId: nil, repairedStatusName: "Починил",
+            ticketSnapshot: nil, userComment: "", counterValue: "", serialNumber: "", photoCounts: [:],
+            geoSnapshot: nil, recordedAtEpochMs: 1, recordedAtText: "01.01.2026 10:00",
+            attemptCount: 1, lastError: nil,
+            photos: [PendingOutboxPhotoRef(id: "1", fileName: "p1.jpg", nameWithoutExt: "p1", documentType: .avr)]
+        )
+        _ = OfflineStore.shared.stageAndSaveOutboxEntry(entry1, sourcePhotoURLs: [tmp1])
+        let staged1 = OfflineStore.shared.outboxPhotoURL(userId: 9991, taskId: 8881, fileName: "p1.jpg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged1.path))
+
+        let entry2 = PendingOutboxEntry(
+            taskId: 8881, userId: 9991, taskTitle: "T", newStatusId: nil, repairedStatusName: "Починил",
+            ticketSnapshot: nil, userComment: "", counterValue: "", serialNumber: "", photoCounts: [:],
+            geoSnapshot: nil, recordedAtEpochMs: 2, recordedAtText: "01.01.2026 10:01",
+            attemptCount: 1, lastError: nil,
+            photos: [PendingOutboxPhotoRef(id: "2", fileName: "p2.jpg", nameWithoutExt: "p2", documentType: .avr)]
+        )
+        _ = OfflineStore.shared.stageAndSaveOutboxEntry(entry2, sourcePhotoURLs: [tmp2])
+        let staged2 = OfflineStore.shared.outboxPhotoURL(userId: 9991, taskId: 8881, fileName: "p2.jpg")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged1.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged2.path))
+    }
+
+    func testEquipmentScannerExplicitSerialWithRegulatoryAndAdjacentLines() {
+        let regulatoryRes = EquipmentScanParser.extractLabeledSerialFromOcrLines([
+            "Regulatory Model Number: BOISB-1801-00",
+            "IMDA Standards DB104921 S/N: CNG9D4V0G3"
+        ])
+        XCTAssertEqual(regulatoryRes?.serialNumber, "CNG9D4V0G3")
+
+        let pairedRes = EquipmentScanParser.extractLabeledSerialFromOcrLines([
+            "Серийный номер продукта",
+            "VNC3B65037"
+        ])
+        XCTAssertEqual(pairedRes?.serialNumber, "VNC3B65037")
+    }
+
+    func testPrinterModelCatalogNormalization() {
+        XCTAssertEqual(
+            PrinterModelCatalog.normalizePrinterModel("hewlett-packard  LaserJet M404dn s/n CNG9D4V0G3"),
+            "HP LaserJet M404dn"
+        )
+        XCTAssertEqual(
+            PrinterModelCatalog.normalizePrinterModel("katyusha M247"),
+            "Катюша M247"
+        )
+        let keys = PrinterModelCatalog.extractBrandAndModelKey("Konica Minolta bizhub C250i")
+        XCTAssertEqual(keys.brandKey, "konica minolta")
+        XCTAssertTrue(keys.modelKey.contains("bizhubc250i"))
+    }
+
+    func testEngineerGlobalSearchExcludesManagerTabs() {
+        func mkItem(_ id: Int, _ name: String) -> TicketItem {
+            TicketItem(
+                id: id, name: name, descriptionPreview: "", statusId: 1, statusName: "В работе",
+                priorityId: nil, priorityName: "", serviceName: "", creatorName: "",
+                createdText: "", changedText: "", changedRaw: "", deadlineText: "",
+                isOverdue: false, attachmentCount: 0, hasHadRepairedStatus: false, isLifetimeChecked: true
+            )
+        }
+        let buckets: [TicketTab: [TicketItem]] = [
+            .inWork: [mkItem(1, "Alpha принтер")],
+            .completed: [mkItem(2, "Alpha МФУ")],
+            .requiresDocument: [],
+            .observer: [mkItem(3, "Alpha наблюдатель")],
+            .closed: [mkItem(4, "Alpha закрытая")],
+            .rejected: [mkItem(5, "Alpha отклонена")]
+        ]
+        let engSearch = IntraCustomFieldsLogic.computeUnifiedBucketsAndSearch(
+            buckets: buckets,
+            selectedTab: .inWork,
+            searchQuery: "alpha",
+            searchScopedToTab: false,
+            allowedTabs: [.inWork, .completed, .requiresDocument]
+        )
+        XCTAssertEqual(engSearch.totalSearchMatches, 2)
+        XCTAssertEqual(engSearch.visible.map(\.id), [1, 2])
+        XCTAssertEqual(engSearch.counts[.observer], 0)
+        XCTAssertEqual(engSearch.counts[.closed], 0)
+        XCTAssertEqual(engSearch.counts[.rejected], 0)
+    }
+
+    func testManualCropLearningBackoffAndSanitizedSession() {
+        let crop = NormalizedCounterRect(left: 0.2, top: 0.3, right: 0.5, bottom: 0.4)
+        let learned = DocumentOcrLayoutEngine.buildLearningItemsOnSave(
+            snapshots: [],
+            finalBwCounter: "98765",
+            finalColorCounter: "",
+            finalSerial: "",
+            manualCropRect: crop,
+            manualCropDocType: .avr
+        )
+        XCTAssertEqual(learned.count, 1)
+        XCTAssertEqual(learned[0].source, "crop")
+        XCTAssertEqual(learned[0].docType, "AVR")
+        XCTAssertEqual(learned[0].bbox, crop)
+
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 1), 20_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 2), 40_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 5), 300_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 8), 300_000)
+
+        let session = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "eng",
+            password: "secret",
+            authCookieHeader: nil,
+            userId: 1,
+            displayName: "Engineer",
+            email: nil,
+            phone: nil,
+            position: nil,
+            roleType: nil
+        )
+        XCTAssertNil(KeychainStorage.sanitizedSessionForDisk(session, persistPassword: false))
+        XCTAssertNotNil(KeychainStorage.sanitizedSessionForDisk(session, persistPassword: true))
     }
 }

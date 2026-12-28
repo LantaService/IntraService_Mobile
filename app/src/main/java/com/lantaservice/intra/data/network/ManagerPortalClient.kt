@@ -31,6 +31,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.ConnectionSpec
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -44,14 +45,22 @@ import java.util.concurrent.TimeUnit
 
 class ManagerPortalClient(
     private val json: Json,
-    resilientDns: Dns? = null
+    resilientDns: Dns? = null,
+    baseOkHttpClient: OkHttpClient? = null
 ) {
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = (baseOkHttpClient?.newBuilder() ?: OkHttpClient.Builder())
         .apply {
             if (resilientDns != null) {
                 dns(resilientDns)
             }
         }
+        .connectionSpecs(
+            listOf(
+                IntraConnectionManager.COMPACT_IIS_TLS_1_2,
+                ConnectionSpec.MODERN_TLS,
+                ConnectionSpec.COMPATIBLE_TLS
+            )
+        )
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -461,11 +470,13 @@ class ManagerPortalClient(
         val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         if (base.isEmpty() || login.isBlank()) return@withContext
         runCatching {
+            val nowMs = System.currentTimeMillis()
             val body = buildJsonObject {
                 put("login", login.trim().take(120))
                 put("fio", fio.trim().take(160))
                 put("platform", "android")
                 put("appVersion", BuildConfig.VERSION_NAME)
+                put("timestampMs", nowMs)
                 put("tickets", buildJsonArray {
                     buckets.forEach { (key, list) ->
                         list.take(50).forEach { t ->
@@ -473,11 +484,11 @@ class ManagerPortalClient(
                                 put("id", t.id)
                                 put("name", t.name.take(180))
                                 put("statusName", t.statusName.take(80))
-                                put("serviceName", t.serviceName)
+                                put("serviceName", t.serviceName.take(100))
                                 put("bucket", key)
                                 put("deadlineText", t.deadlineText.take(40))
                                 put("isOverdue", t.isOverdue)
-                                put("address", DateAndTextFormatter.extractTicketAddress(t.name, t.descriptionPreview))
+                                put("address", DateAndTextFormatter.extractTicketAddress(t.name, t.descriptionPreview).take(200))
                             })
                         }
                     }

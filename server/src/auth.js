@@ -13,19 +13,43 @@ export function timingSafeStrEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function parseScryptParts(storedPassword) {
+  const parts = String(storedPassword || '').split('$');
+  if (parts.length !== 3) return null;
+  const [, salt, expectedHex] = parts;
+  if (!expectedHex || expectedHex.length === 0 || expectedHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(expectedHex)) {
+    return null;
+  }
+  return { salt, expectedHex, keyLen: expectedHex.length / 2 };
+}
+
 export function verifyPassword(plainInput, storedPassword) {
   const input = String(plainInput || '');
   const expected = String(storedPassword || '');
   if (!input || !expected) return false;
   if (expected.startsWith('scrypt$')) {
-    const parts = expected.split('$');
-    if (parts.length !== 3) return false;
-    const [, salt, expectedHex] = parts;
-    if (!expectedHex || expectedHex.length === 0 || expectedHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(expectedHex)) {
-      return false;
-    }
-    const derivedHex = crypto.scryptSync(input, salt, expectedHex.length / 2).toString('hex');
-    return timingSafeStrEqual(derivedHex, expectedHex);
+    const parsed = parseScryptParts(expected);
+    if (!parsed) return false;
+    const derivedHex = crypto.scryptSync(input, parsed.salt, parsed.keyLen).toString('hex');
+    return timingSafeStrEqual(derivedHex, parsed.expectedHex);
+  }
+  return timingSafeStrEqual(input, expected);
+}
+
+export async function verifyPasswordAsync(plainInput, storedPassword) {
+  const input = String(plainInput || '');
+  const expected = String(storedPassword || '');
+  if (!input || !expected) return false;
+  if (expected.startsWith('scrypt$')) {
+    const parsed = parseScryptParts(expected);
+    if (!parsed) return false;
+    const derived = await new Promise((resolve, reject) => {
+      crypto.scrypt(input, parsed.salt, parsed.keyLen, (err, key) => {
+        if (err) reject(err);
+        else resolve(key);
+      });
+    });
+    return timingSafeStrEqual(derived.toString('hex'), parsed.expectedHex);
   }
   return timingSafeStrEqual(input, expected);
 }
@@ -171,13 +195,13 @@ export function findConfiguredRoleEntry(login, authCfg) {
   return null;
 }
 
-export function authenticatePortalUser(username, password, authCfg) {
+export async function authenticatePortalUser(username, password, authCfg) {
   const cleanUser = String(username || '').trim();
   const cleanPass = String(password || '');
   if (!cleanUser || !cleanPass) return null;
 
   if (authCfg.adminPassword && timingSafeStrEqual(cleanUser.toLowerCase(), authCfg.adminUsername.toLowerCase())) {
-    if (verifyPassword(cleanPass, authCfg.adminPassword)) {
+    if (await verifyPasswordAsync(cleanPass, authCfg.adminPassword)) {
       return {
         username: authCfg.adminUsername,
         displayName: authCfg.adminDisplayName || 'Администратор',
@@ -196,7 +220,7 @@ export function authenticatePortalUser(username, password, authCfg) {
       .filter(Boolean);
     const matched = candidates.some((c) => timingSafeStrEqual(cleanUser.toLowerCase(), c.toLowerCase()));
     if (matched) {
-      if (verifyPassword(cleanPass, m.password)) {
+      if (await verifyPasswordAsync(cleanPass, m.password)) {
         const canonical = String(m.username || m.intraLogin || cleanUser).trim();
         return {
           username: canonical,
@@ -237,7 +261,7 @@ function verifySingleIntraCandidate(candidateLogin, cleanPass, base) {
         Accept: 'application/json',
         Connection: 'close'
       },
-      timeout: 15000
+      timeout: 6000
     };
     if (isHttps) {
       reqOpts.minVersion = 'TLSv1.2';
@@ -311,6 +335,10 @@ export async function verifyIntraServiceCredentials(login, password, upstreamUrl
   return lastResult;
 }
 
+export function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token || ''), 'utf8').digest('hex');
+}
+
 export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {
   const payloadObj = {
     u: user.username,
@@ -318,6 +346,7 @@ export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {
     r: user.role,
     i: Boolean(user.hasIntraSession),
     c: user.role === 'admin' || user.role === 'manager',
+    jti: crypto.randomBytes(12).toString('hex'),
     exp: Date.now() + ttlMs
   };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
@@ -325,10 +354,15 @@ export function signSessionCookie(user, secret, ttlMs = SESSION_TTL_MS) {
   return `${payloadB64}.${sig}`;
 }
 
-export function verifySessionCookie(token, secret) {
+export function verifySessionCookie(token, secret, revokedTokens = null) {
   const raw = String(token || '').trim();
   const dotIdx = raw.indexOf('.');
   if (dotIdx <= 0) return null;
+  if (revokedTokens && revokedTokens instanceof Map) {
+    const tokenHash = hashSessionToken(raw);
+    const revokedExp = revokedTokens.get(tokenHash);
+    if (revokedExp && revokedExp > Date.now()) return null;
+  }
   const payloadB64 = raw.slice(0, dotIdx);
   const sig = raw.slice(dotIdx + 1);
   const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
@@ -341,12 +375,15 @@ export function verifySessionCookie(token, secret) {
       displayName: parsed.d || parsed.u,
       role: parsed.r,
       hasIntraSession: Boolean(parsed.i),
-      canSwitchToEngineer: parsed.r === 'admin' || parsed.r === 'manager'
+      canSwitchToEngineer: parsed.r === 'admin' || parsed.r === 'manager',
+      exp: Number(parsed.exp)
     };
   } catch {
     return null;
   }
 }
+
+export const verifySessionToken = verifySessionCookie;
 
 export function extractBearerToken(headerValue) {
   const raw = String(headerValue || '').trim();

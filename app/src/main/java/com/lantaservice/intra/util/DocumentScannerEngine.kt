@@ -1025,8 +1025,10 @@ object DocumentGeometry {
         isRightSide: Boolean
     ): Float? {
         val yStart = (topY + max(5f, (height - topY) * 0.08f)).roundToInt().coerceIn(0, height - 1)
-        val ys = ArrayList<Float>(height)
-        val xs = ArrayList<Float>(height)
+        val cap = max(1, height - yStart)
+        val ys = FloatArray(cap)
+        val xs = FloatArray(cap)
+        var count = 0
         for (y in yStart until (height - 1)) {
             val row = y * width
             var foundX = -1
@@ -1049,11 +1051,12 @@ object DocumentGeometry {
                 if (foundX < 0) continue
                 if (foundX <= 1) break
             }
-            ys += y.toFloat()
-            xs += foundX.toFloat()
+            ys[count] = y.toFloat()
+            xs[count] = foundX.toFloat()
+            count++
         }
 
-        val usable = if (ys.size > 14) ys.size - 2 else ys.size
+        val usable = if (count > 14) count - 2 else count
         if (usable < 10) return null
         val ySpan = ys[usable - 1] - ys[0]
         if (ySpan < max(14f, height * 0.07f)) return null
@@ -1146,7 +1149,8 @@ object DocumentGeometry {
             uSteps: Int,
             vSteps: Int
         ): Float {
-            val samples = ArrayList<Int>(uSteps * vSteps)
+            val samples = IntArray(uSteps * vSteps)
+            var count = 0
             for (vi in 0 until vSteps) {
                 val tv = if (vSteps > 1) vi.toFloat() / (vSteps - 1).toFloat() else 0.5f
                 val v = vStart + (vEnd - vStart) * tv
@@ -1154,19 +1158,19 @@ object DocumentGeometry {
                     val tu = if (uSteps > 1) ui.toFloat() / (uSteps - 1).toFloat() else 0.5f
                     val u = uStart + (uEnd - uStart) * tu
                     val lum = sampleQuadLuma(u, v) ?: continue
-                    samples += lum
+                    samples[count++] = lum
                 }
             }
-            if (samples.size < 10) return 0f
-            val sorted = samples.sorted()
-            val stripMedian = sorted[sorted.size / 2]
+            if (count < 10) return 0f
+            java.util.Arrays.sort(samples, 0, count)
+            val stripMedian = samples[count / 2]
             if (stripMedian < 65) return 0f
             val threshold = stripMedian - 32
             var dark = 0
-            for (lum in samples) {
-                if (lum < threshold) dark++
+            for (i in 0 until count) {
+                if (samples[i] < threshold) dark++
             }
-            return dark.toFloat() / samples.size.toFloat()
+            return dark.toFloat() / count.toFloat()
         }
 
         return EdgeInkProfile(
@@ -1441,10 +1445,7 @@ object DocumentScannerEngine {
         if (text == null) return emptyList()
         return text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
             val box = line.boundingBox ?: return@mapNotNull null
-            var alnum = 0
-            for (ch in line.text) {
-                if (ch.isLetterOrDigit()) alnum++
-            }
+            val alnum = countAlnumString(line.text)
             if (alnum == 0) return@mapNotNull null
             TextLineOrientation(
                 angleDeg = line.angle,
@@ -1463,9 +1464,10 @@ object DocumentScannerEngine {
         val h = bitmap.height
         if (w < 8 || h < 8) return android.graphics.Color.rgb(236, 236, 236)
 
-        val rVals = ArrayList<Int>(100)
-        val gVals = ArrayList<Int>(100)
-        val bVals = ArrayList<Int>(100)
+        val rVals = IntArray(100)
+        val gVals = IntArray(100)
+        val bVals = IntArray(100)
+        var count = 0
         for (vi in 0..9) {
             val v = 0.14f + vi * 0.08f
             for (ui in 0..9) {
@@ -1492,15 +1494,18 @@ object DocumentScannerEngine {
                 val b = c and 0xFF
                 val luma = (77 * r + 150 * g + 29 * b) ushr 8
                 if (luma >= 90) {
-                    rVals += r
-                    gVals += g
-                    bVals += b
+                    rVals[count] = r
+                    gVals[count] = g
+                    bVals[count] = b
+                    count++
                 }
             }
         }
-        if (rVals.isEmpty()) return android.graphics.Color.rgb(236, 236, 236)
-        rVals.sort(); gVals.sort(); bVals.sort()
-        val mid = rVals.size / 2
+        if (count == 0) return android.graphics.Color.rgb(236, 236, 236)
+        java.util.Arrays.sort(rVals, 0, count)
+        java.util.Arrays.sort(gVals, 0, count)
+        java.util.Arrays.sort(bVals, 0, count)
+        val mid = count / 2
         return android.graphics.Color.rgb(rVals[mid], gVals[mid], bVals[mid])
     }
 
@@ -1534,24 +1539,27 @@ object DocumentScannerEngine {
     ) {
         val sampleY0 = (visibleHeight - 16).coerceIn(0, visibleHeight - 1)
         val sampleY1 = (visibleHeight - 3).coerceIn(sampleY0 + 1, visibleHeight)
-        val rVals = ArrayList<Int>(128)
-        val gVals = ArrayList<Int>(128)
-        val bVals = ArrayList<Int>(128)
         val xStart = (width * 0.06f).roundToInt().coerceIn(0, width - 1)
         val xEnd = (width * 0.94f).roundToInt().coerceIn(xStart + 1, width)
         val step = max(1, (xEnd - xStart) / 48)
+        val maxSamples = ((sampleY1 - sampleY0) * ((xEnd - xStart) / step + 2)).coerceAtLeast(16)
+        val rVals = IntArray(maxSamples)
+        val gVals = IntArray(maxSamples)
+        val bVals = IntArray(maxSamples)
+        var count = 0
 
         for (y in sampleY0 until sampleY1) {
             var x = xStart
-            while (x < xEnd) {
+            while (x < xEnd && count < maxSamples) {
                 val c = bitmap.getPixel(x, y)
                 val r = (c ushr 16) and 0xFF
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
                 if ((77 * r + 150 * g + 29 * b) ushr 8 >= 80) {
-                    rVals += r
-                    gVals += g
-                    bVals += b
+                    rVals[count] = r
+                    gVals[count] = g
+                    bVals[count] = b
+                    count++
                 }
                 x += step
             }
@@ -1559,11 +1567,14 @@ object DocumentScannerEngine {
         val baseR: Int
         val baseG: Int
         val baseB: Int
-        if (rVals.isNotEmpty()) {
-            rVals.sort(); gVals.sort(); bVals.sort()
-            baseR = rVals[rVals.size / 2]
-            baseG = gVals[gVals.size / 2]
-            baseB = bVals[bVals.size / 2]
+        if (count > 0) {
+            java.util.Arrays.sort(rVals, 0, count)
+            java.util.Arrays.sort(gVals, 0, count)
+            java.util.Arrays.sort(bVals, 0, count)
+            val mid = count / 2
+            baseR = rVals[mid]
+            baseG = gVals[mid]
+            baseB = bVals[mid]
         } else {
             baseR = 232; baseG = 232; baseB = 232
         }
@@ -1589,8 +1600,14 @@ object DocumentScannerEngine {
 
     private fun countAlnum(text: Text?): Int {
         if (text == null) return 0
+        return countAlnumString(text.text)
+    }
+
+    internal fun countAlnumString(raw: String): Int {
+        if (raw.isEmpty()) return 0
+        val normalized = AvrCounterParser.normalizeCyrillicOcrConfusables(raw)
         var count = 0
-        for (ch in text.text) {
+        for (ch in normalized) {
             if (ch.isLetterOrDigit()) count++
         }
         return count

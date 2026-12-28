@@ -99,6 +99,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 /**
@@ -119,6 +121,7 @@ fun EquipmentScannerScreen(
     val haptics = LocalHapticFeedback.current
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     var zoom2x by remember { mutableStateOf(false) }
@@ -128,6 +131,9 @@ fun EquipmentScannerScreen(
     var liveBarcodeValues by remember { mutableStateOf<List<String>>(emptyList()) }
     var detectedResult by remember { mutableStateOf<EquipmentScanResult?>(null) }
     var editSerial by remember { mutableStateOf("") }
+    val hasDetectedAtomic = remember { AtomicBoolean(false) }
+    val lastBarcodeCheckMsAtomic = remember { AtomicLong(0L) }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
 
     val expectedEquipment = remember(ticketText) {
         EquipmentScanParser.extractExpectedFromTicket(ticketText)
@@ -146,6 +152,7 @@ fun EquipmentScannerScreen(
     }
 
     fun applyDetectedResult(result: EquipmentScanResult) {
+        hasDetectedAtomic.set(true)
         detectedResult = result
         editSerial = result.serialNumber
         ocrHintMessage = null
@@ -205,6 +212,10 @@ fun EquipmentScannerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            runCatching { cameraProviderRef?.unbindAll() }
+            cameraProviderRef = null
+            cameraRef = null
+            imageCaptureRef = null
             analysisExecutor.shutdown()
             runCatching { barcodeScanner.close() }
             runCatching { textRecognizer.close() }
@@ -244,6 +255,7 @@ fun EquipmentScannerScreen(
                         providerFuture.addListener({
                             runCatching {
                                 val provider = providerFuture.get()
+                                cameraProviderRef = provider
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = pv.surfaceProvider
                                 }
@@ -254,15 +266,18 @@ fun EquipmentScannerScreen(
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                     .apply {
-                                        var lastBarcodeCheckMs = 0L
                                         setAnalyzer(analysisExecutor) { imageProxy: ImageProxy ->
                                             val now = System.currentTimeMillis()
                                             val mediaImg = imageProxy.image
-                                            if (mediaImg == null || detectedResult != null || now - lastBarcodeCheckMs < 240L) {
+                                            val prevCheck = lastBarcodeCheckMsAtomic.get()
+                                            if (mediaImg == null ||
+                                                hasDetectedAtomic.get() ||
+                                                now - prevCheck < 240L
+                                            ) {
                                                 imageProxy.close()
                                                 return@setAnalyzer
                                             }
-                                            lastBarcodeCheckMs = now
+                                            lastBarcodeCheckMsAtomic.set(now)
                                             val inputImg = InputImage.fromMediaImage(
                                                 mediaImg,
                                                 imageProxy.imageInfo.rotationDegrees
@@ -280,17 +295,20 @@ fun EquipmentScannerScreen(
                                                         .sortedBy { if (it.format in oneDFormats) 0 else 1 }
                                                         .mapNotNull { it.rawValue?.trim() }
                                                         .filter { it.isNotEmpty() }
-                                                    if (vals.isNotEmpty()) {
-                                                        liveBarcodeValues = vals
+                                                    if (vals.isNotEmpty() && !hasDetectedAtomic.get()) {
                                                         val parsed = EquipmentScanParser.parse(
                                                             barcodeValues = vals,
                                                             ocrLines = emptyList(),
                                                             ticketText = ticketText
                                                         )
-                                                        if (parsed != null && detectedResult == null) {
-                                                            applyDetectedResult(parsed)
-                                                        } else if (parsed == null && detectedResult == null) {
-                                                            EquipmentScanParser.findRejectedBarcodeLabel(vals)?.let { skipped ->
+                                                        val skipped = if (parsed == null) {
+                                                            EquipmentScanParser.findRejectedBarcodeLabel(vals)
+                                                        } else null
+                                                        mainExecutor.execute {
+                                                            liveBarcodeValues = vals
+                                                            if (parsed != null && detectedResult == null) {
+                                                                applyDetectedResult(parsed)
+                                                            } else if (skipped != null && detectedResult == null) {
                                                                 ocrHintMessage = "Пропущен служебный код ($skipped) - наведите на S/N или нажмите «Считать текст шильдика (OCR)»"
                                                             }
                                                         }
@@ -622,6 +640,7 @@ fun EquipmentScannerScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                hasDetectedAtomic.set(false)
                                 detectedResult = null
                                 liveBarcodeValues = emptyList()
                                 editSerial = ""

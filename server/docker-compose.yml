@@ -22,13 +22,25 @@ services:
     container_name: intraservice-nginx
     restart: unless-stopped
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ../pwa:/usr/share/nginx/html/pwa:ro
       - ./public:/usr/share/nginx/html/portal:ro
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${NGINX_CONF_PATH:-./nginx/nginx.conf}:/etc/nginx/conf.d/default.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: intraservice-certbot
+    restart: unless-stopped
+    profiles:
+      - ssl-renew
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt
+      - /var/www/certbot:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done;'"

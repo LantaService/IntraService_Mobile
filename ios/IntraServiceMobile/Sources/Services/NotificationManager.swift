@@ -75,6 +75,15 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         }
     }
 
+    func clearAllUserNotificationState() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("intra_notif_") {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     func processTicketsAndSchedule(userId: Int, tickets: [TicketItem]) async {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()

@@ -2,6 +2,7 @@ package com.lantaservice.intra.util
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import com.lantaservice.intra.data.network.IntraConnectionManager
 import com.lantaservice.intra.data.network.IntraResilientDns
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -221,7 +223,11 @@ object PrinterModelCatalog {
         }
     }
 
-    fun refreshCatalogInBackgroundAsync(context: Context, resilientDns: IntraResilientDns) {
+    fun refreshCatalogInBackgroundAsync(
+        context: Context,
+        resilientDns: IntraResilientDns,
+        baseOkHttpClient: OkHttpClient? = null
+    ) {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastSync = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
@@ -230,8 +236,17 @@ object PrinterModelCatalog {
         scope.launch {
             runCatching {
                 ensureLoaded(appCtx)
-                val client = baseHttpClient.newBuilder()
+                val client = (baseOkHttpClient ?: baseHttpClient).newBuilder()
                     .dns(resilientDns)
+                    .connectionSpecs(
+                        listOf(
+                            IntraConnectionManager.COMPACT_IIS_TLS_1_2,
+                            ConnectionSpec.MODERN_TLS,
+                            ConnectionSpec.COMPATIBLE_TLS
+                        )
+                    )
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
                     .build()
                 val req = Request.Builder()
                     .url(REMOTE_CATALOG_URL)

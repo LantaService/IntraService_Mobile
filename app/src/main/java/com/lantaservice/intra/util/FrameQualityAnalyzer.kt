@@ -52,6 +52,7 @@ class FrameQualityAnalyzer(
     private var prevSample: ByteArray? = null
     private var consecutiveSteadyFrames = 0
     private var consecutiveSharpFrames = 0
+    private val scratch = AnalysisScratch()
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -61,18 +62,21 @@ class FrameQualityAnalyzer(
 
             val yPlane = image.planes.firstOrNull() ?: return
             val buffer = yPlane.buffer
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
+            val needed = buffer.remaining()
+            val bytes = scratch.ensureLumaBytes(needed)
+            buffer.get(bytes, 0, needed)
 
             // Fast downsampled rotation-corrected Y plane for live A4 sheet contour detection (~112px max)
             val rotDeg = image.imageInfo.rotationDegrees
             val (orientedW, orientedH, smallLuma) = extractOrientedSmallLuma(
                 luma = bytes,
+                lumaLen = needed,
                 srcW = image.width,
                 srcH = image.height,
                 rowStride = yPlane.rowStride,
                 rotationDegrees = rotDeg,
-                maxDim = 112
+                maxDim = 112,
+                scratch = scratch
             )
             val liveQuad = DocumentGeometry.detectPaperQuadFromLuma(smallLuma, orientedW, orientedH)
             val paperCoreRoi = liveQuad?.let {
@@ -85,7 +89,9 @@ class FrameQualityAnalyzer(
                 height = image.height,
                 rowStride = yPlane.rowStride,
                 prevSample = prevSample,
-                paperRoiNormalized = paperCoreRoi
+                paperRoiNormalized = paperCoreRoi,
+                lumaLimit = needed,
+                scratch = scratch
             )
             prevSample = nextSample
 
@@ -185,11 +191,13 @@ class FrameQualityAnalyzer(
 
     private fun extractOrientedSmallLuma(
         luma: ByteArray,
+        lumaLen: Int,
         srcW: Int,
         srcH: Int,
         rowStride: Int,
         rotationDegrees: Int,
-        maxDim: Int
+        maxDim: Int,
+        scratch: AnalysisScratch
     ): Triple<Int, Int, ByteArray> {
         val normRot = ((rotationDegrees % 360) + 360) % 360
         val swap = normRot == 90 || normRot == 270
@@ -198,7 +206,7 @@ class FrameQualityAnalyzer(
         val scale = min(1f, maxDim.toFloat() / max(1, max(targetRawW, targetRawH)).toFloat())
         val outW = (targetRawW * scale).toInt().coerceAtLeast(24)
         val outH = (targetRawH * scale).toInt().coerceAtLeast(24)
-        val out = ByteArray(outW * outH)
+        val out = scratch.ensureSmallLuma(outW * outH)
 
         for (oy in 0 until outH) {
             val ny = oy.toFloat() / outH.toFloat()
@@ -213,10 +221,59 @@ class FrameQualityAnalyzer(
                 val sx = (sxNorm * srcW).toInt().coerceIn(0, srcW - 1)
                 val sy = (syNorm * srcH).toInt().coerceIn(0, srcH - 1)
                 val idx = sy * rowStride + sx
-                out[oy * outW + ox] = if (idx < luma.size) luma[idx] else 0
+                out[oy * outW + ox] = if (idx < lumaLen) luma[idx] else 0
             }
         }
         return Triple(outW, outH, out)
+    }
+
+    class AnalysisScratch {
+        private var lumaBytes = ByteArray(0)
+        private var smallLuma = ByteArray(0)
+        var roiSamples = IntArray(1024)
+        var ratios = FloatArray(2048)
+        var rawGrid = FloatArray(0)
+        var smoothGrid = FloatArray(0)
+        var sampleA = ByteArray(SAMPLE_W * SAMPLE_H)
+        var sampleB = ByteArray(SAMPLE_W * SAMPLE_H)
+        private var useSampleA = true
+
+        fun ensureLumaBytes(size: Int): ByteArray {
+            if (lumaBytes.size < size) lumaBytes = ByteArray(size)
+            return lumaBytes
+        }
+
+        fun ensureSmallLuma(size: Int): ByteArray {
+            if (smallLuma.size != size) smallLuma = ByteArray(size)
+            return smallLuma
+        }
+
+        fun ensureGridBuffers(size: Int) {
+            if (rawGrid.size < size) rawGrid = FloatArray(size)
+            if (smoothGrid.size < size) smoothGrid = FloatArray(size)
+        }
+
+        fun ensureRoiCapacity(needed: Int): IntArray {
+            if (needed >= roiSamples.size) {
+                roiSamples = roiSamples.copyOf(roiSamples.size * 2)
+            }
+            return roiSamples
+        }
+
+        fun ensureRatiosCapacity(needed: Int): FloatArray {
+            if (needed >= ratios.size) {
+                ratios = ratios.copyOf(ratios.size * 2)
+            }
+            return ratios
+        }
+
+        fun nextSampleBuffer(prevSample: ByteArray?): ByteArray {
+            val chosen = if (prevSample === sampleA) sampleB else if (prevSample === sampleB) sampleA else {
+                useSampleA = !useSampleA
+                if (useSampleA) sampleA else sampleB
+            }
+            return chosen
+        }
     }
 
     companion object {
@@ -230,21 +287,27 @@ class FrameQualityAnalyzer(
             height: Int,
             rowStride: Int = width,
             prevSample: ByteArray? = null,
-            paperRoiNormalized: NormalizedRect? = null
+            paperRoiNormalized: NormalizedRect? = null,
+            lumaLimit: Int = luma.size,
+            scratch: AnalysisScratch? = null
         ): Pair<FrameQualityMetrics, ByteArray> {
-            val emptySample = ByteArray(SAMPLE_W * SAMPLE_H)
-            if (width < 16 || height < 16 || luma.isEmpty()) {
-                return FrameQualityMetrics() to emptySample
+            val buf = scratch ?: AnalysisScratch()
+            val currentSample = buf.nextSampleBuffer(prevSample)
+            val safeLumaLen = min(luma.size, lumaLimit)
+            if (width < 16 || height < 16 || safeLumaLen == 0) {
+                currentSample.fill(0)
+                return FrameQualityMetrics() to currentSample
             }
 
-            // 1. Lighting & glare evaluation over whole frame and interior paper/document ROI
+            // 1. Lighting & glare evaluation over whole frame and interior paper/document ROI (zero boxed collections)
             val lumaStep = max(2, min(width, height) / 60)
             var sumLuma = 0L
             var brightCount = 0L
             var totalCount = 0L
             var centerSumLuma = 0L
             var roiBrightCount = 0L
-            val roiSamples = ArrayList<Int>(400)
+            var roiCount = 0
+            var roiSamples = buf.roiSamples
 
             val cxStart = if (paperRoiNormalized != null) {
                 (paperRoiNormalized.left * width).toInt().coerceIn(0, width - 1)
@@ -271,7 +334,7 @@ class FrameQualityAnalyzer(
             while (y < height) {
                 val rowOff = y * rowStride
                 var x = 0
-                while (x < width && rowOff + x < luma.size) {
+                while (x < width && rowOff + x < safeLumaLen) {
                     val v = luma[rowOff + x].toInt() and 0xFF
                     sumLuma += v
                     if (v > 244) brightCount++
@@ -279,38 +342,40 @@ class FrameQualityAnalyzer(
                     if (x in cxStart..cxEnd && y in cyStart..cyEnd) {
                         centerSumLuma += v
                         if (v >= 246) roiBrightCount++
-                        roiSamples += v
+                        roiSamples = buf.ensureRoiCapacity(roiCount)
+                        roiSamples[roiCount++] = v
                     }
                     x += lumaStep
                 }
                 y += lumaStep
             }
             val avgLuma = if (totalCount > 0L) sumLuma.toDouble() / totalCount else 128.0
-            val centerAvgLuma = if (roiSamples.isNotEmpty()) {
-                centerSumLuma.toDouble() / roiSamples.size.toDouble()
+            val centerAvgLuma = if (roiCount > 0) {
+                centerSumLuma.toDouble() / roiCount.toDouble()
             } else {
                 avgLuma
             }
             val brightRatio = if (totalCount > 0L) brightCount.toDouble() / totalCount else 0.0
-            val roiBrightRatio = if (roiSamples.isNotEmpty()) {
-                roiBrightCount.toDouble() / roiSamples.size.toDouble()
+            val roiBrightRatio = if (roiCount > 0) {
+                roiBrightCount.toDouble() / roiCount.toDouble()
             } else {
                 brightRatio
             }
-            roiSamples.sort()
-            val paperMedian = if (roiSamples.isNotEmpty()) {
-                roiSamples[roiSamples.size / 2].toDouble()
+            if (roiCount > 1) {
+                java.util.Arrays.sort(roiSamples, 0, roiCount)
+            }
+            val paperMedian = if (roiCount > 0) {
+                roiSamples[roiCount / 2].toDouble()
             } else {
                 centerAvgLuma
             }
-            val paperP80 = if (roiSamples.isNotEmpty()) {
-                roiSamples[(roiSamples.size * 4) / 5].toDouble()
+            val paperP80 = if (roiCount > 0) {
+                roiSamples[(roiCount * 4) / 5].toDouble()
             } else {
                 centerAvgLuma
             }
 
             // 2. Illumination-invariant block-averaged 20x15 grid for hand motion stability
-            val currentSample = ByteArray(SAMPLE_W * SAMPLE_H)
             for (gy in 0 until SAMPLE_H) {
                 val py = ((gy * height) / SAMPLE_H).coerceIn(0, height - 1)
                 for (gx in 0 until SAMPLE_W) {
@@ -323,7 +388,7 @@ class FrameQualityAnalyzer(
                         for (dx in -1..1) {
                             val xx = (px + dx).coerceIn(0, width - 1)
                             val idx = rOff + xx
-                            if (idx < luma.size) {
+                            if (idx < safeLumaLen) {
                                 patchSum += luma[idx].toInt() and 0xFF
                                 patchCnt++
                             }
@@ -382,7 +447,10 @@ class FrameQualityAnalyzer(
             val sharpStep = max(1, max(roiW, roiH) / 220)
             val gw = ((roiW + sharpStep - 1) / sharpStep).coerceAtLeast(6)
             val gh = ((roiH + sharpStep - 1) / sharpStep).coerceAtLeast(6)
-            val rawGrid = FloatArray(gw * gh)
+            val gridSize = gw * gh
+            buf.ensureGridBuffers(gridSize)
+            val rawGrid = buf.rawGrid
+            val smooth = buf.smoothGrid
 
             for (gy in 0 until gh) {
                 val py = (sy0 + gy * sharpStep).coerceIn(0, height - 1)
@@ -391,12 +459,13 @@ class FrameQualityAnalyzer(
                 for (gx in 0 until gw) {
                     val px = (sx0 + gx * sharpStep).coerceIn(0, width - 1)
                     val idx = rowOff + px
-                    rawGrid[gOff + gx] = if (idx < luma.size) (luma[idx].toInt() and 0xFF).toFloat() else 0f
+                    val v = if (idx < safeLumaLen) (luma[idx].toInt() and 0xFF).toFloat() else 0f
+                    rawGrid[gOff + gx] = v
+                    smooth[gOff + gx] = v
                 }
             }
 
             // 3x3 binomial filter [1 2 1; 2 4 2; 1 2 1] / 16 suppresses sensor ISO grain
-            val smooth = rawGrid.copyOf()
             for (gy in 1 until (gh - 1)) {
                 val rPrev = (gy - 1) * gw
                 val rCur = gy * gw
@@ -429,7 +498,8 @@ class FrameQualityAnalyzer(
             val smoothLapVar = if (lapCount > 0L) (lapSqSum / lapCount) - (lapMean * lapMean) else 0.0
 
             val wideSpan = if (min(gw, gh) >= 48) 3 else 2
-            val ratios = ArrayList<Float>(1024)
+            var ratios = buf.ratios
+            var ratioCount = 0
             for (gy in wideSpan until (gh - wideSpan)) {
                 val rCur = gy * gw
                 val rUp1 = (gy - 1) * gw
@@ -444,14 +514,15 @@ class FrameQualityAnalyzer(
                         val gfX = abs(smooth[rCur + gx + 1] - smooth[rCur + gx - 1])
                         val gfY = abs(smooth[rDn1 + gx] - smooth[rUp1 + gx])
                         val gradFine = hypot(gfX, gfY)
-                        ratios += min(1.25f, gradFine / gradWide)
+                        ratios = buf.ensureRatiosCapacity(ratioCount)
+                        ratios[ratioCount++] = min(1.25f, gradFine / gradWide)
                     }
                 }
             }
-            val minEdges = min(25, max(8, (gw * gh) / 45))
-            val edgeCrispnessP75 = if (ratios.size >= minEdges) {
-                ratios.sort()
-                ratios[(ratios.size * 3) / 4]
+            val minEdges = min(25, max(8, gridSize / 45))
+            val edgeCrispnessP75 = if (ratioCount >= minEdges) {
+                java.util.Arrays.sort(ratios, 0, ratioCount)
+                ratios[(ratioCount * 3) / 4]
             } else {
                 0f
             }

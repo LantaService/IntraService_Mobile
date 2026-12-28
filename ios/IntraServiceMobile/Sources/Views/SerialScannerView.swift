@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import UIKit
 
+@MainActor
 final class SerialCameraController: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     @Published var foundSerial: String = ""
     @Published var statusText: String = "Наведите камеру на штрихкод или шильдик S/N"
@@ -11,58 +12,99 @@ final class SerialCameraController: NSObject, ObservableObject, AVCaptureVideoDa
 
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
-    private let queue = DispatchQueue(label: "intra.serial.camera")
+    private let sessionQueue = DispatchQueue(label: "intra.serial.camera.session")
+    private let sampleQueue = DispatchQueue(label: "intra.serial.camera.sample")
     private let ciContext = CIContext()
-    private var lastScanTime: Date = .distantPast
+    private var activeDevice: AVCaptureDevice?
+    private let lastScanLock = OSAllocatedUnfairLock(initialState: Date.distantPast)
     private let isAnalyzingLock = OSAllocatedUnfairLock(initialState: false)
+    private var isConfigured = false
 
     func start() {
-        guard !session.isRunning else { return }
-        session.beginConfiguration()
-        session.sessionPreset = .hd1280x720
-        if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-           let input = try? AVCaptureDeviceInput(device: device),
-           session.canAddInput(input) {
-            session.addInput(input)
-        }
-        videoOutput.setSampleBufferDelegate(self, queue: queue)
-        videoOutput.alwaysDiscardsLateVideoFrames = true
-        if session.canAddOutput(videoOutput) {
-            session.addOutput(videoOutput)
-        }
-        session.commitConfiguration()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.startRunning()
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.isConfigured {
+                self.session.beginConfiguration()
+                self.session.sessionPreset = .hd1280x720
+                if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+                   let input = try? AVCaptureDeviceInput(device: device),
+                   self.session.canAddInput(input) {
+                    self.session.addInput(input)
+                    try? device.lockForConfiguration()
+                    if device.isAutoFocusRangeRestrictionSupported {
+                        device.autoFocusRangeRestriction = .near
+                    }
+                    if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                    device.unlockForConfiguration()
+                    Task { @MainActor [weak self] in
+                        self?.activeDevice = device
+                    }
+                }
+                self.videoOutput.setSampleBufferDelegate(self, queue: self.sampleQueue)
+                self.videoOutput.alwaysDiscardsLateVideoFrames = true
+                if self.session.canAddOutput(self.videoOutput) {
+                    self.session.addOutput(self.videoOutput)
+                }
+                if let conn = self.videoOutput.connection(with: .video), conn.isVideoOrientationSupported {
+                    conn.videoOrientation = .portrait
+                }
+                self.session.commitConfiguration()
+                self.isConfigured = true
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
         }
     }
 
     func stop() {
-        guard session.isRunning else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.stopRunning()
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
         }
     }
 
     func toggleTorch() {
-        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
-        try? device.lockForConfiguration()
-        torchOn.toggle()
-        device.torchMode = torchOn ? .on : .off
-        device.unlockForConfiguration()
+        guard let device = activeDevice ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              device.hasTorch else { return }
+        let nextTorch = !torchOn
+        sessionQueue.async { [weak self] in
+            do {
+                try device.lockForConfiguration()
+                device.torchMode = nextTorch ? .on : .off
+                device.unlockForConfiguration()
+                Task { @MainActor [weak self] in
+                    self?.torchOn = nextTorch
+                }
+            } catch {}
+        }
     }
 
     func setZoom(_ factor: CGFloat) {
-        guard let device = AVCaptureDevice.default(for: .video) else { return }
+        guard let device = activeDevice ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
         let clamped = min(max(1.0, factor), device.activeFormat.videoMaxZoomFactor)
-        try? device.lockForConfiguration()
-        device.videoZoomFactor = clamped
-        device.unlockForConfiguration()
-        zoomFactor = factor
+        zoomFactor = clamped
+        sessionQueue.async {
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = clamped
+                device.unlockForConfiguration()
+            } catch {}
+        }
     }
 
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+    nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = Date()
-        guard now.timeIntervalSince(lastScanTime) > 0.75,
+        let shouldCheckTime = lastScanLock.withLock { last -> Bool in
+            guard now.timeIntervalSince(last) > 0.75 else { return false }
+            last = now
+            return true
+        }
+        guard shouldCheckTime,
               let pixelBuf = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
@@ -72,14 +114,13 @@ final class SerialCameraController: NSObject, ObservableObject, AVCaptureVideoDa
             return true
         }
         guard acquired else { return }
-        lastScanTime = now
         let ciImg = CIImage(cvPixelBuffer: pixelBuf)
         guard let cgImg = ciContext.createCGImage(ciImg, from: ciImg.extent) else {
             isAnalyzingLock.withLock { $0 = false }
             return
         }
         Task { [weak self] in
-            let res = await EquipmentScanParser.scanBarcodesAndOcr(cgImage: cgImg, orientation: .right)
+            let res = await EquipmentScanParser.scanBarcodesAndOcr(cgImage: cgImg, orientation: .up)
             guard let self else { return }
             await MainActor.run {
                 if let res {
@@ -175,7 +216,7 @@ struct SerialScannerView: View {
                     Text("Применить S/N")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 48)
+                        .frame(minHeight: 48)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(IntraColors.brandPrimary)

@@ -153,11 +153,21 @@ object AvrCounterParser {
         if (lines.isEmpty()) return CounterParseResult(null, CounterConfidence.NONE)
 
         // Pass 1: Prefer explicit total/summary page counters over per-mode sub-counters
-        extractWithKeywordRegexes(lines, priorityTotalKeywordRegexes, checkExcluded = false)?.let {
+        extractWithKeywordRegexes(
+            lines = lines,
+            regexes = priorityTotalKeywordRegexes,
+            checkExcluded = false,
+            confidenceOnMatch = CounterConfidence.HIGH
+        )?.let {
             return it
         }
-        // Pass 2: Standard AVR / counter keyword matching with sub-counter & settings filtering
-        extractWithKeywordRegexes(lines, strictCounterKeywordRegexes, checkExcluded = true)?.let {
+        // Pass 2: Standard AVR / counter keyword matching returns MEDIUM so trained server templates take priority
+        extractWithKeywordRegexes(
+            lines = lines,
+            regexes = strictCounterKeywordRegexes,
+            checkExcluded = true,
+            confidenceOnMatch = CounterConfidence.MEDIUM
+        )?.let {
             return it
         }
 
@@ -168,7 +178,8 @@ object AvrCounterParser {
     private fun extractWithKeywordRegexes(
         lines: List<String>,
         regexes: List<Regex>,
-        checkExcluded: Boolean
+        checkExcluded: Boolean,
+        confidenceOnMatch: CounterConfidence
     ): CounterParseResult? {
         for (idx in lines.indices) {
             val line = lines[idx].trim()
@@ -197,7 +208,7 @@ object AvrCounterParser {
                     sameLineNums.first()
                 }
                 if (chosenSameLine != null) {
-                    return CounterParseResult(chosenSameLine, CounterConfidence.HIGH, line, matchedRowIndex = idx)
+                    return CounterParseResult(chosenSameLine, confidenceOnMatch, line, matchedRowIndex = idx)
                 }
             }
 
@@ -213,7 +224,7 @@ object AvrCounterParser {
                     if (nextLineNum != null && (adjacentPrintedMax == null || nextLong >= adjacentPrintedMax)) {
                         return CounterParseResult(
                             value = nextLineNum,
-                            confidence = CounterConfidence.HIGH,
+                            confidence = confidenceOnMatch,
                             matchedLine = "$line | $nextLine",
                             matchedRowIndex = idx + 1
                         )
@@ -289,6 +300,35 @@ object AvrCounterParser {
         return null
     }
 
+    /**
+     * Normalizes Latin-script ML Kit visual confusables into Russian Cyrillic so headers like
+     * "Всего напечатано", "Счётчик", and "Серийный номер" match reliably without extra 30MB models.
+     */
+    fun normalizeCyrillicOcrConfusables(raw: String): String {
+        return toHomoglyphSkeleton(raw.lowercase(Locale.ROOT))
+    }
+
+    /**
+     * Header-specific confusable skeleton collapsing ambiguous Latin ML Kit letters
+     * (e.g. 'n'/'h'/'п'/'н', 'y'/'4'/'ч') for matching Russian template anchors & stacked headers.
+     */
+    fun normalizeCyrillicHeaderSkeleton(raw: String): String {
+        val base = toHomoglyphSkeleton(raw.lowercase(Locale.ROOT))
+        val sb = StringBuilder(base.length)
+        for (ch in base) {
+            sb.append(
+                when (ch) {
+                    'п' -> 'н'
+                    'у' -> 'ч'
+                    'й' -> 'и'
+                    'ё' -> 'е'
+                    else -> ch
+                }
+            )
+        }
+        return sb.toString()
+    }
+
     private fun toHomoglyphSkeleton(lower: String): String {
         val sb = StringBuilder(lower.length)
         for (i in lower.indices) {
@@ -302,7 +342,9 @@ object AvrCounterParser {
                 'e' -> 'е'
                 'g' -> 'д'
                 'h' -> 'н'
+                'i' -> 'и'
                 'k' -> 'к'
+                'l' -> 'л'
                 'm' -> 'м'
                 'n' -> 'п'
                 'o' -> 'о'
@@ -316,6 +358,7 @@ object AvrCounterParser {
                 'y' -> 'у'
                 '0' -> if (prevIsLetter || nextIsLetter) 'о' else ch
                 '1' -> if (prevIsLetter && nextIsLetter) 'и' else ch
+                '3' -> if (prevIsLetter || nextIsLetter) 'з' else ch
                 '4' -> if (prevIsLetter || nextIsLetter) 'ч' else ch
                 '6' -> if (prevIsLetter || nextIsLetter) 'б' else ch
                 else -> ch
@@ -963,8 +1006,7 @@ object AvrCounterRecognizer {
                 ExifInterface.ORIENTATION_NORMAL
             )
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        val swap = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-            orientation == ExifInterface.ORIENTATION_ROTATE_270
+        val swap = ImageCompressor.isSwappedExifOrientation(orientation)
         return if (swap) rawH to rawW else rawW to rawH
     }
 
@@ -1006,17 +1048,14 @@ object AvrCounterRecognizer {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-        val rot = runCatching {
-            val exif = ExifInterface(file.absolutePath)
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        }.getOrDefault(0f)
-        if (rot == 0f) return bmp
-        val m = Matrix().apply { postRotate(rot) }
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val m = Matrix()
+        if (!ImageCompressor.applyExifOrientationMatrix(orientation, m)) return bmp
         return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also {
             if (it !== bmp) bmp.recycle()
         }

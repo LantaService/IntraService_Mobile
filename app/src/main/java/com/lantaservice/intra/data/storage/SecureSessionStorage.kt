@@ -60,6 +60,56 @@ object CredentialsPayloadCodec {
 }
 
 /**
+ * Pure JVM AES-256-GCM cache payload codec supporting ENC1 ciphertext and legacy plaintext JSON migration.
+ */
+object CachePayloadCodec {
+    const val CACHE_ENC_PREFIX = "ENC1:"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
+
+    fun encryptWithKey(plainText: String, secretKey: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        val iv = cipher.iv
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
+        val ivB64 = JavaBase64.getEncoder().encodeToString(iv)
+        val dataB64 = JavaBase64.getEncoder().encodeToString(cipherBytes)
+        return "$CACHE_ENC_PREFIX$ivB64:$dataB64"
+    }
+
+    fun decryptPayload(encodedPayload: String, secretKey: SecretKey): String {
+        val sep = encodedPayload.indexOf(':')
+        require(sep > 0) { "Invalid encrypted payload" }
+        val iv = JavaBase64.getDecoder().decode(encodedPayload.substring(0, sep))
+        val cipherBytes = JavaBase64.getDecoder().decode(encodedPayload.substring(sep + 1))
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        val spec = GCMParameterSpec(GCM_TAG_BITS, iv)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey, spec)
+        val plainBytes = cipher.doFinal(cipherBytes)
+        return String(plainBytes, StandardCharsets.UTF_8)
+    }
+
+    fun decryptCachePayloadWithMigrationFlag(
+        raw: String,
+        decryptor: (String) -> String?
+    ): Pair<String, Boolean>? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith(CACHE_ENC_PREFIX)) {
+            val payload = trimmed.removePrefix(CACHE_ENC_PREFIX)
+            val decrypted = runCatching { decryptor(payload) }.getOrNull() ?: return null
+            return decrypted to false
+        }
+        // Legacy plaintext JSON fallback -> caller should immediately re-write encrypted
+        return if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            trimmed to true
+        } else {
+            null
+        }
+    }
+}
+
+/**
  * Encrypts user credentials at rest using AndroidKeyStore AES-256-GCM.
  */
 class SecureSessionStorage(context: Context) {
@@ -180,6 +230,37 @@ class SecureSessionStorage(context: Context) {
         }.apply()
     }
 
+    fun isPrivacyPolicyAccepted(): Boolean {
+        return prefs.getBoolean(KEY_PRIVACY_ACCEPTED, false)
+    }
+
+    fun setPrivacyPolicyAccepted(accepted: Boolean) {
+        prefs.edit().putBoolean(KEY_PRIVACY_ACCEPTED, accepted).apply()
+    }
+
+    fun loadThemeMode(): String {
+        return prefs.getString(KEY_THEME_MODE, THEME_MODE_LIGHT).orEmpty().ifBlank { THEME_MODE_LIGHT }
+    }
+
+    fun saveThemeMode(mode: String) {
+        prefs.edit().putString(KEY_THEME_MODE, mode).apply()
+    }
+
+    fun encryptCachePayload(plainText: String): String {
+        val encrypted = encryptWithKeyRecovery(plainText)
+        return "$CACHE_ENC_PREFIX$encrypted"
+    }
+
+    /**
+     * Decrypts a cache file written with [encryptCachePayload].
+     * Returns a pair of (plainJsonText, needsEncryptionMigration).
+     */
+    fun decryptCachePayloadWithMigrationFlag(raw: String): Pair<String, Boolean>? {
+        return CachePayloadCodec.decryptCachePayloadWithMigrationFlag(raw) { payload ->
+            decrypt(payload)
+        }
+    }
+
     private fun encryptWithKeyRecovery(plainText: String): String {
         return runCatching { encrypt(plainText) }.getOrElse {
             runCatching {
@@ -232,15 +313,21 @@ class SecureSessionStorage(context: Context) {
         return generator.generateKey()
     }
 
-    private companion object {
-        const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "intra_phone_session_aes_key"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val GCM_TAG_BITS = 128
-        const val PREFS_NAME = "intra_secure_session"
-        const val KEY_PAYLOAD = "encrypted_creds"
-        const val KEY_REMEMBER_ME = "remember_me_enabled"
-        const val KEY_PORTAL_BASE_URL = "portal_base_url"
-        const val KEY_TELEMETRY_KEY = "portal_telemetry_key"
+    companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "intra_phone_session_aes_key"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_BITS = 128
+        private const val PREFS_NAME = "intra_secure_session"
+        private const val KEY_PAYLOAD = "encrypted_creds"
+        private const val KEY_REMEMBER_ME = "remember_me_enabled"
+        private const val KEY_PORTAL_BASE_URL = "portal_base_url"
+        private const val KEY_TELEMETRY_KEY = "portal_telemetry_key"
+        private const val KEY_PRIVACY_ACCEPTED = "privacy_policy_accepted_v1"
+        private const val KEY_THEME_MODE = "ui_theme_mode"
+        const val THEME_MODE_LIGHT = "LIGHT"
+        const val THEME_MODE_DARK = "DARK"
+        const val THEME_MODE_SYSTEM = "SYSTEM"
+        private const val CACHE_ENC_PREFIX = "ENC1:"
     }
 }

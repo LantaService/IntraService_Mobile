@@ -397,7 +397,7 @@ const CYR_SERIAL_LABEL_REGEX = /се[рг][а-яa-z0-9]{2,9}\s*н[а-яa-z]{2,5}
 const KNOWN_PRINTER_SERIAL_REGEX = /^(?:CN|JP|VN|PH|MX|BR|US|SG|TH|MY|CZ|HU|TW|VR|L5|Q7|Z9|E7)[A-Z0-9]{8,13}$/;
 const STANDALONE_SERIAL_REGEX = /^(?:(?=.*[A-Z])(?=.*\d)[A-Z0-9-]{8,24}|\d{10,18})$/;
 
-export function isNonSerialLabelCode(rawToken, fullLine = '') {
+export function isNonSerialLabelCode(rawToken, fullLine = '', hasExplicitSerialLabel = false) {
   const token = normalizePrinterSerial(rawToken);
   const lineLower = String(fullLine || '').toLowerCase();
   if (!token || token.length < 5) return true;
@@ -407,8 +407,8 @@ export function isNonSerialLabelCode(rawToken, fullLine = '') {
   if (/^\d{2}[A-Z]\d{4}-\d{3}$/.test(token)) return true; // OEM revision code e.g. 36S2890-004
   if (/^[A-Z0-9]+-0\d{2}$/.test(token)) return true;
   if (/^(?:DA|BOISB|RMN|REV|FRU|PN|P\/N)\d*/i.test(token) && token.length <= 12) return true;
-  if (/^\d{3}-\d{3}V$/i.test(token) || /\b(?:220-240V|100-127V|50\/60HZ)\b/i.test(fullLine)) return true;
-  if (/(?:\bp\/n\b|\bfru\b|\brev\b|\brmn\b|imda|regulatory|voltage|rating|артикул|версия|микропрог)/i.test(lineLower)) {
+  if (/^\d{3}-\d{3}V$/i.test(token) || (!hasExplicitSerialLabel && /\b(?:220-240V|100-127V|50\/60HZ)\b/i.test(fullLine))) return true;
+  if (!hasExplicitSerialLabel && /(?:\bp\/n\b|\bfru\b|\brev\b|\brmn\b|imda|regulatory|voltage|rating|артикул|версия|микропрог)/i.test(lineLower)) {
     return true;
   }
   return false;
@@ -418,7 +418,7 @@ export function extractSerialFromLines(lines, barcodes = []) {
   const isReasonableSerial = (s) => {
     if (!s || s.length < 6 || s.length > 24) return false;
     if (/^\d{8}$/.test(s) && Number(s) >= 19900101 && Number(s) <= 20991231) return false; // YYYYMMDD
-    return /[A-Z]/.test(s) && /\d/.test(s) || s.length >= 10;
+    return (/[A-Z]/.test(s) && /\d/.test(s)) || /^\d{10,18}$/.test(s);
   };
 
   // 1. Explicit labeled serial in single line or 2-line pair
@@ -432,13 +432,13 @@ export function extractSerialFromLines(lines, barcodes = []) {
     }
     if (m && m[1]) {
       const normalized = normalizePrinterSerial(m[1]);
-      if (isReasonableSerial(normalized) && !isNonSerialLabelCode(normalized, line)) {
+      if (isReasonableSerial(normalized) && !isNonSerialLabelCode(normalized, line, true)) {
         return { serialNumber: normalized, source: 'OCR_LABELED', matchedLine: line };
       }
     }
-    if (/(?:s\/n|серийн[а-яa-z]*\s*номер(?:\s*продукта)?|serial\s*number)\s*[:=#-]?\s*$/i.test(line) && i + 1 < lines.length) {
+    if (/(?:s\/n|\bsn\b|серийн[а-яa-z]*\s*номер(?:\s*(?:продукта|изделия|аппарата|принтера|устройства|мфу|машины))?|сер\.?\s*№|заводск[а-яa-z]*\s*номер|зав\.?\s*№|serial\s*(?:no\.?|number|#)?)\s*[:=#-]?\s*$/i.test(line) && i + 1 < lines.length) {
       const nextToken = normalizePrinterSerial(lines[i + 1]);
-      if (isReasonableSerial(nextToken) && !isNonSerialLabelCode(nextToken, lines[i + 1])) {
+      if (isReasonableSerial(nextToken) && !isNonSerialLabelCode(nextToken, lines[i + 1], true)) {
         return { serialNumber: nextToken, source: 'OCR_NEXT_LINE', matchedLine: `${line} ${lines[i + 1]}` };
       }
     }
@@ -529,13 +529,15 @@ function extractCounterCand(raw) {
   return extractAllCounterNums(raw)[0] || null;
 }
 
-function extractSerialCand(raw) {
+function extractSerialCand(raw, hasExplicitLabel = false) {
   const up = String(raw || '').trim().toUpperCase().replace(/О/g, '0');
   if (up.length < 6) return null;
   const matches = [...up.matchAll(/\b[A-Z0-9][A-Z0-9-]{5,19}\b/g)];
   for (const m of matches) {
     const sn = normalizePrinterSerial(m[0]);
-    if (sn.length >= 7 && sn.length <= 20 && /[A-Z]/.test(sn) && /\d/.test(sn) && !isNonSerialLabelCode(sn, raw)) {
+    const isAlnum = sn.length >= 6 && sn.length <= 20 && /[A-Z]/.test(sn) && /\d/.test(sn);
+    const isNumeric10to18 = /^\d{10,18}$/.test(sn);
+    if ((isAlnum || isNumeric10to18) && !isNonSerialLabelCode(sn, raw, hasExplicitLabel)) {
       return sn;
     }
   }
@@ -559,7 +561,7 @@ export function normalizeOcrBoxes(items, imageWidth, imageHeight) {
     const w = Math.max(0.002, r - x);
     const h = Math.max(0.002, bt - y);
     out.push({ text, x, y, w, h, right: Math.min(1, x + w), bottom: Math.min(1, y + h), centerX: x + w * 0.5, centerY: y + h * 0.5 });
-    if (out.length >= 260) break;
+    if (out.length >= 1200) break;
   }
   return out;
 }
@@ -761,6 +763,7 @@ export function extractEnhancedOcrFields({
   normalizedBoxes = [],
   clusteredLines = [],
   baseCounter = null,
+  baseCounterBox = null,
   baseSerial = null,
   docType = 'AVR',
   templates = []
@@ -777,7 +780,7 @@ export function extractEnhancedOcrFields({
         value: baseBwDigits,
         anchorLabel: cleanAnchorLabel(baseCounter?.matchedLine || ''),
         labelRel: 'INLINE',
-        bbox: null,
+        bbox: baseCounterBox || null,
         source: 'auto'
       })
     : null;

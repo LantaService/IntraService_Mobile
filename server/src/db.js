@@ -3,7 +3,13 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { canonicalizeLogin } from './auth.js';
 
-const SECRET_KEY_RE = /(pass|auth|token|cookie|secret)/i;
+const SECRET_KEY_RE = /(pass|secret|token|cookie|auth|basic|session|api[_-]?key|telemetry[_-]?key|private[_-]?key|access[_-]?key|(?:^|[_-])(?:pwd|sid|key)(?:$|[_-])|(?:Pwd|Sid)$)/i;
+
+function parseRetentionEnv(val, fallback) {
+  if (val === undefined || val === null || String(val).trim() === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
 
 export function formatRuDateTime(epochMs, tzOffsetMinutes = 180) {
   const num = Number(epochMs);
@@ -252,6 +258,8 @@ export class PortalDb {
       );
       CREATE INDEX IF NOT EXISTS idx_logs_login_ms ON diagnostic_logs(login, created_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_logs_ms ON diagnostic_logs(created_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_logs_level_ms ON diagnostic_logs(LOWER(level), created_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_logs_event_ms ON diagnostic_logs(LOWER(event_type), created_ms DESC);
 
       CREATE TABLE IF NOT EXISTS geo_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -285,6 +293,8 @@ export class PortalDb {
         updated_ms INTEGER NOT NULL,
         PRIMARY KEY (login, ticket_id)
       );
+
+      CREATE INDEX IF NOT EXISTS idx_tickets_login ON engineer_tickets(login);
 
       CREATE TABLE IF NOT EXISTS manager_engineer_prefs (
         manager_login TEXT NOT NULL,
@@ -451,20 +461,25 @@ export class PortalDb {
     }
   }
 
+  ping() {
+    return this.db.prepare('SELECT 1 AS ok').get();
+  }
+
   close() {
     this.db.close();
   }
 
-  pruneOldRecords({ logRetentionDays = 90, ocrRetentionDays = 90, geoRetentionDays = 180, nowMs = Date.now() } = {}) {
+  pruneOldRecords({
+    logRetentionDays = parseRetentionEnv(process.env.LOG_RETENTION_DAYS, 90),
+    ocrRetentionDays = parseRetentionEnv(process.env.OCR_RETENTION_DAYS ?? process.env.LOG_RETENTION_DAYS, 90),
+    geoRetentionDays = parseRetentionEnv(process.env.GEO_RETENTION_DAYS, 180),
+    nowMs = Date.now()
+  } = {}) {
     const dayMs = 24 * 60 * 60_000;
     const refMs = Number(nowMs) || Date.now();
-    const safeDays = (val, fallback) => {
-      const n = Number(val);
-      return Number.isFinite(n) && n >= 0 ? n : fallback;
-    };
-    const logCutoffMs = refMs - safeDays(logRetentionDays, 90) * dayMs;
-    const ocrCutoffMs = refMs - safeDays(ocrRetentionDays, 90) * dayMs;
-    const geoCutoffMs = refMs - safeDays(geoRetentionDays, 180) * dayMs;
+    const logCutoffMs = refMs - parseRetentionEnv(logRetentionDays, 90) * dayMs;
+    const ocrCutoffMs = refMs - parseRetentionEnv(ocrRetentionDays, 90) * dayMs;
+    const geoCutoffMs = refMs - parseRetentionEnv(geoRetentionDays, 180) * dayMs;
     const logsDeleted = Number(this.stmts.pruneLogs.run(logCutoffMs).changes || 0);
     const ocrDeleted = Number(this.stmts.pruneOcrExtractions.run(ocrCutoffMs).changes || 0);
     const geoDeleted = Number(this.stmts.pruneGeo.run(geoCutoffMs).changes || 0);
@@ -562,7 +577,7 @@ export class PortalDb {
     }
   }
 
-  upsertDirectoryEngineers(engineersList, nowMs = Date.now(), { pruneStale = true } = {}) {
+  upsertDirectoryEngineers(engineersList, nowMs = Date.now(), { pruneStale = true, syncStartedMs = 0 } = {}) {
     if (!Array.isArray(engineersList) || engineersList.length === 0) return 0;
     let count = 0;
     const syncedLogins = new Set();
@@ -602,13 +617,18 @@ export class PortalDb {
       }
 
       if (pruneStale && syncedLogins.size > 0) {
-        const existingRows = this.db.prepare('SELECT login, source, last_geo_ms FROM engineers').all();
+        const existingRows = this.db.prepare('SELECT login, source, last_geo_ms, last_seen_ms FROM engineers').all();
         const delEng = this.stmts.deleteEngineer;
         const delTix = this.stmts.deleteEngineerTickets;
         const delPref = this.stmts.deletePrefByEngineer;
+        const recentTelemetryCutoffMs = nowMs - 24 * 60 * 60_000;
         for (const row of existingRows) {
           const canon = canonicalizeLogin(row.login);
           if (syncedLogins.has(canon)) continue;
+          const lastSeenMs = Number(row.last_seen_ms || 0);
+          const isRecentTelemetry = row.source === 'telemetry' && lastSeenMs >= recentTelemetryCutoffMs;
+          const seenDuringSync = syncStartedMs > 0 && lastSeenMs >= syncStartedMs;
+          if (isRecentTelemetry || seenDuringSync) continue;
           if (row.source === 'intraservice' || Number(row.last_geo_ms || 0) === 0) {
             delEng.run(row.login);
             delTix.run(row.login);
@@ -661,10 +681,25 @@ export class PortalDb {
   }
 
   insertGeo(entry, { skipEngineerUpsert = false } = {}) {
-    const lat = Number(entry.lat);
-    const lon = Number(entry.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      throw new Error('Invalid coordinates');
+    const rawLat = entry?.lat;
+    const rawLon = entry?.lon;
+    if (rawLat === null || rawLat === undefined || rawLat === '' || rawLon === null || rawLon === undefined || rawLon === '') {
+      const err = new Error('Invalid coordinates');
+      err.statusCode = 400;
+      throw err;
+    }
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 || lat > 90 ||
+      lon < -180 || lon > 180 ||
+      (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001)
+    ) {
+      const err = new Error('Invalid coordinates');
+      err.statusCode = 400;
+      throw err;
     }
     const nowMs = Number(entry.timestampMs) || Date.now();
     const createdText = formatRuDateTime(nowMs, this.tzOffsetMinutes);
@@ -842,34 +877,90 @@ export class PortalDb {
     const prefs = managerLogin ? this.getManagerPrefs(managerLogin) : { filterConfigured: false, selectedLogins: [] };
     const selectedSet = new Set(prefs.selectedLogins);
 
-    const ticketRows = this.stmts.selectAllTickets.all();
-    const ticketsByLogin = new Map();
-    for (const row of ticketRows) {
-      const cLogin = canonicalizeLogin(row.login);
-      if (!ticketsByLogin.has(cLogin)) ticketsByLogin.set(cLogin, []);
-      ticketsByLogin.get(cLogin).push({
-        id: row.ticket_id,
-        name: row.name,
-        statusName: row.status_name,
-        bucket: row.bucket,
-        deadlineText: row.deadline_text,
-        isOverdue: Boolean(row.is_overdue),
-        serviceName: row.service_name,
-        address: row.address
-      });
+    const visibleLogins = [];
+    const hiddenLogins = [];
+    for (const eng of engineers) {
+      const cLogin = canonicalizeLogin(eng.login);
+      const isSelected = selectedSet.has(cLogin);
+      const isHidden = prefs.filterConfigured && !isSelected;
+      if (stripHiddenTickets && isHidden) {
+        hiddenLogins.push(cLogin);
+      } else {
+        visibleLogins.push(cLogin);
+      }
     }
+
+    const ticketsByLogin = new Map();
+    if (visibleLogins.length > 0) {
+      const ticketRows = this.db.prepare(`
+        SELECT login, ticket_id, name, status_name, bucket, deadline_text, is_overdue, service_name, address
+        FROM engineer_tickets
+        WHERE login IN (SELECT value FROM json_each(?))
+        ORDER BY is_overdue DESC, ticket_id DESC
+      `).all(JSON.stringify(visibleLogins));
+      for (const row of ticketRows) {
+        const cLogin = canonicalizeLogin(row.login);
+        if (!ticketsByLogin.has(cLogin)) ticketsByLogin.set(cLogin, []);
+        ticketsByLogin.get(cLogin).push({
+          id: row.ticket_id,
+          name: row.name,
+          statusName: row.status_name,
+          bucket: row.bucket,
+          deadlineText: row.deadline_text,
+          isOverdue: Boolean(row.is_overdue),
+          serviceName: row.service_name,
+          address: row.address
+        });
+      }
+    }
+
+    const countsByLogin = new Map();
+    if (hiddenLogins.length > 0) {
+      const hiddenRows = this.db.prepare(`
+        SELECT login, status_name, bucket, is_overdue
+        FROM engineer_tickets
+        WHERE login IN (SELECT value FROM json_each(?))
+      `).all(JSON.stringify(hiddenLogins));
+      const isReqDoc = (bucket, statusName) =>
+        bucket === 'REQUIRES_DOCUMENT' || /требуетс.*документ/i.test(String(statusName || ''));
+      for (const row of hiddenRows) {
+        const cLogin = canonicalizeLogin(row.login);
+        let acc = countsByLogin.get(cLogin);
+        if (!acc) {
+          acc = { inWorkCount: 0, completedCount: 0, overdueCount: 0 };
+          countsByLogin.set(cLogin, acc);
+        }
+        const reqDoc = isReqDoc(row.bucket, row.status_name);
+        if (row.bucket === 'IN_WORK' || reqDoc) acc.inWorkCount += 1;
+        else if (row.bucket === 'COMPLETED' && !reqDoc) acc.completedCount += 1;
+        if (row.is_overdue) acc.overdueCount += 1;
+      }
+    }
+
     return engineers.map((eng) => {
       const cLogin = canonicalizeLogin(eng.login);
-      const tickets = ticketsByLogin.get(cLogin) || [];
-      const isReqDoc = (t) => t.bucket === 'REQUIRES_DOCUMENT' || /требуетс.*документ/i.test(String(t.statusName || ''));
-      const inWorkCount = tickets.filter((t) => t.bucket === 'IN_WORK' || isReqDoc(t)).length;
-      const completedCount = tickets.filter((t) => t.bucket === 'COMPLETED' && !isReqDoc(t)).length;
-      const overdueCount = tickets.filter((t) => t.isOverdue).length;
-      const ageMs = eng.lastSeenMs ? (nowMs - eng.lastSeenMs) : Number.POSITIVE_INFINITY;
-      const isOnline = ageMs <= 15 * 60_000;
       const isSelected = selectedSet.has(cLogin);
       const isHidden = prefs.filterConfigured && !isSelected;
       const shouldStrip = Boolean(stripHiddenTickets && isHidden);
+      const tickets = shouldStrip ? [] : (ticketsByLogin.get(cLogin) || []);
+      let inWorkCount = 0;
+      let completedCount = 0;
+      let overdueCount = 0;
+      if (shouldStrip) {
+        const counts = countsByLogin.get(cLogin);
+        if (counts) {
+          inWorkCount = counts.inWorkCount;
+          completedCount = counts.completedCount;
+          overdueCount = counts.overdueCount;
+        }
+      } else {
+        const isReqDoc = (t) => t.bucket === 'REQUIRES_DOCUMENT' || /требуетс.*документ/i.test(String(t.statusName || ''));
+        inWorkCount = tickets.filter((t) => t.bucket === 'IN_WORK' || isReqDoc(t)).length;
+        completedCount = tickets.filter((t) => t.bucket === 'COMPLETED' && !isReqDoc(t)).length;
+        overdueCount = tickets.filter((t) => t.isOverdue).length;
+      }
+      const ageMs = eng.lastSeenMs ? (nowMs - eng.lastSeenMs) : Number.POSITIVE_INFINITY;
+      const isOnline = ageMs <= 15 * 60_000;
       return {
         ...eng,
         isOnline,
@@ -880,7 +971,7 @@ export class PortalDb {
         isSelected,
         isHidden,
         ticketsStripped: shouldStrip,
-        tickets: shouldStrip ? [] : tickets
+        tickets
       };
     });
   }
@@ -902,6 +993,9 @@ export class PortalDb {
         const placeholders = uniqueList.map(() => '?').join(', ');
         clauses.push(`login IN (${placeholders})`);
         params.push(...uniqueList);
+      } else {
+        clauses.push('login IN (SELECT value FROM json_each(?))');
+        params.push(JSON.stringify(uniqueList));
       }
     }
     if (login) {
@@ -1149,14 +1243,27 @@ export class PortalDb {
       }
     }
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const orderParts = [];
+    const orderParams = [];
+    if (modelKey) {
+      orderParts.push('CASE WHEN model_key = ? THEN 0 ELSE 1 END ASC');
+      orderParams.push(modelKey);
+    }
+    if (brandKey) {
+      orderParts.push('CASE WHEN brand_key = ? THEN 0 ELSE 1 END ASC');
+      orderParams.push(brandKey);
+    }
+    orderParts.push("CASE WHEN anchor_label <> '' THEN 0 ELSE 1 END ASC");
+    orderParts.push('confirm_count DESC, updated_ms DESC');
+
     const rows = this.db.prepare(`
       SELECT id, model_key, brand_key, doc_type, field_type, anchor_label, label_rel,
              bbox_x, bbox_y, bbox_w, bbox_h, value_pattern, sample_value, confirm_count, last_source, updated_ms
       FROM ocr_field_templates
       ${whereSql}
-      ORDER BY confirm_count DESC, updated_ms DESC
+      ORDER BY ${orderParts.join(', ')}
       LIMIT 400
-    `).all(...params);
+    `).all(...params, ...orderParams);
 
     const modelTokens = modelKey ? modelKey.split(/\s+/).filter((t) => t.length >= 2) : [];
     const scored = [];
@@ -1199,6 +1306,7 @@ export class PortalDb {
 
     scored.sort((a, b) => (
       a.matchRank - b.matchRank ||
+      (a.anchorLabel ? 0 : 1) - (b.anchorLabel ? 0 : 1) ||
       b.confirmCount - a.confirmCount ||
       b.updatedMs - a.updatedMs
     ));
@@ -1207,6 +1315,121 @@ export class PortalDb {
       modelKey,
       brandKey,
       templates: scored.slice(0, maxRows).map(({ matchRank, updatedMs, ...rest }) => rest)
+    };
+  }
+
+  exportUserData(login) {
+    const cleanLogin = canonicalizeLogin(login);
+    if (!cleanLogin) {
+      return {
+        login: '',
+        exportedAt: new Date().toISOString(),
+        profile: null,
+        geoHistory: [],
+        tickets: [],
+        logs: []
+      };
+    }
+    const profileRow = this.stmts.selectEngineerByLogin.get(cleanLogin);
+    const profile = profileRow ? {
+      login: profileRow.login,
+      fio: profileRow.fio,
+      platform: profileRow.platform,
+      appVersion: profileRow.app_version,
+      lastSeenMs: profileRow.last_seen_ms,
+      lastSeenText: formatRuDateTime(profileRow.last_seen_ms, this.tzOffsetMinutes),
+      lastLat: profileRow.last_lat,
+      lastLon: profileRow.last_lon,
+      lastAccuracy: profileRow.last_accuracy,
+      lastAddress: profileRow.last_address,
+      lastGeoMs: profileRow.last_geo_ms,
+      lastGeoText: formatRuDateTime(profileRow.last_geo_ms, this.tzOffsetMinutes),
+      email: profileRow.email,
+      department: profileRow.department,
+      position: profileRow.position,
+      source: profileRow.source
+    } : null;
+
+    const geoHistory = this.queryGeoHistory({ login: cleanLogin, limit: 2000 });
+    const ticketRows = this.db.prepare(`
+      SELECT ticket_id, name, status_name, bucket, deadline_text, is_overdue, service_name, address, updated_ms
+      FROM engineer_tickets
+      WHERE login = ?
+      ORDER BY ticket_id DESC
+    `).all(cleanLogin);
+    const tickets = ticketRows.map((t) => ({
+      ticketId: t.ticket_id,
+      name: t.name,
+      statusName: t.status_name,
+      bucket: t.bucket,
+      deadlineText: t.deadline_text,
+      isOverdue: Boolean(t.is_overdue),
+      serviceName: t.service_name,
+      address: t.address,
+      updatedMs: t.updated_ms
+    }));
+    const logs = this.queryLogs({ login: cleanLogin, limit: 2000 });
+
+    return {
+      login: cleanLogin,
+      exportedAt: new Date().toISOString(),
+      profile,
+      geoHistory,
+      tickets,
+      logs
+    };
+  }
+
+  deleteUserData(login, { scrubProfile = false } = {}) {
+    const cleanLogin = canonicalizeLogin(login);
+    if (!cleanLogin) {
+      return {
+        login: '',
+        geoDeleted: 0,
+        logsDeleted: 0,
+        ticketsDeleted: 0,
+        ocrExtractionsDeleted: 0,
+        profileScrubbed: false
+      };
+    }
+    let geoDeleted = 0;
+    let logsDeleted = 0;
+    let ticketsDeleted = 0;
+    let ocrExtractionsDeleted = 0;
+    let profileScrubbed = false;
+    this.db.exec('BEGIN');
+    try {
+      geoDeleted = Number(this.db.prepare('DELETE FROM geo_history WHERE login = ?').run(cleanLogin).changes || 0);
+      logsDeleted = Number(this.db.prepare('DELETE FROM diagnostic_logs WHERE login = ?').run(cleanLogin).changes || 0);
+      ticketsDeleted = Number(this.stmts.deleteEngineerTickets.run(cleanLogin).changes || 0);
+      ocrExtractionsDeleted = Number(this.db.prepare('DELETE FROM ocr_extractions WHERE login = ?').run(cleanLogin).changes || 0);
+      if (scrubProfile) {
+        const res = this.db.prepare(`
+          UPDATE engineers
+          SET fio = '', platform = '', app_version = '', last_seen_ms = 0,
+              last_lat = NULL, last_lon = NULL, last_accuracy = NULL, last_address = '', last_geo_ms = 0, email = ''
+          WHERE login = ?
+        `).run(cleanLogin);
+        profileScrubbed = Number(res.changes || 0) > 0;
+      } else {
+        this.db.prepare(`
+          UPDATE engineers
+          SET last_lat = NULL, last_lon = NULL, last_accuracy = NULL, last_address = '', last_geo_ms = 0
+          WHERE login = ?
+        `).run(cleanLogin);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return {
+      login: cleanLogin,
+      geoDeleted,
+      logsDeleted,
+      ticketsDeleted,
+      ocrExtractionsDeleted,
+      profileScrubbed
     };
   }
 }

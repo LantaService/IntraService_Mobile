@@ -150,6 +150,7 @@ fun SmartCameraScreen(
     val focusAlpha = remember { Animatable(0f) }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
@@ -195,6 +196,10 @@ fun SmartCameraScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            runCatching { cameraProviderRef?.unbindAll() }
+            cameraProviderRef = null
+            cameraRef = null
+            imageCaptureRef = null
             analysisExecutor.shutdown()
             reviewPair?.let { pair ->
                 runCatching { pair.scanBwPhoto.file.delete() }
@@ -414,6 +419,7 @@ fun SmartCameraScreen(
                                         providerFuture.addListener({
                                             runCatching {
                                                 val provider = providerFuture.get()
+                                                cameraProviderRef = provider
                                                 val preview = Preview.Builder().build().also {
                                                     it.surfaceProvider = previewView.surfaceProvider
                                                 }

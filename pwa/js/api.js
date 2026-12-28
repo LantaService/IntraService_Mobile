@@ -1543,7 +1543,7 @@ export class IntraRepository {
     };
     this.detailCache.set(taskId, detail);
     this.detailFreshAtMs.set(taskId, Date.now());
-    StorageService.saveDetailCache(this.session.userId, this.detailCache, this.detailFreshAtMs);
+    StorageService.saveDetailEntry(this.session.userId, detail, Date.now());
     return detail;
   }
 
@@ -1763,20 +1763,40 @@ export class IntraRepository {
     }
   }
 
-  async _verifyAndEnsureTargetStatus(taskId, targetStatusId, { attachedPhotosCount = 0, customFieldKeys = [], stage1Error = '', noAccess = false } = {}) {
+  async _verifyAndEnsureTargetStatus(taskId, targetStatusId, { attachedPhotosCount = 0, customFieldKeys = [], stage1Error = '', noAccess = false, targetStatusName = '' } = {}) {
+    const resolvedTargetName = String(
+      targetStatusName || this.statusesById.get(Number(targetStatusId))?.Name || ''
+    ).trim();
     const isAtTarget = (detail) => {
       if (!detail) return true;
       if (Number(detail.statusId) === Number(targetStatusId)) return true;
-      return Boolean(detail.isCurrentlyRepaired);
+      if (resolvedTargetName && normalizeStatusName(detail.statusName) === normalizeStatusName(resolvedTargetName)) {
+        return true;
+      }
+      const isTargetSpv = (detail.spvStatusId != null && Number(targetStatusId) === Number(detail.spvStatusId)) ||
+        isSpvStatusName(resolvedTargetName);
+      if (isTargetSpv) {
+        return Boolean(detail.isCurrentlySpv) || isSpvStatusName(detail.statusName);
+      }
+      const isTargetRepaired = (detail.repairedStatusId != null && Number(targetStatusId) === Number(detail.repairedStatusId)) ||
+        normalizeStatusName(resolvedTargetName).includes(REPAIRED_STATUS_KEYWORD);
+      if (isTargetRepaired) {
+        return Boolean(detail.isCurrentlyRepaired);
+      }
+      return false;
     };
 
     const initialDetail = await this.loadTicketDetailFast(taskId, { forceRefresh: true }).catch(() => null);
     if (isAtTarget(initialDetail)) return;
 
+    const effectiveTargetLabel = resolvedTargetName ||
+      (initialDetail?.spvStatusId != null && Number(targetStatusId) === Number(initialDetail.spvStatusId)
+        ? (initialDetail.spvStatusName || SPV_STATUS_NAME)
+        : (initialDetail?.repairedStatusName || REPAIRED_STATUS_NAME));
     const statusOnlyBody = this._buildTaskUpdateBody({
       newStatusId: targetStatusId,
       fileTokens: null,
-      commentText: 'Статус обновлён на «Починил»'
+      commentText: `Статус обновлён на «${effectiveTargetLabel}»`
     });
     await this._sendTaskPutStage(taskId, 'проверка смены статуса', statusOnlyBody).catch(() => null);
 
@@ -1839,6 +1859,7 @@ export class IntraRepository {
   async _uploadFilesAndPutTask({
     taskId,
     newStatusId,
+    newStatusName = '',
     commentText,
     photos,
     availableTransitions = [],
@@ -2166,15 +2187,20 @@ export class IntraRepository {
         attachedPhotosCount: attachedFilesSaved ? photos.length : 0,
         customFieldKeys: Object.keys(customFields || {}),
         stage1Error: stage1ErrorText,
-        noAccess
+        noAccess,
+        targetStatusName: newStatusName
       });
     }
   }
 
-  _recordCompletedLocallyIfRepaired(detail, newStatusId) {
-    if (!this.session || !newStatusId) return false;
-    const isRep = newStatusId === detail.repairedStatusId ||
-      String(detail.repairedStatusName || '').toLowerCase().includes('починил');
+  _recordCompletedLocallyIfRepaired(detail, newStatusId, { postponeDeadline = false } = {}) {
+    if (!this.session || !newStatusId || postponeDeadline) return false;
+    if (detail?.spvStatusId != null && Number(newStatusId) === Number(detail.spvStatusId)) return false;
+    const statusCatalogName = this.statusesById.get(Number(newStatusId))?.Name || '';
+    if (isSpvStatusName(statusCatalogName)) return false;
+    const isRep = detail?.repairedStatusId != null
+      ? Number(newStatusId) === Number(detail.repairedStatusId)
+      : normalizeStatusName(statusCatalogName || detail?.repairedStatusName).includes(REPAIRED_STATUS_KEYWORD);
     if (!isRep) return false;
 
     const existing = this.getCachedTickets().find((t) => t.id === detail.id);
@@ -2205,6 +2231,8 @@ export class IntraRepository {
   async saveTicketChanges({
     detail,
     newStatusId,
+    newStatusName = '',
+    postponeDeadline = false,
     userComment,
     counterValue,
     colorCounterValue = '',
@@ -2213,6 +2241,8 @@ export class IntraRepository {
     pendingPhotos,
     geoSnapshot,
     noAccess = false,
+    partItems = [],
+    selectedWarehouseOption = null,
     customFields = {},
     customFieldFallbackNames = {},
     numericCustomFieldKeys = [],
@@ -2242,10 +2272,17 @@ export class IntraRepository {
       nameWithoutExt: buildOnlinePhotoName(p.documentType, detail.id, idx)
     }));
 
+    const resolvedNewStatusName = String(
+      newStatusName ||
+      (newStatusId != null ? this.statusesById.get(Number(newStatusId))?.Name : '') ||
+      (postponeDeadline ? (detail.spvStatusName || SPV_STATUS_NAME) : (newStatusId != null ? (detail.repairedStatusName || REPAIRED_STATUS_NAME) : ''))
+    ).trim();
+
     try {
       await this._uploadFilesAndPutTask({
         taskId: detail.id,
         newStatusId,
+        newStatusName: resolvedNewStatusName,
         commentText: fullComment,
         photos: preparedPhotos,
         availableTransitions: detail.availableTransitions || [],
@@ -2260,7 +2297,7 @@ export class IntraRepository {
       await StorageService.removeOutboxEntry(this.session.userId, detail.id);
       this.detailCache.delete(Number(detail.id));
       this.detailFreshAtMs.delete(Number(detail.id));
-      const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId);
+      const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId, { postponeDeadline: Boolean(postponeDeadline) });
       return {
         movedToRepairedTab: moved,
         attachedCount: preparedPhotos.length,
@@ -2280,6 +2317,8 @@ export class IntraRepository {
         userId: this.session.userId,
         taskTitle: detail.name,
         newStatusId: newStatusId ?? null,
+        newStatusName: resolvedNewStatusName,
+        postponeDeadline: Boolean(postponeDeadline),
         repairedStatusId: detail.repairedStatusId ?? null,
         repairedStatusName: detail.repairedStatusName || REPAIRED_STATUS_NAME,
         ticketSnapshot: detail,
@@ -2289,15 +2328,21 @@ export class IntraRepository {
         serialNumber: serialNumber || '',
         serialMatchNote: serialMatchNote || '',
         noAccess: Boolean(noAccess),
+        partItems: Array.isArray(partItems) ? partItems.map((r) => ({ ...r })) : [],
+        selectedWarehouseOption: selectedWarehouseOption ? { ...selectedWarehouseOption } : null,
         customFields: customFields || {},
         customFieldFallbackNames: customFieldFallbackNames || {},
         numericCustomFieldKeys: Array.isArray(numericCustomFieldKeys) ? numericCustomFieldKeys : [],
         extraCustomFieldsCommentLines: Array.isArray(extraCustomFieldsCommentLines) ? extraCustomFieldsCommentLines : [],
         photoCounts: counts,
+        filesUploaded: false,
         geoSnapshot: geoSnapshot || null,
         recordedAtEpochMs: nowEpoch,
         recordedAtText,
         attemptCount: 1,
+        permanentRetryCount: 0,
+        permanentFailure: false,
+        nextRetryAtMs: nowEpoch + 20000,
         lastError: err.message,
         photos: pendingPhotos.map((p, idx) => ({
           id: p.id,
@@ -2308,7 +2353,7 @@ export class IntraRepository {
       });
       this.detailCache.delete(Number(detail.id));
       this.detailFreshAtMs.delete(Number(detail.id));
-      const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId);
+      const moved = this._recordCompletedLocallyIfRepaired(detail, newStatusId, { postponeDeadline: Boolean(postponeDeadline) });
       return {
         movedToRepairedTab: moved,
         attachedCount: pendingPhotos.length,
@@ -2319,13 +2364,20 @@ export class IntraRepository {
     }
   }
 
-  async syncPendingOutboxNow() {
+  async syncPendingOutboxNow({ forceManual = false } = {}) {
     if (!this.session || this.isSyncingOutbox || navigator.onLine === false) return 0;
+    const MAX_PERMANENT_AUTO_RETRIES = 1;
+    const BACKOFF_MS = [20000, 60000, 180000, 300000];
     this.isSyncingOutbox = true;
     let syncedCount = 0;
     try {
       const entries = await StorageService.listOutbox(this.session.userId);
+      const nowMs = Date.now();
       for (const entry of entries) {
+        if (!forceManual) {
+          if (entry.permanentFailure) continue;
+          if (entry.nextRetryAtMs && nowMs < Number(entry.nextRetryAtMs)) continue;
+        }
         try {
           let geo = entry.geoSnapshot;
           if (geo && !geo.addressResolved) {
@@ -2342,31 +2394,52 @@ export class IntraRepository {
             noAccess: Boolean(entry.noAccess),
             deferredRecordedAtText: entry.recordedAtText
           });
+          const photosToUpload = entry.filesUploaded ? [] : (entry.photos || []);
           await this._uploadFilesAndPutTask({
             taskId: entry.taskId,
             newStatusId: entry.newStatusId,
+            newStatusName: entry.newStatusName || '',
             commentText: comment,
-            photos: entry.photos || [],
+            photos: photosToUpload,
             customFields: entry.customFields || {},
             customFieldFallbackNames: entry.customFieldFallbackNames || {},
-            numericFieldKeys: entry.numericCustomFieldKeys || [],
+            numericFieldKeys: entry.numericCustomFieldKeys || entry.numericFieldKeys || [],
             extraCustomFieldsCommentLines: entry.extraCustomFieldsCommentLines || []
           });
           await StorageService.removeOutboxEntry(this.session.userId, entry.taskId);
+          let movedToRepairedTab = false;
           if (entry.ticketSnapshot && entry.newStatusId) {
-            this._recordCompletedLocallyIfRepaired(entry.ticketSnapshot, entry.newStatusId);
+            movedToRepairedTab = this._recordCompletedLocallyIfRepaired(
+              entry.ticketSnapshot,
+              entry.newStatusId,
+              { postponeDeadline: Boolean(entry.postponeDeadline) }
+            );
           }
           syncedCount += 1;
           if (this.onOutboxSynced) {
             this.onOutboxSynced({
               taskId: entry.taskId,
-              movedToRepairedTab: Boolean(entry.newStatusId)
+              movedToRepairedTab
             });
           }
         } catch (err) {
+          const filesWereSaved = Boolean(entry.filesUploaded || err?.attachedFilesSaved === true);
+          const nextAttempt = (entry.attemptCount || 1) + 1;
+          const httpStatus = Number(err?.status || 0);
+          const isPermanent4xx = httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
+          const nextPermCount = isPermanent4xx ? (entry.permanentRetryCount || 0) + 1 : (entry.permanentRetryCount || 0);
+          const permanentFailure = isPermanent4xx && nextPermCount > MAX_PERMANENT_AUTO_RETRIES;
+          const backoffIdx = Math.min(BACKOFF_MS.length - 1, Math.max(0, nextAttempt - 2));
+          const delayMs = BACKOFF_MS[backoffIdx];
+
           await StorageService.saveOutboxEntry({
             ...entry,
-            attemptCount: (entry.attemptCount || 1) + 1,
+            photos: filesWereSaved ? [] : (entry.photos || []),
+            filesUploaded: filesWereSaved,
+            attemptCount: nextAttempt,
+            permanentRetryCount: nextPermCount,
+            permanentFailure,
+            nextRetryAtMs: Date.now() + delayMs,
             lastError: err?.message || 'Ошибка синхронизации'
           });
           if (err instanceof IntraApiError && err.isNetwork) break;

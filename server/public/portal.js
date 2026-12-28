@@ -1,11 +1,27 @@
-const apiBase = window.location.pathname.startsWith('/portal')
-  ? `${window.location.origin}/api`
-  : `${window.location.origin}/api`;
+const apiBase = `${window.location.origin}/api`;
+const THEME_STORAGE_KEY = 'intra_portal_theme';
+
+function loadSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {}
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', normalized);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, normalized);
+  } catch {}
+}
 
 const state = {
   user: null,
   tab: 'LIVE', // LIVE | GEO_HISTORY | ADMIN_LOGS
   mapStyle: 'osm', // osm | yandex
+  theme: loadSavedTheme(),
   engineers: [],
   liveSnapshot: [],
   managerPrefs: { filterConfigured: false, selectedLogins: [] },
@@ -23,15 +39,30 @@ const state = {
   logFilterSearch: '',
   logFilterLevel: '',
   logFilterDate: '',
-  loginError: ''
+  loginError: '',
+  bannerMessage: '',
+  bannerType: 'error',
+  syncingDirectory: false,
+  showPrivacyModal: false,
+  privacyStatus: ''
 };
+
+applyTheme(state.theme);
 
 let liveMap = null;
 let liveLayerGroup = null;
 let liveTileLayer = null;
+let liveMapStyle = null;
+let liveFallbackUsed = false;
+let liveMapHasInitialFit = false;
+let liveMarkersByLogin = new Map();
+
 let historyMap = null;
 let historyLayerGroup = null;
 let historyTileLayer = null;
+let historyMapStyle = null;
+let historyFallbackUsed = false;
+
 let liveTimer = null;
 
 function esc(str) {
@@ -42,18 +73,47 @@ function esc(str) {
     .replaceAll('"', '&quot;');
 }
 
-function getTileLayer(styleKey) {
-  if (!window.L) return null;
-  if (styleKey === 'yandex') {
-    return window.L.tileLayer('https://core-renderer-tiles.maps.yandex.net/tiles?l=map&v=21.06.10-0&x={x}&y={y}&z={z}&scale=1&lang=ru_RU', {
-      maxZoom: 19,
-      attribution: 'Yandex Maps'
-    });
+function showBanner(message, type = 'error') {
+  state.bannerMessage = String(message || '').trim();
+  state.bannerType = type === 'success' ? 'success' : 'error';
+  renderBannerSlot();
+}
+
+function clearBanner() {
+  state.bannerMessage = '';
+  renderBannerSlot();
+}
+
+function renderBannerSlot() {
+  const el = document.getElementById('portal-banner-slot');
+  if (!el) return;
+  if (!state.bannerMessage) {
+    el.innerHTML = '';
+    return;
   }
-  return window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: 'OpenStreetMap'
-  });
+  el.innerHTML = `
+    <div class="toast-banner ${state.bannerType === 'success' ? 'success' : 'error'}" role="alert">
+      <span>${esc(state.bannerMessage)}</span>
+      <button type="button" class="btn btn-outline" style="padding:4px 10px;font-size:12px;" id="dismiss-banner-btn">Закрыть</button>
+    </div>
+  `;
+  document.getElementById('dismiss-banner-btn')?.addEventListener('click', clearBanner);
+}
+
+function stopLivePolling() {
+  if (liveTimer) {
+    clearInterval(liveTimer);
+    liveTimer = null;
+  }
+}
+
+function handleUnauthorized(msg = 'Сессия истекла. Выполните повторный вход.') {
+  stopLivePolling();
+  destroyMaps();
+  state.user = null;
+  state.bannerMessage = '';
+  state.loginError = msg;
+  render();
 }
 
 async function apiJson(path, opts = {}) {
@@ -63,28 +123,43 @@ async function apiJson(path, opts = {}) {
     ...opts
   });
   const data = await resp.json().catch(() => ({}));
+  if (resp.status === 401 && path !== '/auth/login' && path !== '/auth/me') {
+    handleUnauthorized(data.error || 'Требуется повторная авторизация');
+    throw new Error(data.error || 'HTTP 401');
+  }
   if (!resp.ok) {
     throw new Error(data.error || `HTTP ${resp.status}`);
   }
   return data;
 }
 
-let liveMapHasInitialFit = false;
-
-function destroyMaps() {
+function destroyLiveMap() {
   if (liveMap) {
     liveMap.remove();
     liveMap = null;
     liveLayerGroup = null;
     liveTileLayer = null;
+    liveMapStyle = null;
+    liveFallbackUsed = false;
     liveMapHasInitialFit = false;
+    liveMarkersByLogin.clear();
   }
+}
+
+function destroyHistoryMap() {
   if (historyMap) {
     historyMap.remove();
     historyMap = null;
     historyLayerGroup = null;
     historyTileLayer = null;
+    historyMapStyle = null;
+    historyFallbackUsed = false;
   }
+}
+
+function destroyMaps() {
+  destroyLiveMap();
+  destroyHistoryMap();
 }
 
 async function bootstrap() {
@@ -100,15 +175,18 @@ async function bootstrap() {
 }
 
 function startLivePolling() {
-  if (liveTimer) clearInterval(liveTimer);
+  stopLivePolling();
   liveTimer = setInterval(async () => {
     if (!state.user || state.tab !== 'LIVE') return;
     try {
       await loadLiveSnapshot();
+      updateLiveDomIncremental();
       renderLiveMarkers();
-      const listEl = document.getElementById('live-engineers-slot');
-      if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
-    } catch {}
+    } catch (err) {
+      if (state.user) {
+        showBanner(`Не удалось обновить данные: ${err?.message || 'ошибка сети'}`, 'error');
+      }
+    }
   }, 15000);
 }
 
@@ -136,14 +214,18 @@ function getPortalScope() {
   return state.managerPrefs?.filterConfigured ? 'MINE' : 'ALL';
 }
 
+function isMineScopeConfiguredAndActive() {
+  return getPortalScope() === 'MINE' && Boolean(state.managerPrefs?.filterConfigured);
+}
+
 function getPortalFilteredEngineers() {
   const scope = getPortalScope();
   const selSet = getPortalSelectedSet();
   const q = String(state.liveSearch || '').trim().toLowerCase();
   return (state.liveSnapshot || []).filter((e) => {
     const canon = String(e.login || '').toLowerCase();
+    // Match Android / iOS / PWA behavior: MINE shows ALL until filterConfigured is true
     if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
-    if (scope === 'MINE' && !state.managerPrefs?.filterConfigured && selSet.size > 0 && !selSet.has(canon)) return false;
     if (scope === 'HIDDEN' && selSet.has(canon)) return false;
     if (!q) return true;
     return `${e.fio || ''} ${e.login || ''} ${e.department || ''} ${e.lastAddress || ''}`.toLowerCase().includes(q);
@@ -151,7 +233,7 @@ function getPortalFilteredEngineers() {
 }
 
 async function loadGeoHistory() {
-  const isMineOnly = getPortalScope() !== 'ALL';
+  const isMineOnly = isMineScopeConfiguredAndActive();
   const selSet = getPortalSelectedSet();
   if (isMineOnly && selSet.size === 0) {
     state.geoHistory = [];
@@ -188,7 +270,7 @@ async function loadAdminLogs() {
 }
 
 function renderEngineerOptions(selectedVal, scopedOnly = false) {
-  const isMineOnly = scopedOnly && getPortalScope() !== 'ALL';
+  const isMineOnly = scopedOnly && isMineScopeConfiguredAndActive();
   const selSet = getPortalSelectedSet();
   const list = isMineOnly
     ? state.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase()))
@@ -275,12 +357,93 @@ function renderSelectedEngineerDetailHtml() {
   `;
 }
 
+function getLiveScopeCounts() {
+  const selSet = getPortalSelectedSet();
+  const mineCount = state.liveSnapshot.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
+  const hiddenCount = state.liveSnapshot.filter((e) => !selSet.has(String(e.login || '').toLowerCase())).length;
+  const allCount = state.liveSnapshot.length;
+  return { mineCount, hiddenCount, allCount, filteredCount: getPortalFilteredEngineers().length };
+}
+
+function updateLiveDomIncremental() {
+  const listEl = document.getElementById('live-engineers-slot');
+  if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
+  const detailSlot = document.getElementById('selected-eng-slot');
+  if (detailSlot) detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
+
+  const counts = getLiveScopeCounts();
+  const headerCount = document.getElementById('live-total-count');
+  if (headerCount) headerCount.textContent = `Инженеры (${counts.filteredCount})`;
+
+  const scope = getPortalScope();
+  document.querySelectorAll('[data-portal-scope]').forEach((btn) => {
+    const s = btn.dataset.portalScope;
+    const isActive = scope === s;
+    btn.classList.toggle('btn-primary', isActive);
+    btn.classList.toggle('btn-outline', !isActive);
+    if (s === 'MINE') btn.textContent = `Мои (${counts.mineCount})`;
+    if (s === 'HIDDEN') btn.textContent = `Скрытые (${counts.hiddenCount})`;
+    if (s === 'ALL') btn.textContent = `Все (${counts.allCount})`;
+  });
+}
+
+function renderPrivacyModalHtml() {
+  if (!state.showPrivacyModal) return '';
+  return `
+    <div class="modal-backdrop" id="privacy-modal-backdrop" role="dialog" aria-modal="true" aria-label="Конфиденциальность и лицензии">
+      <div class="modal-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+          <h2 style="margin:0;font-size:18px;">Конфиденциальность, данные и OSS-лицензии</h2>
+          <button type="button" class="btn btn-outline" id="close-privacy-btn">Закрыть</button>
+        </div>
+        <p style="margin:0 0 10px;color:var(--muted);line-height:1.45;">
+          Портал хранит диагностические события (срок хранения 90 дней) и историю координат (срок хранения 180 дней) для оперативной координации выездных инженеров. Секреты авторизации автоматически исключаются из журналов.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+          <button type="button" class="btn btn-primary" id="privacy-export-btn">Выгрузить мои данные (JSON)</button>
+          <button type="button" class="btn btn-danger" id="privacy-delete-btn">Удалить мои телеметрические данные</button>
+        </div>
+        ${state.privacyStatus ? `<div class="toast-banner success" style="margin-bottom:12px;">${esc(state.privacyStatus)}</div>` : ''}
+        <div style="border-top:1px solid var(--border);padding-top:10px;font-size:12px;color:var(--muted);line-height:1.45;">
+          <strong>Используемое ПО с открытым исходным кодом:</strong>
+          <ul style="margin:6px 0 0;padding-left:18px;">
+            <li>Leaflet - BSD 2-Clause License</li>
+            <li>Карты OpenStreetMap - ODbL, CARTO, Яндекс Карты</li>
+            <li>Node.js Runtime - MIT License</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderGeoHistoryRowsHtml() {
+  const isMine = isMineScopeConfiguredAndActive();
+  if (state.geoHistory.length === 0) {
+    return `<tr><td colspan="7" style="color:var(--muted);text-align:center;">${isMine && getPortalSelectedSet().size === 0 ? 'В списке «Мои» нет инженеров. Добавьте их на вкладке «Карта» или выберите «Все».' : 'Нет записей геолокации за выбранный фильтр.'}</td></tr>`;
+  }
+  return state.geoHistory.map((g) => `
+    <tr>
+      <td><strong>${esc(g.createdText)}</strong></td>
+      <td>${esc(g.login)}</td>
+      <td>${esc(g.fio)}</td>
+      <td>${esc(g.eventType)}${g.ticketId ? ` (#${g.ticketId})` : ''}</td>
+      <td>${Number(g.lat).toFixed(5)}, ${Number(g.lon).toFixed(5)}</td>
+      <td>${g.accuracy != null ? `${Math.round(g.accuracy)} м` : '-'}</td>
+      <td>${esc(g.address || '-')}</td>
+    </tr>
+  `).join('');
+}
+
 function render() {
-  destroyMaps();
+  if (state.tab !== 'LIVE') destroyLiveMap();
+  if (state.tab !== 'GEO_HISTORY') destroyHistoryMap();
+
   const root = document.getElementById('portal-app');
   if (!root) return;
 
   if (!state.user) {
+    destroyMaps();
     root.innerHTML = `
       <div class="login-shell">
         <form class="login-card" id="portal-login-form">
@@ -318,7 +481,14 @@ function render() {
     return;
   }
 
+  // If current tab's map is already alive in DOM, keep container intact on partial updates;
+  // full render only recreates shell when switching tabs or login state.
+  destroyMaps();
+
   const isAdmin = state.user.role === 'admin';
+  const counts = getLiveScopeCounts();
+  const scope = getPortalScope();
+
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
@@ -336,27 +506,30 @@ function render() {
 
       <div class="topbar-user">
         <span>${esc(state.user.displayName)} (${isAdmin ? 'Администратор' : 'Менеджер'})</span>
+        <button type="button" class="btn btn-outline" id="theme-toggle-btn">${state.theme === 'dark' ? 'Светлая тема' : 'Темная тема'}</button>
         <button type="button" class="btn btn-outline" id="portal-logout-btn">Выйти</button>
       </div>
     </header>
 
     <main class="main-wrap">
+      <div id="portal-banner-slot"></div>
+
       ${state.tab === 'LIVE' ? `
         <div class="live-grid">
           <section class="panel">
             <div class="map-toolbar">
-              <strong>Инженеры (${getPortalFilteredEngineers().length})</strong>
+              <strong id="live-total-count">Инженеры (${counts.filteredCount})</strong>
               <div style="display:flex;gap:6px;">
-                ${state.directoryMeta?.canSyncDirectory ? `<button type="button" class="btn btn-outline" id="sync-dir-btn">Из Интры</button>` : ''}
+                ${state.directoryMeta?.canSyncDirectory ? `<button type="button" class="btn btn-outline" id="sync-dir-btn" ${state.syncingDirectory ? 'disabled' : ''}>${state.syncingDirectory ? 'Синхронизация...' : 'Из Интры'}</button>` : ''}
                 <button type="button" class="btn btn-outline" id="refresh-live-btn">Обновить</button>
               </div>
             </div>
-            <div style="display:flex;gap:6px;padding:0 12px 8px;">
-              <button type="button" class="btn ${getPortalScope() === 'MINE' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="MINE">Мои (${state.liveSnapshot.filter((e) => getPortalSelectedSet().has(String(e.login || '').toLowerCase())).length})</button>
-              <button type="button" class="btn ${getPortalScope() === 'HIDDEN' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="HIDDEN">Скрытые (${state.liveSnapshot.filter((e) => !getPortalSelectedSet().has(String(e.login || '').toLowerCase())).length})</button>
-              <button type="button" class="btn ${getPortalScope() === 'ALL' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="ALL">Все (${state.liveSnapshot.length})</button>
+            <div style="display:flex;gap:6px;padding:0 0 8px;">
+              <button type="button" class="btn ${scope === 'MINE' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="MINE">Мои (${counts.mineCount})</button>
+              <button type="button" class="btn ${scope === 'HIDDEN' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="HIDDEN">Скрытые (${counts.hiddenCount})</button>
+              <button type="button" class="btn ${scope === 'ALL' ? 'btn-primary' : 'btn-outline'}" style="flex:1;padding:6px;font-size:12px;" data-portal-scope="ALL">Все (${counts.allCount})</button>
             </div>
-            <div style="padding:0 12px 10px;">
+            <div style="padding:0 0 10px;">
               <input class="input" id="portal-live-search" placeholder="Поиск по ФИО, логину, отделу..." value="${esc(state.liveSearch)}">
             </div>
             <div class="engineer-list" id="live-engineers-slot">${renderLiveEngineersListHtml()}</div>
@@ -381,11 +554,11 @@ function render() {
       ${state.tab === 'GEO_HISTORY' ? `
         <section class="panel">
           <div class="filter-bar">
-            <div class="filter-item" style="max-width:210px;">
+            <div class="filter-item" style="max-width:220px;">
               <label class="field-label">Группа</label>
               <div style="display:flex;gap:6px;">
-                <button type="button" class="btn ${getPortalScope() !== 'ALL' ? 'btn-primary' : ''}" data-geo-portal-scope="MINE">Мои (${getPortalSelectedSet().size})</button>
-                <button type="button" class="btn ${getPortalScope() === 'ALL' ? 'btn-primary' : ''}" data-geo-portal-scope="ALL">Все (${state.engineers.length})</button>
+                <button type="button" class="btn ${scope !== 'ALL' ? 'btn-primary' : 'btn-outline'}" data-geo-portal-scope="MINE">Мои (${counts.mineCount})</button>
+                <button type="button" class="btn ${scope === 'ALL' ? 'btn-primary' : 'btn-outline'}" data-geo-portal-scope="ALL">Все (${counts.allCount})</button>
               </div>
             </div>
             <div class="filter-item">
@@ -394,7 +567,7 @@ function render() {
             </div>
             <div class="filter-item">
               <label class="field-label">Поиск по ФИО / логину / адресу</label>
-              <input class="input" id="geo-search-input" value="${esc(state.geoFilterSearch)}" placeholder="Например: Петухов или m.petukhov">
+              <input class="input" id="geo-search-input" value="${esc(state.geoFilterSearch)}" placeholder="Например: Иванов или i.ivanov">
             </div>
             <div class="filter-item" style="max-width:190px;">
               <label class="field-label">Дата</label>
@@ -409,13 +582,15 @@ function render() {
 
           <div id="history-map" class="map-box" style="height:400px;"></div>
 
-          ${state.geoHistory.length > 0 ? `
-            <div class="playback-row">
-              <strong>Просмотр маршрута по времени:</strong>
-              <input type="range" id="geo-time-slider" min="0" max="${state.geoHistory.length - 1}" value="${state.geoPlayIndex}" style="flex:1;min-width:180px;">
-              <span id="geo-play-label" class="pill pill-online"></span>
-            </div>
-          ` : ''}
+          <div id="geo-playback-slot">
+            ${state.geoHistory.length > 0 ? `
+              <div class="playback-row">
+                <strong>Просмотр маршрута по времени:</strong>
+                <input type="range" id="geo-time-slider" min="0" max="${state.geoHistory.length - 1}" value="${state.geoPlayIndex}" style="flex:1;min-width:180px;">
+                <span id="geo-play-label" class="pill pill-online"></span>
+              </div>
+            ` : ''}
+          </div>
 
           <div class="data-table-wrap">
             <table class="data-table">
@@ -430,19 +605,8 @@ function render() {
                   <th>Адрес</th>
                 </tr>
               </thead>
-              <tbody>
-                ${state.geoHistory.length === 0 ? `<tr><td colspan="7" style="color:var(--muted);text-align:center;">${getPortalScope() !== 'ALL' && getPortalSelectedSet().size === 0 ? 'В списке «Мои» нет инженеров. Добавьте их на вкладке «Карта» или выберите «Все».' : 'Нет записей геолокации за выбранный фильтр.'}</td></tr>` : ''}
-                ${state.geoHistory.map((g) => `
-                  <tr>
-                    <td><strong>${esc(g.createdText)}</strong></td>
-                    <td>${esc(g.login)}</td>
-                    <td>${esc(g.fio)}</td>
-                    <td>${esc(g.eventType)}${g.ticketId ? ` (#${g.ticketId})` : ''}</td>
-                    <td>${Number(g.lat).toFixed(5)}, ${Number(g.lon).toFixed(5)}</td>
-                    <td>${g.accuracy != null ? `${Math.round(g.accuracy)} м` : '-'}</td>
-                    <td>${esc(g.address || '-')}</td>
-                  </tr>
-                `).join('')}
+              <tbody id="geo-history-tbody">
+                ${renderGeoHistoryRowsHtml()}
               </tbody>
             </table>
           </div>
@@ -512,56 +676,91 @@ function render() {
         </section>
       ` : ''}
     </main>
+
+    <footer class="portal-footer">
+      <span>IntraService Mobile Portal - LantaService</span>
+      <button type="button" class="btn btn-outline" style="padding:4px 10px;font-size:12px;" id="open-privacy-btn">Конфиденциальность и лицензии OSS</button>
+    </footer>
+    <div id="privacy-modal-slot">${renderPrivacyModalHtml()}</div>
   `;
 
+  renderBannerSlot();
   bindPortalEvents();
   if (state.tab === 'LIVE') initLiveMap();
   if (state.tab === 'GEO_HISTORY') initHistoryMap();
+}
+
+function selectEngineerInLive(login) {
+  state.selectedEngineerLogin = login;
+  const listEl = document.getElementById('live-engineers-slot');
+  if (listEl) {
+    listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
+      c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
+    });
+  }
+  const detailSlot = document.getElementById('selected-eng-slot');
+  if (detailSlot) {
+    detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
+  }
+  renderLiveMarkers();
+  const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
+  if (eng && hasValidCoords(eng.lastLat, eng.lastLon) && liveMap) {
+    liveMap.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
+  }
 }
 
 function bindLiveEngineerCardClicks() {
   const listEl = document.getElementById('live-engineers-slot');
   if (!listEl || listEl.dataset.delegatedBound === '1') return;
   listEl.dataset.delegatedBound = '1';
+
+  listEl.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    if (ev.target.closest('button')) return;
+    const card = ev.target.closest('[data-eng-login]');
+    if (!card || !listEl.contains(card)) return;
+    ev.preventDefault();
+    selectEngineerInLive(card.dataset.engLogin);
+  });
+
   listEl.addEventListener('click', async (ev) => {
     const addBtn = ev.target.closest('[data-portal-add]');
     if (addBtn && listEl.contains(addBtn)) {
       ev.stopPropagation();
       const login = addBtn.dataset.portalAdd;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
+      try {
+        await apiJson('/manager/preferences', {
+          method: 'POST',
+          body: JSON.stringify({ filterConfigured: true, addLogins: [login] })
+        });
+        await loadLiveSnapshot();
+        updateLiveDomIncremental();
+        renderLiveMarkers();
+      } catch (err) {
+        showBanner(`Не удалось добавить инженера: ${err?.message || 'ошибка'}`, 'error');
+      }
       return;
     }
     const hideBtn = ev.target.closest('[data-portal-hide]');
     if (hideBtn && listEl.contains(hideBtn)) {
       ev.stopPropagation();
       const login = hideBtn.dataset.portalHide;
-      await apiJson('/manager/preferences', {
-        method: 'POST',
-        body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
-      }).catch(() => {});
-      await loadLiveSnapshot().catch(() => {});
-      render();
+      try {
+        await apiJson('/manager/preferences', {
+          method: 'POST',
+          body: JSON.stringify({ filterConfigured: true, removeLogins: [login] })
+        });
+        await loadLiveSnapshot();
+        updateLiveDomIncremental();
+        renderLiveMarkers();
+      } catch (err) {
+        showBanner(`Не удалось скрыть инженера: ${err?.message || 'ошибка'}`, 'error');
+      }
       return;
     }
     const card = ev.target.closest('[data-eng-login]');
     if (!card || !listEl.contains(card)) return;
-    state.selectedEngineerLogin = card.dataset.engLogin;
-    listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
-      c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
-    });
-    const detailSlot = document.getElementById('selected-eng-slot');
-    if (detailSlot) {
-      detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-    }
-    const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
-    if (eng && eng.lastLat != null && eng.lastLon != null && liveMap) {
-      liveMap.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
-    }
+    selectEngineerInLive(card.dataset.engLogin);
   });
 }
 
@@ -574,50 +773,154 @@ function bindDetailHistoryButton() {
     if (!btn || !detailSlot.contains(btn)) return;
     state.geoFilterLogin = btn.dataset.login || '';
     state.tab = 'GEO_HISTORY';
-    await loadGeoHistory().catch(() => {});
+    try {
+      await loadGeoHistory();
+    } catch (err) {
+      showBanner(`Не удалось загрузить историю: ${err?.message || 'ошибка'}`, 'error');
+    }
     render();
   });
 }
 
+function bindPrivacyModalEvents() {
+  const slot = document.getElementById('privacy-modal-slot');
+  if (!slot) return;
+  slot.innerHTML = renderPrivacyModalHtml();
+  if (!state.showPrivacyModal) return;
+
+  document.getElementById('close-privacy-btn')?.addEventListener('click', () => {
+    state.showPrivacyModal = false;
+    state.privacyStatus = '';
+    bindPrivacyModalEvents();
+  });
+  document.getElementById('privacy-modal-backdrop')?.addEventListener('click', (ev) => {
+    if (ev.target.id === 'privacy-modal-backdrop') {
+      state.showPrivacyModal = false;
+      state.privacyStatus = '';
+      bindPrivacyModalEvents();
+    }
+  });
+  document.getElementById('privacy-export-btn')?.addEventListener('click', async () => {
+    try {
+      const data = await apiJson('/privacy/export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `intraservice-privacy-${state.user?.username || 'user'}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      state.privacyStatus = 'Выгрузка данных сформирована.';
+      bindPrivacyModalEvents();
+    } catch (err) {
+      showBanner(`Ошибка экспорта данных: ${err?.message || 'ошибка'}`, 'error');
+    }
+  });
+  document.getElementById('privacy-delete-btn')?.addEventListener('click', async () => {
+    if (!window.confirm('Удалить вашу историю координат, диагностические логи и кэш заявок?')) return;
+    try {
+      const res = await apiJson('/privacy/data', { method: 'DELETE', body: JSON.stringify({ scrubProfile: false }) });
+      state.privacyStatus = `Удалено записей: гео=${res.geoDeleted || 0}, логи=${res.logsDeleted || 0}, заявки=${res.ticketsDeleted || 0}.`;
+      bindPrivacyModalEvents();
+    } catch (err) {
+      showBanner(`Ошибка удаления данных: ${err?.message || 'ошибка'}`, 'error');
+    }
+  });
+}
+
 function bindPortalEvents() {
+  document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(state.theme);
+    const btn = document.getElementById('theme-toggle-btn');
+    if (btn) btn.textContent = state.theme === 'dark' ? 'Светлая тема' : 'Темная тема';
+  });
+
+  document.getElementById('open-privacy-btn')?.addEventListener('click', () => {
+    state.showPrivacyModal = true;
+    state.privacyStatus = '';
+    bindPrivacyModalEvents();
+  });
+
   document.getElementById('portal-logout-btn')?.addEventListener('click', async () => {
-    await apiJson('/auth/logout', { method: 'POST' }).catch(() => {});
+    try {
+      await apiJson('/auth/logout', { method: 'POST' });
+    } catch {}
+    stopLivePolling();
+    destroyMaps();
     state.user = null;
+    state.bannerMessage = '';
     render();
   });
 
   document.querySelectorAll('[data-ptab]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       state.tab = btn.dataset.ptab;
-      if (state.tab === 'LIVE') await loadLiveSnapshot().catch(() => {});
-      if (state.tab === 'GEO_HISTORY') await loadGeoHistory().catch(() => {});
-      if (state.tab === 'ADMIN_LOGS') await loadAdminLogs().catch(() => {});
+      clearBanner();
+      try {
+        if (state.tab === 'LIVE') await loadLiveSnapshot();
+        if (state.tab === 'GEO_HISTORY') await loadGeoHistory();
+        if (state.tab === 'ADMIN_LOGS') await loadAdminLogs();
+      } catch (err) {
+        showBanner(`Ошибка загрузки вкладки: ${err?.message || 'ошибка сети'}`, 'error');
+      }
       render();
     });
   });
 
   document.getElementById('refresh-live-btn')?.addEventListener('click', async () => {
-    await loadLiveSnapshot().catch(() => {});
-    render();
+    try {
+      await loadLiveSnapshot();
+      updateLiveDomIncremental();
+      renderLiveMarkers();
+      clearBanner();
+    } catch (err) {
+      showBanner(`Не удалось обновить список: ${err?.message || 'ошибка сети'}`, 'error');
+    }
   });
 
   document.getElementById('sync-dir-btn')?.addEventListener('click', async () => {
-    await apiJson('/manager/sync-directory', { method: 'POST', body: '{}' }).catch(() => {});
-    await loadLiveSnapshot().catch(() => {});
-    render();
+    const btn = document.getElementById('sync-dir-btn');
+    state.syncingDirectory = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Синхронизация...';
+    }
+    try {
+      const syncRes = await apiJson('/manager/sync-directory', { method: 'POST', body: '{}' });
+      await loadLiveSnapshot();
+      updateLiveDomIncremental();
+      renderLiveMarkers();
+      if (!syncRes.ok) {
+        showBanner(syncRes.error || 'Синхронизация с IntraService завершилась с ошибкой', 'error');
+      } else {
+        showBanner(`Справочник обновлен: загружено инженеров ${syncRes.syncedCount || 0} (всего ${syncRes.totalCount || 0})`, 'success');
+      }
+    } catch (err) {
+      showBanner(`Ошибка синхронизации с IntraService: ${err?.message || 'ошибка сети'}`, 'error');
+    } finally {
+      state.syncingDirectory = false;
+      const curBtn = document.getElementById('sync-dir-btn');
+      if (curBtn) {
+        curBtn.disabled = false;
+        curBtn.textContent = 'Из Интры';
+      }
+    }
   });
 
   document.querySelectorAll('[data-portal-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.teamScope = btn.dataset.portalScope;
-      render();
+      updateLiveDomIncremental();
+      renderLiveMarkers();
     });
   });
 
   document.getElementById('portal-live-search')?.addEventListener('input', (ev) => {
     state.liveSearch = ev.target.value;
-    const listEl = document.getElementById('live-engineers-slot');
-    if (listEl) listEl.innerHTML = renderLiveEngineersListHtml();
+    updateLiveDomIncremental();
     renderLiveMarkers();
   });
 
@@ -633,8 +936,20 @@ function bindPortalEvents() {
   document.querySelectorAll('[data-geo-portal-scope]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       state.teamScope = btn.dataset.geoPortalScope;
-      await loadGeoHistory().catch(() => {});
-      render();
+      document.querySelectorAll('[data-geo-portal-scope]').forEach((b) => {
+        const isActive = (state.teamScope !== 'ALL' && b.dataset.geoPortalScope === 'MINE') ||
+          (state.teamScope === 'ALL' && b.dataset.geoPortalScope === 'ALL');
+        b.classList.toggle('btn-primary', isActive);
+        b.classList.toggle('btn-outline', !isActive);
+      });
+      try {
+        await loadGeoHistory();
+        const selEl = document.getElementById('geo-eng-select');
+        if (selEl) selEl.innerHTML = renderEngineerOptions(state.geoFilterLogin, true);
+        updateHistoryDomAndMap();
+      } catch (err) {
+        showBanner(`Не удалось загрузить историю: ${err?.message || 'ошибка сети'}`, 'error');
+      }
     });
   });
 
@@ -642,8 +957,13 @@ function bindPortalEvents() {
     state.geoFilterLogin = document.getElementById('geo-eng-select')?.value || '';
     state.geoFilterSearch = document.getElementById('geo-search-input')?.value || '';
     state.geoFilterDate = document.getElementById('geo-date-input')?.value || '';
-    await loadGeoHistory().catch(() => {});
-    render();
+    try {
+      await loadGeoHistory();
+      updateHistoryDomAndMap();
+      clearBanner();
+    } catch (err) {
+      showBanner(`Не удалось загрузить историю: ${err?.message || 'ошибка сети'}`, 'error');
+    }
   });
 
   document.getElementById('log-apply-btn')?.addEventListener('click', async () => {
@@ -651,8 +971,13 @@ function bindPortalEvents() {
     state.logFilterSearch = document.getElementById('log-search-input')?.value || '';
     state.logFilterLevel = document.getElementById('log-level-select')?.value || '';
     state.logFilterDate = document.getElementById('log-date-input')?.value || '';
-    await loadAdminLogs().catch(() => {});
-    render();
+    try {
+      await loadAdminLogs();
+      clearBanner();
+      render();
+    } catch (err) {
+      showBanner(`Не удалось загрузить логи: ${err?.message || 'ошибка сети'}`, 'error');
+    }
   });
 
   document.getElementById('log-csv-btn')?.addEventListener('click', () => {
@@ -665,15 +990,77 @@ function bindPortalEvents() {
   });
 }
 
+function createTileLayerWithFallback(styleKey, forceCartoFallback, onFallbackNeeded) {
+  if (!window.L) return null;
+  const useYandex = styleKey === 'yandex' && !forceCartoFallback;
+  let url;
+  const opts = { maxZoom: 19 };
+  if (forceCartoFallback) {
+    url = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png';
+    opts.subdomains = 'abcd';
+    opts.attribution = '&copy; OpenStreetMap, &copy; CARTO';
+  } else if (useYandex) {
+    url = 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU';
+    opts.attribution = '&copy; Яндекс';
+  } else {
+    url = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    opts.attribution = '&copy; OpenStreetMap contributors';
+  }
+
+  let loadedTiles = 0;
+  let failedTiles = 0;
+  const layer = window.L.tileLayer(url, opts);
+  layer.on('tileload', () => {
+    loadedTiles += 1;
+  });
+  layer.on('tileerror', () => {
+    failedTiles += 1;
+    if (!forceCartoFallback && loadedTiles === 0 && failedTiles >= 4 && typeof onFallbackNeeded === 'function') {
+      onFallbackNeeded();
+    }
+  });
+  return layer;
+}
+
 function initLiveMap() {
   const el = document.getElementById('live-map');
   if (!el || !window.L) return;
-  if (!liveMap) {
-    liveMap = window.L.map(el).setView([55.7558, 37.6173], 10);
+  const style = state.mapStyle === 'yandex' ? 'yandex' : 'osm';
+  const useYandexCrs = style === 'yandex' && !liveFallbackUsed;
+
+  const needsProjectionRebuild = liveMap && (
+    (liveMapStyle === 'yandex' && !liveFallbackUsed) !== useYandexCrs ||
+    liveMapStyle !== style
+  );
+  if (needsProjectionRebuild) {
+    const prevCenter = liveMap.getCenter();
+    const prevZoom = liveMap.getZoom();
+    liveMap.remove();
+    liveMap = null;
+    liveLayerGroup = null;
+    liveTileLayer = null;
+    liveMarkersByLogin.clear();
+    liveMap = window.L.map(el, {
+      crs: useYandexCrs ? window.L.CRS.EPSG3395 : window.L.CRS.EPSG3857,
+      attributionControl: true
+    }).setView(prevCenter || [55.7558, 37.6173], prevZoom || 10);
+    if (liveMap.attributionControl) liveMap.attributionControl.setPrefix(false);
+    liveLayerGroup = window.L.layerGroup().addTo(liveMap);
+  } else if (!liveMap) {
+    liveMap = window.L.map(el, {
+      crs: useYandexCrs ? window.L.CRS.EPSG3395 : window.L.CRS.EPSG3857,
+      attributionControl: true
+    }).setView([55.7558, 37.6173], 10);
+    if (liveMap.attributionControl) liveMap.attributionControl.setPrefix(false);
     liveLayerGroup = window.L.layerGroup().addTo(liveMap);
   }
+
   if (liveTileLayer) liveMap.removeLayer(liveTileLayer);
-  liveTileLayer = getTileLayer(state.mapStyle);
+  liveMapStyle = style;
+  liveTileLayer = createTileLayerWithFallback(style, liveFallbackUsed, () => {
+    liveFallbackUsed = true;
+    initLiveMap();
+  });
   if (liveTileLayer) liveTileLayer.addTo(liveMap);
   renderLiveMarkers();
 }
@@ -687,58 +1074,141 @@ function hasValidCoords(lat, lon) {
   return la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
 }
 
+function makeLiveMarkerIcon(eng, isSel) {
+  const isOnline = Boolean(eng.online ?? eng.isOnline);
+  return window.L.divIcon({
+    className: 'eng-marker-wrap',
+    html: `<div class="eng-marker-pin ${isSel ? 'selected' : ''}"><span class="eng-marker-dot ${isOnline ? 'online' : ''}"></span><span>${esc(eng.fio || eng.login)}</span></div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0]
+  });
+}
+
+function makeLivePopupHtml(eng) {
+  return `
+    <strong>${esc(eng.fio || eng.login)}</strong> (${esc(eng.login)})<br>
+    GPS: ${esc(eng.lastGeoText || '-')}<br>
+    В работе: ${eng.inWorkCount}${eng.overdueCount ? `, просрочено: ${eng.overdueCount}` : ''}<br>
+    ${esc(eng.lastAddress || '')}
+  `;
+}
+
 function renderLiveMarkers() {
   if (!liveMap || !liveLayerGroup || !window.L) return;
-  liveLayerGroup.clearLayers();
+  const visible = getPortalFilteredEngineers();
+  const nextLogins = new Set();
   const bounds = [];
-  for (const eng of getPortalFilteredEngineers()) {
+
+  for (const eng of visible) {
     if (!hasValidCoords(eng.lastLat, eng.lastLon)) continue;
-    const icon = window.L.divIcon({
-      className: '',
-      html: `<div class="eng-marker-pin"><span class="eng-marker-dot ${eng.isOnline ? 'online' : ''}"></span><span>${esc(eng.fio || eng.login)}</span></div>`,
-      iconSize: [140, 28],
-      iconAnchor: [70, 14]
-    });
-    const marker = window.L.marker([eng.lastLat, eng.lastLon], { icon });
-    marker.bindPopup(`
-      <strong>${esc(eng.fio || eng.login)}</strong> (${esc(eng.login)})<br>
-      GPS: ${esc(eng.lastGeoText || '-')}<br>
-      В работе: ${eng.inWorkCount}${eng.overdueCount ? `, просрочено: ${eng.overdueCount}` : ''}<br>
-      ${esc(eng.lastAddress || '')}
-    `);
-    marker.on('click', () => {
-      state.selectedEngineerLogin = eng.login;
-      const listEl = document.getElementById('live-engineers-slot');
-      if (listEl) {
-        listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
-          c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
-        });
-      }
-      const detailSlot = document.getElementById('selected-eng-slot');
-      if (detailSlot) {
-        detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
-      }
-    });
-    marker.addTo(liveLayerGroup);
-    bounds.push([eng.lastLat, eng.lastLon]);
+    const key = String(eng.login || '').toLowerCase();
+    nextLogins.add(key);
+    const isSel = eng.login === state.selectedEngineerLogin;
+    const latLng = [Number(eng.lastLat), Number(eng.lastLon)];
+    bounds.push(latLng);
+
+    const existing = liveMarkersByLogin.get(key);
+    if (existing) {
+      existing.setLatLng(latLng);
+      existing.setIcon(makeLiveMarkerIcon(eng, isSel));
+      existing.setPopupContent(makeLivePopupHtml(eng));
+    } else {
+      const marker = window.L.marker(latLng, { icon: makeLiveMarkerIcon(eng, isSel) });
+      marker.bindPopup(makeLivePopupHtml(eng));
+      marker.on('click', () => {
+        state.selectedEngineerLogin = eng.login;
+        const listEl = document.getElementById('live-engineers-slot');
+        if (listEl) {
+          listEl.querySelectorAll('[data-eng-login]').forEach((c) => {
+            c.classList.toggle('selected', c.dataset.engLogin === state.selectedEngineerLogin);
+          });
+        }
+        const detailSlot = document.getElementById('selected-eng-slot');
+        if (detailSlot) {
+          detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
+        }
+        renderLiveMarkers();
+      });
+      marker.addTo(liveLayerGroup);
+      liveMarkersByLogin.set(key, marker);
+    }
   }
+
+  for (const [key, marker] of liveMarkersByLogin.entries()) {
+    if (!nextLogins.has(key)) {
+      liveLayerGroup.removeLayer(marker);
+      liveMarkersByLogin.delete(key);
+    }
+  }
+
   if (bounds.length > 0 && !liveMapHasInitialFit) {
     liveMapHasInitialFit = true;
     liveMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
   }
 }
 
+function updateHistoryDomAndMap() {
+  const tbody = document.getElementById('geo-history-tbody');
+  if (tbody) tbody.innerHTML = renderGeoHistoryRowsHtml();
+
+  const pbSlot = document.getElementById('geo-playback-slot');
+  if (pbSlot) {
+    pbSlot.innerHTML = state.geoHistory.length > 0 ? `
+      <div class="playback-row">
+        <strong>Просмотр маршрута по времени:</strong>
+        <input type="range" id="geo-time-slider" min="0" max="${state.geoHistory.length - 1}" value="${state.geoPlayIndex}" style="flex:1;min-width:180px;">
+        <span id="geo-play-label" class="pill pill-online"></span>
+      </div>
+    ` : '';
+  }
+
+  renderHistoryLayers();
+}
+
 function initHistoryMap() {
   const el = document.getElementById('history-map');
   if (!el || !window.L) return;
-  if (!historyMap) {
-    historyMap = window.L.map(el).setView([55.7558, 37.6173], 10);
+  const style = state.mapStyle === 'yandex' ? 'yandex' : 'osm';
+  const useYandexCrs = style === 'yandex' && !historyFallbackUsed;
+
+  const needsProjectionRebuild = historyMap && (
+    (historyMapStyle === 'yandex' && !historyFallbackUsed) !== useYandexCrs ||
+    historyMapStyle !== style
+  );
+  if (needsProjectionRebuild) {
+    const prevCenter = historyMap.getCenter();
+    const prevZoom = historyMap.getZoom();
+    historyMap.remove();
+    historyMap = null;
+    historyLayerGroup = null;
+    historyTileLayer = null;
+    historyMap = window.L.map(el, {
+      crs: useYandexCrs ? window.L.CRS.EPSG3395 : window.L.CRS.EPSG3857,
+      attributionControl: true
+    }).setView(prevCenter || [55.7558, 37.6173], prevZoom || 10);
+    if (historyMap.attributionControl) historyMap.attributionControl.setPrefix(false);
+    historyLayerGroup = window.L.layerGroup().addTo(historyMap);
+  } else if (!historyMap) {
+    historyMap = window.L.map(el, {
+      crs: useYandexCrs ? window.L.CRS.EPSG3395 : window.L.CRS.EPSG3857,
+      attributionControl: true
+    }).setView([55.7558, 37.6173], 10);
+    if (historyMap.attributionControl) historyMap.attributionControl.setPrefix(false);
     historyLayerGroup = window.L.layerGroup().addTo(historyMap);
   }
-  if (historyTileLayer) historyMap.removeLayer(historyTileLayer);
-  historyTileLayer = getTileLayer(state.mapStyle);
-  if (historyTileLayer) historyTileLayer.addTo(historyMap);
 
+  if (historyTileLayer) historyMap.removeLayer(historyTileLayer);
+  historyMapStyle = style;
+  historyTileLayer = createTileLayerWithFallback(style, historyFallbackUsed, () => {
+    historyFallbackUsed = true;
+    initHistoryMap();
+  });
+  if (historyTileLayer) historyTileLayer.addTo(historyMap);
+  renderHistoryLayers();
+}
+
+function renderHistoryLayers() {
+  if (!historyMap || !historyLayerGroup || !window.L) return;
   historyLayerGroup.clearLayers();
   const ordered = [...state.geoHistory].reverse().filter((g) => hasValidCoords(g.lat, g.lon));
   const latLngs = ordered.map((g) => [Number(g.lat), Number(g.lon)]);
@@ -758,10 +1228,10 @@ function initHistoryMap() {
   }
   ordered.forEach((g, idx) => {
     const icon = window.L.divIcon({
-      className: '',
+      className: 'geo-point-wrap',
       html: `<div class="geo-point-pin">${idx + 1}</div>`,
-      iconSize: [24, 24],
-      iconAnchor: [12, 12]
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
     });
     const marker = window.L.marker([g.lat, g.lon], { icon });
     marker.bindPopup(`<strong>${esc(g.createdText)}</strong><br>${esc(g.fio || g.login)}<br>${esc(g.eventType)}<br>${esc(g.address || '')}`);

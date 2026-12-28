@@ -16,29 +16,41 @@ final class IntraRepository: ObservableObject {
     @Published var forcedLogoutNotice: String?
     @Published var hasActiveDetailDraft: Bool = false
 
-    let api = IntraApiClient()
-    let portalClient = ManagerPortalClient()
-    private var statusesById: [Int: TaskStatusDto] = [:]
+    let api: IntraApiClient
+    let portalClient: ManagerPortalClient
+    var statusesById: [Int: TaskStatusDto] = [:]
     private var hasFullStatusCatalog = false
-    private var detailCache: [Int: TicketDetail] = [:]
-    private var detailFreshAtMs: [Int: Int64] = [:]
+    var detailCache: [Int: TicketDetail] = [:]
+    var detailFreshAtMs: [Int: Int64] = [:]
     private var inFlightDetailTasks: [Int: Task<TicketDetail, Error>] = [:]
     private var filterCache: [TicketFilter: [TicketItem]] = [:]
     private var taskTypeFieldsCache: [String: [TaskTypeFieldDef]] = [:]
     private var taskTypeFetchedKeys: Set<String> = []
     private var activeDetailPrefetchTask: Task<Void, Never>?
     private var activeBucketsTask: Task<Void, Error>?
-    private var savingTicketIds: Set<Int> = []
+    var savingTicketIds: Set<Int> = []
     private var bgCatalogRefreshStarted = false
-    private let pathMonitor = NWPathMonitor()
-    private var isNetworkAvailable = true
-    private static let permanent4xxRegex = try? NSRegularExpression(pattern: "HTTP\\s+(4\\d{2})", options: [.caseInsensitive])
+    private let pathMonitor: NWPathMonitor?
+    var isNetworkAvailable = true
+    private var shouldPersistSessionToKeychain = true
+    static let permanent4xxRegex = try? NSRegularExpression(pattern: "HTTP\\s+(4\\d{2})", options: [.caseInsensitive])
 
-    init() {
-        Self.activeShared = self
+    init(
+        api: IntraApiClient = IntraApiClient(),
+        portalClient: ManagerPortalClient = ManagerPortalClient(),
+        startNetworkMonitor: Bool = true,
+        loadSavedSession: Bool = true
+    ) {
+        self.api = api
+        self.portalClient = portalClient
+        self.pathMonitor = startNetworkMonitor ? NWPathMonitor() : nil
+        if loadSavedSession {
+            Self.activeShared = self
+        }
         OfflineStore.shared.sweepStaleTempUploads(olderThanDays: 7)
-        let savedSession = KeychainStorage.loadSession()
+        let savedSession = loadSavedSession ? KeychainStorage.loadSession() : nil
         self.currentSession = savedSession
+        self.shouldPersistSessionToKeychain = (savedSession != nil)
         self.api.currentCredentials = savedSession
         mergeStatuses(OfflineStore.shared.loadStatusCatalog(), persist: false)
         if let hint = OfflineStore.shared.loadRepairedStatusHint() {
@@ -63,19 +75,32 @@ final class IntraRepository: ObservableObject {
         self.api.onUnauthorized = { [weak self] in
             self?.forceLogout(reason: "Сессия истекла (401). Войдите повторно.")
         }
-
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            let online = path.status == .satisfied
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let becameOnline = !self.isNetworkAvailable && online
-                self.isNetworkAvailable = online
-                if becameOnline && self.currentSession != nil && !self.outboxEntries.isEmpty {
-                    await self.syncPendingOutboxNow()
-                }
+        self.api.onSessionRefreshed = { [weak self] refreshed in
+            guard let self, self.currentSession?.userId == refreshed.userId else { return }
+            self.currentSession = refreshed
+            if self.shouldPersistSessionToKeychain {
+                KeychainStorage.saveSession(refreshed, persistPassword: true)
             }
         }
-        pathMonitor.start(queue: DispatchQueue(label: "intra.network.monitor"))
+
+        if let pathMonitor {
+            pathMonitor.pathUpdateHandler = { [weak self] path in
+                let online = path.status == .satisfied
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let becameOnline = !self.isNetworkAvailable && online
+                    self.isNetworkAvailable = online
+                    if becameOnline && self.currentSession != nil && !self.outboxEntries.isEmpty {
+                        await self.syncPendingOutboxNow()
+                    }
+                }
+            }
+            pathMonitor.start(queue: DispatchQueue(label: "intra.network.monitor"))
+        }
+    }
+
+    deinit {
+        pathMonitor?.cancel()
     }
 
     static func bucketsFromCachedList(_ list: [TicketItem]) -> [TicketTab: [TicketItem]] {
@@ -143,10 +168,52 @@ final class IntraRepository: ObservableObject {
         try await portalClient.checkConfig(baseUrl: baseUrl)
     }
 
+    func ensurePortalSessionToken() async throws -> (baseUrl: String, token: String) {
+        let portalUrl = getPortalBaseUrl()
+        guard !portalUrl.isEmpty else {
+            throw ManagerPortalError.server("Адрес портала не настроен")
+        }
+        guard let session = currentSession else {
+            throw IntraApiError.unauthorized("Требуется авторизация")
+        }
+        if let existingToken = session.portalToken, !existingToken.isEmpty {
+            return (session.portalBaseUrl ?? portalUrl, existingToken)
+        }
+        let auth = try await portalClient.appAuth(baseUrl: portalUrl, login: session.login, password: session.password)
+        guard let tok = auth.token, !tok.isEmpty else {
+            throw ManagerPortalError.unauthorized
+        }
+        if currentSession?.userId == session.userId {
+            let updated = UserSession(
+                baseUrl: session.baseUrl,
+                login: session.login,
+                password: session.password,
+                authCookieHeader: session.authCookieHeader,
+                userId: session.userId,
+                displayName: session.displayName,
+                email: session.email,
+                phone: session.phone,
+                position: session.position,
+                roleType: session.roleType,
+                role: session.role,
+                portalToken: tok,
+                portalBaseUrl: portalUrl,
+                canSwitchToEngineer: session.canSwitchToEngineer,
+                hasIntraSession: session.hasIntraSession,
+                workspaceMode: session.workspaceMode
+            )
+            currentSession = updated
+            if shouldPersistSessionToKeychain {
+                KeychainStorage.saveSession(updated, persistPassword: true)
+            }
+        }
+        return (portalUrl, tok)
+    }
+
     func reportEngineerGeoIfConfigured(_ snap: GeoAddressSnapshot?, eventType: String = "GEO_CAPTURE", ticketId: Int? = nil) {
         guard let snap,
               let session = currentSession,
-              !session.shouldOpenManagerPortal else { return }
+              !session.isManagerRole else { return }
         let pUrl = getPortalBaseUrl()
         guard !pUrl.isEmpty else { return }
         let tk = getTelemetryKey()
@@ -196,7 +263,7 @@ final class IntraRepository: ObservableObject {
             )
             currentSession = updated
             api.currentCredentials = updated
-            KeychainStorage.saveSession(updated)
+            KeychainStorage.saveSession(updated, persistPassword: shouldPersistSessionToKeychain)
             return
         }
         if cur.userId > 0 && cur.hasIntraSession {
@@ -220,7 +287,7 @@ final class IntraRepository: ObservableObject {
             )
             currentSession = updated
             api.currentCredentials = updated
-            KeychainStorage.saveSession(updated)
+            KeychainStorage.saveSession(updated, persistPassword: shouldPersistSessionToKeychain)
             hydrateEngineerCaches(userId: updated.userId)
             startPrefetchBuckets()
             return
@@ -249,7 +316,7 @@ final class IntraRepository: ObservableObject {
         )
         currentSession = mergedSession
         api.currentCredentials = mergedSession
-        KeychainStorage.saveSession(mergedSession)
+        KeychainStorage.saveSession(mergedSession, persistPassword: shouldPersistSessionToKeychain)
         hydrateEngineerCaches(userId: mergedSession.userId)
         startPrefetchBuckets()
     }
@@ -309,8 +376,9 @@ final class IntraRepository: ObservableObject {
                 )
                 api.currentCredentials = portalSession
                 currentSession = portalSession
+                shouldPersistSessionToKeychain = rememberMe
                 forcedLogoutNotice = nil
-                KeychainStorage.saveSession(portalSession)
+                KeychainStorage.saveSession(portalSession, persistPassword: rememberMe)
                 if rememberMe {
                     KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
                 } else {
@@ -329,10 +397,6 @@ final class IntraRepository: ObservableObject {
                 }
                 return portalSession
             }
-        }
-
-        if !isGpsReady {
-            throw IntraApiError.invalidPayload("Для входа инженера требуется включённая геолокация.")
         }
 
         let baseSession = try await api.login(rawLogin: cleanLogin, password: password)
@@ -356,8 +420,9 @@ final class IntraRepository: ObservableObject {
         )
         api.currentCredentials = session
         currentSession = session
+        shouldPersistSessionToKeychain = rememberMe
         forcedLogoutNotice = nil
-        KeychainStorage.saveSession(session)
+        KeychainStorage.saveSession(session, persistPassword: rememberMe)
         if rememberMe {
             KeychainStorage.saveRememberedCreds(.init(login: cleanLogin, password: password, rememberMe: true))
         } else {
@@ -394,8 +459,11 @@ final class IntraRepository: ObservableObject {
         cancelBackgroundWork()
         savingTicketIds = []
         hasActiveDetailDraft = false
+        shouldPersistSessionToKeychain = false
         TaskDetailView.clearStaticCaches()
         OfflineStore.shared.clearAllTempUploads()
+        IntraApiClient.clearAuthHintDefaults()
+        NotificationManager.shared.clearAllUserNotificationState()
         bgCatalogRefreshStarted = false
         currentSession = nil
         api.currentCredentials = nil
@@ -425,11 +493,11 @@ final class IntraRepository: ObservableObject {
         outboxEntries = OfflineStore.shared.loadOutbox(userId: uid)
     }
 
-    private func allStatusesList() -> [TaskStatusDto] {
+    func allStatusesList() -> [TaskStatusDto] {
         Array(statusesById.values)
     }
 
-    private func mergeStatuses(_ incoming: [TaskStatusDto], persist: Bool) {
+    func mergeStatuses(_ incoming: [TaskStatusDto], persist: Bool) {
         guard !incoming.isEmpty else { return }
         statusesById = IntraDomainLogic.mergeStatusCatalog(existing: statusesById, incoming: incoming)
         let all = allStatusesList()
@@ -672,6 +740,7 @@ final class IntraRepository: ObservableObject {
         let activeDocTasks = try await activeDocReq
         let doneRejLiveTasks = await doneRejLiveReq
         let obsLiveTasks = await obsLiveReq
+        guard currentSession?.userId == session.userId else { return }
 
         func assemble(
             doneRejTasks: [TaskSummaryDto],
@@ -873,6 +942,7 @@ final class IntraRepository: ObservableObject {
 
         let doneRejArchTasks = await doneRejArchReq
         let obsArchTasks = await obsArchReq
+        guard currentSession?.userId == session.userId else { return }
 
         let finalBuckets = assemble(
             doneRejTasks: doneRejLiveTasks + doneRejArchTasks,
@@ -895,7 +965,7 @@ final class IntraRepository: ObservableObject {
             prefetchTopTicketDetails(userId: session.userId, buckets: finalBuckets)
         }
         let pUrl = getPortalBaseUrl()
-        if !pUrl.isEmpty && !session.shouldOpenManagerPortal {
+        if !pUrl.isEmpty && !session.isManagerRole {
             let tk = getTelemetryKey()
             let loginVal = session.login
             let fioVal = session.displayName
@@ -959,11 +1029,13 @@ final class IntraRepository: ObservableObject {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
         await ensureFullStatusCatalog()
+        guard currentSession?.userId == session.userId else { return }
         let targetIds = allStatusesList()
             .filter { IntraDomainLogic.isAllowedListStatusName($0.Name) }
             .map(\.Id)
 
         let allTasks = try await fetchPagedTasks(executorId: session.userId, statusIds: targetIds)
+        guard currentSession?.userId == session.userId else { return }
 
         var seen = Set<Int>()
         var active: [TicketItem] = []
@@ -1006,6 +1078,7 @@ final class IntraRepository: ObservableObject {
                 changedMoreThan: sinceDate,
                 maxPages: 4
             )) ?? []
+            guard currentSession?.userId == session.userId else { return }
             for t in (openDone + archDone) where !serverDoneIds.contains(t.Id) {
                 let item = buildTicketItem(from: t, isObserver: false)
                 guard IntraCustomFieldsLogic.isWithinLast30Days(
@@ -1073,6 +1146,7 @@ final class IntraRepository: ObservableObject {
         }
 
         await ensureFullStatusCatalog()
+        guard currentSession?.userId == session.userId else { return }
         let result: [TicketItem]
 
         switch filter {
@@ -1083,6 +1157,7 @@ final class IntraRepository: ObservableObject {
             let docIds = IntraDomainLogic.findDocumentRequiredStatusIds(allStatusesList())
             if !docIds.isEmpty {
                 let tasks = try await fetchPagedTasks(executorId: session.userId, statusIds: docIds, maxPages: 6)
+                guard currentSession?.userId == session.userId else { return }
                 var seen = Set<Int>()
                 var items: [TicketItem] = []
                 for t in tasks where !seen.contains(t.Id) {
@@ -1108,6 +1183,7 @@ final class IntraRepository: ObservableObject {
                 changedMoreThan: sinceDate,
                 maxPages: 2
             )) ?? []
+            guard currentSession?.userId == session.userId else { return }
             var seen = Set<Int>()
             var items: [TicketItem] = []
             for t in (activeObs + archObs) where !seen.contains(t.Id) {
@@ -1150,6 +1226,7 @@ final class IntraRepository: ObservableObject {
                 changedMoreThan: sinceDate,
                 maxPages: 4
             )
+            guard currentSession?.userId == session.userId else { return }
             var seen = Set<Int>()
             var items: [TicketItem] = []
             for t in (nonArchTasks + archTasks) where !seen.contains(t.Id) {
@@ -1282,6 +1359,7 @@ final class IntraRepository: ObservableObject {
         let hasCachedTaskType = knownCacheKey.flatMap { taskTypeFieldsCache[$0] }.map { !$0.isEmpty } ?? false
 
         let (form, rawJson, rootJson) = try await api.fetchTaskDetailRaw(taskId: taskId, includeTaskType: !hasCachedTaskType)
+        guard currentSession?.userId == session.userId else { throw CancellationError() }
         let t = form.Task ?? TaskSummaryDto(
             Id: taskId, Name: "Заявка #\(taskId)", Description: nil, StatusId: nil, StatusName: nil,
             StatusIsFinal: nil, PriorityId: nil, PriorityName: nil, ServiceId: nil, ServiceName: nil,
@@ -1386,6 +1464,7 @@ final class IntraRepository: ObservableObject {
            IntraCustomFieldsLogic.needsTaskTypeOptionsFetch(parsedFields) {
             taskTypeFetchedKeys.insert(key)
             if let ttRoot = await api.fetchTaskTypeRaw(typeId: typeId, serviceId: resolvedServiceId ?? 0) {
+                guard currentSession?.userId == session.userId else { throw CancellationError() }
                 let ttFields = IntraCustomFieldsLogic.parseTaskTypeFields(rootJson: ttRoot, preferredTypeId: typeId)
                 if !ttFields.isEmpty {
                     parsedFields = IntraCustomFieldsLogic.mergeTaskTypeFields(primary: parsedFields, secondary: ttFields)
@@ -1487,6 +1566,7 @@ final class IntraRepository: ObservableObject {
             addressText: addressText,
             availableTransitions: availableTransitions
         )
+        guard currentSession?.userId == session.userId else { throw CancellationError() }
         detailCache[taskId] = detail
         detailFreshAtMs[taskId] = Int64(Date().timeIntervalSince1970 * 1000)
         let sortedForDisk = detailCache.values
@@ -1610,10 +1690,16 @@ final class IntraRepository: ObservableObject {
     }
 
     func loadTicketDetail(taskId: Int) async throws -> TicketDetail {
+        guard let startUid = currentSession?.userId else {
+            throw IntraApiError.unauthorized("Требуется авторизация")
+        }
         async let fastTask = loadTicketDetailFast(taskId: taskId)
         async let histTask = loadTicketHistory(taskId: taskId)
         let fast = try await fastTask
         let hist = await histTask
+        guard currentSession?.userId == startUid else {
+            throw CancellationError()
+        }
         let merged = mergeHistoryIntoDetail(fast, history: hist)
         detailCache[taskId] = merged
         return merged
@@ -1631,792 +1717,5 @@ final class IntraRepository: ObservableObject {
         try await api.updateTask(taskId: taskId, statusId: targetStatusId, fileTokens: nil, comment: effectiveComment)
         detailCache.removeValue(forKey: taskId)
         detailFreshAtMs.removeValue(forKey: taskId)
-    }
-
-    private func mergeFallbackLinesIntoComment(_ base: String?, extraLines: [String]) -> String? {
-        let trimmedBase = (base ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let additions = extraLines
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !trimmedBase.contains($0) }
-        if additions.isEmpty {
-            return trimmedBase.isEmpty ? nil : trimmedBase
-        }
-        let merged = ([trimmedBase] + additions).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        return merged.isEmpty ? nil : merged
-    }
-
-    private func tryPutCustomFieldsBestEffort(
-        taskId: Int,
-        customFields: [String: String],
-        customFieldFallbackNames: [String: String],
-        numericFieldKeys: [String]
-    ) async {
-        let nonEmpty = customFields.filter { !$0.key.isEmpty && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !nonEmpty.isEmpty else { return }
-        _ = try? await api.updateTask(
-            taskId: taskId,
-            statusId: nil,
-            fileTokens: nil,
-            comment: nil,
-            customFields: nonEmpty,
-            customFieldFallbackNames: customFieldFallbackNames,
-            numericFieldKeys: numericFieldKeys,
-            stageLabel: "доп. поля отдельно"
-        )
-    }
-
-    private func verifyAndEnsureTargetStatus(
-        taskId: Int,
-        targetStatusId: Int,
-        attachedPhotosCount: Int = 0,
-        customFieldKeys: [String] = []
-    ) async throws {
-        func isAtTarget(_ detail: TicketDetail) -> Bool {
-            if detail.statusId == targetStatusId { return true }
-            return detail.isCurrentlyRepaired
-        }
-
-        guard let initialDetail = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true) else { return }
-        if isAtTarget(initialDetail) { return }
-
-        let statusComment = "Статус обновлён на «Починил»"
-        _ = try? await api.updateTask(
-            taskId: taskId,
-            statusId: targetStatusId,
-            fileTokens: nil,
-            comment: statusComment,
-            stageLabel: "проверка смены статуса"
-        )
-        var currentDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? initialDetail
-        if isAtTarget(currentDetail) { return }
-
-        var curId = currentDetail.statusId
-        var transitions = currentDetail.availableTransitions
-        var triedIds = Set<Int>()
-        for _ in 0..<2 {
-            let prioritized = IntraDomainLogic.prioritizeTransitions(transitions)
-            guard let step = prioritized.first(where: {
-                $0.id != curId && !triedIds.contains($0.id) && IntraDomainLogic.isSafeIntermediateHopStatus($0.name)
-            }) else { break }
-            triedIds.insert(step.id)
-            do {
-                try await transitionTicketStatus(taskId: taskId, targetStatusId: step.id)
-                _ = try? await api.updateTask(
-                    taskId: taskId,
-                    statusId: targetStatusId,
-                    fileTokens: nil,
-                    comment: statusComment,
-                    stageLabel: "смена статуса после \(step.name)"
-                )
-                currentDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? currentDetail
-                if isAtTarget(currentDetail) { return }
-                curId = currentDetail.statusId
-                transitions = currentDetail.availableTransitions
-            } catch {
-                break
-            }
-        }
-
-        if let userId = currentSession?.userId {
-            let cleaned = OfflineStore.shared.loadAppCompletedRepaired(userId: userId).filter { $0.id != taskId }
-            OfflineStore.shared.saveAppCompletedRepaired(userId: userId, tickets: cleaned)
-        }
-        let finalDetail = (try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)) ?? currentDetail
-        if isAtTarget(finalDetail) { return }
-        let avail = finalDetail.availableTransitions.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ")
-        let targetName = statusesById[targetStatusId]?.Name ?? "Починил"
-        if attachedPhotosCount > 0 {
-            let msg = "Документы прикреплены (\(attachedPhotosCount)), но сервер оставил заявку в статусе «\(finalDetail.statusName)» вместо «\(targetName)»" +
-                (avail.isEmpty ? "" : ". Доступные переходы в Интре: \(avail)")
-            throw IntraApiError.partialAttachmentSave(attachedCount: attachedPhotosCount, httpCode: nil, message: msg)
-        }
-        throw IntraApiError.invalidPayload(
-            "Данные сохранены, но сервер оставил заявку в статусе «\(finalDetail.statusName)» вместо «\(targetName)»" +
-            (avail.isEmpty ? "" : ". Доступные переходы: \(avail)")
-        )
-    }
-
-    private func sendSaveErrorTelemetry(
-        session: UserSession,
-        taskId: Int,
-        currentStatus: String,
-        targetStatus: String,
-        toStatuses: String,
-        httpCode: Int?,
-        photosCount: Int,
-        attachedSaved: Bool,
-        noAccess: Bool,
-        customFieldKeys: [String],
-        stagesTrace: [String],
-        stage1Error: String,
-        errorMessage: String
-    ) {
-        let portalUrl = getPortalBaseUrl()
-        guard !portalUrl.isEmpty else { return }
-        let telKey = getTelemetryKey()
-        let details: [String: String] = [
-            "taskId": "\(taskId)",
-            "currentStatus": currentStatus,
-            "targetStatus": targetStatus,
-            "toStatuses": toStatuses,
-            "httpCode": httpCode.map { "\($0)" } ?? "",
-            "photosCount": "\(photosCount)",
-            "attachedSaved": attachedSaved ? "true" : "false",
-            "noAccess": noAccess ? "true" : "false",
-            "customFieldKeys": customFieldKeys.joined(separator: ","),
-            "stagesTrace": stagesTrace.joined(separator: "->"),
-            "stage1Error": stage1Error
-        ]
-        Task.detached(priority: .utility) { [portalClient] in
-            await portalClient.sendTelemetryLog(
-                baseUrl: portalUrl,
-                telemetryKey: telKey,
-                eventType: "TICKET_SAVE_ERROR",
-                level: "error",
-                login: session.login,
-                fio: session.displayName,
-                message: String(errorMessage.prefix(900)),
-                details: details
-            )
-        }
-    }
-
-    private func putTaskWithResilience(
-        taskId: Int,
-        newStatusId: Int?,
-        fileTokens: String?,
-        comment: String?,
-        availableTransitions: [AvailableStatusTransition],
-        currentStatusId: Int?,
-        currentStatusName: String,
-        photosCount: Int,
-        noAccess: Bool,
-        customFields: [String: String],
-        customFieldFallbackNames: [String: String],
-        numericFieldKeys: [String],
-        extraCustomFieldsCommentLines: [String]
-    ) async throws {
-        let hasCustomFields = customFields.contains { !$0.key.isEmpty && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        func isRetryableHttpError(_ err: IntraApiError) -> Bool {
-            if case .http(let code, _) = err {
-                return code == 400 || code == 403 || code == 500
-            }
-            return false
-        }
-        func httpCodeOf(_ err: Error) -> Int? {
-            if case IntraApiError.http(let code, _) = err { return code }
-            if case IntraApiError.partialAttachmentSave(_, let code, _) = err { return code }
-            return nil
-        }
-
-        var attachedFilesSaved = false
-        var stagesTrace: [String] = []
-        var stage1ErrorMessage = ""
-
-        func buildEnrichedFailure(
-            latestError: Error,
-            attachedSaved: Bool
-        ) async -> IntraApiError {
-            var transitions = availableTransitions
-            if let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true) {
-                if !fresh.availableTransitions.isEmpty {
-                    transitions = fresh.availableTransitions
-                }
-            }
-            let allowedSummary = transitions.map { "\($0.name)(\($0.id))" }.joined(separator: ", ")
-            let allowedNames = transitions.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ")
-            let targetName = newStatusId.flatMap { statusesById[$0]?.Name } ?? ""
-            let targetInAllowed = newStatusId.map { tid in transitions.contains { $0.id == tid } } ?? true
-            let latestMsg = latestError.localizedDescription
-            var combinedMsg = attachedSaved
-                ? "Документы прикреплены (\(photosCount)), но сервер не сменил статус: \(latestMsg)"
-                : latestMsg
-            if !stage1ErrorMessage.isEmpty && stage1ErrorMessage != latestMsg {
-                combinedMsg += " | Первый ответ: \(String(stage1ErrorMessage.prefix(260)))"
-            }
-            if newStatusId != nil && !targetInAllowed && !allowedNames.isEmpty {
-                combinedMsg += ". Доступные переходы в Интре: \(allowedNames)"
-            }
-            let code = httpCodeOf(latestError)
-            if let session = currentSession {
-                sendSaveErrorTelemetry(
-                    session: session,
-                    taskId: taskId,
-                    currentStatus: "\(currentStatusName) (\(currentStatusId.map { "\($0)" } ?? "?"))",
-                    targetStatus: "\(targetName.isEmpty ? "?" : targetName) (\(newStatusId.map { "\($0)" } ?? "?"))",
-                    toStatuses: allowedSummary,
-                    httpCode: code,
-                    photosCount: photosCount,
-                    attachedSaved: attachedSaved,
-                    noAccess: noAccess,
-                    customFieldKeys: Array(customFields.keys).sorted(),
-                    stagesTrace: stagesTrace,
-                    stage1Error: stage1ErrorMessage,
-                    errorMessage: combinedMsg
-                )
-            }
-            if attachedSaved {
-                detailCache.removeValue(forKey: taskId)
-                detailFreshAtMs.removeValue(forKey: taskId)
-                if let userId = currentSession?.userId {
-                    OfflineStore.shared.removeOutboxEntry(userId: userId, taskId: taskId)
-                }
-                return .partialAttachmentSave(attachedCount: photosCount, httpCode: code, message: combinedMsg)
-            }
-            if let code {
-                return .http(code, combinedMsg)
-            }
-            return .invalidPayload(combinedMsg)
-        }
-
-        func trySafeWorkflowHops(
-            statusOnlyComment: String?,
-            tryFullAndCore: Bool,
-            stagePrefix: String
-        ) async throws -> (succeeded: Bool, latestErr: Error?) {
-            guard newStatusId != nil else { return (false, nil) }
-            let coreComment = mergeFallbackLinesIntoComment(comment, extraLines: extraCustomFieldsCommentLines)
-            var curStatusId = currentStatusId
-            var transitions = availableTransitions
-            if transitions.isEmpty {
-                let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)
-                transitions = fresh?.availableTransitions ?? []
-                if curStatusId == nil { curStatusId = fresh?.statusId }
-            }
-            var triedIds = Set<Int>()
-            var lastErr: Error?
-            for hop in 0..<2 {
-                let prioritized = IntraDomainLogic.prioritizeTransitions(transitions)
-                guard let step = prioritized.first(where: {
-                    $0.id != curStatusId && !triedIds.contains($0.id) && IntraDomainLogic.isSafeIntermediateHopStatus($0.name)
-                }) else { break }
-                triedIds.insert(step.id)
-                do {
-                    try await transitionTicketStatus(taskId: taskId, targetStatusId: step.id)
-                } catch {
-                    lastErr = error
-                    break
-                }
-                if tryFullAndCore {
-                    do {
-                        try await api.updateTask(
-                            taskId: taskId,
-                            statusId: newStatusId,
-                            fileTokens: fileTokens,
-                            comment: comment,
-                            customFields: customFields,
-                            customFieldFallbackNames: customFieldFallbackNames,
-                            numericFieldKeys: numericFieldKeys,
-                            stageLabel: "\(stagePrefix) (\(step.name))"
-                        )
-                        return (true, nil)
-                    } catch let hopErr as IntraApiError {
-                        guard isRetryableHttpError(hopErr) else { throw hopErr }
-                        lastErr = hopErr
-                        stagesTrace.append("H\(hop):\(httpCodeOf(hopErr).map { "\($0)" } ?? "err")")
-                        if hasCustomFields {
-                            do {
-                                try await api.updateTask(
-                                    taskId: taskId,
-                                    statusId: newStatusId,
-                                    fileTokens: fileTokens,
-                                    comment: coreComment,
-                                    stageLabel: "без доп. полей после статуса (\(step.name))"
-                                )
-                                await tryPutCustomFieldsBestEffort(
-                                    taskId: taskId,
-                                    customFields: customFields,
-                                    customFieldFallbackNames: customFieldFallbackNames,
-                                    numericFieldKeys: numericFieldKeys
-                                )
-                                return (true, nil)
-                            } catch let hopCoreErr as IntraApiError {
-                                guard isRetryableHttpError(hopCoreErr) else { throw hopCoreErr }
-                                lastErr = hopCoreErr
-                            }
-                        }
-                    }
-                } else {
-                    do {
-                        try await api.updateTask(
-                            taskId: taskId,
-                            statusId: newStatusId,
-                            fileTokens: nil,
-                            comment: statusOnlyComment,
-                            stageLabel: "\(stagePrefix) (\(step.name))"
-                        )
-                        return (true, nil)
-                    } catch let hopStatusErr as IntraApiError {
-                        guard isRetryableHttpError(hopStatusErr) else { throw hopStatusErr }
-                        lastErr = hopStatusErr
-                        stagesTrace.append("HS\(hop):\(httpCodeOf(hopStatusErr).map { "\($0)" } ?? "err")")
-                    }
-                }
-                if hop == 1 { break }
-                curStatusId = step.id
-                let fresh = try? await loadTicketDetailFast(taskId: taskId, forceRefresh: true)
-                transitions = fresh?.availableTransitions ?? []
-            }
-            return (false, lastErr)
-        }
-
-        func runResilientPut() async throws {
-            // Stage 0 + 1: full PUT with typed numeric JSON & combo display-name fallback
-            var latestError: Error
-            do {
-                try await api.updateTask(
-                    taskId: taskId,
-                    statusId: newStatusId,
-                    fileTokens: fileTokens,
-                    comment: comment,
-                    customFields: customFields,
-                    customFieldFallbackNames: customFieldFallbackNames,
-                    numericFieldKeys: numericFieldKeys,
-                    stageLabel: "основное сохранение"
-                )
-                return
-            } catch let err as IntraApiError {
-                guard isRetryableHttpError(err) else { throw err }
-                latestError = err
-                stage1ErrorMessage = err.localizedDescription
-                stagesTrace.append("S1:\(httpCodeOf(err).map { "\($0)" } ?? "err")")
-            }
-
-            // Stage 2: decouple custom fields from core task PUT
-            let coreComment = mergeFallbackLinesIntoComment(comment, extraLines: extraCustomFieldsCommentLines)
-            if hasCustomFields {
-                do {
-                    try await api.updateTask(
-                        taskId: taskId,
-                        statusId: newStatusId,
-                        fileTokens: fileTokens,
-                        comment: coreComment,
-                        stageLabel: "сохранение без доп. полей"
-                    )
-                    await tryPutCustomFieldsBestEffort(
-                        taskId: taskId,
-                        customFields: customFields,
-                        customFieldFallbackNames: customFieldFallbackNames,
-                        numericFieldKeys: numericFieldKeys
-                    )
-                    return
-                } catch let err as IntraApiError {
-                    guard isRetryableHttpError(err) else { throw err }
-                    latestError = err
-                    stagesTrace.append("S2:\(httpCodeOf(err).map { "\($0)" } ?? "err")")
-                }
-            }
-
-            // Stage 3: safe intermediate workflow transitions (В работе / Направлен СИ / Доведена до СП only)
-            if newStatusId != nil {
-                let hopRes = try await trySafeWorkflowHops(
-                    statusOnlyComment: nil,
-                    tryFullAndCore: true,
-                    stagePrefix: "после промежуточного статуса"
-                )
-                if hopRes.succeeded { return }
-                if let hopErr = hopRes.latestErr { latestError = hopErr }
-            }
-
-            // Stage 4: split FileTokens + Comment PUT from StatusId PUT
-            if let tokens = fileTokens, !tokens.isEmpty,
-               let splitComment = coreComment ?? comment, !splitComment.isEmpty,
-               newStatusId != nil {
-                do {
-                    try await api.updateTask(
-                        taskId: taskId,
-                        statusId: nil,
-                        fileTokens: tokens,
-                        comment: splitComment,
-                        stageLabel: "отдельная отправка файлов и комментария"
-                    )
-                    attachedFilesSaved = true
-                    stagesTrace.append("S4a:200")
-                } catch let attachErr {
-                    stagesTrace.append("S4a:\(httpCodeOf(attachErr).map { "\($0)" } ?? "err")")
-                    throw await buildEnrichedFailure(latestError: attachErr, attachedSaved: false)
-                }
-
-                let statusFallbackComment = "Статус обновлён после прикрепления документов"
-                var statusApplied = false
-                if hasCustomFields {
-                    do {
-                        try await api.updateTask(
-                            taskId: taskId,
-                            statusId: newStatusId,
-                            fileTokens: nil,
-                            comment: statusFallbackComment,
-                            customFields: customFields,
-                            customFieldFallbackNames: customFieldFallbackNames,
-                            numericFieldKeys: numericFieldKeys,
-                            stageLabel: "отдельная смена статуса + поля"
-                        )
-                        statusApplied = true
-                    } catch let stCfErr as IntraApiError {
-                        stagesTrace.append("S4bCf:\(httpCodeOf(stCfErr).map { "\($0)" } ?? "err")")
-                        latestError = stCfErr
-                        if !isRetryableHttpError(stCfErr) {
-                            throw await buildEnrichedFailure(latestError: stCfErr, attachedSaved: true)
-                        }
-                    }
-                }
-                if !statusApplied {
-                    do {
-                        try await api.updateTask(
-                            taskId: taskId,
-                            statusId: newStatusId,
-                            fileTokens: nil,
-                            comment: statusFallbackComment,
-                            stageLabel: "отдельная смена статуса"
-                        )
-                        if hasCustomFields {
-                            await tryPutCustomFieldsBestEffort(
-                                taskId: taskId,
-                                customFields: customFields,
-                                customFieldFallbackNames: customFieldFallbackNames,
-                                numericFieldKeys: numericFieldKeys
-                            )
-                        }
-                        return
-                    } catch let stErr as IntraApiError {
-                        stagesTrace.append("S4b:\(httpCodeOf(stErr).map { "\($0)" } ?? "err")")
-                        latestError = stErr
-                        if isRetryableHttpError(stErr) {
-                            let hopRes2 = try await trySafeWorkflowHops(
-                                statusOnlyComment: statusFallbackComment,
-                                tryFullAndCore: false,
-                                stagePrefix: "переход + отдельная смена статуса"
-                            )
-                            if hopRes2.succeeded {
-                                if hasCustomFields {
-                                    await tryPutCustomFieldsBestEffort(
-                                        taskId: taskId,
-                                        customFields: customFields,
-                                        customFieldFallbackNames: customFieldFallbackNames,
-                                        numericFieldKeys: numericFieldKeys
-                                    )
-                                }
-                                return
-                            }
-                            if let hErr2 = hopRes2.latestErr { latestError = hErr2 }
-                        }
-                        throw await buildEnrichedFailure(latestError: latestError, attachedSaved: true)
-                    }
-                }
-                return
-            }
-
-            throw await buildEnrichedFailure(latestError: latestError, attachedSaved: false)
-        }
-
-        try await runResilientPut()
-        if let targetId = newStatusId {
-            do {
-                try await verifyAndEnsureTargetStatus(
-                    taskId: taskId,
-                    targetStatusId: targetId,
-                    attachedPhotosCount: attachedFilesSaved ? photosCount : 0,
-                    customFieldKeys: Array(customFields.keys).sorted()
-                )
-            } catch let vErr as IntraApiError {
-                if case .partialAttachmentSave(_, let code, let msg) = vErr {
-                    detailCache.removeValue(forKey: taskId)
-                    detailFreshAtMs.removeValue(forKey: taskId)
-                    if let userId = currentSession?.userId {
-                        OfflineStore.shared.removeOutboxEntry(userId: userId, taskId: taskId)
-                    }
-                    if let session = currentSession {
-                        sendSaveErrorTelemetry(
-                            session: session,
-                            taskId: taskId,
-                            currentStatus: "\(currentStatusName) (\(currentStatusId.map { "\($0)" } ?? "?"))",
-                            targetStatus: "\(targetId)",
-                            toStatuses: availableTransitions.map { "\($0.name)(\($0.id))" }.joined(separator: ", "),
-                            httpCode: code,
-                            photosCount: photosCount,
-                            attachedSaved: true,
-                            noAccess: noAccess,
-                            customFieldKeys: Array(customFields.keys).sorted(),
-                            stagesTrace: ["verify_status_unchanged"],
-                            stage1Error: stage1ErrorMessage,
-                            errorMessage: msg
-                        )
-                    }
-                }
-                throw vErr
-            }
-        }
-    }
-
-    func saveTicketChanges(
-        detail: TicketDetail,
-        newStatusId: Int?,
-        userComment: String,
-        counterValue: String,
-        colorCounterValue: String = "",
-        serialNumber: String,
-        pendingPhotos: [PendingPhoto],
-        geoSnapshot: GeoAddressSnapshot?,
-        noAccess: Bool = false,
-        customFields: [String: String] = [:],
-        customFieldFallbackNames: [String: String] = [:],
-        numericCustomFieldKeys: [String] = [],
-        extraCustomFieldsCommentLines: [String] = []
-    ) async throws -> TicketSaveResult {
-        guard let session = currentSession else {
-            throw IntraApiError.unauthorized("Требуется авторизация")
-        }
-        savingTicketIds.insert(detail.id)
-        defer { savingTicketIds.remove(detail.id) }
-
-        let counts: [PhotoDocumentType: Int] = [
-            .avr: pendingPhotos.filter { $0.documentType == .avr }.count,
-            .testList: pendingPhotos.filter { $0.documentType == .testList }.count,
-            .configList: pendingPhotos.filter { $0.documentType == .configList }.count
-        ]
-
-        let comment = IntraDomainLogic.buildSubmissionComment(
-            userComment: userComment,
-            counterValue: counterValue,
-            colorCounterValue: colorCounterValue,
-            serialNumber: serialNumber,
-            photoCounts: counts,
-            geo: geoSnapshot,
-            noAccess: noAccess
-        )
-
-        var uploadPayloads: [(data: Data, nameWithoutExt: String)] = []
-        for (idx, p) in pendingPhotos.enumerated() {
-            if let d = try? Data(contentsOf: p.fileURL) {
-                let name = IntraDomainLogic.buildPhotoNameWithoutExt(docType: p.documentType, taskId: detail.id, index: idx)
-                uploadPayloads.append((d, name))
-            }
-        }
-
-        do {
-            let tokens = try await api.uploadTaskFiles(photos: uploadPayloads)
-            try await putTaskWithResilience(
-                taskId: detail.id,
-                newStatusId: newStatusId,
-                fileTokens: tokens,
-                comment: comment,
-                availableTransitions: detail.availableTransitions,
-                currentStatusId: detail.statusId,
-                currentStatusName: detail.statusName,
-                photosCount: uploadPayloads.count,
-                noAccess: noAccess,
-                customFields: customFields,
-                customFieldFallbackNames: customFieldFallbackNames,
-                numericFieldKeys: numericCustomFieldKeys,
-                extraCustomFieldsCommentLines: extraCustomFieldsCommentLines
-            )
-            OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: detail.id)
-            for p in pendingPhotos {
-                OfflineStore.shared.removeTempUploadFile(at: p.fileURL)
-            }
-            detailCache.removeValue(forKey: detail.id)
-            detailFreshAtMs.removeValue(forKey: detail.id)
-            OfflineStore.shared.saveDetailCache(userId: session.userId, details: Array(detailCache.values))
-            let moved = recordCompletedLocallyIfRepaired(detail: detail, newStatusId: newStatusId, userId: session.userId)
-            tickets = mergedCachedTickets(userId: session.userId)
-            refreshOutboxState()
-            return TicketSaveResult(movedToRepairedTab: moved, attachedCount: uploadPayloads.count, statusChanged: newStatusId != nil, deferred: false)
-        } catch let err as IntraApiError where err.isRecoverableOffline {
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            let nowText = IntraDomainLogic.formatLocalDateTime()
-            let refs = pendingPhotos.enumerated().map { idx, p in
-                let name = IntraDomainLogic.buildPhotoNameWithoutExt(docType: p.documentType, taskId: detail.id, index: idx + 1)
-                return PendingOutboxPhotoRef(id: p.id, fileName: "\(name).jpg", nameWithoutExt: name, documentType: p.documentType)
-            }
-            let hasAvr = refs.contains { $0.documentType == .avr } ||
-                detail.attachments.contains { PhotoDocumentTypeLock.detectTypeFromFileName($0.name) == .avr }
-            let itemSnapshot = TicketItem(
-                id: detail.id, name: detail.name, descriptionPreview: String(detail.description.prefix(140)),
-                statusId: newStatusId ?? detail.statusId, statusName: newStatusId != nil ? detail.repairedStatusName : detail.statusName,
-                priorityId: nil, priorityName: detail.priorityName, serviceName: detail.serviceName,
-                creatorName: detail.creatorName, createdText: detail.createdText, changedText: nowText,
-                changedRaw: ISO8601DateFormatter().string(from: Date()), deadlineText: detail.deadlineText,
-                deadlineRaw: "",
-                isOverdue: detail.isOverdue, attachmentCount: detail.attachments.count + refs.count,
-                hasHadRepairedStatus: newStatusId != nil, isLifetimeChecked: true,
-                executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone,
-                categories: detail.categories, typeName: detail.typeName,
-                isClosed: false, isRejected: false, hasAvrAttached: hasAvr, isObserverTicket: false,
-                typeId: detail.typeId, serviceId: detail.serviceId
-            )
-            let entry = PendingOutboxEntry(
-                taskId: detail.id,
-                userId: session.userId,
-                taskTitle: detail.name,
-                newStatusId: newStatusId,
-                repairedStatusName: detail.repairedStatusName,
-                ticketSnapshot: itemSnapshot,
-                userComment: userComment,
-                counterValue: counterValue,
-                serialNumber: serialNumber,
-                photoCounts: Dictionary(uniqueKeysWithValues: counts.map { ($0.key.rawValue, $0.value) }),
-                geoSnapshot: geoSnapshot,
-                recordedAtEpochMs: nowMs,
-                recordedAtText: nowText,
-                attemptCount: 1,
-                lastError: err.localizedDescription,
-                photos: refs,
-                noAccess: noAccess,
-                customFields: customFields,
-                customFieldFallbackNames: customFieldFallbackNames,
-                colorCounterValue: colorCounterValue,
-                numericCustomFieldKeys: numericCustomFieldKeys,
-                extraCustomFieldsCommentLines: extraCustomFieldsCommentLines
-            )
-            _ = OfflineStore.shared.stageAndSaveOutboxEntry(entry, sourcePhotoURLs: pendingPhotos.map(\.fileURL))
-            for p in pendingPhotos {
-                OfflineStore.shared.removeTempUploadFile(at: p.fileURL)
-            }
-            let moved = recordCompletedLocallyIfRepaired(detail: detail, newStatusId: newStatusId, userId: session.userId)
-            tickets = mergedCachedTickets(userId: session.userId)
-            refreshOutboxState()
-            return TicketSaveResult(movedToRepairedTab: moved, attachedCount: refs.count, statusChanged: newStatusId != nil, deferred: true)
-        } catch {
-            if let apiErr = error as? IntraApiError, case .partialAttachmentSave = apiErr {
-                throw apiErr
-            }
-            sendSaveErrorTelemetry(
-                session: session,
-                taskId: detail.id,
-                currentStatus: "\(detail.statusName) (\(detail.statusId.map { "\($0)" } ?? "?"))",
-                targetStatus: newStatusId.map { "\($0)" } ?? "",
-                toStatuses: detail.availableTransitions.map { "\($0.name)(\($0.id))" }.joined(separator: ", "),
-                httpCode: nil,
-                photosCount: uploadPayloads.count,
-                attachedSaved: false,
-                noAccess: noAccess,
-                customFieldKeys: Array(customFields.keys).sorted(),
-                stagesTrace: ["save_outer_catch"],
-                stage1Error: "",
-                errorMessage: error.localizedDescription
-            )
-            throw error
-        }
-    }
-
-    @discardableResult
-    private func recordCompletedLocallyIfRepaired(detail: TicketDetail, newStatusId: Int?, userId: Int) -> Bool {
-        guard let newStatusId else { return false }
-        let isRep = (newStatusId == detail.repairedStatusId) ||
-            detail.repairedStatusName.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword)
-        guard isRep else { return false }
-        let hasAvr = detail.attachments.contains { PhotoDocumentTypeLock.detectTypeFromFileName($0.name) == .avr }
-        let item = TicketItem(
-            id: detail.id, name: detail.name, descriptionPreview: String(detail.description.prefix(140)),
-            statusId: newStatusId, statusName: detail.repairedStatusName, priorityId: nil,
-            priorityName: detail.priorityName, serviceName: detail.serviceName, creatorName: detail.creatorName,
-            createdText: detail.createdText, changedText: IntraDomainLogic.formatLocalDateTime(),
-            changedRaw: ISO8601DateFormatter().string(from: Date()), deadlineText: detail.deadlineText,
-            deadlineRaw: "",
-            isOverdue: detail.isOverdue, attachmentCount: detail.attachments.count,
-            hasHadRepairedStatus: true, isLifetimeChecked: true,
-            executors: detail.executors, descriptionFull: detail.description, creatorPhone: detail.creatorPhone,
-            categories: detail.categories, typeName: detail.typeName,
-            isClosed: false, isRejected: false, hasAvrAttached: hasAvr, isObserverTicket: false,
-            typeId: detail.typeId, serviceId: detail.serviceId
-        )
-        OfflineStore.shared.recordAppCompletedRepaired(userId: userId, ticket: item)
-        return true
-    }
-
-    private static func isPermanentHttp4xxMessage(_ msg: String?) -> Bool {
-        guard let msg, !msg.isEmpty,
-              let rx = permanent4xxRegex,
-              let m = rx.firstMatch(in: msg, range: NSRange(msg.startIndex..., in: msg)),
-              let r = Range(m.range(at: 1), in: msg),
-              let code = Int(msg[r]) else {
-            return false
-        }
-        return (400...499).contains(code) && code != 408 && code != 429
-    }
-
-    private func isRecoverableOutboxFailure(_ err: Error) -> Bool {
-        if let apiErr = err as? IntraApiError {
-            return apiErr.isRecoverableOffline
-        }
-        if err is URLError { return true }
-        return false
-    }
-
-    @discardableResult
-    func syncPendingOutboxNow(includePermanentFailures: Bool = false) async -> Int {
-        guard let session = currentSession, !isSyncingOutbox, isNetworkAvailable else { return 0 }
-        isSyncingOutbox = true
-        defer { isSyncingOutbox = false }
-
-        var synced = 0
-        let queue = OfflineStore.shared.loadOutbox(userId: session.userId)
-        for var entry in queue {
-            if savingTicketIds.contains(entry.taskId) {
-                continue
-            }
-            if !includePermanentFailures && entry.attemptCount >= 1 && Self.isPermanentHttp4xxMessage(entry.lastError) {
-                continue
-            }
-            let photos: [(data: Data, nameWithoutExt: String)] = entry.photos.compactMap { ref in
-                let url = OfflineStore.shared.outboxPhotoURL(taskId: entry.taskId, fileName: ref.fileName)
-                guard let d = try? Data(contentsOf: url) else { return nil }
-                return (d, ref.nameWithoutExt)
-            }
-            var counts: [PhotoDocumentType: Int] = [:]
-            for (k, v) in entry.photoCounts {
-                if let docType = PhotoDocumentType(rawValue: k) { counts[docType] = v }
-            }
-            let comment = IntraDomainLogic.buildSubmissionComment(
-                userComment: entry.userComment,
-                counterValue: entry.counterValue,
-                colorCounterValue: entry.colorCounterValue,
-                serialNumber: entry.serialNumber,
-                photoCounts: counts,
-                geo: entry.geoSnapshot,
-                deferredRecordedAtText: entry.recordedAtText,
-                noAccess: entry.noAccess
-            )
-            do {
-                let tokens = try await api.uploadTaskFiles(photos: photos)
-                try await putTaskWithResilience(
-                    taskId: entry.taskId,
-                    newStatusId: entry.newStatusId,
-                    fileTokens: tokens,
-                    comment: comment,
-                    availableTransitions: [],
-                    currentStatusId: nil,
-                    currentStatusName: entry.ticketSnapshot?.statusName ?? "",
-                    photosCount: photos.count,
-                    noAccess: entry.noAccess,
-                    customFields: entry.customFields,
-                    customFieldFallbackNames: entry.customFieldFallbackNames,
-                    numericFieldKeys: entry.numericCustomFieldKeys,
-                    extraCustomFieldsCommentLines: entry.extraCustomFieldsCommentLines
-                )
-                OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: entry.taskId)
-                if let snap = entry.ticketSnapshot, entry.newStatusId != nil {
-                    OfflineStore.shared.recordAppCompletedRepaired(userId: session.userId, ticket: snap)
-                }
-                synced += 1
-            } catch let err as IntraApiError {
-                if case .partialAttachmentSave = err {
-                    OfflineStore.shared.removeOutboxEntry(userId: session.userId, taskId: entry.taskId)
-                } else {
-                    entry.attemptCount += 1
-                    entry.lastError = err.localizedDescription
-                    OfflineStore.shared.updateOutboxEntry(entry)
-                }
-                if isRecoverableOutboxFailure(err) { break }
-            } catch {
-                entry.attemptCount += 1
-                entry.lastError = error.localizedDescription
-                OfflineStore.shared.updateOutboxEntry(entry)
-                if isRecoverableOutboxFailure(error) { break }
-            }
-        }
-        tickets = mergedCachedTickets(userId: session.userId)
-        refreshOutboxState()
-        return synced
     }
 }

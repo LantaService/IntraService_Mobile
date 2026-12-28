@@ -105,7 +105,12 @@ object IntraNetworkFactory {
             }
 
             val authedRequest = builder.build()
-            val response = if (authedRequest.body?.isOneShot() == true) {
+            val canUseVpnResilience = authedRequest.body?.isOneShot() != true &&
+                (authedRequest.method.equals("GET", ignoreCase = true) ||
+                    authedRequest.method.equals("HEAD", ignoreCase = true) ||
+                    authedRequest.method.equals("OPTIONS", ignoreCase = true) ||
+                    connectionManager.isVpnActive())
+            val response = if (!canUseVpnResilience) {
                 chain.proceed(authedRequest)
             } else {
                 connectionManager.executeWithVpnResilience(authedRequest) {
@@ -123,7 +128,7 @@ object IntraNetworkFactory {
             maxRequests = 48
             maxRequestsPerHost = 16
         }
-        return OkHttpClient.Builder()
+        return connectionManager.sharedBaseClient().newBuilder()
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
             .dns(resilientDns)

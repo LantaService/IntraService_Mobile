@@ -193,16 +193,18 @@ enum AvrCounterParser {
                 let skel = toHomoglyphSkeleton(line)
                 if checkExcluded && excludedMarkers.contains(where: { skel.contains($0) }) { continue }
 
-                var matchedRange: NSRange?
+                var matchedRange: Range<String.Index>?
                 for rx in compiled {
-                    if let m = rx.firstMatch(in: skel, range: NSRange(skel.startIndex..., in: skel)) {
-                        matchedRange = m.range
+                    if let m = rx.firstMatch(in: skel, range: NSRange(skel.startIndex..., in: skel)),
+                       let swiftRange = Range(m.range, in: skel) {
+                        matchedRange = swiftRange
                         break
                     }
                 }
                 guard let mRange = matchedRange else { continue }
 
-                var candidate = extractTailInteger(from: line, afterOffset: mRange.location + mRange.length)
+                let charOffset = skel.distance(from: skel.startIndex, to: mRange.upperBound)
+                var candidate = extractTailInteger(from: line, afterOffset: charOffset)
                 if candidate == nil && i + 1 < lines.count && isValueOnlyLine(lines[i + 1]) {
                     candidate = extractTailInteger(from: lines[i + 1], afterOffset: 0)
                 }
@@ -521,7 +523,18 @@ enum AvrVisionRecognizer {
     }
 
     static func recognizeDigitsInCropRect(image: UIImage, normalizedRect: CGRect) async -> String? {
-        guard let cgImage = image.cgImage else { return nil }
+        let upImage: UIImage
+        if image.imageOrientation == .up {
+            upImage = image
+        } else {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = image.scale
+            let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+            upImage = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+        }
+        guard let cgImage = upImage.cgImage else { return nil }
         let w = CGFloat(cgImage.width)
         let h = CGFloat(cgImage.height)
         let pixelRect = CGRect(

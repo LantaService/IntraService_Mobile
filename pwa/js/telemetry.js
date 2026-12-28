@@ -2,6 +2,12 @@ import { APP_VERSION, resolveTelemetryBaseUrl, resolveTelemetryKey } from './con
 
 const SECRET_KEY_RE = /(pass|auth|token|cookie|secret)/i;
 
+function isManagerTelemetryRole(roleOrSession) {
+  const role = typeof roleOrSession === 'string' ? roleOrSession : roleOrSession?.role;
+  const norm = String(role || '').trim().toLowerCase();
+  return norm === 'manager' || norm === 'admin';
+}
+
 export function formatDateTimeDdMmYyyyHhMm(input = new Date()) {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) return '';
@@ -90,6 +96,8 @@ class TelemetryClientImpl {
   async recordGeo({
     login = '',
     fio = '',
+    role = '',
+    session = null,
     lat = null,
     lon = null,
     accuracy = null,
@@ -97,6 +105,7 @@ class TelemetryClientImpl {
     eventType = 'GEO',
     ticketId = null
   } = {}) {
+    if (isManagerTelemetryRole(role) || isManagerTelemetryRole(session)) return false;
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl) return false;
     const latNum = Number(lat);
@@ -119,7 +128,8 @@ class TelemetryClientImpl {
     });
   }
 
-  async syncTicketsSnapshot({ login = '', fio = '', buckets = null } = {}) {
+  async syncTicketsSnapshot({ login = '', fio = '', role = '', session = null, buckets = null } = {}) {
+    if (isManagerTelemetryRole(role) || isManagerTelemetryRole(session)) return false;
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl || !login || !buckets) return false;
     const compact = [];
@@ -134,8 +144,8 @@ class TelemetryClientImpl {
           bucket: bucketKey,
           deadlineText: String(t.deadlineText || '').slice(0, 40),
           isOverdue: Boolean(t.isOverdue),
-          serviceName: String(t.serviceName || '').slice(0, 80),
-          address: String(t.address || '').slice(0, 160)
+          serviceName: String(t.serviceName || '').slice(0, 100),
+          address: String(t.address || '').slice(0, 200)
         });
       }
     };

@@ -8,17 +8,30 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,7 +45,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -42,6 +58,7 @@ import androidx.navigation.navArgument
 import com.lantaservice.intra.R
 import com.lantaservice.intra.data.repository.AuthState
 import com.lantaservice.intra.data.repository.IntraRepository
+import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.update.AppUpdateManager
 import com.lantaservice.intra.data.update.UpdateUiState
 import com.lantaservice.intra.ui.components.IntraWaveBackground
@@ -54,6 +71,7 @@ import com.lantaservice.intra.ui.login.LoginViewModel
 import com.lantaservice.intra.ui.tasks.TaskListScreen
 import com.lantaservice.intra.ui.manager.ManagerPortalScreen
 import com.lantaservice.intra.ui.tasks.TaskListViewModel
+import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.util.LocationAccessStatus
 import com.lantaservice.intra.util.LocationPermissionHelper
 import kotlinx.coroutines.delay
@@ -71,6 +89,9 @@ private enum class RootGate {
 fun IntraAppRoot(
     repository: IntraRepository,
     appUpdateManager: AppUpdateManager,
+    sessionStorage: SecureSessionStorage,
+    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    onThemeModeChange: (String) -> Unit = {},
     locationPermissionGranted: Boolean,
     locationServiceEnabled: Boolean,
     notificationsEnabled: Boolean = true,
@@ -86,17 +107,23 @@ fun IntraAppRoot(
     val isUpdateDialogDismissed by appUpdateManager.isDialogDismissed.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val rootContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val outboxEntries by repository.outboxEntries.collectAsStateWithLifecycle()
     val forcedLogoutNotice by repository.forcedLogoutNotice.collectAsStateWithLifecycle()
+    val hasActiveDetailDraft by repository.hasActiveDetailDraft.collectAsStateWithLifecycle()
 
     val locationStatus = LocationPermissionHelper.evaluateLocationAccess(
         permissionGranted = locationPermissionGranted,
         serviceEnabled = locationServiceEnabled
     )
 
-    LaunchedEffect(authState, locationStatus) {
+    LaunchedEffect(authState, locationStatus, hasActiveDetailDraft) {
         val currentSession = (authState as? AuthState.Authenticated)?.session
         if (currentSession != null && !currentSession.isManagerRole && !currentSession.shouldOpenManagerPortal && locationStatus != LocationAccessStatus.READY) {
+            if (hasActiveDetailDraft) {
+                // Non-destructive GPS recovery banner preserves the active draft and photos
+                return@LaunchedEffect
+            }
             val reason = when (locationStatus) {
                 LocationAccessStatus.SERVICE_DISABLED ->
                     "Сеанс завершён: геолокация на телефоне отключена. Включите геолокацию на устройстве и выполните вход повторно."
@@ -121,26 +148,30 @@ fun IntraAppRoot(
         }
     }
 
-    LaunchedEffect(authState, outboxEntries) {
+    LaunchedEffect(lifecycleOwner, authState, outboxEntries) {
         if (authState is AuthState.Authenticated &&
             IntraRepository.hasAutoRetryableOutboxEntries(outboxEntries)
         ) {
-            while (true) {
-                delay(20_000L)
-                repository.syncPendingOutboxNow()
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(20_000L)
+                    repository.syncPendingOutboxNow()
+                }
             }
         }
     }
 
-    LaunchedEffect(authState) {
+    LaunchedEffect(lifecycleOwner, authState) {
         if (authState is AuthState.Authenticated) {
-            appUpdateManager.checkForUpdateInBackground(
-                force = false,
-                reopenIfAvailable = true
-            )
-            while (true) {
-                delay(5L * 60L * 1000L)
-                appUpdateManager.checkForUpdateInBackground(force = false)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                appUpdateManager.checkForUpdateInBackground(
+                    force = false,
+                    reopenIfAvailable = true
+                )
+                while (true) {
+                    delay(5L * 60L * 1000L)
+                    appUpdateManager.checkForUpdateInBackground(force = false)
+                }
             }
         }
     }
@@ -151,7 +182,7 @@ fun IntraAppRoot(
         is AuthState.Authenticated -> {
             when {
                 st.session.shouldOpenManagerPortal -> RootGate.MANAGER_PORTAL
-                st.session.isManagerRole || locationStatus == LocationAccessStatus.READY -> RootGate.READY
+                st.session.isManagerRole || locationStatus == LocationAccessStatus.READY || hasActiveDetailDraft -> RootGate.READY
                 else -> RootGate.UNAUTHENTICATED
             }
         }
@@ -204,6 +235,9 @@ fun IntraAppRoot(
                     )
                     LoginScreen(
                         viewModel = loginVm,
+                        sessionStorage = sessionStorage,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
                         locationStatus = locationStatus,
                         forcedLogoutNotice = forcedLogoutNotice,
                         onDismissForcedLogoutNotice = repository::clearForcedLogoutNotice,
@@ -226,17 +260,21 @@ fun IntraAppRoot(
                     ManagerPortalScreen(
                         session = session,
                         repository = repository,
-                        onSwitchToEngineerMode = {
+                        onSwitchToEngineerMode = { onComplete ->
                             if (locationStatus != LocationAccessStatus.READY && locationStatus != LocationAccessStatus.SERVICE_DISABLED) {
                                 onRequestLocationAgain()
                             }
                             scope.launch {
-                                repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
-                                    Toast.makeText(
-                                        rootContext,
-                                        err.message ?: "Не удалось перейти в режим инженера",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                try {
+                                    repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
+                                        Toast.makeText(
+                                            rootContext,
+                                            err.message ?: "Не удалось перейти в режим инженера",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                } finally {
+                                    onComplete()
                                 }
                             }
                         },
@@ -288,6 +326,8 @@ fun IntraAppRoot(
                                 hasAvailableUpdate = updateState !is UpdateUiState.Idle,
                                 updateState = updateState,
                                 notificationsEnabled = notificationsEnabled,
+                                themeMode = themeMode,
+                                onThemeModeChange = onThemeModeChange,
                                 onEnableNotifications = onEnableNotifications,
                                 onOpenUpdateDialog = appUpdateManager::reopenDialog,
                                 onCheckUpdate = {
@@ -339,6 +379,53 @@ fun IntraAppRoot(
                                 }
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        if (gate == RootGate.READY && hasActiveDetailDraft && locationStatus != LocationAccessStatus.READY) {
+            val isServiceDisabled = locationStatus == LocationAccessStatus.SERVICE_DISABLED
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = IntraColors.WarningTint,
+                border = BorderStroke(1.dp, IntraColors.WarningAmber),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOff,
+                        contentDescription = null,
+                        tint = IntraColors.WarningAmber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isServiceDisabled) "Геолокация отключена" else "Нет разрешения геолокации",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary
+                        )
+                        Text(
+                            text = "Черновик заявки и фото сохранены. Включите GPS перед отправкой.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IntraColors.TextSecondary
+                        )
+                    }
+                    TextButton(
+                        onClick = if (isServiceDisabled) onOpenLocationSettings else onRequestLocationAgain,
+                        colors = ButtonDefaults.textButtonColors(contentColor = IntraColors.BrandPrimary)
+                    ) {
+                        Text("Восстановить", fontWeight = FontWeight.Bold)
                     }
                 }
             }

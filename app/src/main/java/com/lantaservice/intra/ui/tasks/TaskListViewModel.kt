@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.lantaservice.intra.data.model.TicketBucketsSnapshot
 import com.lantaservice.intra.data.model.TicketItem
+import com.lantaservice.intra.data.repository.AuthState
 import com.lantaservice.intra.data.repository.IntraNetworkException
 import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.data.storage.PendingOutboxEntry
@@ -35,6 +36,7 @@ data class TaskListUiState(
     val isAutoRefreshing: Boolean = false,
     val isResolvingHistory: Boolean = false,
     val lastUpdatedTime: String = "",
+    val isManager: Boolean = false,
     val buckets: Map<TicketTab, List<TicketItem>> = emptyMap(),
     val tabCounts: Map<TicketTab, Int> = TicketTab.entries.associateWith { 0 },
     val visibleTickets: List<TicketItem> = emptyList(),
@@ -82,19 +84,27 @@ data class TaskListUiState(
             TicketTab.REJECTED to emptyList()
         )
 
+        private val ENGINEER_SEARCH_TABS = listOf(
+            TicketTab.IN_WORK,
+            TicketTab.COMPLETED,
+            TicketTab.REQUIRES_DOCUMENT
+        )
+
         fun recompute(state: TaskListUiState): TaskListUiState {
             val q = state.searchQuery.trim().lowercase()
+            val allowedTabs = if (state.isManager) TicketTab.entries else ENGINEER_SEARCH_TABS
             val counts = EnumMap<TicketTab, Int>(TicketTab::class.java)
             val matchedByTab = EnumMap<TicketTab, List<TicketItem>>(TicketTab::class.java)
 
             for (tab in TicketTab.entries) {
-                val list = state.buckets[tab].orEmpty()
+                val list = if (tab in allowedTabs) state.buckets[tab].orEmpty() else emptyList()
                 val matched = if (q.isEmpty()) list else list.filter { matchesSearch(it, q) }
                 matchedByTab[tab] = matched
                 counts[tab] = if (q.isEmpty()) list.size else matched.size
             }
 
-            val selectedList = matchedByTab[state.selectedTab].orEmpty()
+            val effectiveSelectedTab = if (state.selectedTab in allowedTabs) state.selectedTab else TicketTab.IN_WORK
+            val selectedList = matchedByTab[effectiveSelectedTab].orEmpty()
             if (q.isEmpty()) {
                 return state.copy(
                     tabCounts = counts,
@@ -109,8 +119,8 @@ data class TaskListUiState(
             for (item in selectedList) {
                 if (seen.add(item.id)) allMatched += item
             }
-            for (tab in TicketTab.entries) {
-                if (tab != state.selectedTab) {
+            for (tab in allowedTabs) {
+                if (tab != effectiveSelectedTab) {
                     for (item in matchedByTab[tab].orEmpty()) {
                         if (seen.add(item.id)) allMatched += item
                     }
@@ -137,10 +147,14 @@ class TaskListViewModel(
         ?: TaskListUiState.bucketsFromCachedList(initialCached)
     private val initialOutbox = repository.outboxEntries.value.associateBy { it.taskId }
 
+    private val isManagerSession =
+        (repository.authState.value as? AuthState.Authenticated)?.session?.isManagerRole == true
+
     private val _uiState = MutableStateFlow(
         TaskListUiState.recompute(
             TaskListUiState(
                 isLoading = initialBucketsMap.values.all { it.isEmpty() },
+                isManager = isManagerSession,
                 buckets = initialBucketsMap,
                 outboxByTaskId = initialOutbox,
                 outboxCount = initialOutbox.size

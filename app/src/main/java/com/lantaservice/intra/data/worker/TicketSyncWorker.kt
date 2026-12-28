@@ -30,6 +30,7 @@ class TicketSyncWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext as? IntraApplication ?: return@withContext Result.success()
+        runCatching { app.repository.syncPendingOutboxNow() }
         val outcome = app.repository.refreshTicketsForBackgroundAlerts()
         if (outcome.isSuccess) {
             return@withContext Result.success()
@@ -56,7 +57,7 @@ class TicketSyncWorker(
             runCatching {
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                     UNIQUE_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.UPDATE,
+                    ExistingPeriodicWorkPolicy.KEEP,
                     workReq
                 )
             }

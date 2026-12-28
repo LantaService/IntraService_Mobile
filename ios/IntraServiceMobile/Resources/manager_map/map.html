@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://core-renderer-tiles.maps.yandex.net https://tile.openstreetmap.org https://*.basemaps.cartocdn.com; connect-src 'none'; frame-ancestors 'none'; base-uri 'none';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="stylesheet" href="./leaflet.css">
   <style>
     html, body {
@@ -67,6 +68,7 @@
       justify-content: center;
     }
     .mgr-pin.active { width: 30px; height: 30px; background: #DC2626; font-size: 12px; }
+    .leaflet-control-attribution { font-size: 9px !important; background: rgba(255,255,255,0.78) !important; padding: 1px 5px !important; }
   </style>
 </head>
 <body>
@@ -159,19 +161,23 @@
         map = L.map(el, {
           crs: useYandex ? L.CRS.EPSG3395 : L.CRS.EPSG3857,
           zoomControl: false,
-          attributionControl: false,
+          attributionControl: true,
           preferCanvas: true
         }).setView(prevCenter || [55.7558, 37.6173], prevZoom || 10);
+        if (map.attributionControl) map.attributionControl.setPrefix(false);
 
         var url;
         var opts = { maxZoom: 19, crossOrigin: false };
         if (forceCartoFallback) {
           url = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png';
           opts.subdomains = 'abcd';
+          opts.attribution = '&copy; OpenStreetMap, &copy; CARTO';
         } else if (useYandex) {
           url = 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU';
+          opts.attribution = '&copy; Яндекс';
         } else {
           url = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+          opts.attribution = '&copy; OpenStreetMap contributors';
         }
 
         var loadedTiles = 0;
@@ -223,7 +229,8 @@
       }
 
       function makeLiveIcon(e, key, isSel) {
-        var html = '<div class="mgr-pill ' + (e.online ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
+        var isOnline = Boolean(e.online || e.isOnline);
+        var html = '<div class="mgr-pill ' + (isOnline ? 'online' : 'offline') + (isSel ? ' selected' : '') + '">'
           + '<span class="mgr-dot"></span>'
           + '<span>' + esc(shortLabel(e.fio, key)) + '</span>'
           + '<span class="mgr-cnt ' + (Number(e.overdueCount) > 0 ? 'overdue' : '') + '">' + (Number(e.inWorkCount) || 0) + '</span>'
@@ -267,7 +274,7 @@
           if (isSel) selObj = { lat: lat, lon: lon };
           var sig = [
             shortLabel(e.fio, key),
-            e.online ? '1' : '0',
+            (e.online || e.isOnline) ? '1' : '0',
             isSel ? '1' : '0',
             Number(e.inWorkCount) || 0,
             Number(e.overdueCount) || 0
@@ -306,8 +313,8 @@
         var selChanged = String(selectedLogin || '') !== lastSelectedLogin;
         lastSelectedLogin = String(selectedLogin || '');
         if (selObj && selChanged) {
-          map.panTo([selObj.lat, selObj.lon], { animate: true });
-          if (map.getZoom() < 13) map.setZoom(14);
+          var targetZoom = map.getZoom() < 13 ? 14 : map.getZoom();
+          map.setView([selObj.lat, selObj.lon], targetZoom, { animate: true });
         } else if (!hasInitialLiveFit && bounds.length > 0) {
           hasInitialLiveFit = true;
           if (bounds.length === 1) {
@@ -347,11 +354,12 @@
         var target = null;
         for (var j = 0; j < valid.length; j++) {
           var pt = valid[j];
-          var isCur = j === activeIdx;
+          var origIdx = pt.idx;
+          var isCur = origIdx === activeIdx;
           if (isCur) target = pt;
           var icon = L.divIcon({
             className: 'mgr-pin-wrap',
-            html: '<div class="mgr-pin ' + (isCur ? 'active' : '') + '">' + (j + 1) + '</div>',
+            html: '<div class="mgr-pin ' + (isCur ? 'active' : '') + '">' + (origIdx + 1) + '</div>',
             iconSize: isCur ? [30, 30] : [22, 22],
             iconAnchor: isCur ? [15, 15] : [11, 11]
           });
@@ -359,7 +367,7 @@
             var m = L.marker([pt.lat, pt.lon], { icon: icon, zIndexOffset: isCur ? 1000 : pos });
             m.on('click', function () { notifySelectPoint(pos); });
             m.addTo(layerGroup);
-          })(j);
+          })(origIdx);
         }
         var sig = valid.length + ':' + activeIdx + ':' + (valid[0] ? valid[0].lat : '') + ':' + (valid[valid.length - 1] ? valid[valid.length - 1].lat : '');
         if (sig !== lastHistorySignature) {

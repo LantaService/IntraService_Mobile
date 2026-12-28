@@ -87,8 +87,13 @@ export function compactTextFromDisplayDate(displayText) {
 
 export function isOverdueDate(deadlineRaw, now = new Date()) {
   if (!deadlineRaw || typeof deadlineRaw !== 'string') return false;
-  const parsed = new Date(deadlineRaw.trim());
-  if (Number.isNaN(parsed.getTime())) return false;
+  const clean = deadlineRaw.trim();
+  if (!clean) return false;
+  const parsed = parseApiDate(clean);
+  if (!parsed || Number.isNaN(parsed.getTime())) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    parsed.setHours(23, 59, 59, 999);
+  }
   return parsed.getTime() < now.getTime();
 }
 
@@ -794,20 +799,23 @@ export function computeUnifiedTicketBucketsAndSearch({
   buckets = {},
   selectedTab = 'IN_WORK',
   searchQuery = '',
-  searchScopedToTab = false
+  searchScopedToTab = false,
+  isManager = true
 } = {}) {
   const q = String(searchQuery || '').trim().toLowerCase();
+  const allowedTabs = isManager ? TICKET_TABS : VISIBLE_ENGINEER_TABS;
   const tabCounts = {};
   const matchedByTab = {};
 
-  for (const tab of TICKET_TABS) {
+  for (const tab of allowedTabs) {
     const list = Array.isArray(buckets[tab.key]) ? buckets[tab.key] : [];
     const matched = q ? list.filter((t) => matchesTicketSearch(t, q)) : list;
     matchedByTab[tab.key] = matched;
     tabCounts[tab.key] = q ? matched.length : list.length;
   }
 
-  const activeList = matchedByTab[selectedTab] || [];
+  const effectiveSelected = allowedTabs.some((t) => t.key === selectedTab) ? selectedTab : allowedTabs[0].key;
+  const activeList = matchedByTab[effectiveSelected] || [];
   if (!q) {
     return {
       tabCounts,
@@ -829,8 +837,8 @@ export function computeUnifiedTicketBucketsAndSearch({
   };
 
   pushUnique(activeList);
-  for (const tab of TICKET_TABS) {
-    if (tab.key !== selectedTab) {
+  for (const tab of allowedTabs) {
+    if (tab.key !== effectiveSelected) {
       pushUnique(matchedByTab[tab.key] || []);
     }
   }

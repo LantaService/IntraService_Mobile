@@ -252,6 +252,13 @@ data class UserSession(
         get() = isManagerRole && !workspaceMode.equals(ManagerPortalHelper.MODE_ENGINEER, ignoreCase = true)
 }
 
+fun managerPortalViewModelKey(session: UserSession): String {
+    val cleanLogin = session.login.trim().lowercase()
+    val cleanRole = session.role.trim().lowercase()
+    val tokenHash = session.portalToken.orEmpty().hashCode()
+    return "manager_${session.userId}_${cleanLogin}_${cleanRole}_$tokenHash"
+}
+
 @Immutable
 @Serializable
 data class TaskAttachment(

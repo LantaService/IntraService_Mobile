@@ -12,17 +12,23 @@ import okhttp3.Call
 import okhttp3.CipherSuite
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.FormBody
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.TlsVersion
 import java.io.IOException
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NoRouteToHostException
 import java.net.Proxy
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorCompletionService
@@ -30,6 +36,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLHandshakeException
 
 class VpnBlockedConnectionException(
     message: String,
@@ -48,7 +55,7 @@ class IntraConnectionManager(
     val resilientDns: IntraResilientDns
 ) {
 
-    private enum class VpnRouteStrategy(val tag: String) {
+    internal enum class VpnRouteStrategy(val tag: String) {
         TLS12_SYS_PROXY("tls12_sys"),
         TLS12_DIRECT_IP("tls12_ip"),
         TLS12_SYS_NO_PROXY("tls12_noproxy"),
@@ -72,9 +79,17 @@ class IntraConnectionManager(
     private val discoveredNonVpnNetworks = ConcurrentHashMap<String, Network>()
     private val boundClientsLock = Any()
     private val boundClients = LinkedHashMap<String, OkHttpClient>(8, 0.75f, true)
+    private val sharedBoundDispatcher: Dispatcher = Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 12
+    }
     private val baseOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(sharedBoundDispatcher)
         .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
+        .connectionSpecs(listOf(COMPACT_IIS_TLS_1_2, ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
         .build()
+
+    fun sharedBaseClient(): OkHttpClient = baseOkHttpClient
 
     private val raceExecutor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "intra-vpn-race-${raceThreadCounter.incrementAndGet()}").apply {
@@ -220,9 +235,10 @@ class IntraConnectionManager(
     private fun getOrCreateBoundClient(
         network: Network,
         followRedirects: Boolean,
-        directFixedHost: Boolean
+        directFixedHost: Boolean,
+        isUpload: Boolean
     ): OkHttpClient {
-        val key = "$network|$followRedirects|$directFixedHost"
+        val key = "$network|$followRedirects|$directFixedHost|$isUpload"
         var evictedClient: OkHttpClient? = null
         val client = synchronized(boundClientsLock) {
             val existing = boundClients[key]
@@ -237,8 +253,9 @@ class IntraConnectionManager(
                         resilientDns.lookupOnNetwork(hostname, network)
                 }
             }
-            val created = OkHttpClient.Builder()
-                .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
+            val builder = OkHttpClient.Builder()
+                .dispatcher(sharedBoundDispatcher)
+                .connectionPool(ConnectionPool(4, 3, TimeUnit.MINUTES))
                 .proxy(Proxy.NO_PROXY)
                 .dns(dnsImpl)
                 .socketFactory(network.socketFactory)
@@ -246,11 +263,20 @@ class IntraConnectionManager(
                 .connectionSpecs(listOf(COMPACT_IIS_TLS_1_2, ConnectionSpec.COMPATIBLE_TLS))
                 .followRedirects(followRedirects)
                 .followSslRedirects(followRedirects)
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(45, TimeUnit.SECONDS)
-                .callTimeout(8, TimeUnit.SECONDS)
-                .build()
+            if (isUpload) {
+                builder
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .writeTimeout(60, TimeUnit.SECONDS)
+                    .callTimeout(90, TimeUnit.SECONDS)
+            } else {
+                builder
+                    .connectTimeout(8, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .writeTimeout(15, TimeUnit.SECONDS)
+                    .callTimeout(12, TimeUnit.SECONDS)
+            }
+            val created = builder.build()
             boundClients[key] = created
             if (boundClients.size > MAX_BOUND_CLIENTS) {
                 val oldest = boundClients.entries.iterator()
@@ -265,9 +291,11 @@ class IntraConnectionManager(
         return client
     }
 
-    private fun isUsableResponse(resp: Response, vpnActive: Boolean): Boolean {
+    private fun isUsableResponse(resp: Response, vpnActive: Boolean, method: String): Boolean {
         val code = resp.code
         if (!vpnActive || code !in VPN_SUSPECT_HTTP_CODES) return true
+        // Never replay non-idempotent POST/PUT requests on HTTP 502/503/504/403
+        if (!canRetryOnAlternateRoute(method = method, error = null, httpCode = code)) return true
         val ct = resp.header("Content-Type")
         val preview = runCatching { resp.peekBody(512).string() }.getOrNull()
         return !isVpnBlockedHttpResponse(code, ct, preview, vpnActive = true)
@@ -285,14 +313,19 @@ class IntraConnectionManager(
             val call = client.newCall(req)
             onCallCreated?.invoke(call)
             val resp = call.execute()
-            if (!isUsableResponse(resp, vpnActive)) {
+            if (!isUsableResponse(resp, vpnActive, request.method)) {
                 val blockedCode = resp.code
                 resp.close()
-                throw IOException("HTTP $blockedCode (VPN/WAF)")
+                throw HttpStatusBlockedException(blockedCode, "HTTP $blockedCode (VPN/WAF)")
             }
             resp
         }
     }
+
+    internal class HttpStatusBlockedException(
+        val httpCode: Int,
+        message: String
+    ) : IOException(message)
 
     private fun executeViaNonVpnInterfaces(
         request: Request,
@@ -302,6 +335,7 @@ class IntraConnectionManager(
     ): Pair<Response?, IOException?> {
         var lastError: IOException? = null
         val isFixedHost = request.url.host.equals(IntraResilientDns.FIXED_HOST, ignoreCase = true)
+        val isUpload = isUploadRequest(request)
         var nonVpnNetworks = getNonVpnCandidateNetworks()
         if (nonVpnNetworks.isEmpty() && vpnActive) {
             runCatching { firstNonVpnLatch.await(700, TimeUnit.MILLISECONDS) }
@@ -313,9 +347,10 @@ class IntraConnectionManager(
         }
 
         for (network in nonVpnNetworks) {
-            val directFirst = isFixedHost
+            // Try live DNS on the bound network first; only fall back to cached/configured IPv4 on DNS/connect failure
+            val directFirst = false
             val attempt = executeOnClientCheckingBlock(
-                client = getOrCreateBoundClient(network, followRedirects, directFixedHost = directFirst),
+                client = getOrCreateBoundClient(network, followRedirects, directFixedHost = directFirst, isUpload = isUpload),
                 request = request,
                 vpnActive = false
             )
@@ -327,20 +362,28 @@ class IntraConnectionManager(
             val tag = err?.let(::classifyNetworkErrorTag) ?: "err"
             diagnostics += "direct:$tag"
             if (err is IOException) lastError = err
+            val errCode = (err as? HttpStatusBlockedException)?.httpCode
+            if (!canRetryOnAlternateRoute(request.method, err, errCode)) {
+                return null to (lastError ?: IOException(err))
+            }
 
-            if (directFirst && tag != "EPERM") {
-                val dnsAttempt = executeOnClientCheckingBlock(
-                    client = getOrCreateBoundClient(network, followRedirects, directFixedHost = false),
+            if (isFixedHost && tag != "EPERM") {
+                val fallbackAttempt = executeOnClientCheckingBlock(
+                    client = getOrCreateBoundClient(network, followRedirects, directFixedHost = true, isUpload = isUpload),
                     request = request,
                     vpnActive = false,
                     closeConnection = true
                 )
-                if (dnsAttempt.isSuccess) {
+                if (fallbackAttempt.isSuccess) {
                     preferredDirectNetworkRef.set(network)
-                    return dnsAttempt.getOrThrow() to null
+                    return fallbackAttempt.getOrThrow() to null
                 }
-                val dnsErr = dnsAttempt.exceptionOrNull()
-                if (dnsErr is IOException) lastError = dnsErr
+                val fallbackErr = fallbackAttempt.exceptionOrNull()
+                if (fallbackErr is IOException) lastError = fallbackErr
+                val fallbackCode = (fallbackErr as? HttpStatusBlockedException)?.httpCode
+                if (!canRetryOnAlternateRoute(request.method, fallbackErr, fallbackCode)) {
+                    return null to (lastError ?: IOException(fallbackErr))
+                }
             }
         }
         return null to lastError
@@ -367,11 +410,16 @@ class IntraConnectionManager(
         }
         val compactTls12 = strategy != VpnRouteStrategy.STD_TLS_SYS_PROXY
         val connectTimeoutSec = 9L
-        val effectiveCallTimeout = callTimeoutSec?.let { maxOf(it, connectTimeoutSec + 10L) }
+        val isUpload = isUploadRequest(request)
+        val readTimeoutSec = if (isUpload) 30L else 15L
+        val writeTimeoutSec = if (isUpload) 60L else 15L
+        val effectiveCallTimeout = callTimeoutSec ?: if (isUpload) 90L else 12L
         val client = buildClient(
             dns = dns,
             network = null,
             connectTimeoutSec = connectTimeoutSec,
+            readTimeoutSec = readTimeoutSec,
+            writeTimeoutSec = writeTimeoutSec,
             followRedirects = followRedirects,
             useSystemProxy = useSystemProxy,
             compactTls12 = compactTls12,
@@ -467,150 +515,57 @@ class IntraConnectionManager(
         followRedirects: Boolean = true,
         primaryProceed: () -> Response
     ): Response {
-        val isCancelledNow = {
-            Thread.currentThread().isInterrupted
-        }
-        val isSafeIdempotent = request.method.equals("GET", ignoreCase = true) ||
-            request.method.equals("HEAD", ignoreCase = true)
-        val nonUploadCallTimeoutSec: Long? = if (request.body == null) 10L else 60L
-
-        if (!isVpnActive()) {
-            try {
-                return primaryProceed()
-            } catch (io: IOException) {
-                val isCancelled = isCancelledNow() ||
-                    io.message?.contains("Canceled", ignoreCase = true) == true
-                if (isCancelled) throw io
-
-                val diag = mutableListOf<String>()
-                val (ifaceResp, ifaceErr) = executeViaNonVpnInterfaces(
+        val nonUploadCallTimeoutSec: Long? = if (isUploadRequest(request)) 90L else 12L
+        return executeWithVpnResilienceCore(
+            request = request,
+            vpnActive = isVpnActive(),
+            isFixedHost = request.url.host.equals(IntraResilientDns.FIXED_HOST, ignoreCase = true),
+            stickyStrategyRef = preferredVpnStrategyRef,
+            isCancelledNow = { Thread.currentThread().isInterrupted },
+            primaryProceed = primaryProceed,
+            nonVpnExecutor = { vpnActive, diagnostics ->
+                executeViaNonVpnInterfaces(
                     request = request,
                     followRedirects = followRedirects,
-                    vpnActive = false,
-                    diagnostics = diag
+                    vpnActive = vpnActive,
+                    diagnostics = diagnostics
                 )
-                if (ifaceResp != null) return ifaceResp
-
-                if (request.url.host.equals(IntraResilientDns.FIXED_HOST, ignoreCase = true)) {
-                    val directClient = buildClient(
-                        dns = IntraResilientDns.buildDirectFallbackDns(resilientDns),
-                        network = null,
-                        connectTimeoutSec = 5,
-                        followRedirects = followRedirects,
-                        useSystemProxy = false,
-                        compactTls12 = true,
-                        callTimeoutSec = nonUploadCallTimeoutSec
-                    )
-                    val directAttempt = executeOnClientCheckingBlock(
-                        directClient,
-                        request,
-                        vpnActive = false,
-                        closeConnection = true
-                    )
-                    if (directAttempt.isSuccess) return directAttempt.getOrThrow()
-                    val directErr = directAttempt.exceptionOrNull()
-                    if (directErr is IOException) throw directErr
-                }
-                throw ifaceErr ?: io
-            }
-        }
-
-        val diagnostics = mutableListOf<String>()
-        var lastError: IOException? = null
-        val isFixedHost = request.url.host.equals(IntraResilientDns.FIXED_HOST, ignoreCase = true)
-
-        // Path 0: If a previous request already found a working VPN route, try it immediately
-        val stickyStrategy = preferredVpnStrategyRef.get()
-        if (stickyStrategy != null && !isCancelledNow()) {
-            val stickyAttempt = runVpnStrategy(
-                strategy = stickyStrategy,
-                request = request,
-                followRedirects = followRedirects,
-                callTimeoutSec = nonUploadCallTimeoutSec
-            )
-            if (stickyAttempt.isSuccess) return stickyAttempt.getOrThrow()
-            preferredVpnStrategyRef.compareAndSet(stickyStrategy, null)
-            val errSticky = stickyAttempt.exceptionOrNull()
-            diagnostics += "${stickyStrategy.tag}:${errSticky?.let(::classifyNetworkErrorTag) ?: "err"}"
-            if (errSticky is IOException) lastError = errSticky
-        }
-
-        // Path 1: Non-VPN physical interfaces (allowBypass / per-app exclusion / unaffected interface)
-        if (!isCancelledNow()) {
-            val (nonVpnResp, nonVpnErr) = executeViaNonVpnInterfaces(
-                request = request,
-                followRedirects = followRedirects,
-                vpnActive = true,
-                diagnostics = diagnostics
-            )
-            if (nonVpnResp != null) return nonVpnResp
-            if (nonVpnErr != null) lastError = nonVpnErr
-        }
-
-        // Path 2: Compact TLS 1.2 routes inside VPN tunnel (defeats PQ ClientHello MTU blackhole)
-        val tls12Strategies = buildList {
-            add(VpnRouteStrategy.TLS12_SYS_PROXY)
-            if (isFixedHost) add(VpnRouteStrategy.TLS12_DIRECT_IP)
-            add(VpnRouteStrategy.TLS12_SYS_NO_PROXY)
-        }.filter { it != stickyStrategy }
-
-        if (isSafeIdempotent && tls12Strategies.size > 1 && !isCancelledNow()) {
-            val (racedResp, racedErr) = raceVpnStrategiesInParallel(
-                strategies = tls12Strategies,
-                request = request,
-                followRedirects = followRedirects,
-                callTimeoutSec = nonUploadCallTimeoutSec,
-                diagnostics = diagnostics
-            )
-            if (racedResp != null) return racedResp
-            if (racedErr != null) lastError = racedErr
-        } else {
-            for (strategy in tls12Strategies) {
-                if (isCancelledNow()) break
-                val attempt = runVpnStrategy(
+            },
+            directFixedHostExecutor = {
+                val directClient = buildClient(
+                    dns = IntraResilientDns.buildDirectFallbackDns(resilientDns),
+                    network = null,
+                    connectTimeoutSec = 5,
+                    followRedirects = followRedirects,
+                    useSystemProxy = false,
+                    compactTls12 = true,
+                    callTimeoutSec = nonUploadCallTimeoutSec
+                )
+                executeOnClientCheckingBlock(
+                    directClient,
+                    request,
+                    vpnActive = false,
+                    closeConnection = true
+                )
+            },
+            strategyRunner = { strategy ->
+                runVpnStrategy(
                     strategy = strategy,
                     request = request,
                     followRedirects = followRedirects,
                     callTimeoutSec = nonUploadCallTimeoutSec
                 )
-                if (attempt.isSuccess) {
-                    preferredVpnStrategyRef.set(strategy)
-                    return attempt.getOrThrow()
-                }
-                val err = attempt.exceptionOrNull()
-                diagnostics += "${strategy.tag}:${err?.let(::classifyNetworkErrorTag) ?: "err"}"
-                if (err is IOException) lastError = err
+            },
+            parallelStrategyRacer = { strategies, diagnostics ->
+                raceVpnStrategiesInParallel(
+                    strategies = strategies,
+                    request = request,
+                    followRedirects = followRedirects,
+                    callTimeoutSec = nonUploadCallTimeoutSec,
+                    diagnostics = diagnostics
+                )
             }
-        }
-
-        // Path 3: Fallback with standard MODERN_TLS + COMPATIBLE_TLS via system DNS & proxy
-        if (stickyStrategy != VpnRouteStrategy.STD_TLS_SYS_PROXY && !isCancelledNow()) {
-            val p3 = runVpnStrategy(
-                strategy = VpnRouteStrategy.STD_TLS_SYS_PROXY,
-                request = request,
-                followRedirects = followRedirects,
-                callTimeoutSec = nonUploadCallTimeoutSec
-            )
-            if (p3.isSuccess) {
-                preferredVpnStrategyRef.set(VpnRouteStrategy.STD_TLS_SYS_PROXY)
-                return p3.getOrThrow()
-            }
-            val err3 = p3.exceptionOrNull()
-            diagnostics += "${VpnRouteStrategy.STD_TLS_SYS_PROXY.tag}:${err3?.let(::classifyNetworkErrorTag) ?: "err"}"
-            if (err3 is IOException) lastError = err3
-        }
-
-        val hasEperm = diagnostics.any { it.endsWith(":EPERM") }
-        val hintText = if (hasEperm) {
-            "Сервер intra.lantaservice.com недоступен через активный VPN (VPN блокирует прямой доступ к сети). " +
-                "Добавьте IntraService Mobile в исключения VPN или отключите VPN."
-        } else {
-            "Сервер intra.lantaservice.com не отвечает через активный VPN. " +
-                "Добавьте IntraService Mobile или домен intra.lantaservice.com в исключения VPN или отключите VPN."
-        }
-        val reasonSuffix = diagnostics.distinct().take(4).joinToString(", ")
-        val finalMsg = if (reasonSuffix.isNotEmpty()) "$hintText ($reasonSuffix)" else hintText
-        throw VpnBlockedConnectionException(finalMsg, lastError)
+        )
     }
 
     /**
@@ -696,7 +651,9 @@ class IntraConnectionManager(
         followRedirects: Boolean,
         useSystemProxy: Boolean = false,
         compactTls12: Boolean = true,
-        callTimeoutSec: Long? = null
+        callTimeoutSec: Long? = null,
+        readTimeoutSec: Long = 20L,
+        writeTimeoutSec: Long = 45L
     ): OkHttpClient {
         return baseOkHttpClient.newBuilder()
             .dns(dns)
@@ -722,8 +679,8 @@ class IntraConnectionManager(
             .followRedirects(followRedirects)
             .followSslRedirects(followRedirects)
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .writeTimeout(writeTimeoutSec, TimeUnit.SECONDS)
             .build()
     }
 
@@ -731,32 +688,216 @@ class IntraConnectionManager(
         private const val MAX_BOUND_CLIENTS = 6
         private val VPN_SUSPECT_HTTP_CODES = setOf(403, 451, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526)
         private val raceThreadCounter = AtomicInteger(0)
+        private val IDEMPOTENT_METHODS = setOf("GET", "HEAD", "OPTIONS")
+
+        fun isUploadRequest(request: Request): Boolean {
+            val body = request.body ?: return false
+            if (body is MultipartBody) return true
+            val len = runCatching { body.contentLength() }.getOrDefault(-1L)
+            if (len > 4096L) return true
+            return !request.method.equals("GET", ignoreCase = true) &&
+                !request.method.equals("HEAD", ignoreCase = true)
+        }
 
         /**
-         * Compact TLSv1.2-only spec matching IntraService IIS 8.5 (ECDHE-RSA-AES256-SHA384),
-         * omitting TLS 1.3 Post-Quantum key shares so ClientHello fits in a single ~180-byte packet
-         * even across low-MTU WireGuard / Amnezia / VLESS VPN tunnels.
+         * Restricts automatic cross-route retries on SocketTimeoutException and HTTP 502/503/504
+         * strictly to idempotent methods (GET, HEAD, OPTIONS) or pre-send connection/DNS/TLS errors.
+         * Never replays POST/PUT after socket write/read timeout or gateway error.
          */
+        fun canRetryOnAlternateRoute(
+            method: String,
+            error: Throwable?,
+            httpCode: Int? = null
+        ): Boolean {
+            if (method.trim().uppercase() in IDEMPOTENT_METHODS) return true
+            if (httpCode != null) return false
+            if (error == null) return false
+            var cur: Throwable? = error
+            while (cur != null) {
+                when (cur) {
+                    is SocketTimeoutException -> return false
+                    is ConnectException,
+                    is UnknownHostException,
+                    is SSLHandshakeException,
+                    is NoRouteToHostException -> return true
+                }
+                cur = cur.cause
+            }
+            return false
+        }
+
+        internal fun executeWithVpnResilienceCore(
+            request: Request,
+            vpnActive: Boolean,
+            isFixedHost: Boolean,
+            stickyStrategyRef: AtomicReference<VpnRouteStrategy?>,
+            isCancelledNow: () -> Boolean = { Thread.currentThread().isInterrupted },
+            primaryProceed: () -> Response,
+            nonVpnExecutor: (Boolean, MutableList<String>) -> Pair<Response?, IOException?>,
+            directFixedHostExecutor: () -> Result<Response>,
+            strategyRunner: (VpnRouteStrategy) -> Result<Response>,
+            parallelStrategyRacer: (List<VpnRouteStrategy>, MutableList<String>) -> Pair<Response?, IOException?>
+        ): Response {
+            val isSafeIdempotent = request.method.trim().uppercase() in IDEMPOTENT_METHODS
+
+            if (!vpnActive) {
+                try {
+                    return primaryProceed()
+                } catch (io: IOException) {
+                    val isCancelled = isCancelledNow() ||
+                        io.message?.contains("Canceled", ignoreCase = true) == true
+                    if (isCancelled) throw io
+                    if (!canRetryOnAlternateRoute(request.method, io, null)) {
+                        throw io
+                    }
+
+                    val diag = mutableListOf<String>()
+                    val (ifaceResp, ifaceErr) = nonVpnExecutor(false, diag)
+                    if (ifaceResp != null) return ifaceResp
+                    if (ifaceErr != null) {
+                        val ifaceCode = (ifaceErr as? HttpStatusBlockedException)?.httpCode
+                        if (!canRetryOnAlternateRoute(request.method, ifaceErr, ifaceCode)) {
+                            throw ifaceErr
+                        }
+                    }
+
+                    if (isFixedHost) {
+                        val directAttempt = directFixedHostExecutor()
+                        if (directAttempt.isSuccess) return directAttempt.getOrThrow()
+                        val directErr = directAttempt.exceptionOrNull()
+                        if (directErr is IOException) throw directErr
+                    }
+                    throw ifaceErr ?: io
+                }
+            }
+
+            val diagnostics = mutableListOf<String>()
+            var lastError: IOException? = null
+
+            // Path 0: If a previous request already found a working VPN route, try it immediately
+            val stickyStrategy = stickyStrategyRef.get()
+            if (stickyStrategy != null && !isCancelledNow()) {
+                val stickyAttempt = strategyRunner(stickyStrategy)
+                if (stickyAttempt.isSuccess) {
+                    val stickyResp = stickyAttempt.getOrThrow()
+                    return stickyResp
+                }
+                stickyStrategyRef.compareAndSet(stickyStrategy, null)
+                val errSticky = stickyAttempt.exceptionOrNull()
+                diagnostics += "${stickyStrategy.tag}:${errSticky?.let(::classifyNetworkErrorTag) ?: "err"}"
+                if (errSticky is IOException) lastError = errSticky
+                val stickyCode = (errSticky as? HttpStatusBlockedException)?.httpCode
+                if (!canRetryOnAlternateRoute(request.method, errSticky, stickyCode)) {
+                    throw (lastError ?: (errSticky as? IOException) ?: IOException(errSticky))
+                }
+            }
+
+            // Path 1: Non-VPN physical interfaces (allowBypass / per-app exclusion / unaffected interface)
+            if (!isCancelledNow()) {
+                val (nonVpnResp, nonVpnErr) = nonVpnExecutor(true, diagnostics)
+                if (nonVpnResp != null) return nonVpnResp
+                if (nonVpnErr != null) {
+                    lastError = nonVpnErr
+                    val nonVpnCode = (nonVpnErr as? HttpStatusBlockedException)?.httpCode
+                    if (!canRetryOnAlternateRoute(request.method, nonVpnErr, nonVpnCode)) {
+                        throw nonVpnErr
+                    }
+                }
+            }
+
+            // Path 2: Compact TLS 1.2 routes inside VPN tunnel (defeats PQ ClientHello MTU blackhole)
+            val tls12Strategies = buildList {
+                add(VpnRouteStrategy.TLS12_SYS_PROXY)
+                if (isFixedHost) add(VpnRouteStrategy.TLS12_DIRECT_IP)
+                add(VpnRouteStrategy.TLS12_SYS_NO_PROXY)
+            }.filter { it != stickyStrategy }
+
+            if (isSafeIdempotent && tls12Strategies.size > 1 && !isCancelledNow()) {
+                val (racedResp, racedErr) = parallelStrategyRacer(tls12Strategies, diagnostics)
+                if (racedResp != null) return racedResp
+                if (racedErr != null) lastError = racedErr
+            } else {
+                for (strategy in tls12Strategies) {
+                    if (isCancelledNow()) break
+                    val attempt = strategyRunner(strategy)
+                    if (attempt.isSuccess) {
+                        stickyStrategyRef.set(strategy)
+                        return attempt.getOrThrow()
+                    }
+                    val err = attempt.exceptionOrNull()
+                    diagnostics += "${strategy.tag}:${err?.let(::classifyNetworkErrorTag) ?: "err"}"
+                    if (err is IOException) lastError = err
+                    val errCode = (err as? HttpStatusBlockedException)?.httpCode
+                    if (!canRetryOnAlternateRoute(request.method, err, errCode)) {
+                        throw (lastError ?: (err as? IOException) ?: IOException(err))
+                    }
+                }
+            }
+
+            // Never fall through to Path 3 after a non-retryable failure on a mutation request
+            if (lastError != null) {
+                val lastCode = (lastError as? HttpStatusBlockedException)?.httpCode
+                if (!canRetryOnAlternateRoute(request.method, lastError, lastCode)) {
+                    throw lastError
+                }
+            }
+
+            // Path 3: Fallback with standard MODERN_TLS + COMPATIBLE_TLS via system DNS & proxy
+            if (stickyStrategy != VpnRouteStrategy.STD_TLS_SYS_PROXY && !isCancelledNow()) {
+                val p3 = strategyRunner(VpnRouteStrategy.STD_TLS_SYS_PROXY)
+                if (p3.isSuccess) {
+                    stickyStrategyRef.set(VpnRouteStrategy.STD_TLS_SYS_PROXY)
+                    return p3.getOrThrow()
+                }
+                val err3 = p3.exceptionOrNull()
+                diagnostics += "${VpnRouteStrategy.STD_TLS_SYS_PROXY.tag}:${err3?.let(::classifyNetworkErrorTag) ?: "err"}"
+                if (err3 is IOException) lastError = err3
+                val err3Code = (err3 as? HttpStatusBlockedException)?.httpCode
+                if (!canRetryOnAlternateRoute(request.method, err3, err3Code)) {
+                    throw (lastError ?: (err3 as? IOException) ?: IOException(err3))
+                }
+            }
+
+            val hasEperm = diagnostics.any { it.endsWith(":EPERM") }
+            val hintText = if (hasEperm) {
+                "Сервер intra.lantaservice.com недоступен через активный VPN (VPN блокирует прямой доступ к сети). " +
+                    "Добавьте IntraService Mobile в исключения VPN или отключите VPN."
+            } else {
+                "Сервер intra.lantaservice.com не отвечает через активный VPN. " +
+                    "Добавьте IntraService Mobile или домен intra.lantaservice.com в исключения VPN или отключите VPN."
+            }
+            val reasonSuffix = diagnostics.distinct().take(4).joinToString(", ")
+            val finalMsg = if (reasonSuffix.isNotEmpty()) "$hintText ($reasonSuffix)" else hintText
+            throw VpnBlockedConnectionException(finalMsg, lastError)
+        }
+
+        /**
+         * Compact TLSv1.2-only spec matching IntraService IIS 8.5,
+         * prioritizing AEAD PFS GCM cipher suites first, followed by ECDHE CBC,
+         * and keeping static non-PFS TLS_RSA suites strictly as last-resort compatibility.
+         */
+        val COMPACT_IIS_CIPHER_SUITES: List<CipherSuite> = listOf(
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+            CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+            CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+            CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+            CipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384,
+            CipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256,
+            CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA256,
+            CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA256,
+            CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA,
+            CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA
+        )
+
         val COMPACT_IIS_TLS_1_2: ConnectionSpec = ConnectionSpec.Builder(ConnectionSpec.COMPATIBLE_TLS)
             .tlsVersions(TlsVersion.TLS_1_2)
-            .cipherSuites(
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384,
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-                CipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384,
-                CipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256,
-                CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA256,
-                CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA256,
-                CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA,
-                CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA,
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-                CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-                CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-                CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
-                CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA
-            )
+            .cipherSuites(*COMPACT_IIS_CIPHER_SUITES.toTypedArray())
             .build()
 
         fun buildSystemIpv4FirstDns(): Dns = object : Dns {

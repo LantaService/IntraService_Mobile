@@ -1,7 +1,11 @@
 import { formatLocalDateTime } from './formatters.js';
 import { StorageService } from './storage.js';
 
-function haversineMeters(lat1, lon1, lat2, lon2) {
+const GEOCODER_MIN_INTERVAL_MS = 1100;
+let _geocoderQueue = Promise.resolve();
+let _lastGeocoderCallMs = 0;
+
+export function haversineMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
   const toRad = (deg) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
@@ -9,6 +13,21 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   const a = Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function enqueueRateLimitedGeocoder(fn) {
+  const run = async () => {
+    const now = Date.now();
+    const waitMs = Math.max(0, GEOCODER_MIN_INTERVAL_MS - (now - _lastGeocoderCallMs));
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    _lastGeocoderCallMs = Date.now();
+    return fn();
+  };
+  const next = _geocoderQueue.then(run, run);
+  _geocoderQueue = next.catch(() => {});
+  return next;
 }
 
 export async function checkLocationPermissionState() {
@@ -49,7 +68,9 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6500) {
 
 async function queryNominatim(lat, lon) {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&addressdetails=1&accept-language=ru&zoom=18`;
-  const data = await fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 6500);
+  const data = await enqueueRateLimitedGeocoder(() =>
+    fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 6500)
+  );
   if (!data || !data.address) return null;
   const a = data.address;
   const street = a.road || a.pedestrian || a.street || a.footway || '';
@@ -78,7 +99,9 @@ async function queryNominatim(lat, lon) {
 
 async function queryPhoton(lat, lon) {
   const url = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&limit=3`;
-  const data = await fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 5500);
+  const data = await enqueueRateLimitedGeocoder(() =>
+    fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 5500)
+  );
   const feat = data?.features?.[0];
   if (!feat || !feat.properties) return null;
   const p = feat.properties;
@@ -105,43 +128,85 @@ async function queryPhoton(lat, lon) {
   };
 }
 
-async function queryOverpassBuildingAndEntrance(lat, lon) {
-  const q = `[out:json][timeout:2];(way["addr:housenumber"](around:75,${lat},${lon});node["entrance"](around:55,${lat},${lon});node["addr:housenumber"](around:75,${lat},${lon}););out tags center 6;`;
+function streetsMatch(a, b) {
+  const norm = (s) => String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/\b(?:ул|улица|пр-т|проспект|пер|переулок|ш|шоссе|бул|бульвар|наб|набережная|пл|площадь)\.?\b/g, '')
+    .replace(/[^а-яa-z0-9]+/g, ' ')
+    .trim();
+  const na = norm(a);
+  const nb = norm(b);
+  if (!na || !nb) return false;
+  return na === nb || na.includes(nb) || nb.includes(na);
+}
+
+export function selectSafeOverpassAddress(elements, lat, lon, expectedStreet = '') {
+  if (!Array.isArray(elements) || elements.length === 0) return null;
+  let houseNumber = '';
+  let street = '';
+  let entrance = '';
+  for (const el of elements) {
+    const tags = el?.tags || {};
+    const elLat = Number(el?.center?.lat ?? el?.lat);
+    const elLon = Number(el?.center?.lon ?? el?.lon);
+    const hasElCoords = Number.isFinite(elLat) && Number.isFinite(elLon);
+    const distM = hasElCoords ? haversineMeters(lat, lon, elLat, elLon) : Infinity;
+    const elStreet = String(tags['addr:street'] || '').trim();
+    const streetOk = expectedStreet && elStreet && streetsMatch(expectedStreet, elStreet);
+
+    if (!houseNumber && tags['addr:housenumber']) {
+      // Only attach houseNumber if street matches OR object is within 25m
+      if (streetOk || distM <= 25) {
+        houseNumber = String(tags['addr:housenumber']).trim();
+        if (!street && elStreet) street = elStreet;
+      }
+    }
+    if (!street && streetOk) {
+      street = elStreet;
+    }
+    if (!entrance && (tags.ref || tags.entrance) && distM <= 35) {
+      entrance = String(tags.ref || (tags.entrance !== 'yes' ? tags.entrance : '') || '').trim();
+    }
+  }
+  if (!houseNumber && !entrance && !street) return null;
+  return { houseNumber, street, entrance };
+}
+
+async function queryOverpassBuildingAndEntrance(lat, lon, expectedStreet = '') {
+  const q = `[out:json][timeout:2];(way["addr:housenumber"](around:55,${lat},${lon});node["entrance"](around:35,${lat},${lon});node["addr:housenumber"](around:55,${lat},${lon}););out tags center 6;`;
   const endpoints = [
     'https://overpass-api.de/api/interpreter',
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
   ];
   for (const endpoint of endpoints) {
-    const data = await fetchJsonWithTimeout(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: `data=${encodeURIComponent(q)}`
-    }, 2500);
+    const data = await enqueueRateLimitedGeocoder(() =>
+      fetchJsonWithTimeout(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: `data=${encodeURIComponent(q)}`
+      }, 2500)
+    );
     if (!data || !Array.isArray(data.elements)) continue;
-    let houseNumber = '';
-    let street = '';
-    let entrance = '';
-    for (const el of data.elements) {
-      const tags = el.tags || {};
-      if (!houseNumber && tags['addr:housenumber']) houseNumber = String(tags['addr:housenumber']);
-      if (!street && tags['addr:street']) street = String(tags['addr:street']);
-      if (!entrance && (tags.ref || tags.entrance)) {
-        entrance = String(tags.ref || (tags.entrance !== 'yes' ? tags.entrance : '') || '').trim();
-      }
-    }
-    if (houseNumber || entrance || street) {
-      return { houseNumber, street, entrance };
-    }
+    const picked = selectSafeOverpassAddress(data.elements, lat, lon, expectedStreet);
+    if (picked) return picked;
   }
   return null;
 }
 
 export async function reverseGeocodeSnapshot(snapshot) {
-  if (!snapshot || !Number.isFinite(snapshot.latitude) || !Number.isFinite(snapshot.longitude)) {
+  if (
+    !snapshot ||
+    snapshot.coordinatesWithheld ||
+    snapshot.latitude == null ||
+    snapshot.longitude == null ||
+    !Number.isFinite(Number(snapshot.latitude)) ||
+    !Number.isFinite(Number(snapshot.longitude))
+  ) {
     return snapshot;
   }
   const start = Date.now();
-  const key = `${snapshot.latitude.toFixed(4)}_${snapshot.longitude.toFixed(4)}`;
+  const key = `${Number(snapshot.latitude).toFixed(4)}_${Number(snapshot.longitude).toFixed(4)}`;
   const cache = StorageService.loadGeoCache();
   if (cache[key] && cache[key].fullAddress) {
     return {
@@ -152,20 +217,25 @@ export async function reverseGeocodeSnapshot(snapshot) {
     };
   }
 
-  const [nom, photon] = await Promise.all([
-    queryNominatim(snapshot.latitude, snapshot.longitude),
-    queryPhoton(snapshot.latitude, snapshot.longitude)
-  ]);
-  const overpass = nom?.houseNumber
-    ? null
-    : await queryOverpassBuildingAndEntrance(snapshot.latitude, snapshot.longitude);
+  let primary = await queryNominatim(snapshot.latitude, snapshot.longitude);
+  let photon = null;
+  if (!primary || !primary.street || !primary.houseNumber) {
+    photon = await queryPhoton(snapshot.latitude, snapshot.longitude);
+  }
+  if (!primary?.fullAddress && photon?.fullAddress) {
+    primary = photon;
+  }
 
-  const primary = nom?.fullAddress ? nom : photon;
+  const resolvedStreet = primary?.street || photon?.street || '';
+  const overpass = primary?.houseNumber
+    ? null
+    : await queryOverpassBuildingAndEntrance(snapshot.latitude, snapshot.longitude, resolvedStreet);
+
   if (!primary && !overpass) {
     return { ...snapshot, addressResolved: false, resolveDurationMs: Date.now() - start };
   }
 
-  const street = primary?.street || overpass?.street || '';
+  const street = resolvedStreet || overpass?.street || '';
   const houseNumber = primary?.houseNumber || overpass?.houseNumber || '';
   const entrance = overpass?.entrance || primary?.entrance || '';
   const locality = primary?.locality || photon?.locality || '';
@@ -204,6 +274,24 @@ export async function reverseGeocodeSnapshot(snapshot) {
   };
 }
 
+export function detectGeoTeleportation(prev, lat, lon, nowMs) {
+  if (
+    !prev ||
+    prev.coordinatesWithheld ||
+    prev.latitude == null ||
+    prev.longitude == null ||
+    !prev.capturedAtEpochMs ||
+    nowMs <= prev.capturedAtEpochMs
+  ) {
+    return false;
+  }
+  const dtHours = (nowMs - prev.capturedAtEpochMs) / 3600000;
+  const distMeters = haversineMeters(Number(prev.latitude), Number(prev.longitude), lat, lon);
+  const distKm = distMeters / 1000;
+  // Flag teleportation >= 2000m at > 300 km/h regardless of reported accuracy
+  return distMeters >= 2000 && dtHours > 0.0005 && dtHours < 0.25 && (distKm / dtHours) > 300;
+}
+
 export async function captureFreshGeoSnapshot(opts = {}) {
   const { fastForLogin = false, maxWaitMs = 4000, onAddressResolved = null } = opts || {};
   if (!('geolocation' in navigator)) {
@@ -220,7 +308,6 @@ export async function captureFreshGeoSnapshot(opts = {}) {
     });
 
   let pos = null;
-  let sourceLabel = 'Геолокация iPhone / браузера';
   let jammerSuspected = false;
   let warningNote = null;
 
@@ -236,10 +323,9 @@ export async function captureFreshGeoSnapshot(opts = {}) {
     const lowTimeout = fastForLogin ? Math.max(600, maxWaitMs - elapsed) : 7000;
     try {
       pos = await getPos(false, lowTimeout);
-      sourceLabel = 'Wi-Fi / сотовая сеть';
     } catch (errLow) {
       const cached = StorageService.loadLastGoodGeo();
-      if (cached) {
+      if (cached && !cached.coordinatesWithheld) {
         return {
           ...cached,
           sourceLabel: 'Последняя точка до входа на объект',
@@ -256,14 +342,42 @@ export async function captureFreshGeoSnapshot(opts = {}) {
   const nowMs = Date.now();
   const prev = StorageService.loadLastGoodGeo();
 
-  // Basic anti-spoof speed sanity check (> 300 km/h jump)
-  if (prev && prev.capturedAtEpochMs && nowMs > prev.capturedAtEpochMs) {
-    const dtHours = (nowMs - prev.capturedAtEpochMs) / 3600000;
-    const distKm = haversineMeters(prev.latitude, prev.longitude, coords.latitude, coords.longitude) / 1000;
-    if (dtHours > 0.0005 && dtHours < 0.25 && distKm / dtHours > 300 && coords.accuracy > 150) {
-      jammerSuspected = true;
-      warningNote = 'Зафиксирован резкий скачок координат (возможны помехи GPS)';
+  if (detectGeoTeleportation(prev, coords.latitude, coords.longitude, nowMs)) {
+    jammerSuspected = true;
+    warningNote = 'Зафиксирован резкий скачок координат (возможны помехи GPS)';
+    if (prev && !prev.jammerSuspected && !prev.coordinatesWithheld && prev.latitude != null && prev.longitude != null) {
+      return {
+        ...prev,
+        sourceLabel: 'Последняя достоверная точка (защита от подмены GPS)',
+        jammerSuspected: true,
+        warningNote: 'Обнаружен скачок GPS (>300 км/ч) - использована последняя достоверная точка'
+      };
     }
+    return {
+      latitude: null,
+      longitude: null,
+      accuracyMeters: Number(coords.accuracy || 0),
+      altitudeMeters: null,
+      capturedAtEpochMs: nowMs,
+      capturedAtText: formatLocalDateTime(new Date(nowMs)),
+      sourceLabel: 'Координаты скрыты (подозрение на подмену/помехи GPS)',
+      providerCount: 0,
+      jammerSuspected: true,
+      coordinatesWithheld: true,
+      warningNote,
+      postalCode: '',
+      region: '',
+      district: '',
+      suburb: '',
+      locality: '',
+      street: '',
+      houseNumber: '',
+      placeName: '',
+      entrance: '',
+      fullAddress: '',
+      addressResolved: false,
+      geocoderProvider: ''
+    };
   }
 
   const baseSnapshot = {
@@ -275,8 +389,9 @@ export async function captureFreshGeoSnapshot(opts = {}) {
     capturedAtText: formatLocalDateTime(new Date(nowMs)),
     sourceLabel: coords.accuracy <= 35 ? 'GPS / Комплексная геолокация' : 'Wi-Fi / сотовая триангуляция',
     providerCount: coords.accuracy <= 35 ? 2 : 1,
-    jammerSuspected,
-    warningNote,
+    jammerSuspected: false,
+    coordinatesWithheld: false,
+    warningNote: null,
     postalCode: '',
     region: '',
     district: '',
@@ -291,13 +406,11 @@ export async function captureFreshGeoSnapshot(opts = {}) {
     geocoderProvider: ''
   };
 
-  if (!jammerSuspected) {
-    StorageService.saveLastGoodGeo(baseSnapshot);
-  }
+  StorageService.saveLastGoodGeo(baseSnapshot);
   if (fastForLogin) {
     reverseGeocodeSnapshot(baseSnapshot)
       .then((enriched) => {
-        if (!jammerSuspected && enriched) {
+        if (enriched && !enriched.jammerSuspected && !enriched.coordinatesWithheld) {
           StorageService.saveLastGoodGeo(enriched);
         }
         if (typeof onAddressResolved === 'function' && enriched) {
@@ -308,7 +421,7 @@ export async function captureFreshGeoSnapshot(opts = {}) {
     return baseSnapshot;
   }
   const enriched = await reverseGeocodeSnapshot(baseSnapshot);
-  if (!jammerSuspected) {
+  if (enriched && !enriched.jammerSuspected && !enriched.coordinatesWithheld) {
     StorageService.saveLastGoodGeo(enriched);
   }
   return enriched;

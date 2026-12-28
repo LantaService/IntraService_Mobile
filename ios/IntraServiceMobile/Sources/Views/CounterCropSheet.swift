@@ -4,7 +4,7 @@ import UIKit
 struct CounterCropSheet: View {
     let image: UIImage
     let initialNormalizedRect: NormalizedCounterRect?
-    let onRecognized: (String) -> Void
+    let onRecognized: (String, NormalizedCounterRect) -> Void
     let onCancel: () -> Void
 
     @State private var cropRect = CGRect(x: 0.45, y: 0.25, width: 0.45, height: 0.16)
@@ -116,7 +116,13 @@ struct CounterCropSheet: View {
             await MainActor.run {
                 isRecognizing = false
                 if let value, !value.isEmpty {
-                    onRecognized(TaskSaveValidator.normalizeCounterDigits(value))
+                    let normRect = NormalizedCounterRect(
+                        left: cropRect.minX,
+                        top: cropRect.minY,
+                        right: cropRect.maxX,
+                        bottom: cropRect.maxY
+                    )
+                    onRecognized(TaskSaveValidator.normalizeCounterDigits(value), normRect)
                 } else {
                     errorMessage = "Не удалось распознать цифры в выделенной области"
                 }

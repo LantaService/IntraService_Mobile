@@ -13,19 +13,30 @@ final class OfflineStore {
     var baseDir: URL {
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.temporaryDirectory
+        excludeFromBackup(appSupport)
         let dir = appSupport.appendingPathComponent("IntraServiceMobile", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
+        ensureProtectedDirectory(dir)
         return dir
     }
 
     var tempUploadsDir: URL {
         let dir = fm.temporaryDirectory.appendingPathComponent("intra_uploads", isDirectory: true)
+        ensureProtectedDirectory(dir)
+        return dir
+    }
+
+    private func ensureProtectedDirectory(_ dir: URL) {
         if !fm.fileExists(atPath: dir.path) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        return dir
+        excludeFromBackup(dir)
+    }
+
+    private func excludeFromBackup(_ url: URL) {
+        var mutable = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutable.setResourceValues(values)
     }
 
     // MARK: - Ticket Cache
@@ -158,14 +169,24 @@ final class OfflineStore {
 
     private var outboxDir: URL {
         let dir = baseDir.appendingPathComponent("pending_outbox", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
+        ensureProtectedDirectory(dir)
         return dir
     }
 
     private var queueURL: URL {
         outboxDir.appendingPathComponent("queue.json")
+    }
+
+    static func outboxFolderName(userId: Int, taskId: Int) -> String {
+        "u_\(userId)_task_\(taskId)"
+    }
+
+    private func scopedTaskDir(userId: Int, taskId: Int) -> URL {
+        outboxDir.appendingPathComponent(Self.outboxFolderName(userId: userId, taskId: taskId), isDirectory: true)
+    }
+
+    private func legacyTaskDir(taskId: Int) -> URL {
+        outboxDir.appendingPathComponent("task_\(taskId)", isDirectory: true)
     }
 
     func loadOutbox(userId: Int? = nil) -> [PendingOutboxEntry] {
@@ -178,40 +199,95 @@ final class OfflineStore {
     }
 
     func stageAndSaveOutboxEntry(_ entry: PendingOutboxEntry, sourcePhotoURLs: [URL]) -> PendingOutboxEntry {
-        let taskDir = outboxDir.appendingPathComponent("task_\(entry.taskId)", isDirectory: true)
-        if !fm.fileExists(atPath: taskDir.path) {
-            try? fm.createDirectory(at: taskDir, withIntermediateDirectories: true)
-        }
-        for (idx, ref) in entry.photos.enumerated() where idx < sourcePhotoURLs.count {
-            let dest = taskDir.appendingPathComponent(ref.fileName)
-            if sourcePhotoURLs[idx] != dest {
-                try? fm.removeItem(at: dest)
-                try? fm.copyItem(at: sourcePhotoURLs[idx], to: dest)
+        ioQueue.sync {
+            let taskDir = scopedTaskDir(userId: entry.userId, taskId: entry.taskId)
+            ensureProtectedDirectory(taskDir)
+            for (idx, ref) in entry.photos.enumerated() where idx < sourcePhotoURLs.count {
+                let src = sourcePhotoURLs[idx]
+                let dest = taskDir.appendingPathComponent(ref.fileName)
+                if src != dest {
+                    try? fm.removeItem(at: dest)
+                    if let data = try? Data(contentsOf: src) {
+                        try? data.write(to: dest, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    } else {
+                        try? fm.copyItem(at: src, to: dest)
+                        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: dest.path)
+                    }
+                }
             }
+            // Remove obsolete orphaned JPEG files from scoped outbox folder
+            let keepNames = Set(entry.photos.map(\.fileName))
+            if let existingFiles = try? fm.contentsOfDirectory(at: taskDir, includingPropertiesForKeys: nil) {
+                for fileUrl in existingFiles where !keepNames.contains(fileUrl.lastPathComponent) {
+                    try? fm.removeItem(at: fileUrl)
+                }
+            }
+            // Clean up legacy unscoped folder if present and no other user still references it
+            let legacyDir = legacyTaskDir(taskId: entry.taskId)
+            let queueAll = readQueueUnlocked()
+            let otherUsersForTask = queueAll.contains { $0.taskId == entry.taskId && $0.userId != entry.userId }
+            if !otherUsersForTask && fm.fileExists(atPath: legacyDir.path) {
+                try? fm.removeItem(at: legacyDir)
+            }
+
+            var queue = queueAll.filter { !($0.userId == entry.userId && $0.taskId == entry.taskId) }
+            queue.append(entry)
+            queue.sort { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
+            writeQueueUnlocked(queue)
         }
-        var queue = loadOutbox().filter { !($0.userId == entry.userId && $0.taskId == entry.taskId) }
-        queue.append(entry)
-        queue.sort { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
-        writeAtomic(queue, to: queueURL)
         return entry
     }
 
-    func outboxPhotoURL(taskId: Int, fileName: String) -> URL {
-        outboxDir.appendingPathComponent("task_\(taskId)", isDirectory: true).appendingPathComponent(fileName)
+    func outboxPhotoURL(userId: Int, taskId: Int, fileName: String) -> URL {
+        let scoped = scopedTaskDir(userId: userId, taskId: taskId).appendingPathComponent(fileName)
+        if fm.fileExists(atPath: scoped.path) {
+            return scoped
+        }
+        let legacy = legacyTaskDir(taskId: taskId).appendingPathComponent(fileName)
+        if fm.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return scoped
+    }
+
+    func clearOutboxPhotos(userId: Int, taskId: Int) {
+        ioQueue.sync {
+            let taskDir = scopedTaskDir(userId: userId, taskId: taskId)
+            if fm.fileExists(atPath: taskDir.path) {
+                try? fm.removeItem(at: taskDir)
+            }
+            let queueAll = readQueueUnlocked()
+            let otherUsersForTask = queueAll.contains { $0.taskId == taskId && $0.userId != userId }
+            let legacyDir = legacyTaskDir(taskId: taskId)
+            if !otherUsersForTask && fm.fileExists(atPath: legacyDir.path) {
+                try? fm.removeItem(at: legacyDir)
+            }
+        }
     }
 
     func removeOutboxEntry(userId: Int, taskId: Int) {
-        let queue = loadOutbox().filter { !($0.userId == userId && $0.taskId == taskId) }
-        writeAtomic(queue, to: queueURL)
-        let taskDir = outboxDir.appendingPathComponent("task_\(taskId)", isDirectory: true)
-        try? fm.removeItem(at: taskDir)
+        ioQueue.sync {
+            let queue = readQueueUnlocked().filter { !($0.userId == userId && $0.taskId == taskId) }
+            writeQueueUnlocked(queue)
+            let taskDir = scopedTaskDir(userId: userId, taskId: taskId)
+            if fm.fileExists(atPath: taskDir.path) {
+                try? fm.removeItem(at: taskDir)
+            }
+            let otherUsersForTask = queue.contains { $0.taskId == taskId && $0.userId != userId }
+            let legacyDir = legacyTaskDir(taskId: taskId)
+            if !otherUsersForTask && fm.fileExists(atPath: legacyDir.path) {
+                try? fm.removeItem(at: legacyDir)
+            }
+        }
     }
 
     func updateOutboxEntry(_ entry: PendingOutboxEntry) {
-        var queue = loadOutbox().filter { !($0.userId == entry.userId && $0.taskId == entry.taskId) }
-        queue.append(entry)
-        queue.sort { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
-        writeAtomic(queue, to: queueURL)
+        ioQueue.sync {
+            var queue = readQueueUnlocked().filter { !($0.userId == entry.userId && $0.taskId == entry.taskId) }
+            queue.append(entry)
+            queue.sort { $0.recordedAtEpochMs < $1.recordedAtEpochMs }
+            writeQueueUnlocked(queue)
+        }
     }
 
     func removeTempUploadFile(at url: URL) {
@@ -249,24 +325,35 @@ final class OfflineStore {
         }
     }
 
+    private func readQueueUnlocked() -> [PendingOutboxEntry] {
+        guard let data = try? Data(contentsOf: queueURL) else { return [] }
+        return (try? decoder.decode([PendingOutboxEntry].self, from: data)) ?? []
+    }
+
+    private func writeQueueUnlocked(_ queue: [PendingOutboxEntry]) {
+        writeDataUnlocked(queue, to: queueURL)
+    }
+
+    private func writeDataUnlocked<T: Encodable>(_ value: T, to url: URL) {
+        guard let data = try? encoder.encode(value) else { return }
+        let dir = url.deletingLastPathComponent()
+        ensureProtectedDirectory(dir)
+        let tmp = url.appendingPathExtension("tmp")
+        do {
+            try data.write(to: tmp, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            if fm.fileExists(atPath: url.path) {
+                _ = try fm.replaceItemAt(url, withItemAt: tmp)
+            } else {
+                try fm.moveItem(at: tmp, to: url)
+            }
+        } catch {
+            try? fm.removeItem(at: tmp)
+        }
+    }
+
     private func writeAtomic<T: Encodable>(_ value: T, to url: URL) {
-        ioQueue.async { [fm, encoder] in
-            guard let data = try? encoder.encode(value) else { return }
-            let dir = url.deletingLastPathComponent()
-            if !fm.fileExists(atPath: dir.path) {
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            }
-            let tmp = url.appendingPathExtension("tmp")
-            do {
-                try data.write(to: tmp, options: .atomic)
-                if fm.fileExists(atPath: url.path) {
-                    _ = try fm.replaceItemAt(url, withItemAt: tmp)
-                } else {
-                    try fm.moveItem(at: tmp, to: url)
-                }
-            } catch {
-                try? fm.removeItem(at: tmp)
-            }
+        ioQueue.async { [self] in
+            writeDataUnlocked(value, to: url)
         }
     }
 

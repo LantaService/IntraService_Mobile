@@ -14,6 +14,9 @@ val releaseKeyAlias = localProps.getProperty("intra.key.alias")
     ?: "intra_release"
 val releaseKeyPassword = localProps.getProperty("intra.key.password")
     ?: System.getenv("INTRA_KEY_PASSWORD").orEmpty()
+val intraFallbackIpv4 = (localProps.getProperty("intra.fallback.ipv4")
+    ?: System.getenv("INTRA_FALLBACK_IPV4")
+    ?: "").trim().replace("\\", "").replace("\"", "")
 val hasReleaseSigning = file("intra-release.jks").exists() &&
     releaseStorePassword.isNotBlank() &&
     releaseKeyPassword.isNotBlank()
@@ -33,8 +36,8 @@ android {
         applicationId = "com.lantaservice.intra"
         minSdk = 26
         targetSdk = 36
-        versionCode = 55
-        versionName = "2.14.0"
+        versionCode = 56
+        versionName = "2.15.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -44,6 +47,7 @@ android {
         buildConfigField("String", "FIXED_BASE_URL", "\"https://intra.lantaservice.com\"")
         buildConfigField("String", "DEFAULT_PORTAL_BASE_URL", "\"https://intraservice-mobile.lantaservice.ru\"")
         buildConfigField("String", "GITHUB_REPO", "\"LantaService/IntraService_Mobile\"")
+        buildConfigField("String", "INTRA_FALLBACK_IPV4", "\"$intraFallbackIpv4\"")
     }
 
     androidResources {
@@ -65,10 +69,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.findByName("release")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -101,6 +103,20 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val requestsReleaseArtifact = allTasks.any { task ->
+        val name = task.name
+        name.contains("assembleRelease", ignoreCase = true) ||
+            name.contains("bundleRelease", ignoreCase = true) ||
+            name.contains("packageRelease", ignoreCase = true)
+    }
+    if (requestsReleaseArtifact && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing credentials missing: configure intra.store.password / intra.key.password in local.properties or INTRA_STORE_PASSWORD / INTRA_KEY_PASSWORD env vars."
+        )
     }
 }
 
@@ -141,5 +157,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.11.1")
     debugImplementation("androidx.compose.ui:ui-tooling:1.11.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.11.1")
 }

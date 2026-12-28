@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import secrets
 import shlex
 import subprocess
@@ -130,14 +131,26 @@ def ssh_sudo_script(cfg: dict, askpass: Path, script_text: str):
         raise RuntimeError(f"remote deploy failed with code {proc.returncode}")
 
 
+def sanitize_lan_host(raw: str) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9.\-:]{1,128}", val):
+        raise ValueError(f"Invalid SERVER_LAN_HOST value: {val}")
+    return val
+
+
 def main():
     sync_env = "--sync-env" in sys.argv
+    skip_backup = "--skip-backup" in sys.argv
     env_path = Path(os.environ.get("INTRASERVICE_SERVER_ENV") or DEFAULT_ENV_PATH)
     cfg = load_kv_file(env_path)
     cfg = ensure_portal_secrets(env_path, cfg)
 
     domain = cfg.get("SERVER_PUBLIC_DOMAIN", "intraservice-mobile.lantaservice.ru")
-    runtime_env_content = "\n".join([
+    lan_host = sanitize_lan_host(cfg.get("SERVER_LAN_HOST", ""))
+
+    runtime_lines = [
         f"DOMAIN={domain}",
         "HOST=127.0.0.1",
         "PORT=8080",
@@ -151,41 +164,70 @@ def main():
         "INTRA_UPSTREAM_URL=https://intra.lantaservice.com",
         f"MANAGERS_JSON={cfg.get('PORTAL_MANAGERS_JSON', '[]')}",
         f"TELEMETRY_KEY={cfg.get('PORTAL_TELEMETRY_KEY', '')}",
-    ]) + "\n"
+        f"GEO_RETENTION_DAYS={cfg.get('PORTAL_GEO_RETENTION_DAYS', '180')}",
+        f"LOG_RETENTION_DAYS={cfg.get('PORTAL_LOG_RETENTION_DAYS', '90')}",
+        f"EXTRA_SYSTEM_LOGINS={cfg.get('PORTAL_EXTRA_SYSTEM_LOGINS', '')}",
+    ]
+    if cfg.get("PORTAL_INTRA_SYNC_USERNAME") and cfg.get("PORTAL_INTRA_SYNC_PASSWORD"):
+        runtime_lines.append(f"INTRA_SYNC_USERNAME={cfg['PORTAL_INTRA_SYNC_USERNAME']}")
+        runtime_lines.append(f"INTRA_SYNC_PASSWORD={cfg['PORTAL_INTRA_SYNC_PASSWORD']}")
+    runtime_env_content = "\n".join(runtime_lines) + "\n"
+    runtime_env_b64 = base64.b64encode(runtime_env_content.encode("utf-8")).decode("ascii")
 
-    remote_setup_script = """
+    remote_setup_template = """
 set -euo pipefail
+umask 077
+
+SKIP_BACKUP="__SKIP_BACKUP__"
+SYNC_ENV="__SYNC_ENV__"
+LAN_HOST="__LAN_HOST__"
+RUNTIME_ENV_B64="__RUNTIME_ENV_B64__"
+
+NODE_BIN=""
+for cand in "$(command -v node 2>/dev/null || true)" /usr/local/bin/node /usr/bin/node; do
+  if [ -n "$cand" ] && [ -x "$cand" ]; then
+    NODE_BIN="$cand"
+    break
+  fi
+done
+if [ -z "$NODE_BIN" ]; then
+  echo "ERROR: Node.js binary not found (requires >= 22.5)" >&2
+  exit 1
+fi
+NODE_VER=$($NODE_BIN -v | sed 's/^v//')
+NODE_MAJOR=$(echo "$NODE_VER" | cut -d. -f1)
+NODE_MINOR=$(echo "$NODE_VER" | cut -d. -f2)
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 5 ]; }; then
+  echo "ERROR: Node.js >= 22.5 required for node:sqlite (found v${NODE_VER} at ${NODE_BIN})" >&2
+  exit 1
+fi
+echo "Using Node.js v${NODE_VER} at ${NODE_BIN}"
 
 if ! id -u intraservice >/dev/null 2>&1; then
   useradd --system --no-create-home --shell /usr/sbin/nologin intraservice
 fi
 
-mkdir -p /opt/intraservice-mobile /opt/intraservice-mobile/releases /var/lib/intraservice-mobile /etc/intraservice-mobile /var/backups/intraservice-mobile /var/log/intraservice-mobile
-chown intraservice:intraservice /var/backups/intraservice-mobile /var/log/intraservice-mobile
-chmod 750 /var/backups/intraservice-mobile /var/log/intraservice-mobile
+mkdir -p /opt/intraservice-mobile /opt/intraservice-mobile/releases /var/lib/intraservice-mobile /etc/intraservice-mobile /var/backups/intraservice-mobile
+chown intraservice:intraservice /var/backups/intraservice-mobile
+chmod 750 /var/backups/intraservice-mobile
 
 DB_FILE="/var/lib/intraservice-mobile/intraservice-portal.db"
 BACKUP_DIR="/var/backups/intraservice-mobile"
 TS=$(date -u +%Y%m%d-%H%M%S)
-if [ -f "$DB_FILE" ]; then
+if [ -f "$DB_FILE" ] && [ "$SKIP_BACKUP" != "1" ]; then
   BACKUP_FILE="${BACKUP_DIR}/intraservice-portal-${TS}.db"
-  if command -v /usr/local/bin/node >/dev/null 2>&1; then
-    sudo -u intraservice /usr/local/bin/node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec(\"VACUUM INTO '\" + process.argv[2].replace(/'/g, \"''\") + \"'\"); db.close();" "$DB_FILE" "$BACKUP_FILE" 2>/dev/null || {
-      if command -v sqlite3 >/dev/null 2>&1; then
-        sudo -u intraservice sqlite3 "$DB_FILE" ".backup '${BACKUP_FILE}'"
-      else
-        echo "WARN: SQLite pre-deploy backup skipped (VACUUM INTO failed and sqlite3 missing)" >&2
-      fi
-    }
-  elif command -v sqlite3 >/dev/null 2>&1; then
-    sudo -u intraservice sqlite3 "$DB_FILE" ".backup '${BACKUP_FILE}'"
+  sudo -u intraservice "$NODE_BIN" -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec('PRAGMA busy_timeout=5000;'); db.exec(\\"VACUUM INTO '\\" + process.argv[2].replace(/'/g, \\"''\\") + \\"'\\"); db.close();" "$DB_FILE" "$BACKUP_FILE"
+  if [ ! -f "$BACKUP_FILE" ] || [ ! -s "$BACKUP_FILE" ]; then
+    echo "ERROR: Pre-deploy SQLite backup failed (use --skip-backup to override)" >&2
+    exit 1
   fi
-  if [ -f "$BACKUP_FILE" ]; then
-    chmod 640 "$BACKUP_FILE"
-    echo "Pre-deploy DB backup created: $(basename "$BACKUP_FILE")"
-  fi
-  ls -1t "${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f
+  chmod 640 "$BACKUP_FILE"
+  echo "Pre-deploy DB backup created: $(basename "$BACKUP_FILE")"
+  ls -1t "${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
 fi
+
+install -m 600 /dev/null /tmp/intraservice-runtime.env
+printf '%s' "$RUNTIME_ENV_B64" | base64 -d > /tmp/intraservice-runtime.env
 
 REL_DIR="/opt/intraservice-mobile/releases/${TS}"
 rm -rf "$REL_DIR"
@@ -196,6 +238,44 @@ rm -f /tmp/intraservice-bundle.tar.gz
 chown root:intraservice /opt/intraservice-mobile /opt/intraservice-mobile/releases
 chown -R root:intraservice "$REL_DIR"
 chmod -R a+rX "$REL_DIR"
+
+PREV_APP=$(readlink -f /opt/intraservice-mobile/app 2>/dev/null || true)
+PREV_SERVER=$(readlink -f /opt/intraservice-mobile/server 2>/dev/null || true)
+PREV_PWA=$(readlink -f /opt/intraservice-mobile/pwa 2>/dev/null || true)
+PREV_NGINX_BAK="/tmp/intraservice-nginx-prev-${TS}.conf"
+HAD_PREV_NGINX="0"
+if [ -f /etc/nginx/sites-available/intraservice-mobile ]; then
+  cp /etc/nginx/sites-available/intraservice-mobile "$PREV_NGINX_BAK"
+  chmod 600 "$PREV_NGINX_BAK"
+  HAD_PREV_NGINX="1"
+fi
+
+SWITCHED="0"
+rollback_release() {
+  local rc=$?
+  if [ "$SWITCHED" = "1" ]; then
+    echo "ERROR: Healthcheck or restart failed (exit=${rc}). Rolling back to previous release..." >&2
+    if [ -n "$PREV_APP" ] && [ -d "$PREV_APP" ]; then
+      ln -sfn "$PREV_APP" /opt/intraservice-mobile/app
+    fi
+    if [ -n "$PREV_SERVER" ] && [ -d "$PREV_SERVER" ]; then
+      ln -sfn "$PREV_SERVER" /opt/intraservice-mobile/server
+    fi
+    if [ -n "$PREV_PWA" ] && [ -d "$PREV_PWA" ]; then
+      ln -sfn "$PREV_PWA" /opt/intraservice-mobile/pwa
+    fi
+    if [ "$HAD_PREV_NGINX" = "1" ] && [ -f "$PREV_NGINX_BAK" ]; then
+      cp "$PREV_NGINX_BAK" /etc/nginx/sites-available/intraservice-mobile
+      ln -sf /etc/nginx/sites-available/intraservice-mobile /etc/nginx/sites-enabled/intraservice-mobile
+    fi
+    nginx -t >/dev/null 2>&1 || true
+    systemctl restart intraservice-api >/dev/null 2>&1 || true
+    systemctl restart nginx >/dev/null 2>&1 || true
+  fi
+  rm -f "$PREV_NGINX_BAK" /tmp/intraservice-runtime.env || true
+  exit "$rc"
+}
+trap rollback_release ERR
 
 atomic_swap() {
   local link_path="$1"
@@ -208,15 +288,13 @@ atomic_swap() {
   mv -Tf "$tmp_link" "$link_path"
 }
 
+SWITCHED="1"
 atomic_swap /opt/intraservice-mobile/app "${REL_DIR}/server"
 atomic_swap /opt/intraservice-mobile/server "${REL_DIR}/server"
 atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa"
 chown -h root:intraservice /opt/intraservice-mobile/app /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa
 
-ls -1dt /opt/intraservice-mobile/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
-ls -1dt /opt/intraservice-mobile/*.prev-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
-
-if [ ! -f /etc/intraservice-mobile/server.env ] || [ "__SYNC_ENV__" = "1" ]; then
+if [ ! -f /etc/intraservice-mobile/server.env ] || [ "$SYNC_ENV" = "1" ]; then
   mv /tmp/intraservice-runtime.env /etc/intraservice-mobile/server.env
 else
   NEW_TK=$(grep '^TELEMETRY_KEY=' /tmp/intraservice-runtime.env | head -n 1 | cut -d= -f2- || true)
@@ -226,7 +304,7 @@ else
     if grep -q '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env; then
       sed -i "s|^TELEMETRY_KEY=.*|TELEMETRY_KEY=${NEW_TK}|" /etc/intraservice-mobile/server.env
     else
-      printf '\nTELEMETRY_KEY=%s\n' "$NEW_TK" >> /etc/intraservice-mobile/server.env
+      printf '\\nTELEMETRY_KEY=%s\\n' "$NEW_TK" >> /etc/intraservice-mobile/server.env
     fi
     echo "Backfilled empty TELEMETRY_KEY in remote server.env"
   fi
@@ -237,19 +315,60 @@ chmod 640 /etc/intraservice-mobile/server.env
 chown -R intraservice:intraservice /var/lib/intraservice-mobile
 chmod 750 /var/lib/intraservice-mobile
 
-cat >/etc/logrotate.d/intraservice-mobile <<'EOF'
-/var/log/intraservice-mobile/*.log {
-    daily
-    rotate 14
-    missingok
-    notifempty
-    compress
-    delaycompress
-    copytruncate
-}
+rm -f /etc/logrotate.d/intraservice-mobile
+mkdir -p /etc/systemd/journald.conf.d
+cat >/etc/systemd/journald.conf.d/intraservice-mobile.conf <<'EOF'
+[Journal]
+SystemMaxUse=200M
+MaxRetentionSec=14day
+EOF
+systemctl restart systemd-journald >/dev/null 2>&1 || true
+
+cat >/usr/local/bin/intraservice-db-backup.sh <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+DB_FILE="/var/lib/intraservice-mobile/intraservice-portal.db"
+BACKUP_DIR="/var/backups/intraservice-mobile"
+[ -f "\\$DB_FILE" ] || exit 0
+TS=\\$(date -u +%Y%m%d-%H%M%S)
+BACKUP_FILE="\\${BACKUP_DIR}/intraservice-portal-\\${TS}.db"
+"${NODE_BIN}" -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec('PRAGMA busy_timeout=5000;'); db.exec(\\"VACUUM INTO '\\" + process.argv[2].replace(/'/g, \\"''\\") + \\"'\\"); db.close();" "\\$DB_FILE" "\\$BACKUP_FILE"
+chmod 640 "\\$BACKUP_FILE"
+ls -1t "\\${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
+EOF
+chown root:intraservice /usr/local/bin/intraservice-db-backup.sh
+chmod 750 /usr/local/bin/intraservice-db-backup.sh
+
+cat >/etc/systemd/system/intraservice-db-backup.service <<'EOF'
+[Unit]
+Description=Daily SQLite VACUUM INTO backup for IntraService Mobile
+
+[Service]
+Type=oneshot
+User=intraservice
+Group=intraservice
+ExecStart=/usr/local/bin/intraservice-db-backup.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/intraservice-mobile
+ReadOnlyPaths=/var/lib/intraservice-mobile
 EOF
 
-cat >/etc/systemd/system/intraservice-api.service <<'EOF'
+cat >/etc/systemd/system/intraservice-db-backup.timer <<'EOF'
+[Unit]
+Description=Run IntraService Mobile SQLite backup daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+cat >/etc/systemd/system/intraservice-api.service <<EOF
 [Unit]
 Description=IntraService Mobile Portal & Telemetry API
 After=network-online.target
@@ -261,7 +380,7 @@ User=intraservice
 Group=intraservice
 WorkingDirectory=/opt/intraservice-mobile/server
 EnvironmentFile=/etc/intraservice-mobile/server.env
-ExecStart=/usr/local/bin/node /opt/intraservice-mobile/server/src/server.js
+ExecStart=${NODE_BIN} /opt/intraservice-mobile/server/src/server.js
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
@@ -276,6 +395,9 @@ WantedBy=multi-user.target
 EOF
 
 cp /opt/intraservice-mobile/server/nginx/nginx.port80.conf /etc/nginx/sites-available/intraservice-mobile
+if [ -n "$LAN_HOST" ]; then
+  sed -i "s|server_name intraservice-mobile\\.lantaservice\\.ru _;|server_name intraservice-mobile.lantaservice.ru ${LAN_HOST} _;|" /etc/nginx/sites-available/intraservice-mobile
+fi
 ln -sf /etc/nginx/sites-available/intraservice-mobile /etc/nginx/sites-enabled/intraservice-mobile
 rm -f /etc/nginx/sites-enabled/default
 
@@ -283,6 +405,7 @@ nginx -t
 systemctl daemon-reload
 systemctl enable intraservice-api
 systemctl restart intraservice-api
+systemctl enable --now intraservice-db-backup.timer
 systemctl enable nginx
 systemctl restart nginx
 
@@ -305,14 +428,20 @@ if command -v iptables >/dev/null 2>&1; then
 fi
 
 sleep 1
+curl -sS -f http://127.0.0.1/api/health
+echo ""
+
+trap - ERR
+rm -f "$PREV_NGINX_BAK"
+ls -1dt /opt/intraservice-mobile/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+ls -1dt /opt/intraservice-mobile/*.prev-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
+
 echo "=== SERVICE STATUS ==="
 echo "intraservice-api: $(systemctl is-active intraservice-api)"
+echo "intraservice-db-backup.timer: $(systemctl is-active intraservice-db-backup.timer)"
 echo "nginx: $(systemctl is-active nginx)"
 echo "=== PORTS ==="
 ss -tlnp | grep -E ':80 |:8080 ' || true
-echo "=== LOCAL HEALTH ==="
-curl -sS -f http://127.0.0.1/api/health
-echo ""
 echo "=== LOCAL PWA HEAD ==="
 curl -sS -I http://127.0.0.1/ | head -n 6
 echo "=== LOCAL PORTAL HEAD ==="
@@ -323,20 +452,25 @@ echo "=== LOCAL INTRA-API HEAD ==="
 curl -sS -i --max-time 8 http://127.0.0.1/intra-api/api/user?getcurrentuserinfo=true | head -n 10
 """
 
+    remote_setup_script = (
+        remote_setup_template
+        .replace("__SKIP_BACKUP__", "1" if skip_backup else "0")
+        .replace("__SYNC_ENV__", "1" if sync_env else "0")
+        .replace("__LAN_HOST__", lan_host)
+        .replace("__RUNTIME_ENV_B64__", runtime_env_b64)
+    )
+
     with tempfile.TemporaryDirectory(prefix="intra-deploy-") as tmp:
         tmp_dir = Path(tmp)
         bundle_path = tmp_dir / "intraservice-bundle.tar.gz"
-        runtime_env_path = tmp_dir / "intraservice-runtime.env"
         askpass = make_askpass(tmp_dir, env_path)
 
         build_bundle(bundle_path)
-        runtime_env_path.write_text(runtime_env_content, encoding="utf-8", newline="\n")
 
         print(f"Bundle built ({bundle_path.stat().st_size} bytes). Uploading to target host...")
         scp_file(cfg, askpass, bundle_path, "/tmp/intraservice-bundle.tar.gz")
-        scp_file(cfg, askpass, runtime_env_path, "/tmp/intraservice-runtime.env")
         print("Running remote installation and verification...")
-        ssh_sudo_script(cfg, askpass, remote_setup_script.replace("__SYNC_ENV__", "1" if sync_env else "0"))
+        ssh_sudo_script(cfg, askpass, remote_setup_script)
         print("DEPLOY_COMPLETE")
 
 

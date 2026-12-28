@@ -76,7 +76,7 @@ enum ImageProcessor {
         let dest = OfflineStore.shared.tempUploadsDir.appendingPathComponent("\(safe)_\(UUID().uuidString.prefix(6)).jpg")
         guard let data = image.jpegData(compressionQuality: 0.84) else { return nil }
         do {
-            try data.write(to: dest, options: .atomic)
+            try data.write(to: dest, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return (dest, Int64(data.count))
         } catch {
             return nil

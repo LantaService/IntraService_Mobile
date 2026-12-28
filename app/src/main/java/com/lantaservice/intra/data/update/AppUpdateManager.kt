@@ -2,7 +2,9 @@ package com.lantaservice.intra.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.lantaservice.intra.BuildConfig
@@ -29,7 +31,10 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class AppUpdateInfo(
@@ -40,7 +45,9 @@ data class AppUpdateInfo(
     val downloadUrl: String,
     val sizeBytes: Long = 0L,
     val publishedDateText: String = "",
-    val releasePageUrl: String = ""
+    val releasePageUrl: String = "",
+    val expectedSha256: String? = null,
+    val sha256AssetUrl: String? = null
 )
 
 sealed interface UpdateUiState {
@@ -63,7 +70,8 @@ sealed interface UpdateUiState {
  */
 class AppUpdateManager(
     private val context: Context,
-    resilientDns: IntraResilientDns
+    resilientDns: IntraResilientDns,
+    baseOkHttpClient: OkHttpClient? = null
 ) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -74,7 +82,7 @@ class AppUpdateManager(
     @Volatile
     private var lastCheckCompletedAtMs: Long = 0L
 
-    private val githubClient: OkHttpClient = OkHttpClient.Builder()
+    private val githubClient: OkHttpClient = (baseOkHttpClient?.newBuilder() ?: OkHttpClient.Builder())
         .dns(resilientDns)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -221,6 +229,18 @@ class AppUpdateManager(
                 throw IllegalStateException("Загруженный файл поврежден или не является APK")
             }
 
+            val expectedHash = info.expectedSha256?.takeIf { it.isNotBlank() }
+                ?: info.sha256AssetUrl?.let { fetchSha256FromAsset(it) }
+            if (expectedHash != null && !verifyApkSha256(targetFile, expectedHash)) {
+                runCatching { targetFile.delete() }
+                throw IllegalStateException("Контрольная сумма SHA-256 загруженного APK не совпадает")
+            }
+
+            if (!verifyArchiveSigningMatchesInstalled(targetFile)) {
+                runCatching { targetFile.delete() }
+                throw IllegalStateException("Цифровая подпись APK не совпадает с установленным приложением")
+            }
+
             _state.value = UpdateUiState.ReadyToInstall(info, targetFile)
             _isDialogDismissed.value = false
         } catch (t: Throwable) {
@@ -234,6 +254,11 @@ class AppUpdateManager(
 
     fun launchInstaller(apkFile: File): Boolean {
         if (!apkFile.exists()) return false
+        if (!isValidApkZipHeader(apkFile) || !verifyArchiveSigningMatchesInstalled(apkFile)) {
+            runCatching { apkFile.delete() }
+            pendingInstallApk = null
+            return false
+        }
         if (!context.packageManager.canRequestPackageInstalls()) {
             pendingInstallApk = apkFile
             val permIntent = Intent(
@@ -326,19 +351,75 @@ class AppUpdateManager(
         return parseExpandedAssetsHtml(html, resolvedTag, repo)
     }
 
-    private fun isValidApkZipHeader(file: File): Boolean {
-        if (!file.exists() || file.length() < 1024L) return false
+    private fun fetchSha256FromAsset(url: String): String? {
         return runCatching {
-            file.inputStream().use { s ->
-                val header = ByteArray(4)
-                val n = s.read(header)
-                n == 4 &&
-                    header[0] == 0x50.toByte() &&
-                    header[1] == 0x4B.toByte() &&
-                    header[2] == 0x03.toByte() &&
-                    header[3] == 0x04.toByte()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "IntraService-Mobile/${BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
+            githubClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseSha256Text(resp.body?.string().orEmpty())
             }
-        }.getOrDefault(false)
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyArchiveSigningMatchesInstalled(apkFile: File): Boolean {
+        val installedDigests = getInstalledSigningCertSha256Set()
+        if (installedDigests.isEmpty()) return false
+        val archiveDigests = extractApkSigningCertSha256Set(apkFile)
+        return verifySigningCertificateSha256(installedDigests, archiveDigests)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledSigningCertSha256Set(): Set<String> {
+        return runCatching {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                val signingInfo = pkgInfo.signingInfo ?: return@runCatching emptySet()
+                val signers = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                signers.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+            } else {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                pkgInfo.signatures.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractApkSigningCertSha256Set(apkFile: File): Set<String> {
+        return runCatching {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                ) ?: return@runCatching emptySet()
+                val signingInfo = pkgInfo.signingInfo ?: return@runCatching emptySet()
+                val signers = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                signers.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+            } else {
+                val pkgInfo = pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.GET_SIGNATURES
+                ) ?: return@runCatching emptySet()
+                pkgInfo.signatures.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+            }
+        }.getOrDefault(emptySet())
     }
 
     companion object {
@@ -346,6 +427,76 @@ class AppUpdateManager(
         private const val KEY_SKIPPED_VERSION = "skipped_update_version"
         private const val AUTO_RECHECK_COOLDOWN_MS = 60_000L
         private val updateJson = Json { ignoreUnknownKeys = true }
+        private val SHA256_BODY_REGEX = Regex("(?i)(?:sha256\\s*[:=]\\s*|\\b)([0-9a-f]{64})\\b")
+
+        fun isValidApkZipHeader(file: File): Boolean {
+            if (!file.exists() || file.length() < 1024L) return false
+            return runCatching {
+                file.inputStream().use { s ->
+                    val header = ByteArray(4)
+                    val n = s.read(header)
+                    n == 4 &&
+                        header[0] == 0x50.toByte() &&
+                        header[1] == 0x4B.toByte() &&
+                        header[2] == 0x03.toByte() &&
+                        header[3] == 0x04.toByte()
+                }
+            }.getOrDefault(false)
+        }
+
+        fun sha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            return digest.joinToString("") { "%02x".format(Locale.US, it) }
+        }
+
+        fun computeFileSha256Hex(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(16 * 1024)
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    md.update(buf, 0, read)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(Locale.US, it) }
+        }
+
+        fun verifyApkSha256(file: File, expectedSha256Hex: String?): Boolean {
+            val expected = expectedSha256Hex?.trim()?.lowercase(Locale.US) ?: return true
+            if (expected.isEmpty()) return true
+            if (!file.exists()) return false
+            val actual = runCatching { computeFileSha256Hex(file) }.getOrNull() ?: return false
+            return actual.equals(expected, ignoreCase = true)
+        }
+
+        fun verifySigningCertificateSha256(
+            installedCertDigests: Set<String>,
+            archiveCertDigests: Set<String>
+        ): Boolean {
+            if (installedCertDigests.isEmpty() || archiveCertDigests.isEmpty()) return false
+            val normInstalled = installedCertDigests.map { it.trim().lowercase(Locale.US) }.toSet()
+            return archiveCertDigests.any { it.trim().lowercase(Locale.US) in normInstalled }
+        }
+
+        fun parseSha256Text(raw: String): String? {
+            return SHA256_BODY_REGEX.find(raw)?.groupValues?.getOrNull(1)?.lowercase(Locale.US)
+        }
+
+        fun extractExpectedSha256(body: String, assetDigest: String? = null): String? {
+            val cleanDigest = assetDigest?.trim().orEmpty()
+            if (cleanDigest.startsWith("sha256:", ignoreCase = true)) {
+                val hex = cleanDigest.substringAfter(':').trim()
+                if (hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    return hex.lowercase(Locale.US)
+                }
+            }
+            val explicitMatch = Regex("(?i)sha-?256\\s*[:=]\\s*([0-9a-f]{64})").find(body)
+            if (explicitMatch != null) {
+                return explicitMatch.groupValues[1].lowercase(Locale.US)
+            }
+            return null
+        }
 
         fun resolveNextUpdateState(
             currentState: UpdateUiState,
@@ -426,6 +577,12 @@ class AppUpdateManager(
                 val downloadUrl = apkAsset["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (downloadUrl.isBlank()) return null
                 val size = apkAsset["size"]?.jsonPrimitive?.longOrNull ?: 0L
+                val assetDigest = apkAsset["digest"]?.jsonPrimitive?.contentOrNull
+                val expectedSha256 = extractExpectedSha256(changelog, assetDigest)
+                val sha256AssetUrl = assets.mapNotNull { it as? JsonObject }.firstOrNull { asset ->
+                    val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    name.endsWith(".sha256", ignoreCase = true) || name.endsWith(".sha256.txt", ignoreCase = true)
+                }?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
 
                 AppUpdateInfo(
                     versionName = version,
@@ -435,7 +592,9 @@ class AppUpdateManager(
                     downloadUrl = downloadUrl,
                     sizeBytes = size,
                     publishedDateText = publishedDateText,
-                    releasePageUrl = htmlUrl
+                    releasePageUrl = htmlUrl,
+                    expectedSha256 = expectedSha256,
+                    sha256AssetUrl = sha256AssetUrl
                 )
             }.getOrNull()
         }

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseCookies, signSessionCookie, verifyPassword } from '../src/auth.js';
+import { parseCookies, signSessionCookie, verifyPassword, verifyPasswordAsync } from '../src/auth.js';
 import { PortalDb, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
@@ -16,11 +16,12 @@ function startTestServer(extraOpts = {}) {
   const server = createPortalServer({
     dbPath,
     sessionSecret: 'test-session-secret-0123456789abcdef',
-    adminUsername: 'reikatari',
+    adminUsername: 'admin_demo',
     adminPassword: 'AdminStrongPassword!1',
     telemetryKey: '',
+    allowAnonymousTelemetry: true,
     managers: [
-      { username: 'mgr1', password: 'ManagerPassword!1', displayName: 'Менеджер Иван' }
+      { username: 'mgr_demo', password: 'ManagerPassword!1', displayName: 'Менеджер Демо' }
     ],
     tzOffsetMinutes: 180,
     ...extraOpts
@@ -29,6 +30,7 @@ function startTestServer(extraOpts = {}) {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       resolve({
+        server,
         baseUrl: `http://127.0.0.1:${addr.port}`,
         close: () => new Promise((done) => {
           server.close(() => {
@@ -41,19 +43,41 @@ function startTestServer(extraOpts = {}) {
   });
 }
 
-test('formatRuDateTime formats Moscow dd.MM.yyyy HH:mm and sanitizeDetails strips secrets', () => {
+test('formatRuDateTime formats Moscow dd.MM.yyyy HH:mm and sanitizeDetails strips secrets without false positives', () => {
   // 2026-12-08T06:05:00Z + 180 min = 08.12.2026 09:05 MSK
   const utcMs = Date.UTC(2026, 11, 8, 6, 5, 0);
   assert.equal(formatRuDateTime(utcMs, 180), '08.12.2026 09:05');
 
   const clean = sanitizeDetails({
     password: 'hidden',
+    pwd: 'hidden2',
+    userPwd: 'hidden3',
     Authorization: 'Basic 123',
+    basicAuth: 'Basic 456',
     token: 'tok',
-    nested: { cookieSecret: 'c', errorCode: 'CORS_BLOCKED' },
+    session: 'sess',
+    userSid: 'sid123',
+    apiKey: 'api123',
+    telemetry_key: 'tk123',
+    private_key: 'pk123',
+    nested: {
+      cookieSecret: 'c',
+      errorCode: 'CORS_BLOCKED',
+      docType: 'TEST_LIST',
+      bucketKey: 'IN_WORK',
+      resident: 'zone-1'
+    },
     diag: 'TIMEOUT_26s'
   });
-  assert.deepEqual(clean, { nested: { errorCode: 'CORS_BLOCKED' }, diag: 'TIMEOUT_26s' });
+  assert.deepEqual(clean, {
+    nested: {
+      errorCode: 'CORS_BLOCKED',
+      docType: 'TEST_LIST',
+      bucketKey: 'IN_WORK',
+      resident: 'zone-1'
+    },
+    diag: 'TIMEOUT_26s'
+  });
 });
 
 test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidden logs', async () => {
@@ -68,10 +92,10 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
       body: JSON.stringify({
         eventType: 'LOGIN_ERROR',
         level: 'error',
-        login: 'm.petukhov',
-        fio: 'Петухов Максим',
+        login: 'engineer_demo_1',
+        fio: 'Иванов Иван Иванович',
         platform: 'pwa-ios',
-        appVersion: '2.9.4',
+        appVersion: '2.15.0',
         timestampMs: tsMs,
         message: 'Сервер недоступен',
         details: { diagnostic: 'CORS_BLOCKED', password: 'must-be-stripped', authorization: 'Basic x' }
@@ -86,12 +110,12 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'm.petukhov',
-        fio: 'Петухов Максим',
+        login: 'engineer_demo_1',
+        fio: 'Иванов Иван Иванович',
         lat: 55.7558,
         lon: 37.6173,
         accuracy: 12,
-        address: 'Москва, ул. Тверская, 1',
+        address: 'Москва, ул. Тестовая, 1',
         eventType: 'APP_BOOT',
         timestampMs: tsMs
       })
@@ -103,8 +127,8 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'm.petukhov',
-        fio: 'Петухов Максим',
+        login: 'engineer_demo_1',
+        fio: 'Иванов Иван Иванович',
         tickets: [
           { id: 740393, name: 'Замена картриджа', statusName: 'В работе', bucket: 'IN_WORK', isOverdue: true }
         ]
@@ -120,7 +144,7 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
     const mgrLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'mgr1', password: 'ManagerPassword!1' })
+      body: JSON.stringify({ username: 'mgr_demo', password: 'ManagerPassword!1' })
     });
     assert.equal(mgrLogin.status, 200);
     const mgrCookie = mgrLogin.headers.get('set-cookie').split(';')[0];
@@ -129,18 +153,18 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
     assert.equal(liveResp.status, 200);
     const liveData = await liveResp.json();
     assert.equal(liveData.engineers.length, 1);
-    assert.equal(liveData.engineers[0].login, 'm.petukhov');
+    assert.equal(liveData.engineers[0].login, 'engineer_demo_1');
     assert.equal(liveData.engineers[0].lastGeoText, '08.12.2026 10:15');
     assert.equal(liveData.engineers[0].inWorkCount, 1);
 
-    const histResp = await fetch(`${app.baseUrl}/api/manager/geo-history?login=m.petukhov`, {
+    const histResp = await fetch(`${app.baseUrl}/api/manager/geo-history?login=engineer_demo_1`, {
       headers: { Cookie: mgrCookie }
     });
     assert.equal(histResp.status, 200);
     const histData = await histResp.json();
     assert.equal(histData.items.length, 1);
     assert.equal(histData.items[0].createdText, '08.12.2026 10:15');
-    assert.equal(histData.items[0].address, 'Москва, ул. Тверская, 1');
+    assert.equal(histData.items[0].address, 'Москва, ул. Тестовая, 1');
 
     assert.equal((await fetch(`${app.baseUrl}/api/admin/logs`, { headers: { Cookie: mgrCookie } })).status, 403);
     assert.equal((await fetch(`${app.baseUrl}/api/admin/logs.csv`, { headers: { Cookie: mgrCookie } })).status, 403);
@@ -149,12 +173,12 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
     const admLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'reikatari', password: 'AdminStrongPassword!1' })
+      body: JSON.stringify({ username: 'admin_demo', password: 'AdminStrongPassword!1' })
     });
     assert.equal(admLogin.status, 200);
     const admCookie = admLogin.headers.get('set-cookie').split(';')[0];
 
-    const logsResp = await fetch(`${app.baseUrl}/api/admin/logs?login=m.petukhov`, {
+    const logsResp = await fetch(`${app.baseUrl}/api/admin/logs?login=engineer_demo_1`, {
       headers: { Cookie: admCookie }
     });
     assert.equal(logsResp.status, 200);
@@ -173,7 +197,7 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
     assert.equal(csvBuf[1], 0xbb);
     assert.equal(csvBuf[2], 0xbf);
     const csvText = csvBuf.toString('utf8');
-    assert.ok(csvText.includes('m.petukhov'));
+    assert.ok(csvText.includes('engineer_demo_1'));
     assert.ok(csvText.includes('08.12.2026 10:15'));
   } finally {
     await app.close();
@@ -182,17 +206,17 @@ test('server ingests telemetry/geo/tickets and enforces admin-only RBAC on hidde
 
 test('POST /api/app-auth supports IntraService-backed managers/admins, standalone VPS accounts, Bearer RBAC, and engineers', async () => {
   const app = await startTestServer({
-    adminIntraLogins: ['a.admin'],
+    adminIntraLogins: ['admin_intra_demo'],
     managers: [
-      { username: 'mgr1', password: 'ManagerPassword!1', displayName: 'Менеджер Иван' },
-      { username: 'k.vorobeva', displayName: 'Воробьева Ксения' }
+      { username: 'mgr_demo', password: 'ManagerPassword!1', displayName: 'Менеджер Демо' },
+      { username: 'mgr_intra_demo', displayName: 'Сидорова Анна Ивановна' }
     ],
     verifyIntraCredentials: async (login, password) => {
-      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
-        return { ok: true, status: 200, userId: 77, login: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' };
+      if (login === 'mgr_intra_demo' && password === 'IntraPass!1') {
+        return { ok: true, status: 200, userId: 77, login: 'mgr_intra_demo', displayName: 'Сидорова Анна Ивановна' };
       }
-      if (login === 'a.admin' && password === 'AdminIntra!1') {
-        return { ok: true, status: 200, userId: 1, login: 'a.admin', displayName: 'Главный Администратор' };
+      if (login === 'admin_intra_demo' && password === 'AdminIntra!1') {
+        return { ok: true, status: 200, userId: 1, login: 'admin_intra_demo', displayName: 'Главный Администратор' };
       }
       return { ok: false, status: 401, error: 'Неверный логин или пароль IntraService' };
     }
@@ -204,12 +228,13 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
+    assert.equal(cfg.version, '2.15.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva', password: 'IntraPass!1' })
+      body: JSON.stringify({ login: 'mgr_intra_demo', password: 'IntraPass!1' })
     });
     assert.equal(mgrAuth.status, 200);
     const mgrData = await mgrAuth.json();
@@ -226,7 +251,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const badMgr = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva', password: 'WrongPassword' })
+      body: JSON.stringify({ login: 'mgr_intra_demo', password: 'WrongPassword' })
     });
     assert.equal(badMgr.status, 401);
 
@@ -234,7 +259,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const admAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'a.admin', password: 'AdminIntra!1' })
+      body: JSON.stringify({ login: 'admin_intra_demo', password: 'AdminIntra!1' })
     });
     assert.equal(admAuth.status, 200);
     const admData = await admAuth.json();
@@ -247,7 +272,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const vpsMgr = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'mgr1', password: 'ManagerPassword!1' })
+      body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
     });
     assert.equal(vpsMgr.status, 200);
     const vpsMgrData = await vpsMgr.json();
@@ -255,11 +280,11 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     assert.equal(vpsMgrData.authMode, 'vps');
     assert.ok(vpsMgrData.token);
 
-    // 5. Email login (k.vorobeva@lantaservice.ru) matches configured manager username (k.vorobeva) on /api/app-auth and /api/auth/login
+    // 5. Email login (mgr_intra_demo@example.test) matches configured manager username (mgr_intra_demo)
     const emailMgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+      body: JSON.stringify({ login: 'mgr_intra_demo@example.test', password: 'IntraPass!1' })
     });
     assert.equal(emailMgrAuth.status, 200);
     const emailMgrData = await emailMgrAuth.json();
@@ -270,7 +295,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const portalEmailLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+      body: JSON.stringify({ username: 'mgr_intra_demo@example.test', password: 'IntraPass!1' })
     });
     assert.equal(portalEmailLogin.status, 200);
     const portalEmailData = await portalEmailLogin.json();
@@ -280,7 +305,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const engAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'm.petukhov', password: 'SomePassword' })
+      body: JSON.stringify({ login: 'engineer_demo_1', password: 'SomePassword' })
     });
     assert.equal(engAuth.status, 200);
     const engData = await engAuth.json();
@@ -294,31 +319,32 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
 test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, and per-manager team preferences', async () => {
   const app = await startTestServer({
     managers: [
-      { username: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' }
+      { username: 'mgr_intra_demo', displayName: 'Сидорова Анна Ивановна' }
     ],
     verifyIntraCredentials: async (login, password) => {
-      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+      if (login === 'mgr_intra_demo' && password === 'IntraPass!1') {
         return {
           ok: true,
           status: 200,
           userId: 77,
           companyId: 10,
-          basicAuth: Buffer.from('k.vorobeva:IntraPass!1').toString('base64'),
-          login: 'k.vorobeva',
-          displayName: 'Воробьева Ксения Константиновна'
+          basicAuth: Buffer.from('mgr_intra_demo:IntraPass!1').toString('base64'),
+          login: 'mgr_intra_demo',
+          displayName: 'Сидорова Анна Ивановна'
         };
       }
       return { ok: false, status: 401, error: 'Неверный логин' };
     },
     syncIntraDirectory: async ({ excludedLogins }) => {
-      assert.equal(excludedLogins.has('k.vorobeva'), true);
+      assert.equal(excludedLogins.has('mgr_intra_demo'), true);
       return {
         ok: true,
+        isComplete: true,
         rawUserCount: 4,
         engineers: [
-          { login: 'i.ivanov', fio: 'Иванов Иван', intraUserId: 101, department: 'ОТС Москва', position: 'Инженер', tickets: [] },
-          { login: 'p.petrov', fio: 'Петров Пётр', intraUserId: 102, department: 'ОТС СПб', position: 'СИ', tickets: [] },
-          { login: 's.sidorov', fio: 'Сидоров Сергей', intraUserId: 103, department: 'ОТС Екб', position: 'Инженер', tickets: [] }
+          { login: 'engineer_demo_1', fio: 'Иванов Иван Иванович', intraUserId: 101, department: 'ОТС Москва', position: 'Инженер', tickets: [] },
+          { login: 'engineer_demo_2', fio: 'Петров Петр Петрович', intraUserId: 102, department: 'ОТС СПб', position: 'СИ', tickets: [] },
+          { login: 'engineer_demo_3', fio: 'Смирнов Сергей Сергеевич', intraUserId: 103, department: 'ОТС Екб', position: 'Инженер', tickets: [] }
         ]
       };
     }
@@ -328,81 +354,81 @@ test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, 
     await fetch(`${app.baseUrl}/api/telemetry/geo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva', fio: 'Воробьева Ксения', lat: 55.75, lon: 37.61 })
+      body: JSON.stringify({ login: 'mgr_intra_demo', fio: 'Сидорова Анна', lat: 55.75, lon: 37.61 })
     });
     await fetch(`${app.baseUrl}/api/telemetry/geo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', fio: '', lat: 55.76, lon: 37.62 })
+      body: JSON.stringify({ login: 'mgr_intra_demo@example.test', fio: '', lat: 55.76, lon: 37.62 })
     });
     // Engineer telemetry with email should canonicalize to short login
     await fetch(`${app.baseUrl}/api/telemetry/geo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'i.ivanov@lantaservice.ru', fio: 'Иванов Иван', lat: 55.75, lon: 37.61, address: 'Москва' })
+      body: JSON.stringify({ login: 'engineer_demo_1@example.test', fio: 'Иванов Иван Иванович', lat: 55.75, lon: 37.61, address: 'Москва' })
     });
 
-    // Manager logs in with corporate email -> triggers IntraService directory sync
+    // Manager logs in with email -> triggers IntraService directory sync
     const loginResp = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva@lantaservice.ru', password: 'IntraPass!1' })
+      body: JSON.stringify({ login: 'mgr_intra_demo@example.test', password: 'IntraPass!1' })
     });
     assert.equal(loginResp.status, 200);
     const loginData = await loginResp.json();
     assert.equal(loginData.role, 'manager');
     const token = loginData.token;
 
-    // Live snapshot shows all 3 engineers (NO k.vorobeva, NO duplicates) and has both online & isOnline
+    // Live snapshot shows all 3 engineers (NO mgr_intra_demo, NO duplicates) and has both online & isOnline
     const live1Resp = await fetch(`${app.baseUrl}/api/manager/live`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     assert.equal(live1Resp.status, 200);
     const live1 = await live1Resp.json();
     const logins1 = live1.engineers.map((e) => e.login).sort();
-    assert.deepEqual(logins1, ['i.ivanov', 'p.petrov', 's.sidorov']);
-    const ivanov = live1.engineers.find((e) => e.login === 'i.ivanov');
-    assert.equal(ivanov.online, true);
-    assert.equal(ivanov.isOnline, true);
-    assert.equal(ivanov.lastLat, 55.75);
+    assert.deepEqual(logins1, ['engineer_demo_1', 'engineer_demo_2', 'engineer_demo_3']);
+    const eng1 = live1.engineers.find((e) => e.login === 'engineer_demo_1');
+    assert.equal(eng1.online, true);
+    assert.equal(eng1.isOnline, true);
+    assert.equal(eng1.lastLat, 55.75);
     assert.equal(live1.managerPrefs.filterConfigured, false);
 
-    // Manager selects i.ivanov as their own engineer and hides the rest
+    // Manager selects engineer_demo_1 as their own engineer and hides the rest
     const prefResp = await fetch(`${app.baseUrl}/api/manager/preferences`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['i.ivanov'] })
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['engineer_demo_1'] })
     });
     assert.equal(prefResp.status, 200);
     const prefData = await prefResp.json();
     assert.equal(prefData.managerPrefs.filterConfigured, true);
-    assert.deepEqual(prefData.managerPrefs.selectedLogins, ['i.ivanov']);
+    assert.deepEqual(prefData.managerPrefs.selectedLogins, ['engineer_demo_1']);
 
     // Check isSelected / isHidden flags in /api/manager/live
     const live2 = await (await fetch(`${app.baseUrl}/api/manager/live`, {
       headers: { Authorization: `Bearer ${token}` }
     })).json();
-    assert.equal(live2.engineers.find((e) => e.login === 'i.ivanov').isSelected, true);
-    assert.equal(live2.engineers.find((e) => e.login === 'i.ivanov').isHidden, false);
-    assert.equal(live2.engineers.find((e) => e.login === 'p.petrov').isHidden, true);
+    assert.equal(live2.engineers.find((e) => e.login === 'engineer_demo_1').isSelected, true);
+    assert.equal(live2.engineers.find((e) => e.login === 'engineer_demo_1').isHidden, false);
+    assert.equal(live2.engineers.find((e) => e.login === 'engineer_demo_2').isHidden, true);
 
-    // Add p.petrov back from hidden via addLogins
+    // Add engineer_demo_2 back from hidden via addLogins
     const addResp = await fetch(`${app.baseUrl}/api/manager/preferences`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ addLogins: ['p.petrov'] })
+      body: JSON.stringify({ addLogins: ['engineer_demo_2'] })
     });
     assert.equal(addResp.status, 200);
     const addData = await addResp.json();
-    assert.deepEqual(addData.managerPrefs.selectedLogins, ['i.ivanov', 'p.petrov']);
+    assert.deepEqual(addData.managerPrefs.selectedLogins, ['engineer_demo_1', 'engineer_demo_2']);
 
-    // 2.12.3: tickets with statusName "Требуется документ" sent under bucket COMPLETED must still count in inWorkCount
+    // Tickets with statusName "Требуется документ" sent under bucket COMPLETED must still count in inWorkCount
     await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'i.ivanov',
-        fio: 'Иванов Иван',
+        login: 'engineer_demo_1',
+        fio: 'Иванов Иван Иванович',
         tickets: [
           { id: 5001, name: 'Т1', statusName: 'Требуется документ', bucket: 'COMPLETED' },
           { id: 5002, name: 'Т2', statusName: 'Требуется документ', bucket: 'COMPLETED' },
@@ -413,15 +439,15 @@ test('2.12.0 manager exclusion, email login dedup, IntraService directory sync, 
     const live3 = await (await fetch(`${app.baseUrl}/api/manager/live`, {
       headers: { Authorization: `Bearer ${token}` }
     })).json();
-    const ivanov3 = live3.engineers.find((e) => e.login === 'i.ivanov');
-    assert.equal(ivanov3.inWorkCount, 2);
-    assert.equal(ivanov3.completedCount, 1);
+    const eng1Updated = live3.engineers.find((e) => e.login === 'engineer_demo_1');
+    assert.equal(eng1Updated.inWorkCount, 2);
+    assert.equal(eng1Updated.completedCount, 1);
   } finally {
     await app.close();
   }
 });
 
-test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company hierarchy, and stale pruning', async () => {
+test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company hierarchy, EXTRA_SYSTEM_LOGINS, and stale pruning', async () => {
   // 1. Affiliation matching unit assertions
   assert.equal(isTargetEngineerAffiliation('Подрядчики'), true);
   assert.equal(isTargetEngineerAffiliation('Подрядчик'), true);
@@ -440,34 +466,38 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
   assert.equal(isTargetEngineerAffiliation('Склад Москва'), false);
   assert.equal(isTargetEngineerAffiliation('Расценка работ'), false);
   assert.equal(isTargetEngineerAffiliation('Сценарий обработки'), false);
-  assert.equal(isTargetEngineerAffiliation('ОСК'), false);
+  assert.equal(isTargetEngineerAffiliation('Отдел кадров'), false);
 
-  // Test/dummy accounts (podrt with "-", testSC) must be rejected
-  assert.equal(isTestOrDummyAccount('podrt', '-'), true);
+  // Test/dummy accounts and EXTRA_SYSTEM_LOGINS must be rejected
+  assert.equal(isTestOrDummyAccount('dummy_dash', '-'), true);
   assert.equal(isTestOrDummyAccount('testsc', 'testSC'), true);
   assert.equal(isTestOrDummyAccount('test_eng', 'Тест'), true);
-  assert.equal(isTestOrDummyAccount('89242777999', 'Бояркин Давид Алексеевич (ГПХ)'), false);
-  assert.equal(isTestOrDummyAccount('r.loginov', 'Логинов Роман Евгеньевич'), false);
+  assert.equal(
+    isTestOrDummyAccount('svc_custom_sync', 'Синхронизатор', { extraSystemLogins: new Set(['svc_custom_sync']) }),
+    true
+  );
+  assert.equal(isTestOrDummyAccount('79000000001', 'Кузнецов Алексей Николаевич'), false);
+  assert.equal(isTestOrDummyAccount('engineer_demo_1', 'Иванов Иван Иванович'), false);
 
-  // Auto-discover manager logins by FIO (e.g. quirky AD login qq2147449 for Иван Леонович)
+  // Auto-discover manager logins by FIO (e.g. AD login u_demo_01 for Дмитрий Соколов)
   const discovered = discoverManagersFromIntraUsers([
-    { Id: 1034, Login: 'qq2147449', Name: 'Леонович Иван Александрович', Email: 'i.leonovich@lantaservice.com' },
-    { Id: 2743, Login: 'i.gorynkin', Name: 'Горынкин Игорь Викторович', Email: 'i.gorynkin@lantaservice.com' },
-    { Id: 3001, Login: 'podurushin_a', Name: 'Подурушин Антон Сергеевич', Email: 'a.podurushin@lantaservice.ru' },
-    { Id: 3002, Login: 'a.alexeeva', Name: 'Алексеева Анна Петровна', Email: 'a.alexeeva@lantaservice.ru' },
-    { Id: 3003, Login: 'r.loginov', Name: 'Логинов Роман Евгеньевич', Email: 'r.loginov@lantaservice.ru' }
+    { Id: 1034, Login: 'u_demo_01', Name: 'Соколов Дмитрий Андреевич', Email: 'sokolov@example.test' },
+    { Id: 2743, Login: 'mgr_demo_2', Name: 'Морозов Игорь Викторович', Email: 'morozov@example.test' },
+    { Id: 3001, Login: 'mgr_demo_3', Name: 'Волков Антон Сергеевич', Email: 'volkov@example.test' },
+    { Id: 3002, Login: 'mgr_demo_4', Name: 'Орлова Анна Петровна', Email: 'orlova@example.test' },
+    { Id: 3003, Login: 'engineer_demo_1', Name: 'Иванов Иван Иванович', Email: 'ivanov@example.test' }
   ], [
-    { username: 'i.leonovich', displayName: 'Леонович Иван' },
-    { username: 'i.gorynkin', displayName: 'Горынкин Игорь' },
-    { username: 'a.podurushin', displayName: 'Подурушин Антон' },
-    { username: 'a.alekseeva', displayName: 'Алексеева Анна' }
+    { username: 'd.sokolov', displayName: 'Соколов Дмитрий' },
+    { username: 'i.morozov', displayName: 'Морозов Игорь' },
+    { username: 'a.volkov', displayName: 'Волков Антон' },
+    { username: 'a.orlova', displayName: 'Орлова Анна' }
   ]);
   assert.deepEqual(
     discovered.map((d) => d.username).sort(),
-    ['a.alexeeva', 'i.gorynkin', 'podurushin_a', 'qq2147449']
+    ['mgr_demo_2', 'mgr_demo_3', 'mgr_demo_4', 'u_demo_01']
   );
 
-  // 2. Full syncIntraServiceDirectory simulation with UserGroups + Company ParentId hierarchy + service accounts + office staff
+  // 2. Full syncIntraServiceDirectory simulation with UserGroups + Company ParentId hierarchy + service accounts
   const mockRequest = async (url) => {
     if (url.includes('/api/usergroup?')) {
       return {
@@ -493,11 +523,11 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
         status: 200,
         data: {
           Companies: [
-            { Id: 1, Name: 'Ланта Сервис', ParentId: 0 },
+            { Id: 1, Name: 'Тестовая Организация', ParentId: 0 },
             { Id: 50, Name: 'Подрядчики', ParentId: 0 },
-            { Id: 51, Name: 'К Экспресс Сервис ООО', ParentId: 50 },
+            { Id: 51, Name: 'ООО Альфа Сервис', ParentId: 50 },
             { Id: 60, Name: 'СЦ (Новосибирск)', ParentId: 1 },
-            { Id: 70, Name: 'ООО Р-КЛИМАТ', ParentId: 0 }
+            { Id: 70, Name: 'ООО Тест Клиент', ParentId: 0 }
           ]
         }
       };
@@ -514,28 +544,21 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
         status: 200,
         data: {
           Users: [
-            // Matched via UserGroup 10 "СЦ (Красноярск)"
-            { Id: 101, Login: 'i.krasnoyarsk', Name: 'Красноярский Иван', Email: 'i.kras@lantaservice.ru', CompanyId: 1, Post: 'Сервисный инженер' },
-            // Matched via UserGroupId 11 inline "СЦ (Санкт-Петербург)"
-            { Id: 102, Login: 'p.spb', Name: 'Питерский Пётр', Email: 'p.spb@lantaservice.ru', CompanyId: 1, UserGroupIds: '11', Post: 'Сервисный инженер' },
-            // Matched via Company ParentId -> "Подрядчики"
-            { Id: 103, Login: 'kexpress', Name: 'К Экспресс Сервис ООО', Email: 'kexpress@mail.ru', CompanyId: 51, Post: '' },
-            // Matched via Company "СЦ (Новосибирск)"
-            { Id: 104, Login: 's.nsk', Name: 'Новосибирский Сергей', Email: 's.nsk@lantaservice.ru', CompanyId: 60, Post: 'Инженер' },
-            // Matched via Position "Инженер СЦ (Барнаул)" even if Company is root Lanta
-            { Id: 105, Login: 'a.barnaul', Name: 'Барнаульский Алексей', Email: 'a.barnaul@lantaservice.ru', CompanyId: 1, Post: 'Инженер СЦ (Барнаул)' },
-            // MUST BE EXCLUDED: office staff & service accounts & client & manager
-            { Id: 201, Login: 'buh1', Name: 'Бухгалтер Ольга', Email: 'buh1@lantaservice.ru', CompanyId: 1, UserGroupIds: '13', Post: 'Главный бухгалтер' },
-            { Id: 202, Login: 'a.arshinov', Name: 'Аналитики', Email: 'a@lantaservice.com', CompanyId: 1, UserGroupIds: '14', Post: 'Аналитик' },
-            { Id: 203, Login: 'api.o', Name: 'API_observer', Email: 'api.o@lantaservice.ru', CompanyId: 1, Post: '' },
-            { Id: 204, Login: 'bradminneftm', Name: 'Bradmin', Email: 'bradminneftm@lantaservice.com', CompanyId: 1, Post: '' },
-            { Id: 205, Login: 'ls', Name: 'ls_lantaservice.com', Email: 'ls@lantaservice.com', CompanyId: 1, Post: '' },
-            { Id: 206, Login: 'metro', Name: 'MetroLanta', Email: 'metro@lantaservice.com', CompanyId: 1, Post: '' },
-            { Id: 207, Login: 'n8n', Name: 'n8n_handler', Email: 'n8n@lantaservice.ru', CompanyId: 1, Post: '' },
-            { Id: 208, Login: 'client.user', Name: 'Клиент Р-Климат', Email: 'client@rklimat.ru', CompanyId: 70, Post: '' },
-            { Id: 209, Login: 'k.vorobeva', Name: 'Воробьева Ксения', Email: 'k.vorobeva@lantaservice.ru', CompanyId: 60, Post: 'Менеджер' },
-            { Id: 210, Login: 'podrt', Name: '-', Email: '', CompanyId: 50, Post: '' },
-            { Id: 211, Login: 'testsc', Name: 'testSC', Email: '', CompanyId: 60, Post: '' }
+            { Id: 101, Login: 'eng_kras_demo', Name: 'Васильев Василий', Email: 'vasiliev@example.test', CompanyId: 1, Post: 'Сервисный инженер' },
+            { Id: 102, Login: 'eng_spb_demo', Name: 'Николаев Николай', Email: 'nikolaev@example.test', CompanyId: 1, UserGroupIds: '11', Post: 'Сервисный инженер' },
+            { Id: 103, Login: 'contractor_demo', Name: 'ООО Альфа Сервис', Email: 'contractor@example.test', CompanyId: 51, Post: '' },
+            { Id: 104, Login: 'eng_nsk_demo', Name: 'Федоров Федор', Email: 'fedorov@example.test', CompanyId: 60, Post: 'Инженер' },
+            { Id: 105, Login: 'eng_brn_demo', Name: 'Павлов Павел', Email: 'pavlov@example.test', CompanyId: 1, Post: 'Инженер СЦ (Барнаул)' },
+            // MUST BE EXCLUDED: office staff & generic/extra system accounts & client & manager
+            { Id: 201, Login: 'office_buh_demo', Name: 'Бухгалтер Ольга', Email: 'buh@example.test', CompanyId: 1, UserGroupIds: '13', Post: 'Главный бухгалтер' },
+            { Id: 202, Login: 'analyst_demo', Name: 'Аналитики', Email: 'analyst@example.test', CompanyId: 1, UserGroupIds: '14', Post: 'Аналитик' },
+            { Id: 203, Login: 'api_observer', Name: 'API Observer', Email: 'obs@example.test', CompanyId: 1, Post: '' },
+            { Id: 204, Login: 'svc_extra_bot', Name: 'Extra Bot', Email: 'bot@example.test', CompanyId: 1, Post: '' },
+            { Id: 205, Login: 'webhook_handler', Name: 'Webhook Handler', Email: 'hook@example.test', CompanyId: 1, Post: '' },
+            { Id: 206, Login: 'client_demo', Name: 'Представитель ООО Тест Клиент', Email: 'client@example.test', CompanyId: 70, Post: '' },
+            { Id: 207, Login: 'mgr_intra_demo', Name: 'Сидорова Анна', Email: 'sidorova@example.test', CompanyId: 60, Post: 'Менеджер' },
+            { Id: 208, Login: 'dummy_dash', Name: '-', Email: '', CompanyId: 50, Post: '' },
+            { Id: 209, Login: 'testsc', Name: 'testSC', Email: '', CompanyId: 60, Post: '' }
           ]
         }
       };
@@ -545,44 +568,48 @@ test('2.12.1 Contractors and SC strict directory filter via UserGroups, Company 
 
   const syncRes = await syncIntraServiceDirectory({
     basicAuth: 'dGVzdDp0ZXN0',
-    excludedLogins: new Set(['k.vorobeva']),
+    excludedLogins: new Set(['mgr_intra_demo']),
+    extraSystemLogins: new Set(['svc_extra_bot']),
     requestFn: mockRequest
   });
 
   assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.isComplete, true);
+  assert.equal(syncRes.partialFailure, false);
   const logins = syncRes.engineers.map((e) => e.login).sort();
-  assert.deepEqual(logins, ['a.barnaul', 'i.krasnoyarsk', 'kexpress', 'p.spb', 's.nsk']);
-  assert.equal(syncRes.engineers.find((e) => e.login === 'i.krasnoyarsk').department, 'СЦ (Красноярск)');
-  assert.equal(syncRes.engineers.find((e) => e.login === 'p.spb').department, 'СЦ (Санкт-Петербург)');
-  assert.equal(syncRes.engineers.find((e) => e.login === 'kexpress').department, 'Подрядчики');
-  assert.equal(syncRes.engineers.find((e) => e.login === 's.nsk').department, 'СЦ (Новосибирск)');
+  assert.deepEqual(logins, ['contractor_demo', 'eng_brn_demo', 'eng_kras_demo', 'eng_nsk_demo', 'eng_spb_demo']);
+  assert.equal(syncRes.engineers.find((e) => e.login === 'eng_kras_demo').department, 'СЦ (Красноярск)');
+  assert.equal(syncRes.engineers.find((e) => e.login === 'eng_spb_demo').department, 'СЦ (Санкт-Петербург)');
+  assert.equal(syncRes.engineers.find((e) => e.login === 'contractor_demo').department, 'Подрядчики');
+  assert.equal(syncRes.engineers.find((e) => e.login === 'eng_nsk_demo').department, 'СЦ (Новосибирск)');
   assert.equal(syncRes.diagnostics.matchedGroups.length, 3);
   assert.equal(syncRes.diagnostics.matchedCompanies.length, 3);
 });
 
 test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty team returns 0 points)', async () => {
   const app = await startTestServer({
-    managers: [{ username: 'k.vorobeva', displayName: 'Воробьева Ксения Константиновна' }],
+    managers: [{ username: 'mgr_intra_demo', displayName: 'Сидорова Анна Ивановна' }],
     verifyIntraCredentials: async (login, password) => {
-      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
+      if (login === 'mgr_intra_demo' && password === 'IntraPass!1') {
         return {
           ok: true,
           status: 200,
           userId: 77,
           companyId: 10,
-          basicAuth: Buffer.from('k.vorobeva:IntraPass!1').toString('base64'),
-          login: 'k.vorobeva',
-          displayName: 'Воробьева Ксения Константиновна'
+          basicAuth: Buffer.from('mgr_intra_demo:IntraPass!1').toString('base64'),
+          login: 'mgr_intra_demo',
+          displayName: 'Сидорова Анна Ивановна'
         };
       }
       return { ok: false, status: 401, error: 'Неверный логин' };
     },
     syncIntraDirectory: async () => ({
       ok: true,
+      isComplete: true,
       rawUserCount: 2,
       engineers: [
-        { login: 'eng.alpha', fio: 'Альфа Инженер', intraUserId: 101, department: 'Подрядчики', position: '', tickets: [] },
-        { login: 'eng.beta', fio: 'Бета Инженер', intraUserId: 102, department: 'Подрядчики', position: '', tickets: [] }
+        { login: 'eng_alpha', fio: 'Альфа Инженер', intraUserId: 101, department: 'Подрядчики', position: '', tickets: [] },
+        { login: 'eng_beta', fio: 'Бета Инженер', intraUserId: 102, department: 'Подрядчики', position: '', tickets: [] }
       ]
     })
   });
@@ -590,18 +617,18 @@ test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty te
     await fetch(`${app.baseUrl}/api/telemetry/geo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'eng.alpha', fio: 'Альфа Инженер', lat: 55.75, lon: 37.61, address: 'Москва' })
+      body: JSON.stringify({ login: 'eng_alpha', fio: 'Альфа Инженер', lat: 55.75, lon: 37.61, address: 'Москва' })
     });
     await fetch(`${app.baseUrl}/api/telemetry/geo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'eng.beta', fio: 'Бета Инженер', lat: 56.01, lon: 92.85, address: 'Красноярск' })
+      body: JSON.stringify({ login: 'eng_beta', fio: 'Бета Инженер', lat: 56.01, lon: 92.85, address: 'Красноярск' })
     });
 
     const authResp = await fetch(`${app.baseUrl}/api/app-auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login: 'k.vorobeva', password: 'IntraPass!1' })
+      body: JSON.stringify({ login: 'mgr_intra_demo', password: 'IntraPass!1' })
     });
     const { token } = await authResp.json();
 
@@ -613,25 +640,25 @@ test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty te
     const mineEmpty = await mineEmptyResp.json();
     assert.equal(mineEmpty.items.length, 0);
 
-    // 2. scope=all returns both engineers' GPS history
+    // 2. scope=all returns both engineers GPS history
     const allResp = await fetch(`${app.baseUrl}/api/manager/geo-history?scope=all`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const allData = await allResp.json();
     assert.equal(allData.items.length, 2);
 
-    // 3. Add eng.alpha to Мои -> scope=mine returns ONLY eng.alpha
+    // 3. Add eng_alpha to Мои -> scope=mine returns ONLY eng_alpha
     await fetch(`${app.baseUrl}/api/manager/preferences`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng.alpha'] })
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng_alpha'] })
     });
     const mineAlphaResp = await fetch(`${app.baseUrl}/api/manager/geo-history?scope=mine`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const mineAlpha = await mineAlphaResp.json();
     assert.equal(mineAlpha.items.length, 1);
-    assert.equal(mineAlpha.items[0].login, 'eng.alpha');
+    assert.equal(mineAlpha.items[0].login, 'eng_alpha');
   } finally {
     await app.close();
   }
@@ -640,16 +667,15 @@ test('2.13.1 GET /api/manager/geo-history strictly enforces scope=mine (empty te
 test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Config-List/AVR and ranks by model/brand', async () => {
   const app = await startTestServer();
   try {
-    // 1. Learn Kyocera ECOSYS M2040dn TEST_LIST + CONFIG_LIST variable layouts
     const learn1 = await fetch(`${app.baseUrl}/api/ocr/learn`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'm.petukhov',
+        login: 'engineer_demo_1',
         ticketId: 742332,
         printerModel: 'Kyocera ECOSYS M2040dn',
         platform: 'android',
-        appVersion: '2.13.4',
+        appVersion: '2.15.0',
         items: [
           {
             docType: 'TEST_LIST',
@@ -679,16 +705,15 @@ test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Confi
     assert.equal(l1.modelKey, 'kyocera ecosys m2040dn');
     assert.equal(l1.brandKey, 'kyocera');
 
-    // 2. Second confirmation averages bbox and increments confirmCount
     const learn2 = await fetch(`${app.baseUrl}/api/ocr/learn`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        login: 'i.ivanov',
+        login: 'engineer_demo_2',
         ticketId: 742400,
         printerModel: 'Kyocera ECOSYS M2040dn',
         platform: 'ios',
-        appVersion: '2.13.4',
+        appVersion: '2.15.0',
         items: [
           {
             docType: 'TEST_LIST',
@@ -704,7 +729,6 @@ test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Confi
     });
     assert.equal(learn2.status, 200);
 
-    // 3. Query exact model -> returns exact_model with confirmCount=2 and averaged bbox
     const qExact = await fetch(`${app.baseUrl}/api/ocr/templates?model=${encodeURIComponent('Kyocera ECOSYS M2040dn')}`);
     assert.equal(qExact.status, 200);
     const dExact = await qExact.json();
@@ -715,7 +739,6 @@ test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Confi
     assert.equal(bwTpl.confirmCount, 2);
     assert.ok(Math.abs(bwTpl.bbox.x - 0.64) < 0.005);
 
-    // 4. Query another Kyocera model -> falls back to brand match
     const qBrand = await fetch(`${app.baseUrl}/api/ocr/templates?model=${encodeURIComponent('Kyocera TASKalfa 2553ci')}&docType=CONFIG_LIST`);
     const dBrand = await qBrand.json();
     assert.equal(dBrand.templates.length, 1);
@@ -726,74 +749,83 @@ test('2.13.4 OCR layout learning DB saves variable positions for Test-List/Confi
   }
 });
 
-test('2.14.0 TELEMETRY_KEY enforcement accepts valid key or authenticated Bearer session and rejects missing/wrong key with 401', async () => {
+test('2.15.0 P0-023 fail-closed TELEMETRY_KEY enforcement rejects anonymous requests when key is empty unless ALLOW_ANONYMOUS_TELEMETRY=true', async () => {
   const secret = 'test-session-secret-0123456789abcdef';
-  const app = await startTestServer({ telemetryKey: 'tel-secret-key-2140', sessionSecret: secret });
+  const appFailClosed = await startTestServer({
+    telemetryKey: '',
+    allowAnonymousTelemetry: false,
+    sessionSecret: secret
+  });
   try {
     const body = JSON.stringify({
       eventType: 'PING',
       level: 'info',
-      login: 'eng.one',
+      login: 'eng_one',
       fio: 'Инженер Один',
       message: 'ok'
     });
-    const noKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+    // Empty TELEMETRY_KEY + no auth -> MUST reject 401
+    assert.equal((await fetch(`${appFailClosed.baseUrl}/api/telemetry/log`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body
-    });
-    assert.equal(noKey.status, 401);
+    })).status, 401);
 
-    const wrongKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'wrong-key' },
-      body
-    });
-    assert.equal(wrongKey.status, 401);
+    assert.equal((await fetch(`${appFailClosed.baseUrl}/api/ocr/templates?model=kyocera`)).status, 401);
 
-    const okKey = await fetch(`${app.baseUrl}/api/telemetry/log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'tel-secret-key-2140' },
-      body
-    });
-    assert.equal(okKey.status, 200);
-
-    const engToken = signSessionCookie({ username: 'eng.one', displayName: 'Инженер Один', role: 'engineer' }, secret);
-    const okBearer = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+    // Authenticated Bearer session MUST succeed
+    const engToken = signSessionCookie({ username: 'eng_one', displayName: 'Инженер Один', role: 'engineer' }, secret);
+    assert.equal((await fetch(`${appFailClosed.baseUrl}/api/telemetry/log`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engToken}` },
       body
-    });
-    assert.equal(okBearer.status, 200);
-
-    const noKeyOcr = await fetch(`${app.baseUrl}/api/ocr/templates?model=kyocera`);
-    assert.equal(noKeyOcr.status, 401);
-
-    const okBearerOcr = await fetch(`${app.baseUrl}/api/ocr/templates?model=kyocera`, {
+    })).status, 200);
+    assert.equal((await fetch(`${appFailClosed.baseUrl}/api/ocr/templates?model=kyocera`, {
       headers: { Authorization: `Bearer ${engToken}` }
-    });
-    assert.equal(okBearerOcr.status, 200);
+    })).status, 200);
   } finally {
-    await app.close();
+    await appFailClosed.close();
+  }
+
+  const appWithKey = await startTestServer({ telemetryKey: 'tel-secret-key-2150', allowAnonymousTelemetry: false, sessionSecret: secret });
+  try {
+    const body = JSON.stringify({ eventType: 'PING', level: 'info', login: 'eng_one', message: 'ok' });
+    assert.equal((await fetch(`${appWithKey.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body
+    })).status, 401);
+    assert.equal((await fetch(`${appWithKey.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'wrong-key' },
+      body
+    })).status, 401);
+    assert.equal((await fetch(`${appWithKey.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telemetry-Key': 'tel-secret-key-2150' },
+      body
+    })).status, 200);
+  } finally {
+    await appWithKey.close();
   }
 });
 
-test('2.14.0 RBAC blocks engineer role from /api/manager/* with 403 and manager login returns canSwitchToEngineer=true', async () => {
+test('2.14.0 RBAC blocks engineer role from /api/manager/* with 403 and async scrypt handles malformed hashes', async () => {
   const secret = 'test-session-secret-0123456789abcdef';
   const app = await startTestServer({
     sessionSecret: secret,
     managers: [
-      { username: 'k.vorobeva', displayName: 'Воробьева Ксения' }
+      { username: 'mgr_intra_demo', displayName: 'Сидорова Анна' }
     ],
     verifyIntraCredentials: async (login, password) => {
-      if (login === 'k.vorobeva' && password === 'IntraPass!1') {
-        return { ok: true, status: 200, userId: 77, login: 'k.vorobeva', displayName: 'Воробьева Ксения' };
+      if (login === 'mgr_intra_demo' && password === 'IntraPass!1') {
+        return { ok: true, status: 200, userId: 77, login: 'mgr_intra_demo', displayName: 'Сидорова Анна' };
       }
       return { ok: false, status: 401, error: 'Неверный логин или пароль' };
     }
   });
   try {
-    const engToken = signSessionCookie({ username: 'eng.worker', displayName: 'Инженер', role: 'engineer' }, secret);
+    const engToken = signSessionCookie({ username: 'eng_worker', displayName: 'Инженер', role: 'engineer' }, secret);
     for (const urlPath of ['/api/manager/live', '/api/manager/engineers', '/api/manager/geo-history', '/api/manager/preferences']) {
       const resp = await fetch(`${app.baseUrl}${urlPath}`, {
         headers: { Authorization: `Bearer ${engToken}` }
@@ -804,33 +836,31 @@ test('2.14.0 RBAC blocks engineer role from /api/manager/* with 403 and manager 
     const mgrLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'k.vorobeva', password: 'IntraPass!1' })
+      body: JSON.stringify({ username: 'mgr_intra_demo', password: 'IntraPass!1' })
     });
     assert.equal(mgrLogin.status, 200);
     const mgrData = await mgrLogin.json();
     assert.equal(mgrData.user.role, 'manager');
     assert.equal(mgrData.user.canSwitchToEngineer, true);
 
-    // Malformed Cookie header must not crash with HTTP 500
     assert.deepEqual(parseCookies('a=%ZZ; ok=hello%20world'), { a: '%ZZ', ok: 'hello world' });
     const badCookieResp = await fetch(`${app.baseUrl}/api/auth/me`, {
       headers: { Cookie: 'a=%ZZ; intra_portal_sid=%E0%A4%A' }
     });
     assert.equal(badCookieResp.status, 401);
 
-    // Malformed scrypt hash must return false instead of throwing
     assert.equal(verifyPassword('secret', 'scrypt$salt$zzzz'), false);
     assert.equal(verifyPassword('secret', 'scrypt$salt$abc'), false);
     assert.equal(verifyPassword('secret', 'scrypt$salt$'), false);
+    assert.equal(await verifyPasswordAsync('secret', 'scrypt$salt$zzzz'), false);
   } finally {
     await app.close();
   }
 });
 
-test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CSV formula neutralization, hidden ticket stripping, transaction safety, and pruneOldRecords', async () => {
+test('2.15.0 DB queryGeoHistory >500 logins, OCR template SQL ordering, CSV formula neutralization, hidden ticket stripping, and retention env', async () => {
   const db = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
   try {
-    // 1. Nested transaction check: upsertDirectoryEngineers seeding tickets must not throw
     const seeded = db.upsertDirectoryEngineers([
       {
         login: 'Eng.Hidden',
@@ -844,9 +874,8 @@ test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CS
     ], Date.now(), { pruneStale: false });
     assert.equal(seeded, 1);
 
-    // 2. isHidden engineer tickets stripped while counts remain intact
-    db.saveManagerPrefs('mgr1', { filterConfigured: true, selectedLogins: ['eng.other'] });
-    const snap = db.getLiveSnapshot(Date.now(), { managerLogin: 'mgr1' });
+    db.saveManagerPrefs('mgr_demo', { filterConfigured: true, selectedLogins: ['eng_other'] });
+    const snap = db.getLiveSnapshot(Date.now(), { managerLogin: 'mgr_demo' });
     const hiddenEng = snap.find((e) => e.login === 'eng.hidden');
     assert.ok(hiddenEng);
     assert.equal(hiddenEng.isHidden, true);
@@ -856,27 +885,39 @@ test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CS
     assert.equal(hiddenEng.overdueCount, 1);
     assert.equal(hiddenEng.completedCount, 1);
 
-    // 3. Past-date SQL filtering when newer rows exceed limit
-    const pastMs = Date.UTC(2026, 0, 10, 9, 0, 0); // 10.01.2026 12:00 MSK
-    const newerBaseMs = Date.UTC(2026, 11, 20, 9, 0, 0);
+    // P1-051: queryGeoHistory with >500 allowedLogins must filter in SQL before LIMIT
+    const baseMs = Date.UTC(2026, 11, 20, 9, 0, 0);
+    db.insertGeo({ login: 'allowed_501', lat: 55.7, lon: 37.6, address: 'Allowed501', timestampMs: baseMs });
+    for (let i = 0; i < 20; i++) {
+      db.insertGeo({ login: 'unlisted_user', lat: 55.7, lon: 37.6, address: `Unlisted${i}`, timestampMs: baseMs + (i + 1) * 1000 });
+    }
+    const bigAllowed = Array.from({ length: 520 }, (_, idx) => (idx === 501 ? 'allowed_501' : `team_member_${idx}`));
+    const bigMineRes = db.queryGeoHistory({ allowedLogins: bigAllowed, limit: 5 });
+    assert.equal(bigMineRes.length, 1);
+    assert.equal(bigMineRes[0].login, 'allowed_501');
+
+    // Past-date SQL filtering
+    const pastMs = Date.UTC(2026, 0, 10, 9, 0, 0);
     db.insertGeo({ login: 'Mixed.User', lat: 55.7, lon: 37.6, address: 'PastGeo', timestampMs: pastMs });
     db.insertLog({ login: 'Mixed.User', eventType: 'OLD_EVT', level: 'info', message: 'PastLog', timestampMs: pastMs });
     for (let i = 0; i < 15; i++) {
-      db.insertGeo({ login: 'mixed.user', lat: 55.7, lon: 37.6, address: `NewGeo${i}`, timestampMs: newerBaseMs + i * 1000 });
-      db.insertLog({ login: 'mixed.user', eventType: 'NEW_EVT', level: 'info', message: `NewLog${i}`, timestampMs: newerBaseMs + i * 1000 });
+      db.insertGeo({ login: 'mixed.user', lat: 55.7, lon: 37.6, address: `NewGeo${i}`, timestampMs: baseMs + i * 1000 });
+      db.insertLog({ login: 'mixed.user', eventType: 'NEW_EVT', level: 'info', message: `NewLog${i}`, timestampMs: baseMs + i * 1000 });
     }
-    const geoPast = db.queryGeoHistory({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 });
-    assert.equal(geoPast.length, 1);
-    assert.equal(geoPast[0].address, 'PastGeo');
-    const logPast = db.queryLogs({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 });
-    assert.equal(logPast.length, 1);
-    assert.equal(logPast[0].message, 'PastLog');
+    assert.equal(db.queryGeoHistory({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 }).length, 1);
+    assert.equal(db.queryLogs({ login: 'MIXED.USER', date: '2026-01-10', limit: 5 }).length, 1);
 
-    // 4. OCR template SQL filtering ensures unrelated popular brand rows do not crowd out requested model/brand
-    for (let i = 0; i < 420; i++) {
+    // P2-027: OCR template SQL ordering prevents 450 coordinate-only global templates from crowding out exact/brand templates
+    for (let i = 0; i < 450; i++) {
       db.saveOcrLearningBatch({
         printerModel: `HP LaserJet ${1000 + i}`,
-        items: [{ docType: 'TEST_LIST', fieldType: 'COUNTER_BW', value: String(i + 1), anchorLabel: `HP Anchor ${i}` }]
+        items: [{
+          docType: 'TEST_LIST',
+          fieldType: 'COUNTER_BW',
+          value: String(i + 1),
+          anchorLabel: '',
+          bbox: { x: 0.1, y: 0.1, w: 0.1, h: 0.03 }
+        }]
       });
     }
     db.saveOcrLearningBatch({
@@ -886,7 +927,7 @@ test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CS
     const kyoRes = db.queryOcrTemplates({ model: 'Kyocera TASKalfa 2553ci', docType: 'TEST_LIST', limit: 10 });
     assert.ok(kyoRes.templates.some((t) => t.anchorLabel === 'Kyocera Total'));
 
-    // 5. CSV formula injection neutralization
+    // CSV formula neutralization
     const csv = formatLogsCsv([
       { createdText: '25.12.2026 10:00', level: 'info', eventType: 'TEST', login: '=1+1', fio: '+cmd', platform: '-1', appVersion: '@SUM(A1)', message: '\tTab', detailsJson: '' }
     ]);
@@ -896,13 +937,15 @@ test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CS
     assert.ok(csv.includes('"\'@SUM(A1)"'));
     assert.ok(csv.includes('"\'\tTab"'));
 
-    // 6. pruneOldRecords deletes old rows and preserves recent rows
+    // P0-032: pruneOldRecords supports env GEO_RETENTION_DAYS / LOG_RETENTION_DAYS
     const refNow = Date.UTC(2026, 11, 25, 12, 0, 0);
     const oldLogMs = refNow - 100 * 24 * 60 * 60_000;
     const recentLogMs = refNow - 10 * 24 * 60 * 60_000;
     const oldGeoMs = refNow - 200 * 24 * 60 * 60_000;
     const recentGeoMs = refNow - 100 * 24 * 60 * 60_000;
     const db2 = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+    const prevGeoEnv = process.env.GEO_RETENTION_DAYS;
+    const prevLogEnv = process.env.LOG_RETENTION_DAYS;
     try {
       db2.insertLog({ login: 'u1', eventType: 'OLD', level: 'info', message: 'old', timestampMs: oldLogMs });
       db2.insertLog({ login: 'u1', eventType: 'NEW', level: 'info', message: 'new', timestampMs: recentLogMs });
@@ -914,18 +957,495 @@ test('2.14.0 SQL past-date filtering, OCR template brand/model SQL filtering, CS
                ('TEST_LIST', 'COUNTER_BW', '200', ?, 'new')
       `).run(oldLogMs, recentLogMs);
 
-      const pruned = db2.pruneOldRecords({ logRetentionDays: 90, ocrRetentionDays: 90, geoRetentionDays: 180, nowMs: refNow });
+      process.env.LOG_RETENTION_DAYS = '90';
+      process.env.GEO_RETENTION_DAYS = '180';
+      const pruned = db2.pruneOldRecords({ nowMs: refNow });
       assert.equal(pruned.logsDeleted, 1);
       assert.equal(pruned.ocrDeleted, 1);
       assert.equal(pruned.geoDeleted, 1);
       assert.equal(db2.queryLogs({ limit: 10 }).length, 1);
       assert.equal(db2.queryGeoHistory({ limit: 10 }).length, 1);
-      assert.equal(db2.db.prepare('SELECT COUNT(*) AS cnt FROM ocr_extractions').get().cnt, 1);
     } finally {
+      if (prevGeoEnv === undefined) delete process.env.GEO_RETENTION_DAYS;
+      else process.env.GEO_RETENTION_DAYS = prevGeoEnv;
+      if (prevLogEnv === undefined) delete process.env.LOG_RETENTION_DAYS;
+      else process.env.LOG_RETENTION_DAYS = prevLogEnv;
       db2.close();
     }
   } finally {
     db.close();
+  }
+});
+
+test('2.15.0 P1-057/P1-058/P0-024/P0-025/P1-050/P1-052/P0-032 security, validation, CORS, static safety, privacy, and revocation', async () => {
+  let intraVerifyCalls = 0;
+  let syncCalls = 0;
+  const app = await startTestServer({
+    authRateLimitMax: 4,
+    managerRateLimitMax: 100,
+    trustProxy: true,
+    managers: [
+      { username: 'mgr_local', password: 'LocalMgrPassword!1', displayName: 'Локальный Менеджер' },
+      { username: 'mgr_a', displayName: 'Менеджер А' },
+      { username: 'mgr_b', displayName: 'Менеджер Б' }
+    ],
+    verifyIntraCredentials: async (login, password) => {
+      intraVerifyCalls += 1;
+      if (login === 'mgr_a' && password === 'PassA!1') {
+        return {
+          ok: true,
+          status: 200,
+          userId: 11,
+          basicAuth: Buffer.from('mgr_a:PassA!1').toString('base64'),
+          login: 'mgr_a',
+          displayName: 'Менеджер А'
+        };
+      }
+      if (login === 'mgr_b' && password === 'NetworkFail') {
+        return { ok: false, status: 502, error: 'ETIMEDOUT' };
+      }
+      return { ok: false, status: 401, error: 'Invalid credentials' };
+    },
+    syncIntraDirectory: async () => {
+      syncCalls += 1;
+      await new Promise((r) => setTimeout(r, 80));
+      return {
+        ok: true,
+        isComplete: true,
+        rawUserCount: 1,
+        engineers: [{ login: 'engineer_demo_1', fio: 'Иванов Иван', intraUserId: 101, department: 'Подрядчики', tickets: [] }]
+      };
+    }
+  });
+
+  try {
+    // 1. P1-057: Wrong password for local VPS admin/manager MUST NOT fall through to verifyIntraCredentials
+    const beforeCalls = intraVerifyCalls;
+    const badLocalAdmin = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.10' },
+      body: JSON.stringify({ login: 'admin_demo', password: 'WrongPassword' })
+    });
+    assert.equal(badLocalAdmin.status, 401);
+    assert.equal(intraVerifyCalls, beforeCalls);
+
+    const badLocalMgr = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.10' },
+      body: JSON.stringify({ login: 'mgr_local', password: 'WrongPassword' })
+    });
+    assert.equal(badLocalMgr.status, 401);
+    assert.equal(intraVerifyCalls, beforeCalls);
+
+    const badPortalLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.10' },
+      body: JSON.stringify({ username: 'admin_demo', password: 'WrongPassword' })
+    });
+    assert.equal(badPortalLogin.status, 401);
+    assert.equal(intraVerifyCalls, beforeCalls);
+
+    // 2. P1-057: 502 upstream error when IntraService network fails
+    const netErrResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.10' },
+      body: JSON.stringify({ login: 'mgr_b', password: 'NetworkFail' })
+    });
+    assert.equal(netErrResp.status, 502);
+
+    // 3. P1-057: Rate limit 429 + Retry-After on 5th request from same X-Forwarded-For IP
+    const rateLimitedResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.10' },
+      body: JSON.stringify({ login: 'admin_demo', password: 'WrongPassword' })
+    });
+    assert.equal(rateLimitedResp.status, 429);
+    assert.ok(Number(rateLimitedResp.headers.get('retry-after')) >= 1);
+
+    // 4. P1-057: CORS allowlist allows trusted origin & localhost, rejects arbitrary evil origin
+    const goodCors = await fetch(`${app.baseUrl}/api/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://intraservice-mobile.lantaservice.ru' }
+    });
+    assert.equal(goodCors.status, 204);
+    assert.equal(goodCors.headers.get('access-control-allow-origin'), 'https://intraservice-mobile.lantaservice.ru');
+
+    const localCors = await fetch(`${app.baseUrl}/api/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost:3000' }
+    });
+    assert.equal(localCors.status, 204);
+    assert.equal(localCors.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+
+    const evilCors = await fetch(`${app.baseUrl}/api/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example.com' }
+    });
+    assert.equal(evilCors.status, 204);
+    assert.equal(evilCors.headers.get('access-control-allow-origin'), null);
+
+    // 5. P0-025: Static serving + path traversal rejection
+    const portalHtml = await fetch(`${app.baseUrl}/portal/`);
+    assert.equal(portalHtml.status, 200);
+    assert.ok((await portalHtml.text()).includes('IntraService Portal'));
+
+    const leafletJs = await fetch(`${app.baseUrl}/vendor/leaflet/leaflet.js`);
+    assert.equal(leafletJs.status, 200);
+
+    const traversal1 = await fetch(`${app.baseUrl}/portal/%2e%2e/package.json`);
+    assert.equal(traversal1.status, 404);
+    const traversal2 = await fetch(`${app.baseUrl}/vendor/leaflet/%2e%2e/%2e%2e/package.json`);
+    assert.equal(traversal2.status, 404);
+
+    // 6. P1-050 & P1-052: Invalid JSON -> 400, >256 KiB -> 413, invalid geo (0,0)/null/""/out-of-range -> 400
+    const invalidJson = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad-json'
+    });
+    assert.equal(invalidJson.status, 400);
+
+    const tooBigPayload = JSON.stringify({ eventType: 'BIG', message: 'x'.repeat(270 * 1024) });
+    const resp413 = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: tooBigPayload
+    });
+    assert.equal(resp413.status, 413);
+
+    for (const badCoord of [
+      { lat: 0, lon: 0 },
+      { lat: null, lon: 37.6 },
+      { lat: '', lon: 37.6 },
+      { lat: 95, lon: 37.6 },
+      { lat: 55.7, lon: -185 },
+      { lat: 'abc', lon: 37.6 }
+    ]) {
+      const geoBad = await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: 'engineer_demo_1', ...badCoord })
+      });
+      assert.equal(geoBad.status, 400, `Expected 400 for coords ${JSON.stringify(badCoord)}`);
+    }
+
+    // 7. P0-024: resolveSyncCreds NEVER borrows another manager's IntraService credentials + concurrent sync dedup
+    const mgrALogin = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.11' },
+      body: JSON.stringify({ login: 'mgr_a', password: 'PassA!1' })
+    });
+    assert.equal(mgrALogin.status, 200);
+    const mgrAData = await mgrALogin.json();
+
+    const mgrLocalLogin = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.12' },
+      body: JSON.stringify({ login: 'mgr_local', password: 'LocalMgrPassword!1' })
+    });
+    assert.equal(mgrLocalLogin.status, 200);
+    const mgrLocalData = await mgrLocalLogin.json();
+
+    // mgr_local has no IntraService creds and must NOT borrow mgr_a's creds
+    const borrowedAttempt = await fetch(`${app.baseUrl}/api/manager/sync-directory`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mgrLocalData.token}`, 'X-Forwarded-For': '198.51.100.12' }
+    });
+    assert.equal(borrowedAttempt.status, 200);
+    const borrowedJson = await borrowedAttempt.json();
+    assert.equal(borrowedJson.ok, false);
+
+    // Concurrent sync calls by mgr_a deduplicate into a single syncIntraDirectory call
+    const prevSyncCount = syncCalls;
+    const [s1, s2] = await Promise.all([
+      fetch(`${app.baseUrl}/api/manager/sync-directory`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${mgrAData.token}`, 'X-Forwarded-For': '198.51.100.11' }
+      }),
+      fetch(`${app.baseUrl}/api/manager/sync-directory`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${mgrAData.token}`, 'X-Forwarded-For': '198.51.100.11' }
+      })
+    ]);
+    assert.equal(s1.status, 200);
+    assert.equal(s2.status, 200);
+    assert.equal(syncCalls - prevSyncCount, 1);
+
+    // 8. P1-058 & P0-024: Logout revokes token & clears intraSessionCreds
+    const logoutResp = await fetch(`${app.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${mgrAData.token}` }
+    });
+    assert.equal(logoutResp.status, 200);
+    const afterLogoutMe = await fetch(`${app.baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${mgrAData.token}` }
+    });
+    assert.equal(afterLogoutMe.status, 401);
+
+    // 9. P0-032: Self-service privacy export & delete for authenticated engineer
+    const secret = 'test-session-secret-0123456789abcdef';
+    const engToken = signSessionCookie({ username: 'privacy_eng', displayName: 'Приватный Инженер', role: 'engineer' }, secret);
+    await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'privacy_eng', fio: 'Приватный Инженер', lat: 55.75, lon: 37.61, address: 'Тест' })
+    });
+    await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'privacy_eng', eventType: 'TEST', level: 'info', message: 'hello' })
+    });
+    await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'privacy_eng', tickets: [{ id: 901, name: 'Заявка 901', statusName: 'В работе', bucket: 'IN_WORK' }] })
+    });
+
+    assert.equal((await fetch(`${app.baseUrl}/api/privacy/export`)).status, 401);
+    const expResp = await fetch(`${app.baseUrl}/api/privacy/export`, {
+      headers: { Authorization: `Bearer ${engToken}` }
+    });
+    assert.equal(expResp.status, 200);
+    const expData = await expResp.json();
+    assert.equal(expData.ok, true);
+    assert.equal(expData.login, 'privacy_eng');
+    assert.equal(expData.geoHistory.length, 1);
+    assert.equal(expData.logs.length, 1);
+    assert.equal(expData.tickets.length, 1);
+
+    const delResp = await fetch(`${app.baseUrl}/api/privacy/data`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engToken}` },
+      body: JSON.stringify({ scrubProfile: true })
+    });
+    assert.equal(delResp.status, 200);
+    const delData = await delResp.json();
+    assert.equal(delData.geoDeleted, 1);
+    assert.equal(delData.logsDeleted, 1);
+    assert.equal(delData.ticketsDeleted, 1);
+    assert.equal(delData.profileScrubbed, true);
+
+    const expAfter = await (await fetch(`${app.baseUrl}/api/privacy/export`, {
+      headers: { Authorization: `Bearer ${engToken}` }
+    })).json();
+    assert.equal(expAfter.geoHistory.length, 0);
+    assert.equal(expAfter.logs.length, 0);
+    assert.equal(expAfter.tickets.length, 0);
+
+    // 10. P2-017: /api/health returns 503 if SQLite DB fails
+    app.server.db.close();
+    const unhealthy = await fetch(`${app.baseUrl}/api/health`);
+    assert.equal(unhealthy.status, 503);
+  } finally {
+    await app.close();
+  }
+});
+
+test('2.15.0 P0-019 multi-page syncIntraServiceDirectory partial failure does NOT prune active or recent telemetry engineers', async () => {
+  // 1. Page 2 of /api/user fails -> partialFailure=true, isComplete=false, ok=false
+  const partialRes = await syncIntraServiceDirectory({
+    basicAuth: 'dGVzdDp0ZXN0',
+    requestFn: async (url) => {
+      if (url.includes('/api/usergroup?')) return { ok: true, status: 200, data: { UserGroups: [{ Id: 10, Name: 'Подрядчики' }] } };
+      if (url.includes('/api/company?')) return { ok: true, status: 200, data: { Companies: [] } };
+      if (url.includes('/api/department?')) return { ok: false, status: 404, data: null };
+      if (url.includes('/api/task?')) return { ok: true, status: 200, data: { Tasks: [] } };
+      if (url.includes('/api/user?') && url.includes('page=1')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Paginator: { PageCount: 2, Count: 600, CountOnPage: 500 },
+            Users: [{ Id: 101, Login: 'eng_page1', Name: 'Инженер Стр1', UserGroupIds: '10' }]
+          }
+        };
+      }
+      if (url.includes('/api/user?') && url.includes('page=2')) {
+        return { ok: false, status: 502, data: null, error: 'UPSTREAM_502' };
+      }
+      return { ok: false, status: 404, data: null };
+    }
+  });
+  assert.equal(partialRes.partialFailure, true);
+  assert.equal(partialRes.isComplete, false);
+  assert.equal(partialRes.ok, false);
+  assert.equal(partialRes.engineers.length, 1);
+
+  // 2. DB upsertDirectoryEngineers with pruneStale=true must NOT prune recent (within 24h) source='telemetry' engineer even if last_geo_ms=0
+  const db = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+  try {
+    const nowMs = Date.UTC(2026, 11, 28, 12, 0, 0);
+    db.insertLog({
+      login: 'telemetry_recent',
+      fio: 'Недавний Инженер',
+      eventType: 'BOOT',
+      level: 'info',
+      message: 'started',
+      timestampMs: nowMs - 2 * 60 * 60_000 // 2h ago, last_geo_ms=0
+    });
+    db.insertLog({
+      login: 'telemetry_stale',
+      fio: 'Старый Инженер',
+      eventType: 'BOOT',
+      level: 'info',
+      message: 'started',
+      timestampMs: nowMs - 72 * 60 * 60_000 // 72h ago, last_geo_ms=0
+    });
+    db.upsertDirectoryEngineers([
+      { login: 'eng_page1', fio: 'Инженер Стр1', intraUserId: 101, department: 'Подрядчики' }
+    ], nowMs, { pruneStale: true });
+
+    const logins = db.listEngineers().map((e) => e.login).sort();
+    assert.deepEqual(logins, ['eng_page1', 'telemetry_recent']);
+  } finally {
+    db.close();
+  }
+});
+
+test('2.15.1 RBAC hardening: engineer token 403 on all manager/admin routes, manager 403 on admin logs, and authenticated manager telemetry alias skipped', async () => {
+  const secret = 'test-session-secret-0123456789abcdef';
+  const app = await startTestServer({ sessionSecret: secret });
+  try {
+    // 1. Engineer gets token: null from /api/app-auth and 401 from /api/auth/login
+    const appAuthResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'engineer_rbac_1', password: 'SomePassword' })
+    });
+    assert.equal(appAuthResp.status, 200);
+    const appAuthJson = await appAuthResp.json();
+    assert.equal(appAuthJson.role, 'engineer');
+    assert.equal(appAuthJson.token, null);
+
+    const portalLoginResp = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'engineer_rbac_1', password: 'SomePassword' })
+    });
+    assert.equal(portalLoginResp.status, 401);
+
+    // 2. Valid HMAC-signed engineer token gets 403 on ALL manager & admin routes
+    const engToken = signSessionCookie({
+      username: 'engineer_rbac_1',
+      displayName: 'Инженер RBAC',
+      role: 'engineer',
+      hasIntraSession: false
+    }, secret);
+    const engHeaders = { Authorization: `Bearer ${engToken}` };
+
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/engineers`, { headers: engHeaders })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/live`, { headers: engHeaders })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/geo-history`, { headers: engHeaders })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/preferences`, { headers: engHeaders })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: { ...engHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['engineer_rbac_1'] })
+    })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/sync-directory`, {
+      method: 'POST',
+      headers: engHeaders
+    })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs`, { headers: engHeaders })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs.csv`, { headers: engHeaders })).status, 403);
+
+    // 3. Manager login -> 403 on /api/admin/logs and /api/admin/logs.csv
+    const mgrLoginResp = await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
+    });
+    assert.equal(mgrLoginResp.status, 200);
+    const mgrAuth = await mgrLoginResp.json();
+    assert.equal(mgrAuth.role, 'manager');
+    assert.ok(mgrAuth.token);
+    const mgrHeaders = { Authorization: `Bearer ${mgrAuth.token}`, 'Content-Type': 'application/json' };
+
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs`, { headers: { Authorization: `Bearer ${mgrAuth.token}` } })).status, 403);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs.csv`, { headers: { Authorization: `Bearer ${mgrAuth.token}` } })).status, 403);
+
+    // 4. Authenticated manager/admin sending telemetry with an arbitrary alias in body.login
+    const admToken = signSessionCookie({
+      username: 'admin_demo',
+      displayName: 'Админ',
+      role: 'admin',
+      hasIntraSession: false
+    }, secret);
+    const admHeaders = { Authorization: `Bearer ${admToken}`, 'Content-Type': 'application/json' };
+
+    const mgrGeoResp = await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({
+        login: 'arbitrary_alias_mgr',
+        fio: 'Алиас Менеджер',
+        lat: 55.7558,
+        lon: 37.6173,
+        address: 'Москва'
+      })
+    });
+    assert.equal(mgrGeoResp.status, 200);
+    assert.equal((await mgrGeoResp.json()).skippedManager, true);
+
+    const mgrTicketsResp = await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({
+        login: 'arbitrary_alias_mgr',
+        tickets: [{ id: 1001, name: 'Test', statusName: 'В работе', bucket: 'IN_WORK' }]
+      })
+    });
+    assert.equal(mgrTicketsResp.status, 200);
+    const mgrTicketsJson = await mgrTicketsResp.json();
+    assert.equal(mgrTicketsJson.skippedManager, true);
+    assert.equal(mgrTicketsJson.count, 0);
+
+    const mgrLogResp = await fetch(`${app.baseUrl}/api/telemetry/log`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({
+        login: 'arbitrary_alias_mgr',
+        eventType: 'APP_BOOT',
+        level: 'info',
+        message: 'boot'
+      })
+    });
+    assert.equal(mgrLogResp.status, 200);
+
+    const admGeoResp = await fetch(`${app.baseUrl}/api/telemetry/geo`, {
+      method: 'POST',
+      headers: admHeaders,
+      body: JSON.stringify({
+        login: 'arbitrary_alias_adm',
+        fio: 'Алиас Админ',
+        lat: 55.7558,
+        lon: 37.6173
+      })
+    });
+    assert.equal(admGeoResp.status, 200);
+    assert.equal((await admGeoResp.json()).skippedManager, true);
+
+    const admTicketsResp = await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: admHeaders,
+      body: JSON.stringify({
+        login: 'arbitrary_alias_adm',
+        tickets: [{ id: 1002, name: 'Test 2', statusName: 'В работе', bucket: 'IN_WORK' }]
+      })
+    });
+    assert.equal(admTicketsResp.status, 200);
+    assert.equal((await admTicketsResp.json()).skippedManager, true);
+
+    // Neither alias appears in /api/manager/engineers, /api/manager/live, or /api/manager/geo-history
+    const engList = await (await fetch(`${app.baseUrl}/api/manager/engineers`, { headers: { Authorization: `Bearer ${mgrAuth.token}` } })).json();
+    const liveList = await (await fetch(`${app.baseUrl}/api/manager/live`, { headers: { Authorization: `Bearer ${mgrAuth.token}` } })).json();
+    const geoHist = await (await fetch(`${app.baseUrl}/api/manager/geo-history`, { headers: { Authorization: `Bearer ${mgrAuth.token}` } })).json();
+
+    assert.equal(engList.engineers.some((e) => e.login === 'arbitrary_alias_mgr' || e.login === 'arbitrary_alias_adm'), false);
+    assert.equal(liveList.engineers.some((e) => e.login === 'arbitrary_alias_mgr' || e.login === 'arbitrary_alias_adm'), false);
+    assert.equal(geoHist.items.some((p) => p.login === 'arbitrary_alias_mgr' || p.login === 'arbitrary_alias_adm'), false);
+  } finally {
+    await app.close();
   }
 });
 

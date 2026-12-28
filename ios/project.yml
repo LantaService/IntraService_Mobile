@@ -8,11 +8,11 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "2.14.0"
-    CURRENT_PROJECT_VERSION: "55"
+    MARKETING_VERSION: "2.15.0"
+    CURRENT_PROJECT_VERSION: "56"
     SWIFT_VERSION: "5.9"
-    SWIFT_STRICT_CONCURRENCY: minimal
-    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_STRICT_CONCURRENCY: targeted
+    TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 
@@ -23,6 +23,8 @@ targets:
     sources:
       - path: IntraServiceMobile/Sources
       - path: IntraServiceMobile/Resources/Assets.xcassets
+      - path: IntraServiceMobile/Resources/printer_models_catalog.json
+        buildPhase: resources
       - path: IntraServiceMobile/Resources/manager_map
         buildPhase: resources
         type: folder
@@ -47,4 +49,16 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lantaservice.intra.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  IntraServiceMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: IntraServiceMobileUITests
+    dependencies:
+      - target: IntraServiceMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lantaservice.intra.uitests
         GENERATE_INFOPLIST_FILE: YES

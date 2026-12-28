@@ -64,6 +64,7 @@ internal data class ManagerPortalUiState(
     val lastUpdatedText: String = "",
     val geoPoints: List<ManagerGeoPoint> = emptyList(),
     val geoFilterLogin: String = "",
+    val geoSearchQuery: String = "",
     val geoFilterDate: String = "",
     val geoPlayIndex: Int = 0,
     val isGeoLoading: Boolean = false,
@@ -135,6 +136,10 @@ internal class ManagerPortalViewModel(
         _uiState.update { it.copy(geoFilterLogin = login) }
     }
 
+    fun setGeoSearchQuery(query: String) {
+        _uiState.update { it.copy(geoSearchQuery = query) }
+    }
+
     fun setGeoFilterDate(date: String) {
         _uiState.update { it.copy(geoFilterDate = date) }
     }
@@ -157,6 +162,10 @@ internal class ManagerPortalViewModel(
 
     fun setLogFilterSearch(search: String) {
         _uiState.update { it.copy(logFilterSearch = search) }
+    }
+
+    fun setLogFilterDate(date: String) {
+        _uiState.update { it.copy(logFilterDate = date) }
     }
 
     fun setExpandedLogId(id: Long?) {
@@ -285,6 +294,7 @@ internal class ManagerPortalViewModel(
                     baseUrl = portalBaseUrl,
                     token = portalToken,
                     login = queryLogin,
+                    search = st.geoSearchQuery,
                     date = queryDate,
                     scope = queryScope,
                     limit = 500

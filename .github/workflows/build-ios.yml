@@ -34,7 +34,7 @@ on:
           - macos-26
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-ios
@@ -42,10 +42,12 @@ concurrency:
 
 jobs:
   build-ipa:
+    permissions:
+      contents: write
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve version from ios/project.yml
         run: |
@@ -148,16 +150,16 @@ jobs:
               DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
               PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
 
-            python3 - <<EOF
-          import plistlib, pathlib
+            EXPORT_METHOD="$EXPORT_METHOD" APPLE_TEAM_ID="$APPLE_TEAM_ID" PROFILE_NAME="$PROFILE_NAME" python3 - <<'EOF'
+          import os, plistlib, pathlib
           p = pathlib.Path("ios/build/ExportOptions.plist")
           p.parent.mkdir(parents=True, exist_ok=True)
           with p.open("wb") as f:
               plistlib.dump({
-                  "method": "${EXPORT_METHOD}",
-                  "teamID": "${APPLE_TEAM_ID}",
+                  "method": os.environ["EXPORT_METHOD"],
+                  "teamID": os.environ["APPLE_TEAM_ID"],
                   "signingStyle": "manual",
-                  "provisioningProfiles": {"com.lantaservice.intra": "${PROFILE_NAME}"},
+                  "provisioningProfiles": {"com.lantaservice.intra": os.environ["PROFILE_NAME"]},
               }, f)
           EOF
 
@@ -194,10 +196,16 @@ jobs:
             (cd ios/build && zip -r -y "../${IPA_NAME}" Payload)
             mv "ios/${IPA_NAME}" "./${IPA_NAME}"
           fi
+          IPA_BYTES=$(stat -f%z "./${IPA_NAME}" 2>/dev/null || wc -c < "./${IPA_NAME}" | tr -d ' ')
+          echo "IPA_BYTES=${IPA_BYTES}" >> "$GITHUB_ENV"
+          echo "Built ${IPA_NAME}: ${IPA_BYTES} bytes"
+          echo "### iOS Build Artifact" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: \`${IPA_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Exact size: \`${IPA_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
           ls -lh "./${IPA_NAME}"
 
       - name: Upload .ipa workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.IPA_NAME }}
           path: ${{ env.IPA_NAME }}
@@ -208,8 +216,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
-            gh release upload "v${APP_VERSION}" "./${IPA_NAME}" --clobber
+          set -euo pipefail
+          TARGET_TAG=""
+          if gh release view "${APP_VERSION}" >/dev/null 2>&1; then
+            TARGET_TAG="${APP_VERSION}"
+          elif gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
+            TARGET_TAG="v${APP_VERSION}"
+          fi
+
+          if [ -n "$TARGET_TAG" ]; then
+            gh release upload "$TARGET_TAG" "./${IPA_NAME}" --clobber
+            echo "Uploaded ${IPA_NAME} (${IPA_BYTES} bytes) to release ${TARGET_TAG}."
           else
-            echo "Release v${APP_VERSION} not found; .ipa stays in workflow artifacts."
+            gh release create "${APP_VERSION}" "./${IPA_NAME}" \
+              --draft \
+              --title "IntraService Mobile ${APP_VERSION}" \
+              --notes "Automated iOS build ${APP_VERSION} (${IPA_BYTES} bytes)"
+            echo "Created draft release ${APP_VERSION} with ${IPA_NAME} (${IPA_BYTES} bytes)."
           fi

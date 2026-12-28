@@ -2,7 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { canonicalizeLogin } from './auth.js';
 
-const SYSTEM_LOGIN_RE = /^(focalist|support|helpdesk|noreply|no-reply|system|robot|bot|intraservice|1c|bitrix|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|testsc|testuser|testeng|testadmin|test\d+|podrt|demo|api_observer|api\.o|bradmin|bradminneftm|n8n|n8n_handler|sdnotifications|ls|ls_lantaservice|metro|metrolanta|redirect_lanta|osk|usp|spirt|schet|fin)([._-].*)?$/i;
+const SYSTEM_LOGIN_RE = /^(support|helpdesk|noreply|no-reply|system|robot|bot|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|testsc|testuser|testeng|testadmin|test\d+|demo|.*observer|.*handler|.*notifications)([._-].*)?$/i;
 const TEST_FIO_RE = /^(?:test|тест)(?:[\s._-]*(?:sc|сц|user|eng|инж|акк|аккаунт|\d+))?$/i;
 const HAS_LETTER_RE = /[а-яёa-z]/i;
 
@@ -14,11 +14,42 @@ const MAX_INTRA_RESPONSE_BYTES = 16 * 1024 * 1024;
 const keepAliveHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 8 });
 const keepAliveHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 8 });
 
-export function isTestOrDummyAccount(login, fio = '') {
+export function parseExtraSystemLogins(raw = process.env.EXTRA_SYSTEM_LOGINS) {
+  if (Array.isArray(raw)) {
+    return new Set(raw.map((x) => canonicalizeLogin(x)).filter(Boolean));
+  }
+  return new Set(
+    String(raw || '')
+      .split(/[,;\s]+/)
+      .map((x) => canonicalizeLogin(x))
+      .filter(Boolean)
+  );
+}
+
+function matchesExtraSystemLogin(cleanLogin, extraSet) {
+  if (!cleanLogin || !extraSet || extraSet.size === 0) return false;
+  if (extraSet.has(cleanLogin)) return true;
+  for (const prefix of extraSet) {
+    if (
+      cleanLogin.startsWith(`${prefix}.`) ||
+      cleanLogin.startsWith(`${prefix}_`) ||
+      cleanLogin.startsWith(`${prefix}-`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isTestOrDummyAccount(login, fio = '', { extraSystemLogins = null } = {}) {
   const cleanLogin = canonicalizeLogin(login);
   const cleanFio = String(fio || '').trim();
   if (!cleanLogin || cleanLogin.length < 2) return true;
   if (SYSTEM_LOGIN_RE.test(cleanLogin)) return true;
+  const extraSet = extraSystemLogins instanceof Set
+    ? extraSystemLogins
+    : parseExtraSystemLogins(extraSystemLogins ?? process.env.EXTRA_SYSTEM_LOGINS);
+  if (matchesExtraSystemLogin(cleanLogin, extraSet)) return true;
   if (cleanFio && !HAS_LETTER_RE.test(cleanFio)) return true;
   if (cleanFio && TEST_FIO_RE.test(cleanFio)) return true;
   return false;
@@ -251,20 +282,28 @@ function getHierarchyNames(entityMap, startId) {
 async function fetchPagedCollection(base, path, keys, basicAuth, requestFn, { pageSize = 500, maxPages = 10, timeoutMs = 12000 } = {}) {
   const sep = path.includes('?') ? '&' : '?';
   const firstRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=1`, basicAuth, timeoutMs);
-  if (!firstRes.ok || !firstRes.data) return { ok: false, items: [], total: 0, firstData: null };
+  if (!firstRes.ok || !firstRes.data) return { ok: false, partialFailure: false, firstFailed: true, items: [], total: 0, firstData: null };
   const firstBatch = extractArray(firstRes.data, keys);
   const items = [...firstBatch];
   const totalPages = Math.min(maxPages, getPageCount(firstRes.data));
+  let partialFailure = false;
   if (totalPages > 1) {
     const pages = [];
     for (let page = 2; page <= totalPages; page++) pages.push(page);
     const pageResults = new Map();
     await runPool(pages, 3, async (page) => {
       const pRes = await requestFn(`${base}/${path}${sep}pagesize=${pageSize}&page=${page}`, basicAuth, timeoutMs);
-      if (!pRes.ok || !pRes.data) return;
+      if (!pRes.ok || !pRes.data) {
+        partialFailure = true;
+        return;
+      }
       pageResults.set(page, extractArray(pRes.data, keys));
     });
     for (const page of pages) {
+      if (!pageResults.has(page)) {
+        partialFailure = true;
+        break;
+      }
       const batch = pageResults.get(page);
       if (!batch || batch.length === 0) break;
       items.push(...batch);
@@ -272,7 +311,8 @@ async function fetchPagedCollection(base, path, keys, basicAuth, requestFn, { pa
     }
   }
   return {
-    ok: true,
+    ok: !partialFailure,
+    partialFailure,
     items,
     total: getTotalCount(firstRes.data, items.length),
     firstData: firstRes.data
@@ -319,6 +359,7 @@ export function isLikelyInternalEngineer(
   {
     executorIds = new Set(),
     excludedLogins = new Set(),
+    extraSystemLogins = null,
     companyById = new Map(),
     userGroupById = new Map(),
     departmentById = new Map(),
@@ -343,7 +384,7 @@ export function isLikelyInternalEngineer(
   ).trim();
 
   const login = canonicalizeLogin(rawLogin || email);
-  if (isTestOrDummyAccount(login, fio)) return null;
+  if (isTestOrDummyAccount(login, fio, { extraSystemLogins })) return null;
   if (excludedLogins.has(login)) return null;
 
   // Gather company hierarchy names
@@ -444,10 +485,14 @@ export async function syncIntraServiceDirectory({
   upstreamUrl = 'https://intra.lantaservice.com',
   currentCompanyId = 0,
   excludedLogins = new Set(),
+  extraSystemLogins = null,
   configuredManagers = [],
   requestFn = requestIntraJson
 }) {
   const base = String(upstreamUrl || 'https://intra.lantaservice.com').trim().replace(/\/+$/, '');
+  const extraSystemLoginSet = extraSystemLogins instanceof Set
+    ? extraSystemLogins
+    : parseExtraSystemLogins(extraSystemLogins ?? process.env.EXTRA_SYSTEM_LOGINS);
   const executorIds = new Set();
   const rawUsersByKey = new Map();
   const ticketsByUserId = new Map();
@@ -639,6 +684,7 @@ export async function syncIntraServiceDirectory({
 
   let totalUnfilteredUsers = 0;
   let totalUserPagesAvailable = 1;
+  let userPartialFailure = false;
   if (firstUserRes.ok && firstUserRes.data) {
     registerGroups(extractArray(firstUserRes.data, ['UserGroups', 'userGroups', 'Groups']));
     registerCompanies(extractArray(firstUserRes.data, ['Companies', 'companies']));
@@ -657,14 +703,22 @@ export async function syncIntraServiceDirectory({
       const pageResults = new Map();
       await runPool(pages, 3, async (page) => {
         const pRes = await requestFn(`${userQueryBase}&page=${page}`, basicAuth, 15000);
-        if (!pRes.ok || !pRes.data) return;
+        if (!pRes.ok || !pRes.data) {
+          userPartialFailure = true;
+          if (!lastError) lastError = pRes.error || `USER_PAGE_${page}_FAILED`;
+          return;
+        }
         pageResults.set(page, pRes.data);
       });
       for (const page of pages) {
         const data = pageResults.get(page);
-        if (!data) break;
+        if (!data) {
+          userPartialFailure = true;
+          break;
+        }
         registerGroups(extractArray(data, ['UserGroups', 'userGroups', 'Groups']));
         registerCompanies(extractArray(data, ['Companies', 'companies']));
+        registerDepartments(extractArray(data, ['Departments', 'departments']));
         const batch = extractArray(data, ['Users', 'users', 'Items']);
         if (batch.length === 0) break;
         rawUserCount += batch.length;
@@ -672,8 +726,11 @@ export async function syncIntraServiceDirectory({
         if (batch.length < 500) break;
       }
     }
-  } else if (!lastError) {
-    lastError = firstUserRes.error || 'USER_DIRECTORY_FAILED';
+  } else {
+    userPartialFailure = true;
+    if (!lastError) {
+      lastError = firstUserRes.error || 'USER_DIRECTORY_FAILED';
+    }
   }
 
   // 4. Identify target Groups, Companies, and Departments ("Подрядчики" and all "СЦ ...")
@@ -840,6 +897,7 @@ export async function syncIntraServiceDirectory({
       currentCompanyId,
       executorIds,
       excludedLogins: effectiveExcludedLogins,
+      extraSystemLogins: extraSystemLoginSet,
       companyById,
       userGroupById,
       departmentById,
@@ -856,6 +914,14 @@ export async function syncIntraServiceDirectory({
     }
   }
 
+  const collectionPartialFailure = Boolean(
+    groupsRes.partialFailure ||
+    companiesRes.partialFailure ||
+    departmentsRes.partialFailure
+  );
+  const partialFailure = Boolean(userPartialFailure || collectionPartialFailure);
+  const isComplete = Boolean(firstUserRes.ok && !partialFailure);
+
   const diagnostics = {
     userGroupsTotal: userGroupById.size,
     matchedGroups: matchingGroupEntries.map((g) => g.name).slice(0, 40),
@@ -865,16 +931,20 @@ export async function syncIntraServiceDirectory({
     matchedDepartments: matchingDeptEntries.map((d) => d.name).slice(0, 20),
     groupBindingsCount: userIdToGroupNames.size,
     hasTargetDirectoryStructure,
+    partialFailure,
+    isComplete,
     sampleUserKeys
   };
 
   return {
-    ok: engineersByLogin.size > 0 || !lastError,
+    ok: !partialFailure && (engineersByLogin.size > 0 || !lastError),
+    isComplete,
+    partialFailure,
     engineers: Array.from(engineersByLogin.values()),
     discoveredManagers,
     rawUserCount,
     executorCount: executorIds.size,
     diagnostics,
-    error: engineersByLogin.size > 0 ? '' : lastError
+    error: (!partialFailure && engineersByLogin.size > 0) ? '' : lastError
   };
 }

@@ -224,7 +224,7 @@ class IntraLogicTest {
         assertEquals(0x12, query[0].toInt() and 0xFF)
         assertEquals(0x34, query[1].toInt() and 0xFF)
 
-        // Build synthetic DNS response echoing question and compressed pointer answer 0xC0 0x0C -> 89.208.212.47
+        // Build synthetic DNS response echoing question and compressed pointer answer 0xC0 0x0C -> 203.0.113.47 (RFC 5737)
         val resp = ByteArrayOutputStream()
         resp.write(byteArrayOf(0x12, 0x34, 0x81.toByte(), 0x80.toByte())) // ID + Flags (response, no error)
         resp.write(byteArrayOf(0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00)) // QD=1, AN=1
@@ -233,22 +233,22 @@ class IntraLogicTest {
         resp.write(byteArrayOf(0x00, 0x01, 0x00, 0x01)) // TYPE A, CLASS IN
         resp.write(byteArrayOf(0x00, 0x00, 0x01, 0x2C)) // TTL 300s
         resp.write(byteArrayOf(0x00, 0x04)) // RDLENGTH = 4
-        resp.write(byteArrayOf(89, 208.toByte(), 212.toByte(), 47)) // 89.208.212.47
+        resp.write(byteArrayOf(203.toByte(), 0, 113, 47)) // 203.0.113.47
 
         val packet = resp.toByteArray()
         val parsed = IntraResilientDns.parseDnsARecords(packet, packet.size, expectedTxId = txId)
         assertEquals(1, parsed.size)
-        assertArrayEquals(byteArrayOf(89, 208.toByte(), 212.toByte(), 47), parsed[0])
+        assertArrayEquals(byteArrayOf(203.toByte(), 0, 113, 47), parsed[0])
     }
 
     @Test
     fun dohJsonParserExtractsIpv4Address() {
         val dohSample = """
-            {"Status":0,"Answer":[{"name":"intra.lantaservice.com.","type":1,"TTL":300,"data":"89.208.212.47"}]}
+            {"Status":0,"Answer":[{"name":"intra.lantaservice.com.","type":1,"TTL":300,"data":"203.0.113.47"}]}
         """.trimIndent()
         val parsed = IntraResilientDns.parseDohJsonARecords(dohSample)
         assertEquals(1, parsed.size)
-        assertArrayEquals(byteArrayOf(89, 208.toByte(), 212.toByte(), 47), parsed[0])
+        assertArrayEquals(byteArrayOf(203.toByte(), 0, 113, 47), parsed[0])
     }
 
     @Test
@@ -720,7 +720,7 @@ class IntraLogicTest {
 
     @Test
     fun avrCounterParserExtractsValidCountersAndRejectsDatesPhonesAndActs() {
-        // Explicit Russian label
+        // Explicit Russian label (Pass 2 returns MEDIUM so trained templates take priority)
         val resRu = AvrCounterParser.extractCounterFromLines(
             listOf(
                 "АКТ ВЫПОЛНЕННЫХ РАБОТ № 4512 от 26.11.2026",
@@ -729,9 +729,9 @@ class IntraLogicTest {
             )
         )
         assertEquals("145230", resRu.value)
-        assertEquals(CounterConfidence.HIGH, resRu.confidence)
+        assertEquals(CounterConfidence.MEDIUM, resRu.confidence)
 
-        // Latin-OCR homoglyph reading of Cyrillic label
+        // Latin-OCR homoglyph reading of Cyrillic label (Pass 2 -> MEDIUM)
         val resHomoglyph = AvrCounterParser.extractCounterFromLines(
             listOf(
                 "C4ET4WK KONWW: 84210",
@@ -739,9 +739,9 @@ class IntraLogicTest {
             )
         )
         assertEquals("84210", resHomoglyph.value)
-        assertEquals(CounterConfidence.HIGH, resHomoglyph.confidence)
+        assertEquals(CounterConfidence.MEDIUM, resHomoglyph.confidence)
 
-        // Tabular two-line layout ("Счетчик" header above value)
+        // Tabular two-line layout ("Счетчик" header above value, Pass 2 -> MEDIUM)
         val resNextLine = AvrCounterParser.extractCounterFromLines(
             listOf(
                 "Показания счетчика",
@@ -749,7 +749,7 @@ class IntraLogicTest {
             )
         )
         assertEquals("52400", resNextLine.value)
-        assertEquals(CounterConfidence.HIGH, resNextLine.confidence)
+        assertEquals(CounterConfidence.MEDIUM, resNextLine.confidence)
 
         // Configuration page without counter (Lexmark MX622ade "Повышение чёткости шрифта: 24")
         val resConfigPage = AvrCounterParser.extractCounterFromLines(
@@ -2167,7 +2167,9 @@ class IntraLogicTest {
         assertFalse(IntraResilientDns.isValidPublicIpv4(byteArrayOf(100, 64, 1, 1)))
         assertFalse(IntraResilientDns.isValidPublicIpv4(byteArrayOf(127, 0, 0, 1)))
         assertFalse(IntraResilientDns.isValidPublicIpv4(byteArrayOf(192.toByte(), 168.toByte(), 1, 1)))
-        assertTrue(IntraResilientDns.isValidPublicIpv4(IntraResilientDns.VERIFIED_FALLBACK_IPV4))
+        assertFalse(IntraResilientDns.isValidPublicIpv4(byteArrayOf(203.toByte(), 0, 113, 47)))
+        assertTrue(IntraResilientDns.isValidPublicIpv4(byteArrayOf(77, 88, 8, 8)))
+        assertTrue(IntraResilientDns.isValidPublicIpv4(byteArrayOf(1, 1, 1, 1)))
     }
 
     @Test
@@ -2628,6 +2630,7 @@ class IntraLogicTest {
         )
 
         val state = com.lantaservice.intra.ui.tasks.TaskListUiState(
+            isManager = true,
             buckets = mapOf(
                 com.lantaservice.intra.ui.tasks.TicketTab.IN_WORK to listOf(mkItem(10, "Термопленка", "В работе")),
                 com.lantaservice.intra.ui.tasks.TicketTab.COMPLETED to listOf(mkItem(20, "Картридж", "Починил")),

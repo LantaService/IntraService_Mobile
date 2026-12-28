@@ -1,0 +1,720 @@
+import {
+  PHOTO_DOC_TYPES,
+  resolvePortalBaseUrl,
+  resolveTelemetryKey,
+  savePortalBaseUrl,
+  saveTelemetryKey
+} from './constants.js';
+import { ManagerApiClient } from './manager-portal.js';
+import {
+  TaskSaveValidator,
+  extractExpectedSerialFromTicket,
+  groupThousands
+} from './formatters.js';
+import {
+  acceptPrivacyNotice,
+  applyThemeToDocument,
+  loadThemePrefs,
+  renderPrivacyModalHtml,
+  renderThemeSettingsModalHtml,
+  saveThemePrefs
+} from './privacyAndTheme.js';
+import { StorageService } from './storage.js';
+import { recognizeCounterInCropRect } from './cameraAndScan.js';
+import { svgIcon } from './icons.js';
+
+let lastFocusedBeforeModal = null;
+
+export function closeActiveModalView({
+  state,
+  stopSerialScannerModal,
+  renderModal
+}) {
+  const m = state.modal;
+  if (!m) return;
+  if (m.kind === 'SERIAL_SCANNER') {
+    stopSerialScannerModal();
+    return;
+  }
+  if (m.kind === 'PHOTO_REVIEW' && m.previewUrls) {
+    Object.values(m.previewUrls).forEach((u) => { try { URL.revokeObjectURL(u); } catch {} });
+  }
+  if (m.kind === 'IMAGE_PREVIEW' && m.ownedUrl && m.url) {
+    try { URL.revokeObjectURL(m.url); } catch {}
+  }
+  state.modal = null;
+  renderModal();
+}
+
+export function renderModalView(ctx) {
+  const {
+    state,
+    modalRoot,
+    repo,
+    managerPortal,
+    esc,
+    isIosDevice,
+    getNotifPermState,
+    render,
+    renderModal,
+    closeActiveModal,
+    showToast,
+    performIntermediateTransition,
+    triggerPhotoInput,
+    confirmPhotoReviewModal,
+    openSerialCameraScanner,
+    stopSerialScannerModal,
+    captureFrameAndOcrSerial,
+    updateSerialWithTicketCheck,
+    requestNotificationPermissionSync,
+    processWebNotificationsForTickets,
+    playAlertTone
+  } = ctx;
+
+  const m = state.modal;
+  if (!m) {
+    modalRoot.innerHTML = '';
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function' && lastFocusedBeforeModal.isConnected) {
+      try { lastFocusedBeforeModal.focus(); } catch {}
+    }
+    lastFocusedBeforeModal = null;
+    return;
+  }
+  if (!lastFocusedBeforeModal && typeof document !== 'undefined' && document.activeElement && !modalRoot.contains(document.activeElement)) {
+    lastFocusedBeforeModal = document.activeElement;
+  }
+
+  if (m.kind === 'PRIVACY_POLICY') {
+    modalRoot.innerHTML = renderPrivacyModalHtml(esc);
+    modalRoot.querySelector('#close-privacy-modal').onclick =
+      modalRoot.querySelector('#accept-privacy-modal-btn').onclick = () => {
+        acceptPrivacyNotice();
+        closeActiveModal();
+      };
+    return;
+  }
+
+  if (m.kind === 'THEME_SETTINGS') {
+    modalRoot.innerHTML = renderThemeSettingsModalHtml(esc);
+    modalRoot.querySelector('#close-theme-modal').onclick =
+      modalRoot.querySelector('#close-theme-done-btn').onclick = closeActiveModal;
+    modalRoot.querySelector('#hv-theme-select')?.addEventListener('change', (ev) => {
+      const nextTheme = ev.target.value;
+      const cur = loadThemePrefs();
+      saveThemePrefs({ theme: nextTheme, accent: cur.accent });
+      applyThemeToDocument({ theme: nextTheme, accent: cur.accent });
+    });
+    modalRoot.querySelectorAll('[data-pick-accent]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextAccent = btn.dataset.pickAccent;
+        const cur = loadThemePrefs();
+        saveThemePrefs({ theme: cur.theme, accent: nextAccent });
+        applyThemeToDocument({ theme: cur.theme, accent: nextAccent });
+        renderModal();
+      });
+    });
+    return;
+  }
+
+  if (m.kind === 'LOGOUT_CONFIRM') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Выйти из аккаунта?</strong>
+            <button type="button" id="close-logout-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:14px;color:var(--text-secondary);">Текущая сессия будет завершена.</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline-neutral" id="cancel-logout-btn">Отмена</button>
+            <button type="button" class="btn btn-amber" id="confirm-logout-btn">Выйти</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-logout-modal').onclick =
+      modalRoot.querySelector('#cancel-logout-btn').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#confirm-logout-btn').onclick = () => {
+      state.modal = null;
+      renderModal();
+      managerPortal.destroy();
+      repo.logoutImmediate();
+      state.passwordInput = '';
+      state.screen = 'LOGIN';
+      render();
+    };
+    return;
+  }
+
+  if (m.kind === 'VPS_CONFIG') {
+    const curUrl = resolvePortalBaseUrl();
+    const curKey = resolveTelemetryKey();
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Сервер Отдела менеджера (VPS)</strong>
+            <button type="button" id="close-vps-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);">
+            Укажите адрес вашего сервера (по умолчанию <code>https://intraservice-mobile.lantaservice.ru</code>) для Отдела менеджера, карты GPS и скрытых логов.
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Адрес сервера (URL)</label>
+            <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://intraservice-mobile.lantaservice.ru" value="${esc(curUrl)}">
+            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Ключ телеметрии X-Telemetry-Key (необязательно)</label>
+            <input id="vps-key-input" type="text" class="mgr-input" placeholder="Оставьте пустым, если не задан" value="${esc(curKey)}">
+          </div>
+          <div id="vps-status-msg" style="font-size:12px;color:var(--text-secondary);"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline-neutral" id="clear-vps-btn">Сбросить</button>
+            <button type="button" class="btn btn-primary" id="save-vps-btn">Проверить и сохранить</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-vps-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#clear-vps-btn').onclick = () => {
+      savePortalBaseUrl('');
+      saveTelemetryKey('');
+      state.modal = null;
+      renderModal();
+      render();
+      showToast('Адрес сервера VPS сброшен');
+    };
+    modalRoot.querySelector('#save-vps-btn').onclick = async () => {
+      const urlVal = modalRoot.querySelector('#vps-url-input').value.trim();
+      const keyVal = modalRoot.querySelector('#vps-key-input').value.trim();
+      const statusEl = modalRoot.querySelector('#vps-status-msg');
+      if (!urlVal) {
+        savePortalBaseUrl('');
+        saveTelemetryKey('');
+        state.modal = null;
+        renderModal();
+        render();
+        return;
+      }
+      statusEl.textContent = 'Проверка подключения к серверу...';
+      statusEl.style.color = 'var(--text-secondary)';
+      try {
+        await ManagerApiClient.checkConfig(urlVal);
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        state.modal = null;
+        renderModal();
+        render();
+        showToast('Сервер VPS подключён и сохранён', 'success');
+      } catch (err) {
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        statusEl.textContent = `Адрес сохранён, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
+        statusEl.style.color = 'var(--amber)';
+        render();
+      }
+    };
+    return;
+  }
+
+  if (m.kind === 'TRANSITION_CONFIRM') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Сменить этап заявки?</strong>
+            <button type="button" id="close-tr-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:14px;color:var(--text-secondary);">
+            Перевести заявку в статус <strong>«${esc(m.statusName)}»</strong>, чтобы затем открыть статус «Починил»?
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline-neutral" id="cancel-tr-btn">Отмена</button>
+            <button type="button" class="btn btn-primary" id="confirm-tr-btn">Перевести</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-tr-modal').onclick =
+      modalRoot.querySelector('#cancel-tr-btn').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#confirm-tr-btn').onclick = () => {
+      const { statusId, statusName } = m;
+      state.modal = null;
+      renderModal();
+      performIntermediateTransition(statusId, statusName);
+    };
+    return;
+  }
+
+  if (m.kind === 'CHOOSE_DOC_BEFORE_CAPTURE') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Тип документа</strong>
+            <button type="button" id="close-choose-doc-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);">Выберите категорию перед съёмкой или выбором фото:</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${Object.values(PHOTO_DOC_TYPES).map((meta) => `
+              <button type="button" class="btn btn-outline-neutral" style="justify-content:space-between;" data-pick-doc-before="${meta.key}">
+                <span><strong>${esc(meta.shortTitle)}</strong> - ${esc(meta.fullTitle)}</span>
+                ${meta.isRequired ? '<span class="pill pill-amber">Обяз.</span>' : ''}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-choose-doc-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelectorAll('[data-pick-doc-before]').forEach((b) => {
+      b.onclick = () => {
+        const docKey = b.dataset.pickDocBefore;
+        const preferCamera = m.preferCamera;
+        state.modal = null;
+        renderModal();
+        triggerPhotoInput({ preferCamera, preselectedType: docKey });
+      };
+    });
+    return;
+  }
+
+  if (m.kind === 'PHOTO_REVIEW') {
+    const imgUrl = m.previewUrls[m.selectedVariant];
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Проверка скана и выбор формата</strong>
+            <button type="button" id="modal-cancel-photo" style="padding:4px;">${svgIcon('close', 20)}</button>
+          </div>
+          <img src="${esc(imgUrl)}" alt="Предпросмотр" style="width:100%;max-height:38dvh;object-fit:contain;border-radius:12px;background:#0F172A;">
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+            <button type="button" class="btn btn-sm ${m.selectedVariant === 'SCAN_BW' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="SCAN_BW">Ч/Б Скан</button>
+            <button type="button" class="btn btn-sm ${m.selectedVariant === 'COLOR' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="COLOR">Цвет</button>
+            <button type="button" class="btn btn-sm ${m.selectedVariant === 'ORIGINAL' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="ORIGINAL">Оригинал</button>
+          </div>
+          <div style="font-size:13px;font-weight:700;margin-top:4px;">Тип документа:</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${Object.values(PHOTO_DOC_TYPES).map((meta) => `
+              <button type="button" class="btn btn-sm ${m.selectedDocType === meta.key ? 'btn-emerald' : 'btn-outline-neutral'}"
+                style="justify-content:space-between;" data-choose-doctype="${meta.key}">
+                <span>${esc(meta.shortTitle)} - ${esc(meta.fullTitle)}</span>
+                <span>${m.selectedDocType === meta.key ? svgIcon('checkCircle', 16) : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+          <button type="button" class="btn btn-primary btn-full" id="modal-confirm-photo" ${!m.selectedDocType ? 'disabled' : ''}>
+            Прикрепить документ
+          </button>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#modal-cancel-photo').onclick = () => {
+      Object.values(m.previewUrls).forEach((u) => URL.revokeObjectURL(u));
+      state.modal = null;
+      renderModal();
+    };
+    modalRoot.querySelectorAll('[data-variant]').forEach((b) => {
+      b.onclick = () => { m.selectedVariant = b.dataset.variant; renderModal(); };
+    });
+    modalRoot.querySelectorAll('[data-choose-doctype]').forEach((b) => {
+      b.onclick = () => { m.selectedDocType = b.dataset.chooseDoctype; renderModal(); };
+    });
+    modalRoot.querySelector('#modal-confirm-photo').onclick = confirmPhotoReviewModal;
+    return;
+  }
+
+  if (m.kind === 'COUNTER_MANUAL') {
+    const isColor = Boolean(m.isColor);
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">${isColor ? 'Цветной счётчик копий' : 'Счётчик копий (АВР)'}</strong>
+            <button type="button" id="close-counter-modal">${svgIcon('close', 20)}</button>
+          </div>
+          ${m.hint ? `<div class="banner banner-warn">${esc(m.hint)}</div>` : ''}
+          <div class="input-box">
+            <input id="manual-counter-input" type="text" inputmode="numeric" placeholder="${isColor ? 'Например: 42150' : 'Например: 2320'}" value="${esc(m.value)}">
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline-neutral" id="cancel-counter-btn">Отмена</button>
+            <button type="button" class="btn btn-primary" id="save-counter-btn">Сохранить</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const inputEl = modalRoot.querySelector('#manual-counter-input');
+    inputEl.focus();
+    modalRoot.querySelector('#close-counter-modal').onclick =
+      modalRoot.querySelector('#cancel-counter-btn').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#save-counter-btn').onclick = () => {
+      const clean = TaskSaveValidator.normalizeCounterDigits(inputEl.value);
+      if (isColor) {
+        state.colorCounterEditedByUser = true;
+        state.colorCounterValue = clean;
+        if (clean) state.showColorCounter = true;
+      } else {
+        state.counterEditedByUser = true;
+        state.counterValue = clean;
+        state.counterSourceLabel = clean ? 'MANUAL' : '';
+      }
+      state.modal = null;
+      renderModal();
+      render();
+    };
+    return;
+  }
+
+  if (m.kind === 'COUNTER_CROP') {
+    const r = m.rect;
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Область счётчика на АВР</strong>
+            <button type="button" id="close-crop-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);">Проведите пальцем по фото АВР, чтобы выделить рамкой поле со счётчиком копий.</div>
+          <div class="crop-stage" id="crop-stage">
+            <div class="crop-stage-inner" id="crop-stage-inner">
+              <img src="${esc(m.photoUrl)}" alt="АВР">
+              <div class="crop-rect" style="left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%;"></div>
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-primary);cursor:pointer;">
+            <input type="checkbox" id="remember-crop-tpl-chk" ${m.rememberTemplate ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--brand-primary);">
+            Запомнить шаблон АВР для следующих заявок
+          </label>
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline-neutral" id="cancel-crop-btn">Отмена</button>
+            <button type="button" class="btn btn-primary" id="apply-crop-btn" ${m.recognizing ? 'disabled' : ''}>
+              ${m.recognizing ? 'Распознавание...' : 'Распознать цифры'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#remember-crop-tpl-chk')?.addEventListener('change', (e) => {
+      m.rememberTemplate = e.target.checked;
+    });
+    const stageInner = modalRoot.querySelector('#crop-stage-inner');
+    const rectEl = stageInner.querySelector('.crop-rect');
+    let dragStart = null;
+    const toNorm = (clientX, clientY) => {
+      const box = stageInner.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (clientX - box.left) / Math.max(1, box.width))),
+        y: Math.max(0, Math.min(1, (clientY - box.top) / Math.max(1, box.height)))
+      };
+    };
+    stageInner.onpointerdown = (ev) => {
+      dragStart = toNorm(ev.clientX, ev.clientY);
+      try { stageInner.setPointerCapture(ev.pointerId); } catch {}
+    };
+    stageInner.onpointermove = (ev) => {
+      if (!dragStart) return;
+      const cur = toNorm(ev.clientX, ev.clientY);
+      const x = Math.min(dragStart.x, cur.x);
+      const y = Math.min(dragStart.y, cur.y);
+      const w = Math.max(0.06, Math.abs(cur.x - dragStart.x));
+      const h = Math.max(0.04, Math.abs(cur.y - dragStart.y));
+      m.rect = { x, y, w: Math.min(1 - x, w), h: Math.min(1 - y, h) };
+      rectEl.style.left = `${m.rect.x * 100}%`;
+      rectEl.style.top = `${m.rect.y * 100}%`;
+      rectEl.style.width = `${m.rect.w * 100}%`;
+      rectEl.style.height = `${m.rect.h * 100}%`;
+    };
+    const onUp = () => { dragStart = null; };
+    stageInner.onpointerup = onUp;
+    stageInner.onpointercancel = onUp;
+
+    modalRoot.querySelector('#close-crop-modal').onclick =
+      modalRoot.querySelector('#cancel-crop-btn').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#apply-crop-btn').onclick = async () => {
+      if (m.rememberTemplate) {
+        StorageService.saveAvrCropRoiTemplate(m.rect);
+      }
+      m.recognizing = true;
+      renderModal();
+      const recognized = await recognizeCounterInCropRect(m.photoBlob, m.rect);
+      m.recognizing = false;
+      if (recognized) {
+        state.counterEditedByUser = true;
+        state.counterValue = TaskSaveValidator.normalizeCounterDigits(recognized);
+        state.counterSourceLabel = 'CROP';
+        state.ocrAttemptedNoCounter = false;
+        state.lastManualCrop = { rect: { ...m.rect }, docType: m.docType || 'AVR' };
+        state.modal = null;
+        renderModal();
+        render();
+        showToast(`Распознано: ${groupThousands(state.counterValue)}`, 'success');
+      } else {
+        renderModal();
+        showToast('Цифры в области не распознаны - уточните рамку или введите вручную', 'error');
+      }
+    };
+    return;
+  }
+
+  if (m.kind === 'SERIAL_MANUAL') {
+    const expectedFromTicket = extractExpectedSerialFromTicket(state.detail?.name || '', state.detail?.description || '');
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Серийный номер (S/N)</strong>
+            <button type="button" id="close-sn-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);">Буквы O автоматически заменяются на цифру 0.</div>
+          <div class="input-box">
+            <input id="manual-sn-input" type="text" autocapitalize="characters" placeholder="Например: CNG9D4V0G3" value="${esc(m.value)}">
+          </div>
+          ${expectedFromTicket ? `
+            <button type="button" class="btn btn-soft btn-sm btn-full" id="fill-sn-from-ticket-btn">
+              Подставить из заявки: ${esc(expectedFromTicket)}
+            </button>
+          ` : ''}
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            ${m.value ? `<button type="button" class="btn btn-soft-danger btn-sm" id="clear-sn-btn">Очистить</button>` : ''}
+            <button type="button" class="btn btn-soft btn-sm" id="open-sn-scanner-from-manual">${svgIcon('qrScanner', 16)} Сканер</button>
+            <button type="button" class="btn btn-primary btn-sm" id="save-sn-btn">Применить</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const inputEl = modalRoot.querySelector('#manual-sn-input');
+    inputEl.focus();
+    modalRoot.querySelector('#close-sn-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#fill-sn-from-ticket-btn')?.addEventListener('click', () => {
+      inputEl.value = expectedFromTicket;
+    });
+    modalRoot.querySelector('#clear-sn-btn')?.addEventListener('click', () => {
+      state.serialEditedByUser = true;
+      updateSerialWithTicketCheck('', '');
+      state.modal = null;
+      renderModal();
+      render();
+    });
+    modalRoot.querySelector('#open-sn-scanner-from-manual').onclick = openSerialCameraScanner;
+    modalRoot.querySelector('#save-sn-btn').onclick = () => {
+      state.serialEditedByUser = true;
+      updateSerialWithTicketCheck(inputEl.value, 'MANUAL');
+      state.modal = null;
+      renderModal();
+      render();
+    };
+    return;
+  }
+
+  if (m.kind === 'SERIAL_SCANNER') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Сканировать серийный номер</strong>
+            <button type="button" id="close-scan-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <div class="camera-video-wrap">
+            <video id="serial-scan-video" playsinline muted></video>
+            <div class="scanner-reticle"></div>
+          </div>
+          <div class="banner banner-sky">${esc(m.statusText)}</div>
+          ${m.foundSerial ? `
+            <div class="banner banner-emerald">
+              <strong>Найден S/N: ${esc(m.foundSerial)}</strong>
+            </div>
+          ` : ''}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline-neutral btn-sm" id="scan-ocr-frame-btn" ${m.ocrBusy ? 'disabled' : ''}>
+              ${m.ocrBusy ? 'Распознавание...' : 'Считать текст S/N с кадра'}
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="use-found-sn-btn" ${!m.foundSerial ? 'disabled' : ''}>
+              Использовать S/N
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    const videoEl = modalRoot.querySelector('#serial-scan-video');
+    if (m.stream && videoEl && videoEl.srcObject !== m.stream) {
+      videoEl.srcObject = m.stream;
+      videoEl.play().catch(() => {});
+    }
+    modalRoot.querySelector('#close-scan-modal').onclick = stopSerialScannerModal;
+    modalRoot.querySelector('#scan-ocr-frame-btn').onclick = captureFrameAndOcrSerial;
+    modalRoot.querySelector('#use-found-sn-btn').onclick = () => {
+      if (m.foundSerial) {
+        state.serialEditedByUser = true;
+        updateSerialWithTicketCheck(m.foundSerial, 'SCANNER');
+      }
+      stopSerialScannerModal();
+      render();
+    };
+    return;
+  }
+
+  if (m.kind === 'WAREHOUSE_PICKER') {
+    const renderWhItems = (searchText) => {
+      const q = String(searchText || '').trim().toLowerCase();
+      const filtered = !q ? m.options : m.options.filter((o) => o.name.toLowerCase().includes(q));
+      if (filtered.length === 0) {
+        return '<div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px;">Совпадений не найдено</div>';
+      }
+      return filtered.map((opt) => {
+        const sel = state.selectedWarehouseOption?.id === opt.id;
+        return `
+          <button type="button" class="warehouse-opt-btn ${sel ? 'selected' : ''}" data-pick-wh="${opt.id}">
+            <span style="flex:1;text-align:left;">${esc(opt.name)}</span>
+            ${sel ? svgIcon('checkCircle', 18) : ''}
+          </button>
+        `;
+      }).join('');
+    };
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">${esc(m.title)}</strong>
+            <button type="button" id="close-wh-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <div class="input-box">
+            <span class="input-ico">${svgIcon('search', 18)}</span>
+            <input id="wh-search-input" type="text" placeholder="Поиск склада..." value="${esc(m.search || '')}">
+          </div>
+          <div class="warehouse-picker-list">${renderWhItems(m.search)}</div>
+        </div>
+      </div>
+    `;
+    const searchEl = modalRoot.querySelector('#wh-search-input');
+    const listEl = modalRoot.querySelector('.warehouse-picker-list');
+    searchEl.focus();
+    searchEl.addEventListener('input', (e) => {
+      m.search = e.target.value;
+      if (listEl) listEl.innerHTML = renderWhItems(m.search);
+    });
+    modalRoot.querySelector('#close-wh-modal').onclick = () => { state.modal = null; renderModal(); };
+    listEl?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-pick-wh]');
+      if (!btn) return;
+      const pickedId = Number(btn.dataset.pickWh);
+      const opt = m.options.find((o) => o.id === pickedId);
+      if (opt) {
+        state.selectedWarehouseOption = opt;
+        state.warehouseAutoSelected = false;
+        state.warehouseManualOverride = true;
+      }
+      state.modal = null;
+      renderModal();
+      render();
+    });
+    return;
+  }
+
+  if (m.kind === 'NOTIF_FIRST_PROMPT') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <strong style="font-size:18px;">Уведомления о заявках и сроках</strong>
+          <p style="font-size:14px;color:var(--text-secondary);line-height:1.45;">
+            Разрешите системные уведомления, чтобы сразу получать сигнал о новых заявках и предупреждение за 1 час до истечения срока.
+          </p>
+          <div style="display:flex;gap:10px;">
+            <button type="button" class="btn btn-outline" style="flex:1;" id="notif-prompt-later">Позже</button>
+            <button type="button" class="btn btn-primary" style="flex:1.4;" id="notif-prompt-allow">Включить уведомления</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#notif-prompt-later').onclick = () => {
+      try { localStorage.setItem('intra_pwa_notif_prompt_seen', '1'); } catch {}
+      state.modal = null;
+      renderModal();
+    };
+    const allowBtn = modalRoot.querySelector('#notif-prompt-allow');
+    allowBtn.onclick = () => {
+      allowBtn.disabled = true;
+      allowBtn.textContent = 'Запрос...';
+      requestNotificationPermissionSync(true);
+    };
+    return;
+  }
+
+  if (m.kind === 'NOTIF_RESET_HELP') {
+    const ios = isIosDevice();
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:17px;">Сброс блокировки уведомлений</strong>
+            <button type="button" id="close-notif-help">${svgIcon('close', 20)}</button>
+          </div>
+          <p style="font-size:13px;color:var(--text-secondary);line-height:1.45;">
+            Браузер ранее запретил уведомления для этого сайта - политикой браузеров сайт не может сам сбросить запрет. Сделайте 2 шага:
+          </p>
+          <div style="background:var(--bg-ice);border:1px solid var(--subtle-border);border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;color:var(--text-primary);">
+            ${ios ? `
+              1. Откройте на iPhone <strong>Настройки -> Уведомления -> IntraService</strong> и включите <strong>Допуск уведомлений</strong>.<br>
+              2. Если открыто в Safari (не на экране «Домой»), сначала добавьте сайт: <strong>Поделиться -> На экран «Домой»</strong>.
+            ` : `
+              1. Нажмите на иконку настроек сайта/замка слева от адреса <strong>${esc(window.location.host || 'intraservice-mobile.lantaservice.ru')}</strong>.<br>
+              2. Переключите пункт <strong>«Уведомления»</strong> в положение <strong>«Разрешить»</strong> (или нажмите «Сбросить разрешения»).
+            `}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button type="button" class="btn btn-primary" id="notif-help-recheck">Проверить снова</button>
+            <button type="button" class="btn btn-outline" id="notif-help-inapp">Включить звуковые оповещения в окне</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-notif-help').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#notif-help-recheck').onclick = () => {
+      const cur = getNotifPermState();
+      state.notificationPermission = cur;
+      if (cur === 'granted') {
+        state.modal = null;
+        renderModal();
+        showToast('Уведомления разрешены и включены', 'success');
+        if (repo.session) {
+          processWebNotificationsForTickets(repo.session.userId, state.buckets.IN_WORK).catch(() => {});
+        }
+        render();
+      } else if (cur === 'default') {
+        state.modal = null;
+        renderModal();
+        requestNotificationPermissionSync(true);
+      } else {
+        showToast('В настройках браузера всё ещё стоит запрет на уведомления', 'error');
+      }
+    };
+    modalRoot.querySelector('#notif-help-inapp').onclick = () => {
+      state.inAppAlertsEnabled = true;
+      try { localStorage.setItem('intra_pwa_inapp_alerts', '1'); } catch {}
+      playAlertTone();
+      state.modal = null;
+      renderModal();
+      showToast('Звуковые и экранные оповещения о новых заявках и сроках включены', 'success');
+      render();
+    };
+    return;
+  }
+
+  if (m.kind === 'IMAGE_PREVIEW') {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="preview-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:15px;">${esc(m.title)}</strong>
+            <button type="button" id="close-preview-modal">${svgIcon('close', 20)}</button>
+          </div>
+          <img src="${esc(m.url)}" alt="${esc(m.title)}" style="width:100%;max-height:70dvh;object-fit:contain;border-radius:10px;background:#0F172A;">
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-preview-modal').onclick = () => {
+      if (m.ownedUrl) URL.revokeObjectURL(m.url);
+      state.modal = null;
+      renderModal();
+    };
+  }
+}

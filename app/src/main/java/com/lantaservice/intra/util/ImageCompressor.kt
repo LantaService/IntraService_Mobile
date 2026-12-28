@@ -62,12 +62,12 @@ object ImageCompressor {
             null
         }
         val enhanceInput = scanResult?.flattenedBitmap ?: preparedBitmap
+        if (enhanceInput !== preparedBitmap) {
+            preparedBitmap.recycle()
+        }
         val result = PhotoEnhancerEngine.enhance(enhanceInput, enhanceMode)
         if (result.bitmap !== enhanceInput) {
             enhanceInput.recycle()
-        }
-        if (enhanceInput !== preparedBitmap) {
-            preparedBitmap.recycle()
         }
 
         val uploadsDir = File(context.cacheDir, "uploads").apply { mkdirs() }
@@ -75,10 +75,13 @@ object ImageCompressor {
         val nameWithoutExt = "${documentType.filePrefix}_task${taskId}_${stamp}_$index"
         val outFile = File(uploadsDir, "$nameWithoutExt.jpg")
 
-        FileOutputStream(outFile).use { out ->
-            result.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+        try {
+            FileOutputStream(outFile).use { out ->
+                result.bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            }
+        } finally {
+            result.bitmap.recycle()
         }
-        result.bitmap.recycle()
 
         PendingPhoto(
             id = UUID.randomUUID().toString(),
@@ -105,9 +108,6 @@ object ImageCompressor {
     ): CameraReviewPair = withContext(Dispatchers.IO) {
         val uri = Uri.fromFile(rawFile)
         val oriented = decodeAndOrientUri(context, uri)
-        val scanResult = DocumentScannerEngine.scanAndFlatten(context, oriented)
-        val flattenedInput = scanResult.flattenedBitmap
-
         val uploadsDir = File(context.cacheDir, "uploads").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val origName = "orig_${documentType.filePrefix}_task${taskId}_${stamp}_$index"
@@ -118,9 +118,13 @@ object ImageCompressor {
         val bwFile = File(uploadsDir, "$bwName.jpg")
         val createdEpochMs = System.currentTimeMillis()
 
+        // Compress original BEFORE flatten/enhance so peak bitmap memory stays minimal,
+        // and recycle oriented immediately after flattening if flattened is a distinct bitmap.
+        var flattenedInput: Bitmap? = null
         val naturalResultPair: EnhancedPhotoResult
         val enhancedResultPair: EnhancedPhotoResult
         val scanBwResultPair: EnhancedPhotoResult
+        val scanResult: ScannedDocumentResult
         try {
             naturalResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(oriented, EnhanceMode.NATURAL)
@@ -135,6 +139,13 @@ object ImageCompressor {
                 }
                 res
             }
+
+            scanResult = DocumentScannerEngine.scanAndFlatten(context, oriented)
+            flattenedInput = scanResult.flattenedBitmap
+            if (flattenedInput !== oriented && !oriented.isRecycled) {
+                oriented.recycle()
+            }
+
             enhancedResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(flattenedInput, EnhanceMode.TEXT_CLARITY)
                 try {
@@ -148,6 +159,7 @@ object ImageCompressor {
                 }
                 res
             }
+
             scanBwResultPair = withContext(Dispatchers.Default) {
                 val res = PhotoEnhancerEngine.enhance(flattenedInput, EnhanceMode.DOCUMENT_SCAN_BW)
                 try {
@@ -162,10 +174,12 @@ object ImageCompressor {
                 res
             }
         } finally {
-            if (flattenedInput !== oriented) {
+            if (flattenedInput != null && flattenedInput !== oriented && !flattenedInput.isRecycled) {
                 flattenedInput.recycle()
             }
-            oriented.recycle()
+            if (!oriented.isRecycled) {
+                oriented.recycle()
+            }
             runCatching { rawFile.delete() }
         }
 
@@ -277,9 +291,9 @@ object ImageCompressor {
             BitmapFactory.decodeStream(input, null, decodeOpts)
         } ?: error("Не удалось прочитать изображение")
 
-        val rotationDegrees = readExifRotation(context, sourceUri)
-        val rotated = if (rotationDegrees != 0f) {
-            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+        val orientation = readExifOrientation(context, sourceUri)
+        val matrix = Matrix()
+        val rotated = if (applyExifOrientationMatrix(orientation, matrix)) {
             Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
                 if (it !== decoded) decoded.recycle()
             }
@@ -289,18 +303,58 @@ object ImageCompressor {
         return scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
     }
 
-    private fun readExifRotation(context: Context, uri: Uri): Float {
+    private fun readExifOrientation(context: Context, uri: Uri): Int {
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val exif = ExifInterface(stream)
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    }
+
+    fun applyExifOrientationMatrix(orientation: Int, matrix: Matrix): Boolean {
+        return when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> {
+                matrix.postRotate(90f)
+                true
+            }
+            ExifInterface.ORIENTATION_ROTATE_180 -> {
+                matrix.postRotate(180f)
+                true
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> {
+                matrix.postRotate(270f)
+                true
+            }
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> {
+                matrix.postScale(-1f, 1f)
+                true
+            }
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.postScale(1f, -1f)
+                true
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+                true
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun isSwappedExifOrientation(orientation: Int): Boolean {
+        return orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
     }
 
     internal fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {

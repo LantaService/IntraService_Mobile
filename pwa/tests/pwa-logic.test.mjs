@@ -32,6 +32,7 @@ import {
   isAllowedListStatusName,
   isDirectRepairedEligibleStatus,
   isSafeIntermediateHopStatus,
+  isOverdueDate,
   isPartRowBlank,
   isPartRowComplete,
   isPartRowIncomplete,
@@ -60,19 +61,35 @@ import {
   extractEnhancedOcrFields,
   extractSerialFromLines,
   isNonSerialLabelCode,
+  normalizeOcrBoxes,
   normalizePrinterSerial,
   resolvePriorityOcrFields
 } from '../js/ocrParsers.js';
 import { IntraRepository } from '../js/api.js';
 import {
+  APP_BUILD,
+  APP_VERSION,
+  bootstrapPortalUrlFromQuery,
+  isTrustedPortalUrl,
+  normalizePortalBaseUrl,
   resolveIntraBaseUrl,
-  resolveTelemetryBaseUrl
+  resolvePortalBaseUrl,
+  resolveTelemetryBaseUrl,
+  resolveTelemetryKey
 } from '../js/constants.js';
+import { StorageService, hasUserId, scrubLegacySecrets } from '../js/storage.js';
+import { normalizePrinterModel, detectPrinterBrand } from '../js/printerCatalog.js';
+import { detectGeoTeleportation, selectSafeOverpassAddress } from '../js/geo.js';
+import { extractFallbackCropCounter } from '../js/cameraAndScan.js';
 import {
   TelemetryClient,
   formatDateTimeDdMmYyyyHhMm,
   sanitizeTelemetryDetails
 } from '../js/telemetry.js';
+
+const __testsDir = path.dirname(fileURLToPath(import.meta.url));
+const pwaDir = path.resolve(__testsDir, '..');
+const repoRoot = path.resolve(pwaDir, '..');
 
 test('UTF-8 Basic Auth encodes Cyrillic passwords safely', () => {
   const hdr = encodeBasicAuth('инженер', 'Пароль123');
@@ -261,10 +278,10 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const pwaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
-  assert.ok(indexHtml.includes('content="light only"'));
-  assert.ok(indexHtml.includes('?v=2.14.0'));
+  assert.ok(indexHtml.includes('content="light dark"'));
+  assert.ok(indexHtml.includes('?v=2.15.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.14.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.15.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1017,11 +1034,11 @@ test('all PWA JS modules and service worker pass node --check syntax validation'
 });
 
 test('2.12.4 mobile layout uses full FIO, single-line pills, full-bleed map.html and ProGuard JS bridge', () => {
-  const css = fs.readFileSync(path.resolve(process.cwd(), 'pwa/css/app.css'), 'utf8');
-  const mapHtml = fs.readFileSync(path.resolve(process.cwd(), 'app/src/main/assets/manager_map/map.html'), 'utf8');
-  const proguard = fs.readFileSync(path.resolve(process.cwd(), 'app/proguard-rules.pro'), 'utf8');
+  const css = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+  const mapHtml = fs.readFileSync(path.join(repoRoot, 'app', 'src', 'main', 'assets', 'manager_map', 'map.html'), 'utf8');
+  const proguard = fs.readFileSync(path.join(repoRoot, 'app', 'proguard-rules.pro'), 'utf8');
   assert.ok(css.includes('.mgr-header-fio'));
-  assert.ok(css.includes('.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 46px; min-height: 0; overflow: hidden; }'));
+  assert.ok(css.includes('.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 0px; height: 0; min-height: 0; overflow: hidden; }'));
   assert.ok(mapHtml.includes('position: fixed;'));
   assert.ok(mapHtml.includes('ResizeObserver'));
   assert.ok(mapHtml.includes('tileerror'));
@@ -1037,7 +1054,7 @@ test('2.12.4 engineer mode shows 3 icon filters with thousands-spaced counts and
   assert.equal(formatCountSpaced(1234), '1\u00A0234');
   assert.equal(formatCountSpaced(12345), '12\u00A0345');
   assert.equal(formatCountSpaced(99999), '99\u00A0999');
-  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
+  const mpJs = fs.readFileSync(path.join(pwaDir, 'js', 'manager-portal.js'), 'utf8');
   assert.ok(!mpJs.includes('<div class="header-title">Отдел менеджера</div>'));
   assert.ok(mpJs.includes('setSession(session)'));
 });
@@ -1077,14 +1094,14 @@ test('2.13.0 SPV (Сервис печати восстановлен) target mat
   assert.equal(spvWithAvr.isReadyToSave, true);
 
   // Manager portal MINE scope never falls back to all engineers when empty
-  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
+  const mpJs = fs.readFileSync(path.join(pwaDir, 'js', 'manager-portal.js'), 'utf8');
   assert.ok(!mpJs.includes('!this.managerPrefs?.filterConfigured && selSet.size === 0'));
 });
 
 test('2.13.1 strict MINE(0) GPS history scoping, full mobile FIO header, and compact phone filters', () => {
-  const mpJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/manager-portal.js'), 'utf8');
-  const appJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/app.js'), 'utf8');
-  const appCss = fs.readFileSync(path.resolve(process.cwd(), 'pwa/css/app.css'), 'utf8');
+  const mpJs = fs.readFileSync(path.join(pwaDir, 'js', 'manager-portal.js'), 'utf8');
+  const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
 
   // Strict MINE scope enforcement in GPS History (both request & visibility helpers)
   assert.ok(mpJs.includes('getVisibleGeoHistory()'));
@@ -1093,7 +1110,7 @@ test('2.13.1 strict MINE(0) GPS history scoping, full mobile FIO header, and com
   assert.ok(mpJs.includes('В списке «Мои» пока нет инженеров'));
 
   // Mobile header stacks GPS above Manager button and prevents FIO truncation
-  assert.ok(appJs.includes('header-mode-stack'));
+  assert.ok(viewsJs.includes('header-mode-stack'));
   assert.ok(appCss.includes('.header-mode-stack.has-mgr-btn'));
   assert.ok(appCss.includes('white-space: normal;'));
   assert.ok(appCss.includes('max-width: 268px;'));
@@ -1105,11 +1122,11 @@ test('2.13.2 managers see all 6 tabs while engineers see 3, and Перенос �
   assert.deepEqual(visibleTabsForUser(true).map((t) => t.key), [
     'IN_WORK', 'COMPLETED', 'REQUIRES_DOCUMENT', 'OBSERVER', 'CLOSED', 'REJECTED'
   ]);
-  const appJs = fs.readFileSync(path.resolve(process.cwd(), 'pwa/js/app.js'), 'utf8');
-  const infoIdx = appJs.indexOf('Телефон контактного лица');
-  const spvIdx = appJs.indexOf('id="spv-postpone-cb"');
-  const docsIdx = appJs.indexOf('<!-- 2. AttachmentsCard');
-  const stickyIdx = appJs.indexOf('class="sticky-save-bar"');
+  const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
+  const infoIdx = viewsJs.indexOf('Телефон контактного лица');
+  const spvIdx = viewsJs.indexOf('id="spv-postpone-cb"');
+  const docsIdx = viewsJs.indexOf('<!-- 2. AttachmentsCard');
+  const stickyIdx = viewsJs.indexOf('class="sticky-save-bar"');
   assert.ok(infoIdx > 0 && spvIdx > infoIdx && docsIdx > spvIdx && stickyIdx > docsIdx,
     'spv-postpone-cb must sit between Ticket Info and AttachmentsCard, NOT inside sticky-save-bar');
 });
@@ -1254,6 +1271,8 @@ test('2.14.0 SW reload precache, non-navigation error fallback, and zero geoSnap
   const pwaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+  const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
+  const modalsJs = fs.readFileSync(path.join(pwaDir, 'js', 'modals.js'), 'utf8');
 
   assert.ok(swJs.includes("new Request(u, { cache: 'reload' })"));
   assert.ok(swJs.includes("if (!self.registration.active)"));
@@ -1262,6 +1281,8 @@ test('2.14.0 SW reload precache, non-navigation error fallback, and zero geoSnap
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
   assert.equal(/geoSnapshot\??\.addressText\b/.test(appJs), false);
+  assert.equal(/geoSnapshot\??\.addressText\b/.test(viewsJs), false);
+  assert.equal(/geoSnapshot\??\.addressText\b/.test(modalsJs), false);
 });
 
 test('2.14.0 syncTicketsSnapshot includes COMPLETED and uses keepalive: false', async () => {
@@ -1410,5 +1431,663 @@ test('2.14.0 logoutImmediate clears all caches, flags, and calls onLogoutCleanup
   } finally {
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('2.15.0 P0-014 & P2-014 bootstrapPortalUrlFromQuery rejects untrusted ?vps=, strips ?tk=, and rejects http:// non-localhost', () => {
+  assert.equal(normalizePortalBaseUrl('http://evil.example.com'), '');
+  assert.equal(normalizePortalBaseUrl('javascript:alert(1)'), '');
+  assert.equal(normalizePortalBaseUrl('http://localhost:8080'), 'http://localhost:8080');
+  assert.equal(normalizePortalBaseUrl('https://intraservice-mobile.lantaservice.ru/'), 'https://intraservice-mobile.lantaservice.ru');
+  assert.equal(isTrustedPortalUrl('https://evil.com'), false);
+  assert.equal(isTrustedPortalUrl('https://sub.lantaservice.ru'), true);
+  assert.equal(isTrustedPortalUrl('https://sub.lantaservice.com'), true);
+
+  const prevWindow = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  let replacedUrl = null;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+  globalThis.window = {
+    location: {
+      search: '?vps=https://evil.example.com&tk=secret_tk_value&openTask=42',
+      pathname: '/pwa/',
+      hash: ''
+    },
+    history: {
+      replaceState: (_s, _t, nextUrl) => { replacedUrl = nextUrl; }
+    }
+  };
+  try {
+    bootstrapPortalUrlFromQuery();
+    assert.equal(store.has('intra_pwa_portal_base_url'), false);
+    assert.equal(resolveTelemetryKey(), '');
+    assert.equal(replacedUrl, '/pwa/?openTask=42');
+
+    globalThis.window.location.search = '?vps=https://intraservice-mobile.lantaservice.ru';
+    bootstrapPortalUrlFromQuery();
+    assert.equal(resolvePortalBaseUrl(), 'https://intraservice-mobile.lantaservice.ru');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('2.15.0 P0-015 & P1-037 StorageService never stores plaintext password in localStorage and handles QuotaExceededError', () => {
+  const prevLS = globalThis.localStorage;
+  const prevSS = globalThis.sessionStorage;
+  const lsMap = new Map();
+  const ssMap = new Map();
+  let simulateQuotaOnce = false;
+  globalThis.localStorage = {
+    get length() { return lsMap.size; },
+    key: (idx) => Array.from(lsMap.keys())[idx] ?? null,
+    getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+    setItem: (k, v) => {
+      if (simulateQuotaOnce) {
+        simulateQuotaOnce = false;
+        const e = new Error('QuotaExceededError');
+        e.name = 'QuotaExceededError';
+        throw e;
+      }
+      lsMap.set(k, String(v));
+    },
+    removeItem: (k) => { lsMap.delete(k); }
+  };
+  globalThis.sessionStorage = {
+    getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+    setItem: (k, v) => { ssMap.set(k, String(v)); },
+    removeItem: (k) => { ssMap.delete(k); }
+  };
+
+  try {
+    StorageService.saveRememberedCredentials('eng1', 'TopSecret123', true);
+    const rawCreds = JSON.parse(lsMap.get('intra_pwa_remembered_creds'));
+    assert.equal('password' in rawCreds, false);
+    assert.equal(rawCreds.login, 'eng1');
+
+    // Legacy password in localStorage gets scrubbed automatically
+    lsMap.set('intra_pwa_remembered_creds', JSON.stringify({ login: 'eng2', password: 'LegacyPassword', rememberMe: true }));
+    lsMap.set('intra_pwa_session', JSON.stringify({ userId: 7, login: 'eng2', password: 'LegacySessionPassword' }));
+    scrubLegacySecrets();
+    assert.equal('password' in JSON.parse(lsMap.get('intra_pwa_remembered_creds')), false);
+    assert.equal('password' in JSON.parse(lsMap.get('intra_pwa_session')), false);
+
+    // saveSession keeps password out of localStorage and clearSession wipes both
+    StorageService.saveSession({ userId: 7, login: 'eng2', password: 'RamPassword' });
+    assert.equal('password' in JSON.parse(lsMap.get('intra_pwa_session')), false);
+    assert.equal(StorageService.loadSession().password, 'RamPassword');
+    StorageService.clearSession();
+    assert.equal(lsMap.has('intra_pwa_session'), false);
+    assert.equal(ssMap.size, 0);
+
+    // QuotaExceededError prunes oldest caches and retries cleanly
+    lsMap.set('intra_pwa_details_user_7', '[{"id":1}]');
+    simulateQuotaOnce = true;
+    StorageService.saveTicketCache(7, [{ id: 101, name: 'Printer', descriptionPreview: 'desc' }]);
+    assert.equal(lsMap.has('intra_pwa_details_user_7'), false);
+    assert.ok(lsMap.has('intra_pwa_tickets_user_7'));
+  } finally {
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+    if (prevSS === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = prevSS;
+  }
+});
+
+test('2.15.0 P0-017 & P1-062 syncPendingOutboxNow clears photos on attachedFilesSaved, caps 4xx retries, and applies backoff', async () => {
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+  const savedEntries = [];
+  const origListOutbox = StorageService.listOutbox;
+  const origSaveOutbox = StorageService.saveOutboxEntry;
+  const origRemoveOutbox = StorageService.removeOutboxEntry;
+  try {
+    const entry = {
+      userId: 5,
+      taskId: 801,
+      newStatusId: 21,
+      newStatusName: 'Починил',
+      postponeDeadline: false,
+      userComment: 'test',
+      counterValue: '1000',
+      photoCounts: { AVR: 1, TEST_LIST: 0, CONFIG_LIST: 0 },
+      photos: [{ nameWithoutExt: 'AVR_801', blob: new Blob(['x'], { type: 'image/jpeg' }) }],
+      attemptCount: 1,
+      permanentRetryCount: 0,
+      permanentFailure: false,
+      filesUploaded: false
+    };
+    StorageService.listOutbox = async () => [{ ...entry }];
+    StorageService.saveOutboxEntry = async (rec) => { savedEntries.push(rec); return rec; };
+    StorageService.removeOutboxEntry = async () => true;
+
+    const repo = new IntraRepository();
+    repo.session = { userId: 5, login: 'eng', password: 'pw' };
+    // Simulate Stage 1 upload succeeded (attachedFilesSaved=true) then HTTP 400 status error
+    repo._uploadFilesAndPutTask = async () => {
+      const err = new Error('HTTP 400');
+      err.status = 400;
+      err.attachedFilesSaved = true;
+      throw err;
+    };
+
+    await repo.syncPendingOutboxNow();
+    assert.equal(savedEntries.length, 1);
+    assert.equal(savedEntries[0].filesUploaded, true);
+    assert.equal(savedEntries[0].photos.length, 0);
+    assert.equal(savedEntries[0].permanentRetryCount, 1);
+    assert.equal(savedEntries[0].permanentFailure, false);
+    assert.ok(savedEntries[0].nextRetryAtMs >= Date.now() + 15000);
+
+    // Second 4xx error hits MAX_PERMANENT_AUTO_RETRIES=1 -> marks permanentFailure=true
+    StorageService.listOutbox = async () => [{ ...savedEntries[0], nextRetryAtMs: 0 }];
+    await repo.syncPendingOutboxNow();
+    assert.equal(savedEntries[1].permanentFailure, true);
+
+    // Subsequent auto sync skips permanentFailure entries
+    let uploadCalls = 0;
+    repo._uploadFilesAndPutTask = async () => { uploadCalls += 1; };
+    StorageService.listOutbox = async () => [{ ...savedEntries[1], nextRetryAtMs: 0 }];
+    await repo.syncPendingOutboxNow();
+    assert.equal(uploadCalls, 0);
+  } finally {
+    StorageService.listOutbox = origListOutbox;
+    StorageService.saveOutboxEntry = origSaveOutbox;
+    StorageService.removeOutboxEntry = origRemoveOutbox;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('2.15.0 P0-018, P1-063 & P0-027 SPV outbox roundtrip, _recordCompletedLocallyIfRepaired, and _verifyAndEnsureTargetStatus', async () => {
+  const prevStorage = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); }
+  };
+  const origRecordCompleted = StorageService.recordAppCompletedRepaired;
+  let recordedCompleted = 0;
+  StorageService.recordAppCompletedRepaired = () => { recordedCompleted += 1; return []; };
+
+  try {
+    const repo = new IntraRepository();
+    repo.session = { userId: 10, login: 'eng', password: 'pw' };
+    repo.statusesById.set(21, { Id: 21, Name: 'Починил' });
+    repo.statusesById.set(22, { Id: 22, Name: 'Сервис печати восстановлен' });
+
+    const detail = {
+      id: 901,
+      name: 'Printer fault',
+      description: 'desc',
+      repairedStatusId: 21,
+      repairedStatusName: 'Починил',
+      spvStatusId: 22,
+      spvStatusName: 'Сервис печати восстановлен',
+      isCurrentlyRepaired: true,
+      isCurrentlySpv: false,
+      statusId: 21,
+      statusName: 'Починил'
+    };
+
+    // _recordCompletedLocallyIfRepaired must NOT record SPV as repaired
+    assert.equal(repo._recordCompletedLocallyIfRepaired(detail, 22, { postponeDeadline: true }), false);
+    assert.equal(repo._recordCompletedLocallyIfRepaired(detail, 22, { postponeDeadline: false }), false);
+    assert.equal(recordedCompleted, 0);
+    assert.equal(repo._recordCompletedLocallyIfRepaired(detail, 21, { postponeDeadline: false }), true);
+    assert.equal(recordedCompleted, 1);
+
+    // _verifyAndEnsureTargetStatus must NOT treat isCurrentlyRepaired as already at SPV target, and must send dynamic SPV comment
+    const sentBodies = [];
+    let fetchCount = 0;
+    repo.loadTicketDetailFast = async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        return { ...detail, statusId: 21, statusName: 'Починил', isCurrentlyRepaired: true, isCurrentlySpv: false };
+      }
+      return { ...detail, statusId: 22, statusName: 'Сервис печати восстановлен', isCurrentlyRepaired: false, isCurrentlySpv: true };
+    };
+    repo._sendTaskPutStage = async (_id, _stage, body) => {
+      sentBodies.push(body);
+      return { ok: true, status: 200 };
+    };
+    await repo._verifyAndEnsureTargetStatus(901, 22, { targetStatusName: 'Сервис печати восстановлен' });
+    assert.equal(sentBodies.length, 1);
+    assert.ok(sentBodies[0].Comment.includes('Сервис печати восстановлен'));
+    assert.ok(!sentBodies[0].Comment.includes('«Починил»'));
+  } finally {
+    StorageService.recordAppCompletedRepaired = origRecordCompleted;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('2.15.0 P1-049 & P2-025 isOverdueDate Safari formats and engineer search hiding manager tabs', () => {
+  const now = new Date(2026, 11, 28, 12, 0, 0); // 28 Dec 2026 12:00 local
+  assert.equal(isOverdueDate('2026-12-28 11:00:00', now), true);
+  assert.equal(isOverdueDate('2026-12-28 13:00:00', now), false);
+  assert.equal(isOverdueDate('2026-12-28', now), false); // Same day is end-of-day, not 03:00 MSK
+  assert.equal(isOverdueDate('2026-12-27', now), true);
+  assert.equal(isOverdueDate(`/Date(${new Date(2026, 11, 28, 10, 0, 0).getTime()})/`, now), true);
+
+  const buckets = {
+    IN_WORK: [{ id: 1, name: 'HP LaserJet' }],
+    COMPLETED: [{ id: 2, name: 'HP M404' }],
+    REQUIRES_DOCUMENT: [],
+    OBSERVER: [{ id: 3, name: 'HP Secret Observer' }],
+    CLOSED: [{ id: 4, name: 'HP Secret Closed' }],
+    REJECTED: [{ id: 5, name: 'HP Secret Rejected' }]
+  };
+  const engRes = computeUnifiedTicketBucketsAndSearch({
+    buckets,
+    selectedTab: 'IN_WORK',
+    searchQuery: 'HP',
+    isManager: false
+  });
+  assert.deepEqual(engRes.visibleTickets.map((t) => t.id), [1, 2]);
+  assert.equal(engRes.totalSearchMatches, 2);
+
+  const mgrRes = computeUnifiedTicketBucketsAndSearch({
+    buckets,
+    selectedTab: 'IN_WORK',
+    searchQuery: 'HP',
+    isManager: true
+  });
+  assert.equal(mgrRes.totalSearchMatches, 5);
+});
+
+test('2.15.0 P1-043, P1-064, P1-065, P1-044 OCR 1200-box cap, printerCatalog, year filter, and geo safety', () => {
+  const many = Array.from({ length: 450 }, (_, i) => ({
+    text: `Box${i}`,
+    left: 10,
+    top: i * 2,
+    right: 50,
+    bottom: i * 2 + 1
+  }));
+  const normalized = normalizeOcrBoxes(many, 1000, 1000);
+  assert.equal(normalized.length, 450);
+
+  // Explicit S/N label overrides regulatory line marker filter
+  assert.equal(isNonSerialLabelCode('ABC12345', 'S/N: ABC12345 regulatory 220-240V', true), false);
+  const snRes = extractSerialFromLines(['S/N:', 'CNG9D4V0G3']);
+  assert.equal(snRes?.serialNumber, 'CNG9D4V0G3');
+
+  // Crop counter fallback ignores calendar years 1990..2035 and dates
+  assert.equal(extractFallbackCropCounter('28.12.2026 2026 14:35'), null);
+  assert.equal(extractFallbackCropCounter('2026 42510'), '42510');
+
+  // Printer model normalization
+  assert.equal(detectPrinterBrand('Киосера ecosys m2040dn'), 'Kyocera');
+  assert.equal(normalizePrinterModel('Hewlett-Packard laser jet Pro M404dn'), 'HP LaserJet Pro M404dn');
+
+  // Geo teleportation check ignores accuracy, Overpass requires <=25m or street match
+  const prevGeo = { latitude: 55.7558, longitude: 37.6173, capturedAtEpochMs: 1000000 };
+  assert.equal(detectGeoTeleportation(prevGeo, 55.90, 37.6173, 1000000 + 30000), true);
+  assert.equal(selectSafeOverpassAddress([
+    { center: { lat: 55.7563, lon: 37.6173 }, tags: { 'addr:housenumber': '99', 'addr:street': 'Другая улица' } }
+  ], 55.7558, 37.6173, 'Тверская улица'), null);
+  assert.equal(selectSafeOverpassAddress([
+    { center: { lat: 55.75585, lon: 37.6173 }, tags: { 'addr:housenumber': '12', 'addr:street': 'Тверская улица' } }
+  ], 55.7558, 37.6173, 'Тверская улица')?.houseNumber, '12');
+});
+
+test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, and version sync', () => {
+  const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
+  const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
+
+  assert.equal(APP_VERSION, '2.15.0');
+  assert.equal(APP_BUILD, 56);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.15.0';"));
+  assert.ok(swJs.includes('./js/modals.js'));
+  assert.ok(swJs.includes('./js/listAndDetailViews.js'));
+  assert.ok(swJs.includes('if (resp && resp.ok)'));
+  assert.ok(swJs.includes('staleWhileRevalidate'));
+  assert.ok(swJs.includes('cacheFirstOcr'));
+  assert.ok(indexHtml.includes('Content-Security-Policy'));
+  assert.ok(!indexHtml.includes('user-scalable=no'));
+  assert.ok(indexHtml.includes('app.js?v=2.15.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.15.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '56');
+  assert.equal(
+    sideStore.apps[0].versions[0].downloadURL,
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.15.0/IntraService-Mobile-iOS-2.15.0.ipa'
+  );
+  for (const v of sideStore.apps[0].versions) {
+    assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  }
+});
+
+test('2.15.0 P2-016 hasUserId(0) and IndexedDB outbox + detail_cache + bucket_cache roundtrip', async () => {
+  assert.equal(hasUserId(0), true);
+  assert.equal(hasUserId('0'), true);
+  assert.equal(hasUserId(42), true);
+  assert.equal(hasUserId(null), false);
+  assert.equal(hasUserId(undefined), false);
+  assert.equal(hasUserId(''), false);
+  assert.equal(hasUserId('   '), false);
+
+  const prevLS = globalThis.localStorage;
+  const prevIDB = globalThis.indexedDB;
+  const lsMap = new Map();
+  globalThis.localStorage = {
+    get length() { return lsMap.size; },
+    key: (idx) => Array.from(lsMap.keys())[idx] ?? null,
+    getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+    setItem: (k, v) => { lsMap.set(k, String(v)); },
+    removeItem: (k) => { lsMap.delete(k); }
+  };
+
+  // Lightweight in-memory fake IndexedDB supporting objectStores, keyPath, indexes, getAll, getAllKeys, put, delete, clear
+  const storesData = new Map();
+  const storesMeta = new Map();
+  function makeReq(executor) {
+    const req = { result: undefined, error: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      try {
+        req.result = executor();
+        req.onsuccess?.({ target: req });
+      } catch (err) {
+        req.error = err;
+        req.onerror?.({ target: req });
+      }
+    });
+    return req;
+  }
+  function makeStoreProxy(name) {
+    const map = storesData.get(name);
+    const meta = storesMeta.get(name);
+    const keyOf = (val) => val?.[meta.keyPath];
+    return {
+      keyPath: meta.keyPath,
+      createIndex(idxName, idxKeyPath) {
+        meta.indexes.set(idxName, idxKeyPath);
+      },
+      index(idxName) {
+        const idxKeyPath = meta.indexes.get(idxName);
+        return {
+          getAll(filterVal) {
+            return makeReq(() => Array.from(map.values()).filter((row) => row?.[idxKeyPath] === filterVal));
+          },
+          getAllKeys(filterVal) {
+            return makeReq(() =>
+              Array.from(map.entries())
+                .filter(([, row]) => row?.[idxKeyPath] === filterVal)
+                .map(([k]) => k)
+            );
+          }
+        };
+      },
+      put(val) {
+        return makeReq(() => {
+          const k = keyOf(val);
+          map.set(k, structuredClone(val));
+          return k;
+        });
+      },
+      get(key) {
+        return makeReq(() => (map.has(key) ? structuredClone(map.get(key)) : undefined));
+      },
+      getAll() {
+        return makeReq(() => Array.from(map.values()).map((v) => structuredClone(v)));
+      },
+      delete(key) {
+        return makeReq(() => {
+          map.delete(key);
+          return undefined;
+        });
+      },
+      clear() {
+        return makeReq(() => {
+          map.clear();
+          return undefined;
+        });
+      }
+    };
+  }
+  const fakeDb = {
+    objectStoreNames: {
+      contains: (name) => storesMeta.has(name)
+    },
+    createObjectStore(name, opts = {}) {
+      storesMeta.set(name, { keyPath: opts.keyPath, indexes: new Map() });
+      storesData.set(name, new Map());
+      return makeStoreProxy(name);
+    },
+    deleteObjectStore(name) {
+      storesMeta.delete(name);
+      storesData.delete(name);
+    },
+    transaction(storeNames) {
+      const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+      const tx = {
+        oncomplete: null,
+        onerror: null,
+        error: null,
+        objectStore(name) {
+          if (names.length > 0 && !names.includes(name)) throw new Error(`Unknown store in tx: ${name}`);
+          return makeStoreProxy(name);
+        }
+      };
+      setTimeout(() => {
+        tx.oncomplete?.({ target: tx });
+      }, 0);
+      return tx;
+    },
+    close() {}
+  };
+  let upgraded = false;
+  globalThis.indexedDB = {
+    open() {
+      const req = { result: fakeDb, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => {
+        try {
+          if (!upgraded) {
+            upgraded = true;
+            req.onupgradeneeded?.({ target: req, currentTarget: { transaction: fakeDb.transaction([]) } });
+          }
+          req.onsuccess?.({ target: req });
+        } catch (err) {
+          req.error = err;
+          req.onerror?.({ target: req });
+        }
+      });
+      return req;
+    }
+  };
+
+  try {
+    StorageService.resetDbConnection();
+
+    // 1. localStorage operations with userId === 0
+    StorageService.saveTicketCache(0, [{ id: 10, name: 'ZeroUserTicket', descriptionPreview: 'desc' }]);
+    assert.equal(StorageService.loadTicketCache(0).length, 1);
+    StorageService.saveBucketCache(0, { IN_WORK: [{ id: 10, name: 'ZeroUserTicket' }], COMPLETED: [] });
+    assert.equal(StorageService.loadBucketCache(0).IN_WORK[0].id, 10);
+    StorageService.recordAppCompletedRepaired(0, { id: 11, name: 'RepairedZero' });
+    assert.equal(StorageService.loadAppCompletedRepaired(0)[0].id, 11);
+    StorageService.saveRepairedHistoryMap(0, { '11|2026': true });
+    assert.equal(StorageService.loadRepairedHistoryMap(0)['11|2026'], true);
+    StorageService.saveNotifSeenIds(0, [10, 12], true);
+    assert.deepEqual(StorageService.loadNotifSeenIds(0), { seeded: true, ids: [10, 12] });
+    StorageService.saveAlertedDeadlines(0, ['10:dl1']);
+    assert.deepEqual(StorageService.loadAlertedDeadlines(0), ['10:dl1']);
+
+    // 2. IndexedDB bucket_cache roundtrip for userId === 0
+    await new Promise((r) => setTimeout(r, 20));
+    const asyncBuckets = await StorageService.loadBucketCacheAsync(0);
+    assert.equal(asyncBuckets?.IN_WORK?.[0]?.id, 10);
+
+    // 3. IndexedDB outbox roundtrip for userId === 0 (and isolation from userId === 1)
+    await StorageService.saveOutboxEntry({ userId: 0, taskId: 501, userComment: 'zero-user', recordedAtEpochMs: 100 });
+    await StorageService.saveOutboxEntry({ userId: 1, taskId: 502, userComment: 'one-user', recordedAtEpochMs: 200 });
+    const zeroOutbox = await StorageService.listOutbox(0);
+    assert.equal(zeroOutbox.length, 1);
+    assert.equal(zeroOutbox[0].taskId, 501);
+    assert.equal(zeroOutbox[0].storageKey, '0:501');
+    const allOutbox = await StorageService.listOutbox(null);
+    assert.equal(allOutbox.length, 2);
+    assert.equal(await StorageService.removeOutboxEntry(0, 501), true);
+    assert.equal((await StorageService.listOutbox(0)).length, 0);
+    assert.equal((await StorageService.listOutbox(1)).length, 1);
+
+    // 4. IndexedDB detail_cache roundtrip for userId === 0
+    StorageService.saveDetailEntry(0, { id: 701, name: 'DetailZero', history: ['drop-me'] }, 1000);
+    StorageService.saveDetailEntry(1, { id: 702, name: 'DetailOne', history: ['drop-me'] }, 2000);
+    await new Promise((r) => setTimeout(r, 20));
+    // Clear in-memory mirror to force real IndexedDB read
+    StorageService.resetDbConnection();
+    const zeroDetails = await StorageService.loadDetailCacheAsync(0);
+    assert.equal(zeroDetails.length, 1);
+    assert.equal(zeroDetails[0].id, 701);
+    assert.deepEqual(zeroDetails[0].history, []);
+
+    assert.equal(await StorageService.clearDetailCache(0), true);
+    StorageService.resetDbConnection();
+    assert.equal((await StorageService.loadDetailCacheAsync(0)).length, 0);
+    assert.equal((await StorageService.loadDetailCacheAsync(1)).length, 1);
+  } finally {
+    StorageService.resetDbConnection();
+    if (prevLS === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLS;
+    if (prevIDB === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = prevIDB;
+  }
+});
+
+test('2.15.0 P2-026, P2-015 & P0-015 app.js decomposition < 2800 lines, dead listeners removed, and passwordInput cleared on logout', () => {
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+  const modalsJs = fs.readFileSync(path.join(pwaDir, 'js', 'modals.js'), 'utf8');
+  const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
+
+  const appLineCount = appJs.split(/\r?\n/).length;
+  assert.ok(appLineCount < 2800, `app.js must be < 2800 lines, got ${appLineCount}`);
+
+  assert.ok(modalsJs.includes('export function renderModalView('));
+  assert.ok(viewsJs.includes('export function renderListHtml('));
+  assert.ok(viewsJs.includes('export function renderDetailHtml('));
+  assert.ok(viewsJs.includes('export function renderDetailBodyHtml('));
+
+  const deadIds = [
+    'toggle-status-btn',
+    'toggle-repaired-btn',
+    'toggle-history-btn',
+    'toggle-geo-btn',
+    'show-all-history-btn',
+    'copy-geo-addr-btn'
+  ];
+  for (const id of deadIds) {
+    assert.equal(appJs.includes(id), false, `dead listener ${id} must be removed from app.js`);
+  }
+
+  assert.ok(appJs.includes("state.passwordInput = ''"), 'app.js must clear state.passwordInput on logout/cleanup');
+  assert.ok(modalsJs.includes("state.passwordInput = ''"), 'modals.js LOGOUT_CONFIRM must clear state.passwordInput');
+});
+
+test('2.15.1 PWA RBAC guards, ManagerPortalController.destroy() full state cleanup, and manager telemetry suppression', async () => {
+  const {
+    ManagerPortalController,
+    isAdminRole,
+    isManagerRole,
+    shouldOpenManagerPortal
+  } = await import('../js/manager-portal.js');
+
+  const engSession = { role: 'engineer', workspaceMode: 'engineer' };
+  assert.equal(isManagerRole(engSession), false);
+  assert.equal(shouldOpenManagerPortal(engSession), false);
+  assert.equal(isAdminRole(engSession), false);
+
+  const mgrEngMode = { role: 'manager', workspaceMode: 'engineer' };
+  assert.equal(isManagerRole(mgrEngMode), true);
+  assert.equal(shouldOpenManagerPortal(mgrEngMode), false);
+  assert.equal(isAdminRole(mgrEngMode), false);
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'admin', login: 'adm', portalToken: 'tok', portalBaseUrl: 'https://example.test' };
+  ctrl.engineers = [{ login: 'eng1' }];
+  ctrl.geoHistory = [{ id: 1, lat: 55.75, lon: 37.61 }];
+  ctrl.logs = [{ id: 10, message: 'log' }];
+  ctrl.managerPrefs = { filterConfigured: true, selectedLogins: ['eng1'] };
+  ctrl.directoryMeta = { totalCount: 1 };
+  ctrl.teamScope = 'MINE';
+  ctrl.selectMode = true;
+  ctrl.draftSelectedSet = new Set(['eng1']);
+  ctrl.selectedEngineerLogin = 'eng1';
+  ctrl.liveSearch = 'test';
+  ctrl.geoFilterLogin = 'eng1';
+  ctrl.geoFilterDate = '2026-12-28';
+  ctrl.geoFilterSearch = 'Moscow';
+  ctrl.error = 'err';
+  ctrl.tab = 'ADMIN_LOGS';
+  ctrl.savingPrefs = true;
+  ctrl.syncingDirectory = true;
+  ctrl.loading = true;
+  ctrl.lastUpdated = '12:00';
+
+  ctrl.destroy();
+
+  assert.equal(ctrl.session, null);
+  assert.deepEqual(ctrl.engineers, []);
+  assert.deepEqual(ctrl.geoHistory, []);
+  assert.deepEqual(ctrl.logs, []);
+  assert.deepEqual(ctrl.managerPrefs, { filterConfigured: false, selectedLogins: [] });
+  assert.equal(ctrl.directoryMeta, null);
+  assert.equal(ctrl.teamScope, 'AUTO');
+  assert.equal(ctrl.selectMode, false);
+  assert.equal(ctrl.draftSelectedSet.size, 0);
+  assert.equal(ctrl.selectedEngineerLogin, '');
+  assert.equal(ctrl.liveSearch, '');
+  assert.equal(ctrl.geoFilterLogin, '');
+  assert.equal(ctrl.geoFilterDate, '');
+  assert.equal(ctrl.geoFilterSearch, '');
+  assert.equal(ctrl.error, null);
+  assert.equal(ctrl.tab, 'LIVE');
+  assert.equal(ctrl.savingPrefs, false);
+  assert.equal(ctrl.syncingDirectory, false);
+  assert.equal(ctrl.loading, false);
+  assert.equal(ctrl.lastUpdated, '');
+
+  const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  try {
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return { ok: true };
+    };
+    const geoSent = await TelemetryClient.recordGeo({
+      login: 'mgr_demo',
+      role: 'manager',
+      lat: 55.7558,
+      lon: 37.6173
+    });
+    const ticketsSent = await TelemetryClient.syncTicketsSnapshot({
+      login: 'admin_demo',
+      role: 'admin',
+      buckets: { IN_WORK: [{ id: 1, name: 'Test', statusName: 'В работе' }] }
+    });
+    assert.equal(geoSent, false);
+    assert.equal(ticketsSent, false);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = prevFetch;
   }
 });

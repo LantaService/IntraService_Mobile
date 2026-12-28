@@ -44,8 +44,20 @@
 -keep class com.lantaservice.intra.data.worker.TicketSyncWorker extends androidx.work.CoroutineWorker { *; }
 -keep class com.lantaservice.intra.data.worker.TicketDeadlineAlertWorker extends androidx.work.CoroutineWorker { *; }
 -keep,includedescriptorclasses class com.lantaservice.intra.util.EquipmentScanResult$$serializer { *; }
+-keepclassmembers class com.lantaservice.intra.util.EquipmentScanResult {
+    *** Companion;
+}
+-keepclasseswithmembers class com.lantaservice.intra.util.EquipmentScanResult {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 -keep class com.lantaservice.intra.util.EquipmentScanResult { *; }
 -keep,includedescriptorclasses class com.lantaservice.intra.util.PrinterCatalogEntry$$serializer { *; }
+-keepclassmembers class com.lantaservice.intra.util.PrinterCatalogEntry {
+    *** Companion;
+}
+-keepclasseswithmembers class com.lantaservice.intra.util.PrinterCatalogEntry {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 -keep class com.lantaservice.intra.util.PrinterCatalogEntry { *; }
 
 # Keep Retrofit service interface and runtime annotations

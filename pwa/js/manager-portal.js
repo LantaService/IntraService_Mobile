@@ -265,14 +265,48 @@ function getLeafletTileConfig(mapStyle) {
     return {
       crs: window.L?.CRS?.EPSG3395,
       url: 'https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x={x}&y={y}&z={z}&scale=2&lang=ru_RU',
-      attribution: 'Яндекс Карты'
+      attribution: '&copy; Яндекс Карты'
+    };
+  }
+  if (mapStyle === 'carto') {
+    return {
+      crs: window.L?.CRS?.EPSG3857,
+      url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+      subdomains: 'abcd',
+      attribution: '&copy; OpenStreetMap &copy; CARTO'
     };
   }
   return {
     crs: window.L?.CRS?.EPSG3857,
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: 'OpenStreetMap'
+    attribution: '&copy; OpenStreetMap contributors'
   };
+}
+
+function mountTileLayerWithCartoFallback(L, map, cfg) {
+  const opts = { maxZoom: 19, attribution: cfg.attribution };
+  if (cfg.subdomains) opts.subdomains = cfg.subdomains;
+  const layer = L.tileLayer(cfg.url, opts).addTo(map);
+  let errCount = 0;
+  let switched = false;
+  layer.on('tileerror', () => {
+    errCount += 1;
+    if (!switched && errCount >= 4) {
+      switched = true;
+      try { map.removeLayer(layer); } catch {}
+      if (map.options.crs !== L.CRS.EPSG3857) {
+        map.options.crs = L.CRS.EPSG3857;
+      }
+      const cartoCfg = getLeafletTileConfig('carto');
+      L.tileLayer(cartoCfg.url, {
+        maxZoom: 19,
+        subdomains: cartoCfg.subdomains,
+        attribution: cartoCfg.attribution
+      }).addTo(map);
+      try { map.invalidateSize(); } catch {}
+    }
+  });
+  return layer;
 }
 
 export class ManagerPortalController {
@@ -283,9 +317,30 @@ export class ManagerPortalController {
     this.onSwitchToEngineer = onSwitchToEngineer;
     this.onToast = onToast;
 
+    this.mapStyle = 'yandex'; // yandex | osm
+    this._resetPortalState();
+
+    this._liveMap = null;
+    this._liveMapStyle = null;
+    this._liveLayerGroup = null;
+    this._liveMarkersByLogin = new Map();
+    this._hasInitialLiveFit = false;
+    this._lastSelectedMapLogin = '';
+
+    this._historyMap = null;
+    this._historyMapStyle = null;
+    this._historyLayerGroup = null;
+    this._historyMarkers = [];
+    this._lastHistoryDataSig = '';
+
+    this._pollTimer = null;
+    this._sliderRafId = null;
+    this._mounted = false;
+  }
+
+  _resetPortalState() {
     this.session = null;
     this.tab = 'LIVE'; // LIVE | GEO_HISTORY | ADMIN_LOGS
-    this.mapStyle = 'yandex'; // yandex | osm
     this.sheetMode = 'HALF'; // PEEK | HALF | FULL
     this.historyMapExpanded = false;
     this.historyFiltersOpen = false;
@@ -319,23 +374,6 @@ export class ManagerPortalController {
     this.logFilterSearch = '';
     this.logsLoading = false;
     this.expandedLogId = null;
-
-    this._liveMap = null;
-    this._liveMapStyle = null;
-    this._liveLayerGroup = null;
-    this._liveMarkersByLogin = new Map();
-    this._hasInitialLiveFit = false;
-    this._lastSelectedMapLogin = '';
-
-    this._historyMap = null;
-    this._historyMapStyle = null;
-    this._historyLayerGroup = null;
-    this._historyMarkers = [];
-    this._lastHistoryDataSig = '';
-
-    this._pollTimer = null;
-    this._sliderRafId = null;
-    this._mounted = false;
   }
 
   setSession(session) {
@@ -372,6 +410,7 @@ export class ManagerPortalController {
       this._sliderRafId = null;
     }
     this._destroyMaps();
+    this._resetPortalState();
   }
 
   _destroyMaps() {
@@ -1037,25 +1076,27 @@ export class ManagerPortalController {
               ? `<button type="button" class="mgr-card-action hide" data-team-hide="${esc(canon)}" title="Скрыть инженера">Скрыть</button>`
               : `<span class="mgr-card-mine-tag">Мой</span>`);
           return `
-            <div class="mgr-eng-card ${e.login === this.selectedEngineerLogin ? 'selected' : ''}" data-select-eng="${esc(e.login)}" role="button" tabindex="0">
+            <div class="mgr-eng-card ${e.login === this.selectedEngineerLogin ? 'selected' : ''}">
               <div class="mgr-eng-card-top">
-                <div class="mgr-eng-name-wrap">
-                  <span class="mgr-status-dot ${isOnline ? 'online' : 'offline'}"></span>
-                  <div>
-                    <div class="mgr-eng-name">${esc(e.fio || e.login)}</div>
-                    <div class="mgr-eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : (e.platform ? ` - ${esc(e.platform)}` : '')}</div>
+                <button type="button" class="mgr-eng-card-select" data-select-eng="${esc(e.login)}">
+                  <div class="mgr-eng-name-wrap">
+                    <span class="mgr-status-dot ${isOnline ? 'online' : 'offline'}"></span>
+                    <div>
+                      <div class="mgr-eng-name">${esc(e.fio || e.login)}</div>
+                      <div class="mgr-eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : (e.platform ? ` - ${esc(e.platform)}` : '')}</div>
+                    </div>
                   </div>
-                </div>
+                  <div class="mgr-eng-addr">${esc(e.lastAddress || (hasValidCoords(e.lastLat, e.lastLon) ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'GPS ещё не передавался'))}</div>
+                  <div class="mgr-eng-badges">
+                    <span class="mgr-badge blue">В работе: ${Number(e.inWorkCount) || 0}</span>
+                    ${Number(e.overdueCount) > 0 ? `<span class="mgr-badge red">Просрочено: ${Number(e.overdueCount)}</span>` : ''}
+                    <span class="mgr-badge green">Выполнено: ${Number(e.completedCount) || 0}</span>
+                  </div>
+                </button>
                 <div class="mgr-eng-right-col">
                   ${actionBtnHtml}
                   <div class="mgr-eng-time">${esc(e.lastGeoText || (isOnline ? 'Онлайн' : 'Нет GPS'))}</div>
                 </div>
-              </div>
-              <div class="mgr-eng-addr">${esc(e.lastAddress || (hasValidCoords(e.lastLat, e.lastLon) ? `${Number(e.lastLat).toFixed(5)}, ${Number(e.lastLon).toFixed(5)}` : 'GPS ещё не передавался'))}</div>
-              <div class="mgr-eng-badges">
-                <span class="mgr-badge blue">В работе: ${Number(e.inWorkCount) || 0}</span>
-                ${Number(e.overdueCount) > 0 ? `<span class="mgr-badge red">Просрочено: ${Number(e.overdueCount)}</span>` : ''}
-                <span class="mgr-badge green">Выполнено: ${Number(e.completedCount) || 0}</span>
               </div>
             </div>
           `;
@@ -1065,6 +1106,7 @@ export class ManagerPortalController {
   }
 
   _renderSelectedEngineerDetail(e) {
+    const isOnline = Boolean(e.online ?? e.isOnline);
     const tickets = Array.isArray(e.tickets) ? e.tickets : [];
     return `
       <div class="mgr-eng-detail">
@@ -1079,8 +1121,8 @@ export class ManagerPortalController {
 
         <div class="mgr-geo-box">
           <div class="mgr-geo-box-row">
-            <span class="mgr-status-dot ${e.online ? 'online' : 'offline'}"></span>
-            <strong>${e.online ? 'Онлайн на линии' : 'Офлайн'}</strong>
+            <span class="mgr-status-dot ${isOnline ? 'online' : 'offline'}"></span>
+            <strong>${isOnline ? 'Онлайн на линии' : 'Офлайн'}</strong>
             <span style="margin-left:auto;font-size:12px;color:var(--text-secondary);">${esc(e.lastGeoText || 'Нет данных')}</span>
           </div>
           <div class="mgr-geo-addr">${esc(e.lastAddress || 'Адрес не определён')}</div>
@@ -1127,7 +1169,7 @@ export class ManagerPortalController {
     const totalCount = (this.engineers || []).length;
     const scopedEngineers = this.getScopedHistoryEngineers();
     const defaultLabel = isMineScope ? `Мои инженеры (${myCount})` : 'Все инженеры';
-    const hasFilter = Boolean(this.geoFilterLogin || this.geoFilterDate);
+    const hasFilter = Boolean(this.geoFilterLogin || this.geoFilterDate || this.geoFilterSearch);
 
     return `
       <div class="mgr-filters-card mgr-history-filters-card ${this.historyFiltersOpen ? 'open' : 'collapsed'}">
@@ -1137,12 +1179,12 @@ export class ManagerPortalController {
             <button type="button" class="mgr-geo-scope-btn ${!isMineScope ? 'active' : ''}" data-geo-scope="ALL">Все (${totalCount})</button>
           </div>
           <button type="button" class="mgr-geo-filter-pill ${this.historyFiltersOpen || hasFilter ? 'active' : ''}" id="mgr-toggle-geo-filters-btn">
-            <span>${this.historyFiltersOpen ? 'Скрыть' : (this.geoFilterDate || 'Фильтр')}</span>
+            <span>${this.historyFiltersOpen ? 'Скрыть' : (this.geoFilterDate || this.geoFilterSearch || 'Фильтр')}</span>
           </button>
         </div>
         <div class="mgr-filter-collapse-body">
           <div class="mgr-filter-row">
-            <select id="mgr-geo-login-sel" class="mgr-select">
+            <select id="mgr-geo-login-sel" class="mgr-select hv-select">
               <option value="">${esc(defaultLabel)}</option>
               ${scopedEngineers.map((e) => `
                 <option value="${esc(e.login)}" ${this.geoFilterLogin === e.login ? 'selected' : ''}>
@@ -1151,6 +1193,9 @@ export class ManagerPortalController {
               `).join('')}
             </select>
             <input id="mgr-geo-date-inp" type="text" class="mgr-input" placeholder="Дата (dd.MM.yyyy)" value="${esc(this.geoFilterDate)}">
+          </div>
+          <div class="mgr-filter-row">
+            <input id="mgr-geo-search-inp" type="text" class="mgr-input" placeholder="Поиск по адресу, ФИО, заявке..." value="${esc(this.geoFilterSearch)}">
           </div>
           <div class="mgr-filter-row">
             <div class="mgr-quick-dates">
@@ -1304,7 +1349,7 @@ export class ManagerPortalController {
       <div class="mgr-logs-layout">
         <div class="mgr-filters-card">
           <div class="mgr-filter-row">
-            <select id="mgr-log-login-sel" class="mgr-select">
+            <select id="mgr-log-login-sel" class="mgr-select hv-select">
               <option value="">Все пользователи</option>
               ${this.engineers.map((e) => `
                 <option value="${esc(e.login)}" ${this.logFilterLogin === e.login ? 'selected' : ''}>
@@ -1312,7 +1357,7 @@ export class ManagerPortalController {
                 </option>
               `).join('')}
             </select>
-            <select id="mgr-log-level-sel" class="mgr-select" style="max-width:130px;">
+            <select id="mgr-log-level-sel" class="mgr-select hv-select" style="max-width:130px;">
               <option value="">Все уровни</option>
               <option value="error" ${this.logFilterLevel === 'error' ? 'selected' : ''}>ERROR</option>
               <option value="warn" ${this.logFilterLevel === 'warn' ? 'selected' : ''}>WARN</option>
@@ -1465,7 +1510,7 @@ export class ManagerPortalController {
     });
   }
 
-  _patchHistoryActivePointInPlace() {
+  _patchHistoryActivePointInPlace({ animateMap = true } = {}) {
     const items = this.getVisibleGeoHistory();
     const chronological = [...items].reverse();
     if (chronological.length === 0) return;
@@ -1506,7 +1551,7 @@ export class ManagerPortalController {
       }
     }
 
-    this._mountOrUpdateHistoryMap();
+    this._mountOrUpdateHistoryMap({ animateMap });
   }
 
   _bindHistoryDynamicEvents() {
@@ -1542,6 +1587,16 @@ export class ManagerPortalController {
     document.getElementById('mgr-geo-date-inp')?.addEventListener('input', (ev) => {
       this.geoFilterDate = ev.target.value;
     });
+    document.getElementById('mgr-geo-search-inp')?.addEventListener('input', (ev) => {
+      this.geoFilterSearch = ev.target.value;
+    });
+    document.getElementById('mgr-geo-search-inp')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        this.historyFiltersOpen = false;
+        this.loadGeoHistory();
+      }
+    });
     document.querySelectorAll('[data-geo-date]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.geoFilterDate = btn.dataset.geoDate || '';
@@ -1558,7 +1613,7 @@ export class ManagerPortalController {
       const run = () => {
         this._sliderRafId = null;
         if (!this._mounted || this.tab !== 'GEO_HISTORY') return;
-        this._patchHistoryActivePointInPlace();
+        this._patchHistoryActivePointInPlace({ animateMap: false });
       };
       if (typeof requestAnimationFrame === 'function') {
         this._sliderRafId = requestAnimationFrame(run);
@@ -1698,11 +1753,12 @@ export class ManagerPortalController {
   }
 
   _buildEngineerPillIcon(L, e, selected) {
+    const isOnline = Boolean(e.online ?? e.isOnline);
     const inWork = Number(e.inWorkCount) || 0;
     const overdue = Number(e.overdueCount) || 0;
     const titleTip = `${e.fio || e.login} - активных заявок в работе: ${inWork}${overdue > 0 ? `, просрочено: ${overdue}` : ''}`;
     const pillHtml = `
-      <div class="mgr-map-pill ${e.online ? 'online' : 'offline'} ${selected ? 'selected' : ''}" title="${esc(titleTip)}">
+      <div class="mgr-map-pill ${isOnline ? 'online' : 'offline'} ${selected ? 'selected' : ''}" title="${esc(titleTip)}">
         <span class="mgr-map-pill-dot"></span>
         <span class="mgr-map-pill-name">${esc(shortSurnameLabel(e.fio, e.login))}</span>
         <span class="mgr-map-pill-cnt ${overdue > 0 ? 'overdue' : ''}" title="Активных заявок в работе: ${inWork}">${inWork}</span>
@@ -1733,9 +1789,10 @@ export class ManagerPortalController {
       this._liveMap = L.map(el, {
         crs: cfg.crs || L.CRS.EPSG3857,
         zoomControl: false,
-        attributionControl: false
+        attributionControl: true
       }).setView([55.7558, 37.6173], 10);
-      L.tileLayer(cfg.url, { maxZoom: 19, attribution: cfg.attribution }).addTo(this._liveMap);
+      this._liveMap.attributionControl?.setPrefix(false);
+      mountTileLayerWithCartoFallback(L, this._liveMap, cfg);
       this._liveLayerGroup = L.layerGroup().addTo(this._liveMap);
       this._liveMapStyle = this.mapStyle;
       setTimeout(() => { try { this._liveMap?.invalidateSize(); } catch {} }, 60);
@@ -1751,8 +1808,9 @@ export class ManagerPortalController {
       const loginKey = String(e.login || '');
       seen.add(loginKey);
       bounds.push([lat, lon]);
+      const isOnline = Boolean(e.online ?? e.isOnline);
       const selected = loginKey === this.selectedEngineerLogin;
-      const sig = `${shortSurnameLabel(e.fio, loginKey)}|${e.online ? 1 : 0}|${selected ? 1 : 0}|${Number(e.inWorkCount) || 0}|${Number(e.overdueCount) || 0}`;
+      const sig = `${shortSurnameLabel(e.fio, loginKey)}|${isOnline ? 1 : 0}|${selected ? 1 : 0}|${Number(e.inWorkCount) || 0}|${Number(e.overdueCount) || 0}`;
       const existing = this._liveMarkersByLogin.get(loginKey);
 
       if (existing) {
@@ -1802,7 +1860,7 @@ export class ManagerPortalController {
     }
   }
 
-  _mountOrUpdateHistoryMap() {
+  _mountOrUpdateHistoryMap({ animateMap = true } = {}) {
     const el = document.getElementById('mgr-history-map');
     if (!el || typeof window === 'undefined' || !window.L) return;
     const L = window.L;
@@ -1818,9 +1876,10 @@ export class ManagerPortalController {
       this._historyMap = L.map(el, {
         crs: cfg.crs || L.CRS.EPSG3857,
         zoomControl: false,
-        attributionControl: false
+        attributionControl: true
       }).setView([55.7558, 37.6173], 10);
-      L.tileLayer(cfg.url, { maxZoom: 19, attribution: cfg.attribution }).addTo(this._historyMap);
+      this._historyMap.attributionControl?.setPrefix(false);
+      mountTileLayerWithCartoFallback(L, this._historyMap, cfg);
       this._historyLayerGroup = L.layerGroup().addTo(this._historyMap);
       this._historyMapStyle = this.mapStyle;
       setTimeout(() => { try { this._historyMap?.invalidateSize(); } catch {} }, 60);
@@ -1896,10 +1955,10 @@ export class ManagerPortalController {
         rec.marker.setZIndexOffset(nextCur ? 1000 : rec.idx);
       }
     }
-    this._focusHistoryPointOnMap();
+    this._focusHistoryPointOnMap({ animate: animateMap });
   }
 
-  _focusHistoryPointOnMap() {
+  _focusHistoryPointOnMap({ animate = true } = {}) {
     if (!this._historyMap) return;
     const chrono = [...this.getVisibleGeoHistory()].reverse()
       .filter((pt) => hasValidCoords(pt.lat, pt.lon));
@@ -1907,9 +1966,12 @@ export class ManagerPortalController {
     const activeIdx = Math.min(Math.max(0, this.geoPlayIndex), chrono.length - 1);
     const pt = chrono[activeIdx];
     if (pt) {
-      this._historyMap.panTo([Number(pt.lat), Number(pt.lon)], { animate: true });
-      if (this._historyMap.getZoom() < 12) {
-        this._historyMap.setZoom(14);
+      const zoom = Math.max(12, this._historyMap.getZoom());
+      if (animate) {
+        this._historyMap.panTo([Number(pt.lat), Number(pt.lon)], { animate: true });
+        if (this._historyMap.getZoom() < 12) this._historyMap.setZoom(14);
+      } else {
+        this._historyMap.setView([Number(pt.lat), Number(pt.lon)], zoom, { animate: false });
       }
     }
   }

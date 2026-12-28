@@ -13,16 +13,19 @@ struct TaskListView: View {
     @State private var errorMessage: String?
     @State private var showVpnHint: Bool = false
     @State private var showLogoutConfirm = false
+    @State private var showPrivacySheet = false
     @State private var selectedTaskId: Int?
 
     private let autoRefreshTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     private var filteredTickets: (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem]) {
-        IntraCustomFieldsLogic.computeUnifiedBucketsAndSearch(
+        let allowed = repository.currentSession?.isManagerRole == true ? TicketTab.allCases : Self.visibleEngineerTabs
+        return IntraCustomFieldsLogic.computeUnifiedBucketsAndSearch(
             buckets: repository.bucketTickets,
             selectedTab: selectedTab,
             searchQuery: searchQuery,
-            searchScopedToTab: searchScopedToTab
+            searchScopedToTab: searchScopedToTab,
+            allowedTabs: allowed
         )
     }
 
@@ -66,6 +69,9 @@ struct TaskListView: View {
                     await reloadAsync()
                 }
             }
+            .sheet(isPresented: $showPrivacySheet) {
+                PrivacyAndAboutSheet(repository: repository)
+            }
             .onChange(of: notificationManager.pendingOpenTaskId) { newId in
                 if let newId {
                     selectedTaskId = newId
@@ -73,7 +79,7 @@ struct TaskListView: View {
                 }
             }
             .onReceive(autoRefreshTimer) { _ in
-                if !isLoading && scenePhase == .active {
+                if !isLoading && scenePhase == .active && selectedTaskId == nil {
                     Task { await reloadAsync() }
                 }
             }
@@ -97,12 +103,12 @@ struct TaskListView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(user?.displayName ?? "Инженер")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(user?.position ?? user?.login ?? "")
-                    .font(.system(size: 11))
+                    .font(.caption2)
                     .foregroundColor(.white.opacity(0.9))
                     .lineLimit(1)
             }
@@ -111,14 +117,17 @@ struct TaskListView: View {
             if user?.isManagerRole == true {
                 VStack(spacing: 3) {
                     HStack(spacing: 3) {
-                        Image(systemName: "location.fill").font(.system(size: 9))
-                        Text("GPS").font(.system(size: 10, weight: .bold))
+                        Image(systemName: "location.fill").font(.caption2)
+                        Text("GPS").font(.caption2.bold())
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
                     .clipShape(Capsule())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Статус геолокации")
+                    .accessibilityValue(locationService.accessStatus == .ready ? "Включена" : "Отключена")
 
                     Button {
                         Task {
@@ -126,8 +135,8 @@ struct TaskListView: View {
                         }
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "map.fill").font(.system(size: 10))
-                            Text("Менеджер").font(.system(size: 10.5, weight: .bold))
+                            Image(systemName: "map.fill").font(.caption2)
+                            Text("Менеджер").font(.caption2.bold())
                         }
                         .foregroundColor(.white)
                         .padding(.horizontal, 7)
@@ -135,10 +144,11 @@ struct TaskListView: View {
                         .background(Color.white.opacity(0.22))
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                     }
+                    .accessibilityLabel("Перейти в Отдел менеджера")
                 }
             } else {
                 HStack(spacing: 3) {
-                    Image(systemName: "location.fill").font(.system(size: 10))
+                    Image(systemName: "location.fill").font(.caption2)
                     Text("GPS").font(.caption2.bold())
                 }
                 .foregroundColor(.white)
@@ -146,7 +156,22 @@ struct TaskListView: View {
                 .padding(.vertical, 4)
                 .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.6))
                 .clipShape(Capsule())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Статус геолокации")
+                .accessibilityValue(locationService.accessStatus == .ready ? "Включена" : "Отключена")
             }
+
+            Button {
+                showPrivacySheet = true
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                    .frame(minWidth: 32, minHeight: 32)
+                    .background(Color.white.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+            }
+            .accessibilityLabel("Сведения о приложении, тема и политика 152-ФЗ")
 
             Button {
                 refresh()
@@ -154,10 +179,11 @@ struct TaskListView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
-                    .frame(width: 33, height: 33)
+                    .frame(minWidth: 32, minHeight: 32)
                     .background(Color.white.opacity(0.16))
                     .clipShape(RoundedRectangle(cornerRadius: 9))
             }
+            .accessibilityLabel("Обновить список заявок")
 
             Button {
                 showLogoutConfirm = true
@@ -165,10 +191,11 @@ struct TaskListView: View {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
-                    .frame(width: 33, height: 33)
+                    .frame(minWidth: 32, minHeight: 32)
                     .background(Color.white.opacity(0.16))
                     .clipShape(RoundedRectangle(cornerRadius: 9))
             }
+            .accessibilityLabel("Выйти из аккаунта")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -181,7 +208,7 @@ struct TaskListView: View {
         return VStack(spacing: 7) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
-                TextField("Поиск по всем разделам...", text: $searchQuery)
+                TextField("Поиск по заявкам...", text: $searchQuery)
                     .textInputAutocapitalization(.never)
                 if !searchQuery.isEmpty {
                     Button {
@@ -192,13 +219,15 @@ struct TaskListView: View {
                             .foregroundColor(IntraColors.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Очистить поиск")
                 }
             }
             .onChange(of: searchQuery) { _ in
                 searchScopedToTab = false
             }
             .padding(.horizontal, 10)
-            .frame(height: 38)
+            .padding(.vertical, 6)
+            .frame(minHeight: 38)
             .background(IntraColors.surfaceMuted)
             .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(IntraColors.subtleBorder))
@@ -221,7 +250,7 @@ struct TaskListView: View {
             .background(IntraColors.backgroundIce)
             .clipShape(RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(IntraColors.subtleBorder))
-            .frame(maxWidth: 268)
+            .frame(maxWidth: 420)
             .frame(maxWidth: .infinity, alignment: .center)
 
             if hasSearch {
@@ -321,17 +350,17 @@ struct TaskListView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: tabIconName(tab))
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundColor(active ? .white : tabInactiveIconColor(tab))
                 Text(formatted)
-                    .font(.system(size: 13.5, weight: .bold).monospacedDigit())
+                    .font(.footnote.weight(.bold).monospacedDigit())
                     .foregroundColor(active ? .white : IntraColors.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .frame(height: 34)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 34)
             .background(active ? accent : IntraColors.surfaceWhite)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
@@ -348,6 +377,31 @@ struct TaskListView: View {
 
         return ScrollView {
             LazyVStack(spacing: 10) {
+                if repository.currentSession?.isManagerRole != true &&
+                    locationService.accessStatus != .ready &&
+                    locationService.accessStatus != .notDetermined {
+                    HStack(spacing: 8) {
+                        Image(systemName: "location.slash.fill")
+                            .font(.subheadline)
+                            .foregroundColor(IntraColors.warningAmber)
+                        Text("Геолокация отключена - режим просмотра. Для отправки ремонта или СПВ включите GPS.")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(IntraColors.textPrimary)
+                        Spacer()
+                        Button("Настройки") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .font(.caption.bold())
+                        .buttonStyle(.borderedProminent)
+                        .tint(IntraColors.warningAmber)
+                    }
+                    .padding(10)
+                    .background(IntraColors.warningTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
                 if !notificationManager.isAuthorized {
                     HStack(spacing: 8) {
                         Image(systemName: "bell.slash.fill")

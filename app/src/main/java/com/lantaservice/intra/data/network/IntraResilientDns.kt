@@ -2,6 +2,7 @@ package com.lantaservice.intra.data.network
 
 import android.content.Context
 import android.net.Network
+import com.lantaservice.intra.BuildConfig
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
@@ -27,7 +28,7 @@ import kotlin.random.Random
  * 1. System / specific-Network DNS (preferring IPv4 ahead of IPv6)
  * 2. Direct UDP port 53 A-record lookup against public resolvers (77.88.8.8, 8.8.8.8)
  * 3. Direct DNS-over-HTTPS (JSON) against 8.8.8.8 / 1.1.1.1
- * 4. Last-good cached or verified fallback IPv4 for intra.lantaservice.com (89.208.212.47)
+ * 4. Last-good cached or configured fallback IPv4 for intra.lantaservice.com
  */
 class IntraResilientDns(context: Context) : Dns {
 
@@ -99,9 +100,10 @@ class IntraResilientDns(context: Context) : Dns {
             return dohAddrs
         }
 
-        // Stage 4: Cached / verified fallback IPv4 for fixed intra.lantaservice.com server
+        // Stage 4: Cached / configured fallback IPv4 for fixed intra.lantaservice.com server
         if (cleanHost == FIXED_HOST) {
-            return resolveDirectFixedHostAddresses(hostname)
+            val direct = resolveDirectFixedHostAddresses(hostname)
+            if (direct.isNotEmpty()) return direct
         }
 
         if (negCache.size >= MAX_MEM_CACHE_ENTRIES) {
@@ -113,8 +115,15 @@ class IntraResilientDns(context: Context) : Dns {
     }
 
     fun resolveDirectFixedHostAddresses(hostname: String): List<InetAddress> {
-        val bytes = loadCachedIpv4() ?: VERIFIED_FALLBACK_IPV4
+        val bytes = loadCachedIpv4() ?: configuredFallbackIpv4() ?: return emptyList()
         return listOf(InetAddress.getByAddress(hostname, bytes))
+    }
+
+    private fun configuredFallbackIpv4(): ByteArray? {
+        val raw = BuildConfig.INTRA_FALLBACK_IPV4.trim()
+        if (raw.isEmpty()) return null
+        val bytes = parseIpv4Bytes(raw) ?: return null
+        return bytes.takeIf { isValidPublicIpv4(it) }
     }
 
     private fun filterValidForHost(cleanHost: String, list: List<InetAddress>): List<InetAddress> {
@@ -239,13 +248,6 @@ class IntraResilientDns(context: Context) : Dns {
         private const val NEG_CACHE_TTL_MS = 15_000L
         private const val MAX_MEM_CACHE_ENTRIES = 64
 
-        val VERIFIED_FALLBACK_IPV4 = byteArrayOf(
-            89,
-            208.toByte(),
-            212.toByte(),
-            47
-        )
-
         private val PUBLIC_DNS_IPV4 = listOf(
             "77.88.8.8",
             "1.1.1.1",
@@ -275,11 +277,11 @@ class IntraResilientDns(context: Context) : Dns {
 
         fun buildDirectFallbackDns(resilientDns: IntraResilientDns): Dns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
-                return if (hostname.equals(FIXED_HOST, ignoreCase = true)) {
-                    resilientDns.resolveDirectFixedHostAddresses(hostname)
-                } else {
-                    resilientDns.lookup(hostname)
+                if (hostname.equals(FIXED_HOST, ignoreCase = true)) {
+                    val direct = resilientDns.resolveDirectFixedHostAddresses(hostname)
+                    if (direct.isNotEmpty()) return direct
                 }
+                return resilientDns.lookup(hostname)
             }
         }
 

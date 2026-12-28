@@ -255,14 +255,108 @@ enum ManagerPortalError: LocalizedError {
     }
 }
 
-final class ManagerPortalClient {
-    private let session: URLSession
+struct PrivacyDeleteResult: Decodable, Equatable {
+    let ok: Bool
+    let geoDeleted: Int
+    let logsDeleted: Int
+    let ticketsDeleted: Int
+    let profileScrubbed: Bool
 
-    init() {
+    enum CodingKeys: String, CodingKey {
+        case ok, geoDeleted, logsDeleted, ticketsDeleted, profileScrubbed
+    }
+
+    init(
+        ok: Bool = true,
+        geoDeleted: Int = 0,
+        logsDeleted: Int = 0,
+        ticketsDeleted: Int = 0,
+        profileScrubbed: Bool = false
+    ) {
+        self.ok = ok
+        self.geoDeleted = geoDeleted
+        self.logsDeleted = logsDeleted
+        self.ticketsDeleted = ticketsDeleted
+        self.profileScrubbed = profileScrubbed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        geoDeleted = try c.decodeIfPresent(Int.self, forKey: .geoDeleted) ?? 0
+        logsDeleted = try c.decodeIfPresent(Int.self, forKey: .logsDeleted) ?? 0
+        ticketsDeleted = try c.decodeIfPresent(Int.self, forKey: .ticketsDeleted) ?? 0
+        profileScrubbed = try c.decodeIfPresent(Bool.self, forKey: .profileScrubbed) ?? false
+    }
+}
+
+final class ManagerPortalClient: @unchecked Sendable {
+    private let session: URLSession
+    private let directSession: URLSession
+    private let tls12DirectSession: URLSession
+    private let tls12SystemSession: URLSession
+
+    init(protocolClasses: [AnyClass]? = nil) {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
+        if let protocolClasses { cfg.protocolClasses = protocolClasses }
         self.session = URLSession(configuration: cfg)
+
+        let directCfg = URLSessionConfiguration.ephemeral
+        directCfg.timeoutIntervalForRequest = 10
+        directCfg.timeoutIntervalForResource = 20
+        directCfg.waitsForConnectivity = false
+        directCfg.connectionProxyDictionary = [:]
+        if let protocolClasses { directCfg.protocolClasses = protocolClasses }
+        self.directSession = URLSession(configuration: directCfg)
+
+        let tls12DirectCfg = URLSessionConfiguration.ephemeral
+        tls12DirectCfg.timeoutIntervalForRequest = 10
+        tls12DirectCfg.timeoutIntervalForResource = 20
+        tls12DirectCfg.waitsForConnectivity = false
+        tls12DirectCfg.connectionProxyDictionary = [:]
+        tls12DirectCfg.tlsMinimumSupportedProtocolVersion = .TLSv12
+        tls12DirectCfg.tlsMaximumSupportedProtocolVersion = .TLSv12
+        if let protocolClasses { tls12DirectCfg.protocolClasses = protocolClasses }
+        self.tls12DirectSession = URLSession(configuration: tls12DirectCfg)
+
+        let tls12SysCfg = URLSessionConfiguration.ephemeral
+        tls12SysCfg.timeoutIntervalForRequest = 10
+        tls12SysCfg.timeoutIntervalForResource = 20
+        tls12SysCfg.waitsForConnectivity = false
+        tls12SysCfg.tlsMinimumSupportedProtocolVersion = .TLSv12
+        tls12SysCfg.tlsMaximumSupportedProtocolVersion = .TLSv12
+        if let protocolClasses { tls12SysCfg.protocolClasses = protocolClasses }
+        self.tls12SystemSession = URLSession(configuration: tls12SysCfg)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+        directSession.invalidateAndCancel()
+        tls12DirectSession.invalidateAndCancel()
+        tls12SystemSession.invalidateAndCancel()
+    }
+
+    private func perform(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        let sessionsToTry: [URLSession] = VpnNetworkDetector.isVpnActive()
+            ? [tls12SystemSession, tls12DirectSession, directSession, session]
+            : [session, tls12SystemSession]
+        var lastError: Error?
+        for activeSession in sessionsToTry {
+            do {
+                return try await activeSession.data(for: req)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw urlErr
+            } catch let urlErr as URLError where urlErr.code == .notConnectedToInternet {
+                throw urlErr
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? ManagerPortalError.server("Ошибка сети")
     }
 
     func checkConfig(baseUrl: String) async throws -> String {
@@ -272,7 +366,7 @@ final class ManagerPortalClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(code) else {
             throw ManagerPortalError.server("Сервер ответил HTTP \(code)")
@@ -296,7 +390,7 @@ final class ManagerPortalClient {
             "login": login.trimmingCharacters(in: .whitespacesAndNewlines),
             "password": password
         ])
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         if code == 401 || code == 403 {
@@ -356,7 +450,7 @@ final class ManagerPortalClient {
         }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(LiveResp.self, from: data)
         let sel = Set((decoded.managerPrefs?.selectedLogins ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
@@ -393,7 +487,7 @@ final class ManagerPortalClient {
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(PrefsResp.self, from: data)
         let sel = Set((decoded.managerPrefs?.selectedLogins ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
@@ -413,13 +507,13 @@ final class ManagerPortalClient {
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.httpBody = "{}".data(using: .utf8)
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(SyncDirResp.self, from: data)
         return decoded.totalCount ?? 0
     }
 
-    func fetchGeoHistory(baseUrl: String, token: String, login: String = "", date: String = "", scope: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
+    func fetchGeoHistory(baseUrl: String, token: String, login: String = "", search: String = "", date: String = "", scope: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard var comps = URLComponents(string: "\(base)/api/manager/geo-history") else {
             throw ManagerPortalError.server("Некорректный URL")
@@ -427,6 +521,10 @@ final class ManagerPortalClient {
         var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: String(limit))]
         if !login.trimmingCharacters(in: .whitespaces).isEmpty {
             query.append(URLQueryItem(name: "login", value: login.trimmingCharacters(in: .whitespaces)))
+        }
+        let cleanSearch = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSearch.isEmpty {
+            query.append(URLQueryItem(name: "search", value: cleanSearch))
         }
         if !date.trimmingCharacters(in: .whitespaces).isEmpty {
             query.append(URLQueryItem(name: "date", value: date.trimmingCharacters(in: .whitespaces)))
@@ -438,7 +536,7 @@ final class ManagerPortalClient {
         guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(GeoHistResp.self, from: data)
         return decoded.items ?? []
@@ -458,7 +556,7 @@ final class ManagerPortalClient {
         guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(LogsResp.self, from: data)
         return decoded.items ?? []
@@ -478,11 +576,39 @@ final class ManagerPortalClient {
         guard let url = comps.url else { throw ManagerPortalError.server("Некорректный URL") }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await session.data(for: req)
+        let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent("intraservice-logs.csv")
-        try data.write(to: fileUrl, options: .atomic)
+        try data.write(to: fileUrl, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return fileUrl
+    }
+
+    func exportPrivacyData(baseUrl: String, token: String) async throws -> Data {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/privacy/export") else {
+            throw ManagerPortalError.server("Некорректный адрес портала")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await perform(req)
+        try validatePortalResponse(data: data, resp: resp)
+        return data
+    }
+
+    func deletePrivacyData(baseUrl: String, token: String, scrubProfile: Bool = false) async throws -> PrivacyDeleteResult {
+        let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)/api/privacy/data") else {
+            throw ManagerPortalError.server("Некорректный адрес портала")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["scrubProfile": scrubProfile])
+        let (data, resp) = try await perform(req)
+        try validatePortalResponse(data: data, resp: resp)
+        return try JSONDecoder().decode(PrivacyDeleteResult.self, from: data)
     }
 
     // Silent fire-and-forget telemetry for engineers
@@ -553,8 +679,14 @@ final class ManagerPortalClient {
     func sendTicketsSnapshot(baseUrl: String, telemetryKey: String, login: String, fio: String, buckets: [TicketTab: [TicketItem]]) async {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard !base.isEmpty, !login.isEmpty, let url = URL(string: "\(base)/api/telemetry/tickets") else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         var ticketDicts: [[String: Any]] = []
-        let pairs: [(TicketTab, String)] = [(.inWork, "IN_WORK"), (.requiresDocument, "REQUIRES_DOCUMENT"), (.completed, "COMPLETED")]
+        let pairs: [(TicketTab, String)] = [
+            (.inWork, "IN_WORK"),
+            (.requiresDocument, "REQUIRES_DOCUMENT"),
+            (.completed, "COMPLETED"),
+            (.rejected, "REJECTED")
+        ]
         for (tab, key) in pairs {
             for t in (buckets[tab] ?? []).prefix(50) {
                 let extractedAddress = IntraDomainLogic.extractTicketAddress(
@@ -568,8 +700,8 @@ final class ManagerPortalClient {
                     "bucket": key,
                     "deadlineText": String(t.deadlineText.prefix(40)),
                     "isOverdue": t.isOverdue,
-                    "serviceName": String(t.serviceName.prefix(120)),
-                    "address": String(extractedAddress.prefix(260))
+                    "serviceName": String(t.serviceName.prefix(100)),
+                    "address": String(extractedAddress.prefix(200))
                 ])
             }
         }
@@ -578,6 +710,7 @@ final class ManagerPortalClient {
             "fio": String(fio.prefix(160)),
             "platform": "ios",
             "appVersion": IntraConfig.appVersion,
+            "timestampMs": nowMs,
             "tickets": ticketDicts
         ]
         await postTelemetry(url: url, telemetryKey: telemetryKey, payload: payload)
@@ -587,7 +720,7 @@ final class ManagerPortalClient {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/ocr/templates") else { return [] }
         var query: [URLQueryItem] = [URLQueryItem(name: "limit", value: "60")]
-        let cleanModel = printerModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = PrinterModelCatalog.normalizePrinterModel(printerModel)
         if !cleanModel.isEmpty {
             query.append(URLQueryItem(name: "model", value: String(cleanModel.prefix(160))))
         }
@@ -602,7 +735,7 @@ final class ManagerPortalClient {
         if !telemetryKey.isEmpty {
             req.setValue(telemetryKey, forHTTPHeaderField: "X-Telemetry-Key")
         }
-        guard let (data, resp) = try? await session.data(for: req),
+        guard let (data, resp) = try? await perform(req),
               let http = resp as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -658,10 +791,11 @@ final class ManagerPortalClient {
             }
             return dict
         }
+        let normalizedModel = PrinterModelCatalog.normalizePrinterModel(printerModel)
         let payload: [String: Any] = [
             "login": String(login.prefix(120)),
             "ticketId": ticketId,
-            "printerModel": String(printerModel.prefix(160)),
+            "printerModel": String(normalizedModel.prefix(160)),
             "platform": "ios",
             "appVersion": IntraConfig.appVersion,
             "items": encodedItems
@@ -678,7 +812,7 @@ final class ManagerPortalClient {
             req.setValue(telemetryKey, forHTTPHeaderField: "X-Telemetry-Key")
         }
         req.httpBody = body
-        _ = try? await session.data(for: req)
+        _ = try? await perform(req)
     }
 
     private func validatePortalResponse(data: Data, resp: URLResponse) throws {

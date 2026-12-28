@@ -31,6 +31,7 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertFalse(eng.isManagerRole)
         XCTAssertFalse(eng.isAdminRole)
         XCTAssertFalse(eng.shouldOpenManagerPortal)
+        XCTAssertFalse(eng.canSwitchToEngineer)
 
         let mgr = UserSession(
             baseUrl: IntraConfig.fixedBaseURL,
@@ -135,5 +136,74 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logPrimary).createdAtMs, 1_700_000_003_000)
         XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logLegacy).createdAtMs, 1_700_000_004_000)
         XCTAssertEqual(try dec.decode(AdminDiagnosticLog.self, from: logMissing).createdAtMs, 0)
+    }
+
+    func testPendingOutboxEntryBackwardCompatibleNextRetryAtMsDecode() throws {
+        let legacyJson = Data("""
+        {"taskId":42,"userId":7,"taskTitle":"T","newStatusId":null,"repairedStatusName":"Починил","userComment":"c","counterValue":"100","serialNumber":"","photoCounts":{},"recordedAtEpochMs":1000,"recordedAtText":"01.01.2026 10:00","attemptCount":1,"photos":[]}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(PendingOutboxEntry.self, from: legacyJson)
+        XCTAssertEqual(decoded.taskId, 42)
+        XCTAssertEqual(decoded.nextRetryAtMs, 0)
+    }
+
+    func testStandaloneVpsManagerPortalIdentityIsDistinct() {
+        let mgr1 = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "k.vorobeva",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 0,
+            displayName: "Воробьева К.",
+            email: nil,
+            phone: nil,
+            position: "Менеджер",
+            roleType: nil,
+            role: "manager",
+            portalToken: "tok-1",
+            portalBaseUrl: "https://app.lantaservice.com",
+            canSwitchToEngineer: false,
+            hasIntraSession: false,
+            workspaceMode: "manager"
+        )
+        let mgr2DifferentLogin = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "a.ivanova",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 0,
+            displayName: "Иванова А.",
+            email: nil,
+            phone: nil,
+            position: "Менеджер",
+            roleType: nil,
+            role: "manager",
+            portalToken: "tok-1",
+            portalBaseUrl: "https://app.lantaservice.com",
+            canSwitchToEngineer: false,
+            hasIntraSession: false,
+            workspaceMode: "manager"
+        )
+        let mgr3DifferentToken = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "k.vorobeva",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 0,
+            displayName: "Воробьева К.",
+            email: nil,
+            phone: nil,
+            position: "Менеджер",
+            roleType: nil,
+            role: "manager",
+            portalToken: "tok-2",
+            portalBaseUrl: "https://app.lantaservice.com",
+            canSwitchToEngineer: false,
+            hasIntraSession: false,
+            workspaceMode: "manager"
+        )
+
+        XCTAssertNotEqual(mgr1.managerPortalIdentity, mgr2DifferentLogin.managerPortalIdentity)
+        XCTAssertNotEqual(mgr1.managerPortalIdentity, mgr3DifferentToken.managerPortalIdentity)
     }
 }
