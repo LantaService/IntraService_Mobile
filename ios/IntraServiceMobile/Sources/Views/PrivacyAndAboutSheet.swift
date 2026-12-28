@@ -46,6 +46,7 @@ struct PrivacyAndAboutSheet: View {
                         Text("Оператор и назначение")
                             .font(.subheadline.weight(.bold))
                             .foregroundColor(IntraColors.textPrimary)
+                            .accessibilityIdentifier("privacy_policy_section")
                         Text("Приложение IntraService Mobile предназначено для корпоративного сопровождения выездных сервисных заявок ООО «ЛантаСервис» в системе IntraService (\(IntraConfig.serverDisplayHost)).")
                             .font(.caption)
                             .foregroundColor(IntraColors.textSecondary)

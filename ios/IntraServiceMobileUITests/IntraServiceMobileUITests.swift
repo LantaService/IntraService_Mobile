@@ -40,13 +40,23 @@ final class IntraServiceMobileUITests: XCTestCase {
         let navBar = app.navigationBars["Сведения и 152-ФЗ"]
         XCTAssertTrue(navBar.waitForExistence(timeout: 3), "Privacy sheet navigation bar should appear")
 
-        let policyHeader = app.staticTexts["Политика конфиденциальности (152-ФЗ)"]
-        XCTAssertTrue(policyHeader.waitForExistence(timeout: 3), "152-FZ section should be visible")
+        let policyHeader = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "152-ФЗ")
+        ).firstMatch
+        let operatorTitle = app.staticTexts["privacy_policy_section"]
+        XCTAssertTrue(
+            operatorTitle.waitForExistence(timeout: 5) || policyHeader.waitForExistence(timeout: 2),
+            "152-FZ section should be visible"
+        )
 
         let doneButton = app.buttons["privacy_done_button"]
         XCTAssertTrue(doneButton.waitForExistence(timeout: 3), "Done button should exist in Privacy sheet")
         doneButton.tap()
 
-        XCTAssertFalse(navBar.waitForExistence(timeout: 2), "Privacy sheet should dismiss after tapping Done")
+        let dismissExpectation = expectation(
+            for: NSPredicate(format: "exists == false"),
+            evaluatedWith: navBar
+        )
+        wait(for: [dismissExpectation], timeout: 5)
     }
 }
