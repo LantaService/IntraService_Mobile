@@ -119,6 +119,7 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
         )!
     }
 
+    @MainActor
     func testOutboxExponentialBackoffAndPermanent4xxClassification() {
         XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 0), 30_000)
         XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 1), 30_000)
