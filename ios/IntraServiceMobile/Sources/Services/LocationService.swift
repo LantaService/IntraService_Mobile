@@ -381,7 +381,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             if !parts.isEmpty {
                 snap.fullAddress = parts.joined(separator: ", ")
                 snap.addressResolved = true
-                snap.geocoderProvider = "Apple CLGeocoder"
+                snap.geocoderProvider = "Геокодер Apple"
             }
         }
 
@@ -399,9 +399,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
                     snap.addressResolved = true
                 }
                 if !snap.geocoderProvider.isEmpty {
-                    snap.geocoderProvider += " + Overpass"
+                    snap.geocoderProvider += " + Открытая карта"
                 } else {
-                    snap.geocoderProvider = "Overpass OSM"
+                    snap.geocoderProvider = "Открытая карта"
                 }
             }
         }
@@ -448,7 +448,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             if !parts.isEmpty {
                 snap.fullAddress = parts.joined(separator: ", ")
                 snap.addressResolved = true
-                snap.geocoderProvider = "Apple CLGeocoder"
+                snap.geocoderProvider = "Геокодер Apple"
             }
         }
         if snap.street.isEmpty || snap.houseNumber.isEmpty {
@@ -464,9 +464,9 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
                     snap.addressResolved = true
                 }
                 if !snap.geocoderProvider.isEmpty {
-                    snap.geocoderProvider += " + Overpass"
+                    snap.geocoderProvider += " + Открытая карта"
                 } else {
-                    snap.geocoderProvider = "Overpass OSM"
+                    snap.geocoderProvider = "Открытая карта"
                 }
             }
         }

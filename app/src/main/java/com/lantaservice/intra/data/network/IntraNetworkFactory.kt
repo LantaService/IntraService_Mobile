@@ -3,6 +3,7 @@ package com.lantaservice.intra.data.network
 import android.os.Build
 import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.data.model.UserSession
+import com.lantaservice.intra.util.UrlNormalizer
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -149,7 +150,7 @@ object IntraNetworkFactory {
     }
 
     fun createApiService(okHttpClient: OkHttpClient, json: Json): IntraApiService {
-        val baseUrl = "${SessionCredentialsProvider.FIXED_BASE_URL.trimEnd('/')}/"
+        val baseUrl = UrlNormalizer.withTrailingSlash(SessionCredentialsProvider.FIXED_BASE_URL)
         val retrofit = Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(okHttpClient)

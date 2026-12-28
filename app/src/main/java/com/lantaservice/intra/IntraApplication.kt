@@ -15,6 +15,7 @@ import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.data.storage.PendingOutboxStorage
 import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.update.AppUpdateManager
+import com.lantaservice.intra.util.IntraJson
 import com.lantaservice.intra.util.PrinterModelCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,14 +30,8 @@ import okhttp3.Request
  */
 class IntraApplication : Application(), ImageLoaderFactory {
 
-    val json: Json by lazy {
-        Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-            coerceInputValues = true
-            explicitNulls = false
-        }
-    }
+    val json: Json
+        get() = IntraJson.lenient
 
     val sessionStorage: SecureSessionStorage by lazy {
         SecureSessionStorage(applicationContext)

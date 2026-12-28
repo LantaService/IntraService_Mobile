@@ -431,7 +431,22 @@ export class PortalDb {
       } else {
         this.db.prepare('UPDATE engineers SET login = ? WHERE login = ?').run(canon, r.login);
       }
+      this.db.prepare(`
+        INSERT OR IGNORE INTO engineer_tickets (
+          login, ticket_id, name, status_name, bucket, deadline_text, is_overdue, service_name, address, updated_ms
+        )
+        SELECT ?, ticket_id, name, status_name, bucket, deadline_text, is_overdue, service_name, address, updated_ms
+        FROM engineer_tickets
+        WHERE login = ?
+      `).run(canon, r.login);
       this.db.prepare('DELETE FROM engineer_tickets WHERE login = ?').run(r.login);
+      this.db.prepare(`
+        INSERT OR IGNORE INTO manager_engineer_prefs (manager_login, engineer_login, updated_ms)
+        SELECT manager_login, ?, updated_ms
+        FROM manager_engineer_prefs
+        WHERE engineer_login = ?
+      `).run(canon, r.login);
+      this.db.prepare('DELETE FROM manager_engineer_prefs WHERE engineer_login = ?').run(r.login);
     }
   }
 
@@ -600,11 +615,20 @@ export class PortalDb {
         });
         count += 1;
 
-        if (Array.isArray(eng.tickets) && eng.tickets.length > 0) {
+        if (Array.isArray(eng.tickets)) {
+          const engRow = this.stmts.selectEngineerByLogin.get(cleanLogin);
           const rec = recentTicketCheck.get(cleanLogin);
           const latestTicketMs = Number(rec?.max_ms || 0);
-          // Only seed tickets from IntraService if mobile telemetry hasn't updated them in last 10 min
-          if (!latestTicketMs || (nowMs - latestTicketMs) > 10 * 60_000) {
+          const hasRecentMobileTelemetry = Boolean(
+            engRow &&
+            engRow.source === 'telemetry' &&
+            Number(engRow.last_seen_ms || 0) > 0 &&
+            (nowMs - Number(engRow.last_seen_ms)) <= 10 * 60_000 &&
+            latestTicketMs > 0 &&
+            (nowMs - latestTicketMs) <= 10 * 60_000
+          );
+          // Only overwrite tickets from IntraService if mobile telemetry hasn't updated them in last 10 min
+          if (!hasRecentMobileTelemetry) {
             this.replaceEngineerTickets({
               login: cleanLogin,
               fio: eng.fio || '',
@@ -684,7 +708,7 @@ export class PortalDb {
     const rawLat = entry?.lat;
     const rawLon = entry?.lon;
     if (rawLat === null || rawLat === undefined || rawLat === '' || rawLon === null || rawLon === undefined || rawLon === '') {
-      const err = new Error('Invalid coordinates');
+      const err = new Error('Некорректные координаты геолокации');
       err.statusCode = 400;
       throw err;
     }
@@ -697,7 +721,7 @@ export class PortalDb {
       lon < -180 || lon > 180 ||
       (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001)
     ) {
-      const err = new Error('Invalid coordinates');
+      const err = new Error('Некорректные координаты геолокации');
       err.statusCode = 400;
       throw err;
     }

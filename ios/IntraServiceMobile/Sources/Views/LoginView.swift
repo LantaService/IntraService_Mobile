@@ -4,6 +4,7 @@ import UIKit
 struct LoginView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
+    @ObservedObject private var themeManager = IntraThemeManager.shared
 
     @State private var login: String = ""
     @State private var password: String = ""
@@ -22,22 +23,33 @@ struct LoginView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 VStack(spacing: 8) {
                     Image("ic_app_logo_mark")
                         .resizable()
                         .scaledToFit()
                         .frame(width: 68, height: 68)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: IntraColors.brandBlueDeep.opacity(0.22), radius: 12, y: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .shadow(color: IntraColors.brandBlueDeep.opacity(0.22), radius: 10, y: 4)
 
                     Text("IntraService Mobile")
                         .font(.title.bold())
                         .foregroundColor(IntraColors.textPrimary)
 
-                    IntraPill(text: "Мобильное рабочее место инженера", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                    IntraPill(
+                        text: "Мобильное рабочее место инженера",
+                        fg: IntraColors.textPrimary,
+                        bg: IntraColors.skyTint,
+                        borderColor: IntraColors.brandPrimary.opacity(0.45)
+                    )
                 }
-                .padding(.top, 16)
+                .padding(.top, 14)
+
+                if let update = repository.availableUpdate, update.hasUpdate {
+                    AppUpdateNoticeBanner(update: update) {
+                        showPrivacySheet = true
+                    }
+                }
 
                 if let notice = repository.forcedLogoutNotice {
                     Text(notice)
@@ -46,7 +58,11 @@ struct LoginView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(IntraColors.errorTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(IntraColors.errorRed.opacity(0.4), lineWidth: 1)
+                        )
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -54,43 +70,49 @@ struct LoginView: View {
                         Image("ic_app_logo_mark")
                             .resizable()
                             .frame(width: 28, height: 28)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         Text("Авторизация")
-                            .font(.headline)
+                            .font(.headline.bold())
                             .foregroundColor(IntraColors.textPrimary)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Логин или E-mail")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(IntraColors.textSecondary)
+                        Text("Логин или электронная почта")
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
                         HStack {
                             Image(systemName: "person.fill")
                                 .foregroundColor(IntraColors.textTertiary)
                             TextField("ivanov или ivanov@lantaservice.com", text: $login)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .foregroundColor(IntraColors.textPrimary)
                                 .accessibilityIdentifier("login_username_field")
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 46)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(IntraColors.subtleBorder, lineWidth: 1)
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Пароль")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(IntraColors.textSecondary)
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
                         HStack {
                             Image(systemName: "lock.fill")
                                 .foregroundColor(IntraColors.textTertiary)
                             if showPassword {
                                 TextField("Введите пароль", text: $password)
+                                    .foregroundColor(IntraColors.textPrimary)
                                     .accessibilityIdentifier("login_password_field")
                             } else {
                                 SecureField("Введите пароль", text: $password)
+                                    .foregroundColor(IntraColors.textPrimary)
                                     .accessibilityIdentifier("login_password_field")
                             }
                             Button {
@@ -98,45 +120,40 @@ struct LoginView: View {
                             } label: {
                                 Image(systemName: showPassword ? "eye.slash" : "eye")
                                     .foregroundColor(IntraColors.textSecondary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .accessibilityLabel(showPassword ? "Скрыть пароль" : "Показать пароль")
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.leading, 12)
+                        .padding(.trailing, 4)
                         .frame(minHeight: 46)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(IntraColors.subtleBorder, lineWidth: 1)
+                        )
                     }
 
-                    Toggle("Запомнить меня", isOn: $rememberMe)
-                        .tint(IntraColors.brandPrimary)
-                        .font(.subheadline.weight(.medium))
+                    Toggle(isOn: $rememberMe) {
+                        Text("Запомнить меня")
+                            .font(.subheadline.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                    }
+                    .tint(IntraColors.brandPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(IntraColors.subtleBorder, lineWidth: 1)
+                    )
 
                     if locationService.accessStatus != .ready {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(locationService.accessStatus == .serviceDisabled
-                                 ? "Геолокация на телефоне отключена"
-                                 : "Требуется доступ к геолокации")
-                                .font(.subheadline.weight(.bold))
-                            Text("Без геолокации вход выполняется в режиме просмотра заявок. Для отправки ремонта или перевода в СПВ потребуется включить GPS.")
-                                .font(.caption)
-                            Button {
-                                if locationService.accessStatus == .notDetermined {
-                                    locationService.requestAuthorization()
-                                } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            } label: {
-                                Text(locationService.accessStatus == .notDetermined ? "Разрешить геолокацию" : "Открыть настройки")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(IntraColors.warningAmber)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(IntraColors.warningTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        GeoStatusWarningBanner(locationService: locationService, presentation: .inlineBanner)
                     }
 
                     if let errorMessage {
@@ -151,6 +168,7 @@ struct LoginView: View {
                                     }
                                     .font(.caption.bold())
                                     .buttonStyle(.bordered)
+                                    .frame(minHeight: 44)
                                     Button("Настройки iPhone") {
                                         if let url = URL(string: UIApplication.openSettingsURLString) {
                                             UIApplication.shared.open(url)
@@ -158,13 +176,18 @@ struct LoginView: View {
                                     }
                                     .font(.caption.bold())
                                     .buttonStyle(.bordered)
+                                    .frame(minHeight: 44)
                                 }
                             }
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(IntraColors.errorTint)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(IntraColors.errorRed.opacity(0.4), lineWidth: 1)
+                        )
                     }
 
                     Button {
@@ -175,13 +198,14 @@ struct LoginView: View {
                                 ProgressView().tint(.white)
                             }
                             Text(isLoading ? "Подключение..." : "Войти")
-                                .font(.headline)
+                                .font(.headline.bold())
                         }
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 50)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(IntraColors.brandPrimary)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .disabled(isLoading)
                     .accessibilityIdentifier("login_submit_button")
 
@@ -192,15 +216,17 @@ struct LoginView: View {
                         Button {
                             showPrivacySheet = true
                         } label: {
-                            Label("Политика конфиденциальности и сведения", systemImage: "hand.raised.fill")
-                                .font(.caption.weight(.semibold))
+                            Label("Настройки, тема и политика 152-ФЗ", systemImage: "gearshape.fill")
+                                .font(.caption.bold())
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .foregroundColor(IntraColors.brandPrimary)
                         .accessibilityIdentifier("login_privacy_button")
                     }
                 }
-                .intraCard(cornerRadius: 24)
+                .intraCard(cornerRadius: 8)
 
                 HStack(spacing: 8) {
                     IntraPill(text: IntraConfig.serverDisplayHost, fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
@@ -261,7 +287,7 @@ struct LoginView: View {
                                     }
                                 } catch {
                                     await MainActor.run {
-                                        vpsStatusMsg = "Адрес сохранён, но сервер пока недоступен: \(error.localizedDescription)"
+                                        vpsStatusMsg = "Адрес сохранён, но сервер пока недоступен: \(IntraDomainLogic.localizeNetworkError(error))"
                                     }
                                 }
                             }
@@ -322,7 +348,7 @@ struct LoginView: View {
             } catch {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = error.localizedDescription
+                    errorMessage = IntraDomainLogic.localizeNetworkError(error)
                     showVpnHint = (error as? IntraApiError)?.isVpnBlocked == true
                 }
             }

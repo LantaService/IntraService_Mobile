@@ -67,7 +67,7 @@ struct CounterCropSheet: View {
                     )
                 }
                 .background(Color.black.opacity(0.88))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 if let err = errorMessage {
                     Text(err)

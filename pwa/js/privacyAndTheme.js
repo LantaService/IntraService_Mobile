@@ -1,7 +1,20 @@
-import { svgIcon } from './icons.js';
+import {
+  APP_BUILD,
+  APP_VERSION,
+  resolvePortalBaseUrl,
+  resolveTelemetryKey
+} from './constants.js';
+import {
+  STORM_ICON_PACKS,
+  setActiveIconPack,
+  svgIcon
+} from './icons.js';
+
+export { STORM_ICON_PACKS };
 
 const LS_THEME_KEY = 'intra_pwa_hv_theme_v1';
 const LS_ACCENT_KEY = 'intra_pwa_hv_accent_v1';
+const LS_ICON_PACK_KEY = 'intra_pwa_hv_icon_pack_v1';
 const LS_PRIVACY_ACCEPTED = 'intra_pwa_privacy_accepted_v1';
 
 export const STORM_THEMES = [
@@ -21,45 +34,51 @@ export const STORM_THEMES = [
 ];
 
 export const STORM_ACCENTS = [
-  { hex: '#8b5cf6', name: 'Violet', rgb: '139, 92, 246', top: '#7c3aed', bot: '#6d28d9' },
-  { hex: '#06b6d4', name: 'Cyan', rgb: '6, 182, 212', top: '#0e7490', bot: '#155e75' },
-  { hex: '#3b82f6', name: 'Blue', rgb: '59, 130, 246', top: '#2563eb', bot: '#1d4ed8' },
-  { hex: '#6366f1', name: 'Indigo', rgb: '99, 102, 241', top: '#4f46e5', bot: '#4338ca' },
-  { hex: '#14b8a6', name: 'Teal', rgb: '20, 184, 166', top: '#0f766e', bot: '#115e59' },
-  { hex: '#10b981', name: 'Emerald', rgb: '16, 185, 129', top: '#047857', bot: '#065f46' },
-  { hex: '#84cc16', name: 'Lime', rgb: '132, 204, 22', top: '#4d7c0f', bot: '#3f6212' },
-  { hex: '#f59e0b', name: 'Amber', rgb: '245, 158, 11', top: '#b45309', bot: '#92400e' },
-  { hex: '#f97316', name: 'Orange', rgb: '249, 115, 22', top: '#c2410c', bot: '#9a3412' },
-  { hex: '#ef4444', name: 'Crimson', rgb: '239, 68, 68', top: '#dc2626', bot: '#b91c1c' },
-  { hex: '#f43f5e', name: 'Rose', rgb: '244, 63, 94', top: '#e11d48', bot: '#be123c' },
-  { hex: '#ec4899', name: 'Pink', rgb: '236, 72, 153', top: '#db2777', bot: '#be185d' },
-  { hex: '#e2e8f0', name: 'Platinum', rgb: '226, 232, 240', top: '#475569', bot: '#334155' }
+  { id: 'violet', hex: '#8b5cf6', name: 'Фиолетовый', rgb: '139, 92, 246', top: '#7c3aed', bot: '#6d28d9' },
+  { id: 'cyan', hex: '#06b6d4', name: 'Циан', rgb: '6, 182, 212', top: '#0e7490', bot: '#155e75' },
+  { id: 'blue', hex: '#3b82f6', name: 'Синий', rgb: '59, 130, 246', top: '#2563eb', bot: '#1d4ed8' },
+  { id: 'indigo', hex: '#6366f1', name: 'Индиго', rgb: '99, 102, 241', top: '#4f46e5', bot: '#4338ca' },
+  { id: 'teal', hex: '#14b8a6', name: 'Бирюзовый', rgb: '20, 184, 166', top: '#0f766e', bot: '#115e59' },
+  { id: 'emerald', hex: '#10b981', name: 'Изумрудный', rgb: '16, 185, 129', top: '#047857', bot: '#065f46' },
+  { id: 'lime', hex: '#84cc16', name: 'Лайм', rgb: '132, 204, 22', top: '#4d7c0f', bot: '#3f6212' },
+  { id: 'amber', hex: '#f59e0b', name: 'Янтарный', rgb: '245, 158, 11', top: '#b45309', bot: '#92400e' },
+  { id: 'orange', hex: '#f97316', name: 'Оранжевый', rgb: '249, 115, 22', top: '#c2410c', bot: '#9a3412' },
+  { id: 'crimson', hex: '#ef4444', name: 'Алый', rgb: '239, 68, 68', top: '#dc2626', bot: '#b91c1c' },
+  { id: 'rose', hex: '#f43f5e', name: 'Рубиновый', rgb: '244, 63, 94', top: '#e11d48', bot: '#be123c' },
+  { id: 'pink', hex: '#ec4899', name: 'Розовый', rgb: '236, 72, 153', top: '#db2777', bot: '#be185d' },
+  { id: 'platinum', hex: '#e2e8f0', name: 'Платина', rgb: '226, 232, 240', top: '#475569', bot: '#334155' }
 ];
 
 export function loadThemePrefs() {
   let theme = 'day';
   let accent = '#3b82f6';
+  let iconPack = 'studio_3d';
   try {
     if (typeof localStorage !== 'undefined') {
       const t = String(localStorage.getItem(LS_THEME_KEY) || '').toLowerCase();
       if (STORM_THEMES.some((x) => x.id === t)) theme = t;
       const a = String(localStorage.getItem(LS_ACCENT_KEY) || '').toLowerCase();
       if (STORM_ACCENTS.some((x) => x.hex === a)) accent = a;
+      const p = String(localStorage.getItem(LS_ICON_PACK_KEY) || '').toLowerCase();
+      if (STORM_ICON_PACKS.some((x) => x.id === p)) iconPack = p;
     }
   } catch {
     // Ignore
   }
-  return { theme, accent };
+  return { theme, accent, iconPack };
 }
 
-export function saveThemePrefs({ theme, accent }) {
+export function saveThemePrefs({ theme, accent, iconPack }) {
   try {
     if (typeof localStorage !== 'undefined') {
       if (theme && STORM_THEMES.some((x) => x.id === theme)) {
         localStorage.setItem(LS_THEME_KEY, theme);
       }
-      if (accent && STORM_ACCENTS.some((x) => x.hex === accent.toLowerCase())) {
-        localStorage.setItem(LS_ACCENT_KEY, accent.toLowerCase());
+      if (accent && STORM_ACCENTS.some((x) => x.hex === String(accent).toLowerCase())) {
+        localStorage.setItem(LS_ACCENT_KEY, String(accent).toLowerCase());
+      }
+      if (iconPack && STORM_ICON_PACKS.some((x) => x.id === iconPack)) {
+        localStorage.setItem(LS_ICON_PACK_KEY, iconPack);
       }
     }
   } catch {
@@ -67,11 +86,12 @@ export function saveThemePrefs({ theme, accent }) {
   }
 }
 
-export function applyThemeToDocument({ theme = 'day', accent = '#3b82f6' } = {}) {
-  if (typeof document === 'undefined') return;
+export function applyThemeToDocument({ theme = 'day', accent = '#3b82f6', iconPack = 'studio_3d' } = {}) {
   const safeTheme = STORM_THEMES.some((x) => x.id === theme) ? theme : 'day';
   const accentObj = STORM_ACCENTS.find((x) => x.hex === String(accent || '').toLowerCase()) || STORM_ACCENTS[2];
+  const safePack = setActiveIconPack(iconPack);
 
+  if (typeof document === 'undefined') return;
   const body = document.body;
   const root = document.documentElement;
   if (body) {
@@ -81,9 +101,13 @@ export function applyThemeToDocument({ theme = 'day', accent = '#3b82f6' } = {})
     const activeMeta = STORM_THEMES.find((x) => x.id === safeTheme) || STORM_THEMES[0];
     body.classList.add(activeMeta.cssClass);
     body.setAttribute('data-theme', safeTheme);
+    body.setAttribute('data-accent', accentObj.id);
+    body.setAttribute('data-icon-pack', safePack);
   }
   if (root) {
     root.setAttribute('data-theme', safeTheme);
+    root.setAttribute('data-accent', accentObj.id);
+    root.setAttribute('data-icon-pack', safePack);
     root.style.setProperty('--accent', accentObj.hex);
     root.style.setProperty('--accent-rgb', accentObj.rgb);
     root.style.setProperty('--s-btn-top', accentObj.top);
@@ -124,87 +148,167 @@ export function renderPrivacyLoginDisclosureHtml() {
     <div class="privacy-disclosure-box">
       <label class="privacy-consent-row" for="privacy-consent-chk">
         <input type="checkbox" id="privacy-consent-chk" ${accepted ? 'checked' : ''}>
-        <span>Согласие на обработку ПДн (152-ФЗ: логин, ФИО, геолокация и фотоотчёты)</span>
+        <span>Согласие на обработку персональных данных (152-ФЗ: логин, ФИО, геолокация и фотоотчёты)</span>
       </label>
       <button type="button" class="privacy-link-btn" id="open-privacy-login-btn">
-        ${svgIcon('info', 14)} Политика ПДн и лицензии OSS
+        ${svgIcon('info', 14)} Политика конфиденциальности и лицензии
       </button>
     </div>
   `;
 }
 
-export function renderPrivacyModalHtml(esc) {
+export function renderThemeOptionsSectionHtml(esc, cur = loadThemePrefs()) {
+  return `
+    <div class="hyp-settings-section">
+      <div class="hv-field-label">Тема оформления (13 тем STORM HYPERION 2026)</div>
+      <div class="hyp-option-grid cols-2" data-option-group="theme">
+        ${STORM_THEMES.map((t) => `
+          <button type="button" class="hyp-option-btn ${cur.theme === t.id ? 'active' : ''}" data-pick-theme="${esc(t.id)}" title="${esc(t.desc)}">
+            <span>${esc(t.label)}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="hyp-settings-section">
+      <div class="hv-field-label">Акцентный цвет (13 оттенков)</div>
+      <div class="hyp-option-grid cols-3" data-option-group="accent">
+        ${STORM_ACCENTS.map((a) => `
+          <button type="button" class="hyp-option-btn hv-accent-swatch ${cur.accent === a.hex ? 'active' : ''}" data-pick-accent="${a.hex}" title="${esc(a.name)}" aria-label="${esc(a.name)}">
+            <span class="hv-accent-dot" style="background:${a.hex};"></span>
+            <span>${esc(a.name)}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="hyp-settings-section">
+      <div class="hv-field-label">Набор иконок (5 стилей)</div>
+      <div class="hyp-option-grid cols-2" data-option-group="icon-pack">
+        ${STORM_ICON_PACKS.map((p) => `
+          <button type="button" class="hyp-option-btn ${cur.iconPack === p.id ? 'active' : ''}" data-pick-icon-pack="${esc(p.id)}">
+            ${svgIcon('palette', 15, '', p.id)}
+            <span>${esc(p.label)}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+export function renderPrivacySectionHtml() {
+  return `
+    <div class="hyp-settings-section">
+      <div class="hv-field-label">1. Обработка персональных данных (152-ФЗ)</div>
+      <p style="margin:0;font-size:12.5px;line-height:1.45;">
+        Мобильное рабочее место IntraService Mobile обрабатывает учётные данные сотрудника (логин, ФИО),
+        координаты геолокации в момент входа и сохранения отчётов, а также прикрепляемые фото документов
+        (АВР, тест-листы, листы конфигурации) исключительно для выполнения сервисных заявок в корпоративной
+        системе IntraService.
+      </p>
+      <div class="hv-field-label">2. Хранение, выгрузка и удаление данных</div>
+      <p style="margin:0;font-size:12.5px;line-height:1.45;">
+        Локальный кэш заявок и очередь отправки хранятся только в памяти устройства (IndexedDB и sessionStorage)
+        и полностью очищаются при выходе из аккаунта. Запрос на выгрузку или удаление данных доступен через
+        корпоративный портал или администратора системы.
+      </p>
+      <div class="hv-field-label">3. Открытые лицензии программного обеспечения</div>
+      <ul style="margin:2px 0 0 18px;padding:0;font-size:12px;line-height:1.45;">
+        <li><strong>Leaflet</strong> - BSD-2-Clause License</li>
+        <li><strong>Tesseract.js</strong> - Apache License 2.0</li>
+        <li><strong>ZXing Browser</strong> - MIT License</li>
+        <li><strong>OpenStreetMap / Nominatim / Overpass</strong> - ODbL 1.0</li>
+        <li><strong>CARTO Basemaps</strong> - CC BY 3.0</li>
+      </ul>
+    </div>
+  `;
+}
+
+export function renderUnifiedSettingsModalHtml(esc, opts = {}) {
+  const { activeSection = 'appearance', swUpdateWaiting = false } = opts;
+  const cur = loadThemePrefs();
+  const curUrl = resolvePortalBaseUrl();
+  const curKey = resolveTelemetryKey();
+  const sections = [
+    { id: 'appearance', label: 'Оформление', icon: 'palette' },
+    { id: 'privacy', label: 'Данные и лицензии', icon: 'https' },
+    { id: 'vps', label: 'Сервер', icon: 'build' },
+    { id: 'about', label: 'О программе', icon: 'info' }
+  ];
+
   return `
     <div class="modal-backdrop">
-      <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="privacy-modal-title">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong id="privacy-modal-title" style="font-size:17px;">Политика ПДн и лицензии OSS</strong>
-          <button type="button" id="close-privacy-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
+      <div class="modal-sheet modal-sheet-wide" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+        <div class="modal-head-row">
+          <strong id="settings-modal-title" style="font-size:17px;">Настройки</strong>
+          <button type="button" class="icon-btn-close" id="close-settings-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
         </div>
-        <div class="privacy-scroll-body">
-          <div class="hv-field-label" style="margin-bottom:4px;">1. Обработка персональных данных (152-ФЗ)</div>
-          <p>
-            Мобильное рабочее место IntraService Mobile обрабатывает учётные данные сотрудника (логин, ФИО),
-            координаты геолокации в момент входа и сохранения отчётов, а также прикрепляемые фото документов
-            (АВР, тест-листы, листы конфигурации) исключительно для выполнения сервисных заявок в корпоративной
-            системе IntraService.
-          </p>
-          <div class="hv-field-label" style="margin-bottom:4px;">2. Хранение, экспорт и удаление данных</div>
-          <p>
-            Локальный кэш заявок и очередь отправки хранятся только в памяти устройства (IndexedDB / sessionStorage)
-            и полностью очищаются при выходе из аккаунта. Журнал телеметрии на корпоративном сервере хранится
-            в соответствии с регламентом ИБ; запрос на выгрузку или удаление данных доступен через корпоративный API
-            (<code>/api/privacy/export</code>, <code>DELETE /api/privacy/data</code>) или администратора портала.
-          </p>
-          <div class="hv-field-label" style="margin-bottom:4px;">3. Открытые лицензии (OSS)</div>
-          <ul style="margin:4px 0 0 18px;padding:0;line-height:1.45;">
-            <li><strong>Leaflet</strong> - BSD-2-Clause License</li>
-            <li><strong>Tesseract.js</strong> - Apache License 2.0</li>
-            <li><strong>@zxing/browser</strong> - MIT License</li>
-            <li><strong>OpenStreetMap / Nominatim / Overpass</strong> - ODbL 1.0</li>
-            <li><strong>CARTO Basemaps</strong> - CC BY 3.0</li>
-          </ul>
+
+        <div class="hyp-option-grid cols-2" role="tablist" aria-label="Разделы настроек" data-option-group="settings-tabs">
+          ${sections.map((sec) => `
+            <button type="button" role="tab" aria-selected="${activeSection === sec.id ? 'true' : 'false'}"
+              class="hyp-option-btn ${activeSection === sec.id ? 'active' : ''}" data-settings-tab="${sec.id}">
+              ${svgIcon(sec.icon, 15)}
+              <span>${esc(sec.label)}</span>
+            </button>
+          `).join('')}
         </div>
+
+        <div class="settings-scroll-body">
+          ${activeSection === 'appearance' ? renderThemeOptionsSectionHtml(esc, cur) : ''}
+
+          ${activeSection === 'privacy' ? renderPrivacySectionHtml() : ''}
+
+          ${activeSection === 'vps' ? `
+            <div class="hyp-settings-section">
+              <div style="font-size:12.5px;line-height:1.45;">
+                Укажите адрес корпоративного шлюза (по умолчанию <code>https://intraservice-mobile.lantaservice.ru</code>) для Отдела менеджера, карты геолокации и журнала событий.
+              </div>
+              <label class="hv-field-label" for="vps-url-input">Адрес сервера (URL)</label>
+              <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://intraservice-mobile.lantaservice.ru" value="${esc(curUrl)}">
+              <label class="hv-field-label" for="vps-key-input">Ключ телеметрии (необязательно)</label>
+              <input id="vps-key-input" type="text" class="mgr-input" placeholder="Оставьте пустым, если не задан" value="${esc(curKey)}">
+              <div id="vps-status-msg" style="font-size:12px;"></div>
+              <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline-neutral btn-sm" id="clear-vps-btn">Сбросить</button>
+                <button type="button" class="btn btn-primary btn-sm" id="save-vps-btn">Проверить и сохранить</button>
+              </div>
+            </div>
+          ` : ''}
+
+          ${activeSection === 'about' ? `
+            <div class="hyp-settings-section">
+              <div class="hyp-about-card">
+                <img src="./icons/logo-mark.png" alt="IntraService Mobile" style="width:44px;height:44px;border-radius:6px;">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:15px;font-weight:700;">IntraService Mobile</div>
+                  <div style="font-size:12.5px;">Версия ${esc(APP_VERSION)} (сборка ${esc(APP_BUILD)})</div>
+                </div>
+              </div>
+              <div style="font-size:12.5px;line-height:1.45;">
+                Мобильное рабочее место инженера и Отдел менеджера на единой дизайн-системе STORM HYPERION 2026 (3.0.0).
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" id="check-sw-update-btn">
+                  ${svgIcon('refresh', 15)} ${swUpdateWaiting ? 'Применить доступное обновление' : 'Проверить обновления'}
+                </button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
         <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn btn-primary btn-sm" id="accept-privacy-modal-btn">Понятно</button>
+          <button type="button" class="btn btn-primary btn-sm" id="close-settings-done-btn">Готово</button>
         </div>
       </div>
     </div>
   `;
 }
 
+export function renderPrivacyModalHtml(esc) {
+  return renderUnifiedSettingsModalHtml(esc, { activeSection: 'privacy' });
+}
+
 export function renderThemeSettingsModalHtml(esc) {
-  const cur = loadThemePrefs();
-  return `
-    <div class="modal-backdrop">
-      <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="theme-modal-title">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong id="theme-modal-title" style="font-size:17px;">Оформление (STORM HYPER VELVET)</strong>
-          <button type="button" id="close-theme-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <label class="hv-field-label" for="hv-theme-select">Тема оформления</label>
-          <select id="hv-theme-select" class="hv-select">
-            ${STORM_THEMES.map((t) => `
-              <option value="${esc(t.id)}" ${cur.theme === t.id ? 'selected' : ''}>${esc(t.label)} - ${esc(t.desc)}</option>
-            `).join('')}
-          </select>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <span class="hv-field-label">Акцентный цвет</span>
-          <div class="hv-accent-grid">
-            ${STORM_ACCENTS.map((a) => `
-              <button type="button" class="hv-accent-swatch ${cur.accent === a.hex ? 'active' : ''}" data-pick-accent="${a.hex}" title="${esc(a.name)}" aria-label="${esc(a.name)}">
-                <span class="hv-accent-dot" style="background:${a.hex};"></span>
-                <span>${esc(a.name)}</span>
-              </button>
-            `).join('')}
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn btn-primary btn-sm" id="close-theme-done-btn">Готово</button>
-        </div>
-      </div>
-    </div>
-  `;
+  return renderUnifiedSettingsModalHtml(esc, { activeSection: 'appearance' });
 }

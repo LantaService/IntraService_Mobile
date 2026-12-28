@@ -84,28 +84,6 @@ enum IntraCustomFieldsLogic {
         return (counts, selectedList.count, allMatched.count, searchScopedToTab ? selectedList : allMatched)
     }
 
-    static func resolveTabForFilter(
-        filter: TicketFilter,
-        currentTabIsDone: Bool,
-        observerOpenCount: Int? = nil,
-        observerDoneCount: Int? = nil
-    ) -> Bool {
-        switch filter {
-        case .closed:
-            return true
-        case .requiresDocument:
-            return false
-        case .all:
-            return currentTabIsDone
-        case .observer:
-            if let open = observerOpenCount, let done = observerDoneCount {
-                if currentTabIsDone && done == 0 && open > 0 { return false }
-                if !currentTabIsDone && open == 0 && done > 0 { return true }
-            }
-            return currentTabIsDone
-        }
-    }
-
     static func isWithinLast30Days(
         rawDate: String?,
         formattedDate: String? = nil,
@@ -740,7 +718,7 @@ enum IntraCustomFieldsLogic {
                     let q = row.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !p.isEmpty { segs.append("Артикул: \(p)") }
                     if !u.isEmpty { segs.append("УТ: \(u)") }
-                    if !q.isEmpty { segs.append("Кол-во: \(q)") }
+                    if !q.isEmpty { segs.append("Количество: \(q)") }
                     return segs.isEmpty ? nil : segs.joined(separator: " | ")
                 }.joined(separator: "\n")
                 if !text.isEmpty { fieldMap["Field\(cf.id)"] = text }
@@ -753,7 +731,7 @@ enum IntraCustomFieldsLogic {
                 let q = row.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !p.isEmpty { segs.append("Парт-номер: \(p)") }
                 if !u.isEmpty { segs.append("УТ: \(u)") }
-                if !q.isEmpty { segs.append("Кол-во: \(q)") }
+                if !q.isEmpty { segs.append("Количество: \(q)") }
                 return "\(idx + 1). \(segs.joined(separator: ", "))"
             }
             let itemsBlock = "Товары заявки:\n\(lines.joined(separator: "\n"))"

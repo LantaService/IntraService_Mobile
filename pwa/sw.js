@@ -1,13 +1,17 @@
-const CACHE_NAME = 'intra-pwa-2.15.0';
-const OCR_CACHE_NAME = 'intra-pwa-ocr-v1';
+const CACHE_NAME = 'intra-pwa-2.16.0';
+const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=2.15.0',
-  './vendor/leaflet/leaflet.css?v=2.15.0',
-  './vendor/leaflet/leaflet.js?v=2.15.0',
-  './css/app.css?v=2.15.0',
+  './manifest.webmanifest?v=2.16.0',
+  './vendor/leaflet/leaflet.css?v=2.16.0',
+  './vendor/leaflet/leaflet.js?v=2.16.0',
+  './vendor/zxing/zxing-browser.min.js',
+  './vendor/tesseract/tesseract.esm.min.js',
+  './vendor/tesseract/worker.min.js',
+  './data/printer_models_catalog.json',
+  './css/app.css?v=2.16.0',
   './js/constants.js',
   './js/icons.js',
   './js/formatters.js',
@@ -22,7 +26,7 @@ const PRECACHE_URLS = [
   './js/cameraAndScan.js',
   './js/modals.js',
   './js/listAndDetailViews.js',
-  './js/app.js?v=2.15.0',
+  './js/app.js?v=2.16.0',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -115,21 +119,12 @@ function staleWhileRevalidate(req, event) {
   });
 }
 
-function isOcrOrScannerCdnAsset(url) {
-  const host = String(url.hostname || '').toLowerCase();
+function isLocalOcrVendorAsset(url) {
   const path = String(url.pathname || '').toLowerCase();
-  if (host === 'cdn.jsdelivr.net') {
-    return (
-      path.includes('tesseract') ||
-      path.includes('@zxing/browser') ||
-      /\.wasm(\.js)?$/.test(path) ||
-      /\.traineddata(\.gz)?$/.test(path)
-    );
-  }
-  if (host.includes('projectnaptha.com') || host.includes('tessdata')) {
-    return /\.traineddata(\.gz)?$/.test(path) || path.includes('tesseract');
-  }
-  return false;
+  return (
+    path.includes('/vendor/tessdata/') ||
+    (path.includes('/vendor/tesseract/') && /\.wasm\.js$/i.test(path))
+  );
 }
 
 async function cacheFirstOcr(req) {
@@ -153,12 +148,6 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Cache Tesseract WASM / traineddata / ZXing CDN assets for offline OCR
-  if (url.origin !== self.location.origin && isOcrOrScannerCdnAsset(url)) {
-    event.respondWith(cacheFirstOcr(req));
-    return;
-  }
-
   // Never cache live API, same-origin backend gateways, portal, geocoders, or map tiles
   if (
     url.pathname.startsWith('/api/') ||
@@ -178,6 +167,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  if (isLocalOcrVendorAsset(url)) {
+    event.respondWith(cacheFirstOcr(req));
     return;
   }
 

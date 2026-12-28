@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import UIKit
 
@@ -25,39 +26,450 @@ enum IntraThemePreference: String, CaseIterable, Identifiable {
     }
 }
 
+enum StormHyperionTheme: String, CaseIterable, Identifiable, Sendable {
+    case t01 = "t01"
+    case t02 = "t02"
+    case t03 = "t03"
+    case t04 = "t04"
+    case t05 = "t05"
+    case t06 = "t06"
+    case t07 = "t07"
+    case t08 = "t08"
+    case t09 = "t09"
+    case t10 = "t10"
+    case t11 = "t11"
+    case t12 = "t12"
+    case t13 = "t13"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .t01: return "STORM DAY"
+        case .t02: return "STORM NIGHT"
+        case .t03: return "STORM MIDNIGHT"
+        case .t04: return "STORM DREAM"
+        case .t05: return "STORM ELEMENTS"
+        case .t06: return "STORM GOTHIC"
+        case .t07: return "STORM ENERGY"
+        case .t08: return "STORM BLADE"
+        case .t09: return "STORM ELECTRO"
+        case .t10: return "STORM FANTASY"
+        case .t11: return "STORM CYBERPUNK 2077"
+        case .t12: return "STORM WARHAMMER 40K"
+        case .t13: return "STORM CITY"
+        }
+    }
+
+    var isDark: Bool {
+        switch self {
+        case .t01, .t04, .t05, .t13:
+            return false
+        case .t02, .t03, .t06, .t07, .t08, .t09, .t10, .t11, .t12:
+            return true
+        }
+    }
+
+    var colorScheme: ColorScheme {
+        isDark ? .dark : .light
+    }
+
+    var swatchHex: UInt32 {
+        switch self {
+        case .t01: return 0xFFFFFF
+        case .t02: return 0x0D1016
+        case .t03: return 0x18163E
+        case .t04: return 0xDCC6FA
+        case .t05: return 0xE4E1D5
+        case .t06: return 0x21172B
+        case .t07: return 0x15273E
+        case .t08: return 0x1F252D
+        case .t09: return 0x102D47
+        case .t10: return 0x251C45
+        case .t11: return 0xFCEE0A
+        case .t12: return 0xD4AF37
+        case .t13: return 0xB9C3D1
+        }
+    }
+
+    var bgHex: UInt32 {
+        switch self {
+        case .t01: return 0xF8FAFD
+        case .t02: return 0x06070A
+        case .t03: return 0x0A091C
+        case .t04: return 0xE4D2FC
+        case .t05: return 0xEFEDE4
+        case .t06: return 0x100B14
+        case .t07: return 0x09121E
+        case .t08: return 0x0F1216
+        case .t09: return 0x061522
+        case .t10: return 0x130E24
+        case .t11: return 0x08070C
+        case .t12: return 0x0B0908
+        case .t13: return 0xB9C3D1
+        }
+    }
+
+    var bg2Hex: UInt32 {
+        switch self {
+        case .t01: return 0xEDF2F8
+        case .t02: return 0x0D1016
+        case .t03: return 0x121030
+        case .t04: return 0xD6BCF9
+        case .t05: return 0xE4E1D5
+        case .t06: return 0x1A1221
+        case .t07: return 0x101E30
+        case .t08: return 0x181C22
+        case .t09: return 0x0B2236
+        case .t10: return 0x1D1636
+        case .t11: return 0x14080E
+        case .t12: return 0x16100E
+        case .t13: return 0xA8B4C5
+        }
+    }
+
+    var surfaceHex: UInt32 {
+        switch self {
+        case .t01: return 0xFFFFFF
+        case .t02: return 0x12161F
+        case .t03: return 0x18163E
+        case .t04: return 0xF7EEFF
+        case .t05: return 0xFCFBF7
+        case .t06: return 0x21172B
+        case .t07: return 0x15273E
+        case .t08: return 0x1F252D
+        case .t09: return 0x102D47
+        case .t10: return 0x251C45
+        case .t11: return 0x1D0C14
+        case .t12: return 0x1F1613
+        case .t13: return 0xD3DCE7
+        }
+    }
+
+    var surfaceMutedHex: UInt32 {
+        switch self {
+        case .t01: return 0xF1F5FB
+        case .t02: return 0x1B212E
+        case .t03: return 0x221F54
+        case .t04: return 0xECDCFB
+        case .t05: return 0xEDEAE0
+        case .t06: return 0x2D1F3A
+        case .t07: return 0x1D3554
+        case .t08: return 0x29313B
+        case .t09: return 0x173D5E
+        case .t10: return 0x31255A
+        case .t11: return 0x28101B
+        case .t12: return 0x2B1D19
+        case .t13: return 0xC6D1DF
+        }
+    }
+
+    var elevatedHex: UInt32 {
+        switch self {
+        case .t01: return 0xE6EDF7
+        case .t02: return 0x242C3D
+        case .t03: return 0x2D296B
+        case .t04: return 0xE0C8F8
+        case .t05: return 0xE3DFD2
+        case .t06: return 0x39284A
+        case .t07: return 0x26456C
+        case .t08: return 0x343E4B
+        case .t09: return 0x1F4F78
+        case .t10: return 0x3E3070
+        case .t11: return 0x361524
+        case .t12: return 0x382520
+        case .t13: return 0xB8C5D6
+        }
+    }
+
+    var borderHex: UInt32 {
+        switch self {
+        case .t01: return 0xCBD5E1
+        case .t02: return 0x334155
+        case .t03: return 0x433E8C
+        case .t04: return 0x9F7AEA
+        case .t05: return 0x9CA38F
+        case .t06: return 0x5B3D78
+        case .t07: return 0x2E6299
+        case .t08: return 0x475569
+        case .t09: return 0x227A9E
+        case .t10: return 0x8F7645
+        case .t11: return 0x00F0FF
+        case .t12: return 0xD4AF37
+        case .t13: return 0x475569
+        }
+    }
+
+    var textPrimaryHex: UInt32 {
+        isDark ? 0xFFFFFF : 0x000000
+    }
+
+    var textSecondaryHex: UInt32 {
+        isDark ? 0xE2E8F0 : 0x1E293B
+    }
+
+    var textTertiaryHex: UInt32 {
+        isDark ? 0xCBD5E1 : 0x334155
+    }
+}
+
+enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
+    case electricBlue = "electric_blue"
+    case violet = "violet"
+    case emerald = "emerald"
+    case cyan = "cyan"
+    case amber = "amber"
+    case coral = "coral"
+    case crimson = "crimson"
+    case rose = "rose"
+    case indigo = "indigo"
+    case teal = "teal"
+    case lime = "lime"
+    case ochre = "ochre"
+    case slate = "slate"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .electricBlue: return "Электрик Синий"
+        case .violet: return "Фиолет"
+        case .emerald: return "Изумруд"
+        case .cyan: return "Киан"
+        case .amber: return "Янтарь"
+        case .coral: return "Коралл"
+        case .crimson: return "Кармин"
+        case .rose: return "Роза"
+        case .indigo: return "Индиго"
+        case .teal: return "Бирюза"
+        case .lime: return "Лайм"
+        case .ochre: return "Охра"
+        case .slate: return "Сталь"
+        }
+    }
+
+    var hex: UInt32 {
+        switch self {
+        case .electricBlue: return 0x2563EB
+        case .violet: return 0x7C3AED
+        case .emerald: return 0x059669
+        case .cyan: return 0x0891B2
+        case .amber: return 0xB45309
+        case .coral: return 0xEA580C
+        case .crimson: return 0xDC2626
+        case .rose: return 0xDB2777
+        case .indigo: return 0x4F46E5
+        case .teal: return 0x0F766E
+        case .lime: return 0x4D7C0F
+        case .ochre: return 0x92400E
+        case .slate: return 0x475569
+        }
+    }
+
+    var deepHex: UInt32 {
+        switch self {
+        case .electricBlue: return 0x1D4ED8
+        case .violet: return 0x6D28D9
+        case .emerald: return 0x047857
+        case .cyan: return 0x0E7490
+        case .amber: return 0x92400E
+        case .coral: return 0xC2410C
+        case .crimson: return 0xB91C1C
+        case .rose: return 0xBE185D
+        case .indigo: return 0x4338CA
+        case .teal: return 0x115E59
+        case .lime: return 0x3F6212
+        case .ochre: return 0x78350F
+        case .slate: return 0x334155
+        }
+    }
+
+    var lightHex: UInt32 {
+        switch self {
+        case .electricBlue: return 0x3B82F6
+        case .violet: return 0x8B5CF6
+        case .emerald: return 0x10B981
+        case .cyan: return 0x06B6D4
+        case .amber: return 0xD97706
+        case .coral: return 0xF97316
+        case .crimson: return 0xEF4444
+        case .rose: return 0xEC4899
+        case .indigo: return 0x6366F1
+        case .teal: return 0x14B8A6
+        case .lime: return 0x65A30D
+        case .ochre: return 0xB45309
+        case .slate: return 0x64748B
+        }
+    }
+
+    var color: Color { Color(hex: hex) }
+    var deepColor: Color { Color(hex: deepHex) }
+    var lightColor: Color { Color(hex: lightHex) }
+}
+
+enum IntraThemeStorage {
+    static let themeKey = "intra_storm_theme"
+    static let accentKey = "intra_storm_accent"
+    static let legacySchemeKey = "intra_color_scheme"
+
+    static func resolveTheme(
+        storedTheme: String?,
+        legacyColorScheme: String?,
+        systemIsDark: Bool
+    ) -> StormHyperionTheme {
+        if let raw = storedTheme?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let direct = StormHyperionTheme(rawValue: raw) {
+            return direct
+        }
+        if let legacy = legacyColorScheme?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            switch legacy {
+            case "light":
+                return .t01
+            case "dark":
+                return .t02
+            case "system":
+                return systemIsDark ? .t02 : .t01
+            default:
+                break
+            }
+        }
+        return .t01
+    }
+
+    static func resolveAccent(storedAccent: String?) -> StormHyperionAccent {
+        if let raw = storedAccent?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let direct = StormHyperionAccent(rawValue: raw) {
+            return direct
+        }
+        return .electricBlue
+    }
+}
+
+final class IntraThemeRuntimeStore: @unchecked Sendable {
+    static let shared = IntraThemeRuntimeStore()
+
+    private struct State: Sendable {
+        var theme: StormHyperionTheme
+        var accent: StormHyperionAccent
+    }
+
+    private let lock: OSAllocatedUnfairLock<State>
+
+    private init() {
+        let defaults = UserDefaults.standard
+        let storedTheme = defaults.string(forKey: IntraThemeStorage.themeKey)
+        let legacy = defaults.string(forKey: IntraThemeStorage.legacySchemeKey)
+        let systemDark = UITraitCollection.current.userInterfaceStyle == .dark
+        let resolvedTheme = IntraThemeStorage.resolveTheme(
+            storedTheme: storedTheme,
+            legacyColorScheme: legacy,
+            systemIsDark: systemDark
+        )
+        let resolvedAccent = IntraThemeStorage.resolveAccent(
+            storedAccent: defaults.string(forKey: IntraThemeStorage.accentKey)
+        )
+        self.lock = OSAllocatedUnfairLock(initialState: State(theme: resolvedTheme, accent: resolvedAccent))
+    }
+
+    var currentTheme: StormHyperionTheme {
+        lock.withLock { $0.theme }
+    }
+
+    var currentAccent: StormHyperionAccent {
+        lock.withLock { $0.accent }
+    }
+
+    func update(theme: StormHyperionTheme, accent: StormHyperionAccent) {
+        lock.withLock { state in
+            state.theme = theme
+            state.accent = accent
+        }
+    }
+}
+
+@MainActor
+final class IntraThemeManager: ObservableObject {
+    static let shared = IntraThemeManager()
+
+    @Published private(set) var activeTheme: StormHyperionTheme
+    @Published private(set) var activeAccent: StormHyperionAccent
+
+    private init() {
+        let runtime = IntraThemeRuntimeStore.shared
+        self.activeTheme = runtime.currentTheme
+        self.activeAccent = runtime.currentAccent
+    }
+
+    func syncFromPreferences(storedTheme: String, storedAccent: String, legacyColorScheme: String, systemIsDark: Bool) {
+        let theme = IntraThemeStorage.resolveTheme(
+            storedTheme: storedTheme.isEmpty ? nil : storedTheme,
+            legacyColorScheme: legacyColorScheme.isEmpty ? nil : legacyColorScheme,
+            systemIsDark: systemIsDark
+        )
+        let accent = IntraThemeStorage.resolveAccent(storedAccent: storedAccent.isEmpty ? nil : storedAccent)
+        IntraThemeRuntimeStore.shared.update(theme: theme, accent: accent)
+        if activeTheme != theme { activeTheme = theme }
+        if activeAccent != accent { activeAccent = accent }
+    }
+
+    func setTheme(_ theme: StormHyperionTheme) {
+        UserDefaults.standard.set(theme.rawValue, forKey: IntraThemeStorage.themeKey)
+        UserDefaults.standard.set(theme.isDark ? IntraThemePreference.dark.rawValue : IntraThemePreference.light.rawValue, forKey: IntraThemeStorage.legacySchemeKey)
+        IntraThemeRuntimeStore.shared.update(theme: theme, accent: activeAccent)
+        activeTheme = theme
+    }
+
+    func setAccent(_ accent: StormHyperionAccent) {
+        UserDefaults.standard.set(accent.rawValue, forKey: IntraThemeStorage.accentKey)
+        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: accent)
+        activeAccent = accent
+    }
+}
+
 enum IntraColors {
-    static let brandBlueDeep = Color(lightHex: 0x1A6FB5, darkHex: 0x165E9A)
-    static let brandBlueMid = Color(lightHex: 0x2894D1, darkHex: 0x227FB8)
-    static let brandCyan = Color(lightHex: 0x38B3DF, darkHex: 0x309BC4)
-    static let brandPrimary = Color(lightHex: 0x1E7EC8, darkHex: 0x4EA6EA)
-    static let subtleBorder = Color(lightHex: 0xDCE7F2, darkHex: 0x2A3B4D)
+    private static var theme: StormHyperionTheme { IntraThemeRuntimeStore.shared.currentTheme }
+    private static var accent: StormHyperionAccent { IntraThemeRuntimeStore.shared.currentAccent }
 
-    static let emeraldSuccess = Color(lightHex: 0x1FA866, darkHex: 0x2AC27A)
-    static let emeraldDeep = Color(lightHex: 0x137C49, darkHex: 0x4AD894)
-    static let emeraldTint = Color(lightHex: 0xE7F8EF, darkHex: 0x133325)
+    static var brandBlueDeep: Color { accent.deepColor }
+    static var brandBlueMid: Color { accent.color }
+    static var brandCyan: Color { accent.lightColor }
+    static var brandPrimary: Color { accent.color }
+    static var subtleBorder: Color { Color(hex: theme.borderHex) }
 
-    static let skyTint = Color(lightHex: 0xE7F3FD, darkHex: 0x162E45)
-    static let skyText = Color(lightHex: 0x16619C, darkHex: 0x7BC1F9)
+    static var emeraldSuccess: Color { Color(hex: theme.isDark ? 0x10B981 : 0x059669) }
+    static var emeraldDeep: Color { Color(hex: theme.isDark ? 0x34D399 : 0x047857) }
+    static var emeraldTint: Color { Color(hex: theme.isDark ? 0x064E3B : 0xD1FAE5) }
 
-    static let warningAmber = Color(lightHex: 0xD97706, darkHex: 0xF59E0B)
-    static let warningTint = Color(lightHex: 0xFEF3C7, darkHex: 0x3A2A10)
+    static var skyTint: Color { accent.color.opacity(theme.isDark ? 0.20 : 0.14) }
+    static var skyText: Color { Color(hex: theme.textPrimaryHex) }
 
-    static let errorRed = Color(lightHex: 0xE5484D, darkHex: 0xF87171)
-    static let errorTint = Color(lightHex: 0xFDECEC, darkHex: 0x3C181C)
+    static var warningAmber: Color { Color(hex: theme.isDark ? 0xF59E0B : 0xB45309) }
+    static var warningTint: Color { Color(hex: theme.isDark ? 0x452A0A : 0xFEF3C7) }
 
-    static let backgroundIce = Color(lightHex: 0xF3F7FB, darkHex: 0x0F1722)
-    static let surfaceWhite = Color(lightHex: 0xFFFFFF, darkHex: 0x182330)
-    static let surfaceMuted = Color(lightHex: 0xF8FBFE, darkHex: 0x1F2D3D)
+    static var errorRed: Color { Color(hex: theme.isDark ? 0xF87171 : 0xDC2626) }
+    static var errorTint: Color { Color(hex: theme.isDark ? 0x451218 : 0xFEE2E2) }
 
-    static let textPrimary = Color(lightHex: 0x152536, darkHex: 0xEEF4FA)
-    static let textSecondary = Color(lightHex: 0x52687D, darkHex: 0xA8B9CB)
-    static let textTertiary = Color(lightHex: 0x7D92A6, darkHex: 0x7F93A8)
+    static var backgroundIce: Color { Color(hex: theme.bgHex) }
+    static var backgroundElevated: Color { Color(hex: theme.bg2Hex) }
+    static var surfaceWhite: Color { Color(hex: theme.surfaceHex) }
+    static var surfaceMuted: Color { Color(hex: theme.surfaceMutedHex) }
+    static var surfaceHover: Color { Color(hex: theme.elevatedHex) }
 
-    static let headerGradient = LinearGradient(
-        colors: [brandBlueDeep, brandBlueMid, brandCyan],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static var textPrimary: Color { Color(hex: theme.textPrimaryHex) }
+    static var textSecondary: Color { Color(hex: theme.textSecondaryHex) }
+    static var textTertiary: Color { Color(hex: theme.textTertiaryHex) }
+
+    static var headerGradient: LinearGradient {
+        LinearGradient(
+            colors: [brandBlueDeep, brandBlueMid, brandCyan],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static var activeSelectionFill: Color {
+        brandPrimary.opacity(0.14)
+    }
 }
 
 extension Color {
@@ -81,30 +493,32 @@ extension Color {
 
 struct IntraCardModifier: ViewModifier {
     var borderColor: Color = IntraColors.subtleBorder
-    var cornerRadius: CGFloat = 20
+    var cornerRadius: CGFloat = 8
 
     func body(content: Content) -> some View {
-        content
-            .padding(16)
+        let safeRadius = min(8, max(0, cornerRadius))
+        return content
+            .padding(14)
             .background(IntraColors.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: safeRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: safeRadius, style: .continuous)
                     .stroke(borderColor, lineWidth: 1)
             )
     }
 }
 
 extension View {
-    func intraCard(borderColor: Color = IntraColors.subtleBorder, cornerRadius: CGFloat = 20) -> some View {
-        modifier(IntraCardModifier(borderColor: borderColor, cornerRadius: cornerRadius))
+    func intraCard(borderColor: Color = IntraColors.subtleBorder, cornerRadius: CGFloat = 8) -> some View {
+        modifier(IntraCardModifier(borderColor: borderColor, cornerRadius: min(8, cornerRadius)))
     }
 }
 
 struct IntraPill: View {
     let text: String
-    var fg: Color = IntraColors.skyText
+    var fg: Color = IntraColors.textPrimary
     var bg: Color = IntraColors.skyTint
+    var borderColor: Color? = nil
 
     var body: some View {
         Text(text)
@@ -115,6 +529,10 @@ struct IntraPill: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(bg)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(borderColor ?? IntraColors.subtleBorder.opacity(0.6), lineWidth: 1)
+            )
     }
 }

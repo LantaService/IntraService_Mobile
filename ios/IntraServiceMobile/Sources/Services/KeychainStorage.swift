@@ -52,12 +52,28 @@ enum KeychainStorage {
 
     static func savePortalBaseUrl(_ url: String) {
         let clean = ManagerPortalHelper.normalizePortalBaseUrl(url)
-        UserDefaults.standard.set(clean, forKey: portalUrlKey)
+        UserDefaults.standard.removeObject(forKey: portalUrlKey)
+        if clean.isEmpty {
+            deleteItem(account: portalUrlKey)
+        } else {
+            saveString(clean, account: portalUrlKey)
+        }
     }
 
     static func loadPortalBaseUrl() -> String {
-        let saved = ManagerPortalHelper.normalizePortalBaseUrl(UserDefaults.standard.string(forKey: portalUrlKey) ?? "")
-        return saved.isEmpty ? IntraConfig.defaultPortalBaseURL : saved
+        if let saved = loadString(account: portalUrlKey) {
+            let clean = ManagerPortalHelper.normalizePortalBaseUrl(saved)
+            if !clean.isEmpty {
+                return clean
+            }
+        }
+        let legacy = ManagerPortalHelper.normalizePortalBaseUrl(UserDefaults.standard.string(forKey: portalUrlKey) ?? "")
+        if !legacy.isEmpty {
+            saveString(legacy, account: portalUrlKey)
+            UserDefaults.standard.removeObject(forKey: portalUrlKey)
+            return legacy
+        }
+        return IntraConfig.defaultPortalBaseURL
     }
 
     static func saveTelemetryKey(_ key: String) {

@@ -122,7 +122,7 @@ fun LocationGateScreen(
 
                 IconButton(
                     onClick = onLogout,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(48.dp),
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = Color.White.copy(alpha = 0.16f),
                         contentColor = Color.White
@@ -145,7 +145,7 @@ fun LocationGateScreen(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.SurfaceWhite,
                 shadowElevation = 4.dp
             ) {
@@ -189,7 +189,7 @@ fun LocationGateScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White

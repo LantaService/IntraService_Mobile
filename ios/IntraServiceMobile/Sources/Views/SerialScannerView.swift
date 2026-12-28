@@ -165,8 +165,8 @@ struct SerialScannerView: View {
                 ZStack {
                     CameraPreviewLayerView(session: camera.session)
                         .frame(height: 290)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                    RoundedRectangle(cornerRadius: 12)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(IntraColors.brandCyan, lineWidth: 2)
                         .padding(.horizontal, 28)
                         .padding(.vertical, 76)
@@ -194,19 +194,19 @@ struct SerialScannerView: View {
                     .padding(10)
                     .frame(maxWidth: .infinity)
                     .background(IntraColors.skyTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Серийный номер (автозамена O -> 0):")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(IntraColors.textSecondary)
+                        .font(.caption.bold())
+                        .foregroundColor(IntraColors.textPrimary)
                     TextField("Например: CNG9D4V0G3", text: $manualInput)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .padding(12)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder, lineWidth: 1))
                 }
 
                 Button {

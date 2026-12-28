@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.data.network.IntraResilientDns
 import com.lantaservice.intra.util.DateAndTextFormatter
+import com.lantaservice.intra.util.IntraJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -426,8 +426,100 @@ class AppUpdateManager(
         private const val PREFS_NAME = "intra_update_prefs"
         private const val KEY_SKIPPED_VERSION = "skipped_update_version"
         private const val AUTO_RECHECK_COOLDOWN_MS = 60_000L
-        private val updateJson = Json { ignoreUnknownKeys = true }
         private val SHA256_BODY_REGEX = Regex("(?i)(?:sha256\\s*[:=]\\s*|\\b)([0-9a-f]{64})\\b")
+        private val SHA256_LINE_REGEX = Regex("(?i)(?:sha-?256|checksum|контрольная\\s+сумма|[0-9a-f]{64})")
+        private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+        private val HTML_TAG_CLEANUP_REGEX = Regex("</?(?:a|code|pre|span|div|p|strong|em|b|i|br\\s*/?|details|summary)[^>]*>", RegexOption.IGNORE_CASE)
+        private val TOP_RELEASE_TITLE_REGEX = Regex("(?iu)^#{1,3}\\s*IntraService\\s+Mobile(?:$|\\s).*$")
+        private val TECH_SECTION_HEADING_REGEX = Regex("(?iu)^#{2,4}\\s*(?:Контроль\\s+целостности|Integrity|Checksums?|CI/CD\\s*&\\s*Artifacts|Artifacts|Verification)(?:$|\\s|[:(]).*$")
+        private val RU_SECTION_START_REGEX = Regex("(?iu)^#{1,3}\\s*(?:Русский|Russian|RU)(?:$|\\s|[:(]).*$")
+        private val EN_SECTION_START_REGEX = Regex("(?iu)^#{1,3}\\s*(?:English|EN|Английский)(?:$|\\s|[:(]).*$")
+
+        fun sanitizeAndLocalizeChangelog(raw: String, versionName: String): String {
+            val cleanVer = normalizeVersion(versionName)
+            val fallback = "Доступна новая версия IntraService Mobile $cleanVer с улучшениями безопасности, стабильности и интерфейса."
+            val normalized = raw.replace("\r\n", "\n").trim()
+            if (normalized.isEmpty()) return fallback
+
+            // 1. Extract Russian section if multilingual HTML markers exist
+            val ruMarkerStart = Regex("(?is)<!--\\s*(?:lang:)?ru\\s*-->").find(normalized)
+            var working = if (ruMarkerStart != null) {
+                val after = normalized.substring(ruMarkerStart.range.last + 1)
+                val endMarker = Regex("(?is)<!--\\s*(?:/ru|(?:lang:)?en)\\s*-->").find(after)
+                val untilNextEn = if (endMarker != null) after.substring(0, endMarker.range.first) else after
+                untilNextEn.trim()
+            } else {
+                normalized
+            }
+
+            // 2. Extract Russian heading section if no HTML marker was used
+            if (ruMarkerStart == null) {
+                val lines = working.lines()
+                val ruHeadingIdx = lines.indexOfFirst { RU_SECTION_START_REGEX.matches(it.trim()) }
+                if (ruHeadingIdx >= 0) {
+                    val collected = mutableListOf<String>()
+                    for (idx in (ruHeadingIdx + 1) until lines.size) {
+                        val trimmed = lines[idx].trim()
+                        if (EN_SECTION_START_REGEX.matches(trimmed)) break
+                        collected += lines[idx]
+                    }
+                    if (collected.isNotEmpty()) {
+                        working = collected.joinToString("\n").trim()
+                    }
+                }
+            }
+
+            // 3. Strip duplicate title headings, checksum/CI-CD technical sections, SHA-256 lines, HTML tags, and markdown URLs
+            val resultLines = mutableListOf<String>()
+            var inTechSection = false
+            for (rawLine in working.lines()) {
+                val trimmed = rawLine.trim()
+                if (TECH_SECTION_HEADING_REGEX.matches(trimmed)) {
+                    inTechSection = true
+                    continue
+                }
+                if (inTechSection) {
+                    if (trimmed.startsWith("#") || trimmed == "---" || trimmed == "***") {
+                        inTechSection = false
+                        if (trimmed == "---" || trimmed == "***") continue
+                    } else {
+                        continue
+                    }
+                }
+                if (TOP_RELEASE_TITLE_REGEX.matches(trimmed)) continue
+                if (SHA256_LINE_REGEX.containsMatchIn(trimmed)) continue
+                if (trimmed.startsWith("<!--") && trimmed.endsWith("-->")) continue
+
+                val noLinks = MARKDOWN_LINK_REGEX.replace(rawLine, "$1")
+                val noHtml = HTML_TAG_CLEANUP_REGEX.replace(noLinks, "")
+                resultLines += noHtml.trimEnd()
+            }
+
+            val cleaned = resultLines
+                .joinToString("\n")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+                .trim('-')
+                .trim()
+
+            if (cleaned.isEmpty()) return fallback
+
+            var letterCount = 0
+            var cyrillicCount = 0
+            for (ch in cleaned) {
+                if (ch.isLetter()) {
+                    letterCount++
+                    if (ch in '\u0400'..'\u04FF') {
+                        cyrillicCount++
+                    }
+                }
+            }
+            val cyrillicRatio = if (letterCount == 0) 0f else cyrillicCount.toFloat() / letterCount.toFloat()
+            if (cyrillicCount == 0 || (letterCount > 40 && cyrillicRatio < 0.20f)) {
+                return fallback
+            }
+            return cleaned
+        }
 
         fun isValidApkZipHeader(file: File): Boolean {
             if (!file.exists() || file.length() < 1024L) return false
@@ -555,14 +647,14 @@ class AppUpdateManager(
         ): AppUpdateInfo? {
             if (jsonText.isBlank()) return null
             return runCatching {
-                val root = updateJson.parseToJsonElement(jsonText).jsonObject
+                val root = IntraJson.lenient.parseToJsonElement(jsonText).jsonObject
                 if (root["draft"]?.jsonPrimitive?.contentOrNull == "true") return null
                 val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 if (tag.isEmpty()) return null
                 val version = normalizeVersion(tag)
                 val title = root["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     ?: "IntraService Mobile $version"
-                val changelog = root["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val rawChangelog = root["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val publishedRaw = root["published_at"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val publishedDateText = DateAndTextFormatter.formatDateOnly(publishedRaw)
                 val htmlUrl = root["html_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -578,7 +670,8 @@ class AppUpdateManager(
                 if (downloadUrl.isBlank()) return null
                 val size = apkAsset["size"]?.jsonPrimitive?.longOrNull ?: 0L
                 val assetDigest = apkAsset["digest"]?.jsonPrimitive?.contentOrNull
-                val expectedSha256 = extractExpectedSha256(changelog, assetDigest)
+                val expectedSha256 = extractExpectedSha256(rawChangelog, assetDigest)
+                val changelog = sanitizeAndLocalizeChangelog(rawChangelog, version)
                 val sha256AssetUrl = assets.mapNotNull { it as? JsonObject }.firstOrNull { asset ->
                     val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     name.endsWith(".sha256", ignoreCase = true) || name.endsWith(".sha256.txt", ignoreCase = true)

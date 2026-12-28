@@ -30,6 +30,7 @@ private enum IosMapPaneMode: String {
 struct ManagerPortalView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
+    @ObservedObject private var themeManager = IntraThemeManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: IosManagerTab = .live
@@ -73,9 +74,8 @@ struct ManagerPortalView: View {
     @State private var showCsvShareSheet: Bool = false
 
     @State private var showLogoutConfirm: Bool = false
+    @State private var showPrivacySheet: Bool = false
     @State private var switchErrorText: String?
-
-    private let pollTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
     private var session: UserSession? { repository.currentSession }
     private var isAdmin: Bool { session?.isAdminRole == true }
@@ -202,9 +202,12 @@ struct ManagerPortalView: View {
         .task {
             await loadLive(silent: false)
         }
-        .onReceive(pollTimer) { _ in
-            if selectedTab == .live && scenePhase == .active {
-                Task { await loadLive(silent: true) }
+        .task(id: "\(scenePhase == .active)|\(selectedTab == .live)") {
+            guard scenePhase == .active, selectedTab == .live else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, scenePhase == .active, selectedTab == .live else { break }
+                await loadLive(silent: true)
             }
         }
         .onChange(of: selectedTab) { _ in
@@ -214,9 +217,14 @@ struct ManagerPortalView: View {
             Button("Выйти", role: .destructive) { repository.logoutImmediate() }
             Button("Отмена", role: .cancel) {}
         }
+        .sheet(isPresented: $showPrivacySheet) {
+            PrivacyAndAboutSheet(repository: repository)
+        }
         .sheet(isPresented: $showCsvShareSheet) {
             if let url = csvShareURL {
-                ManagerActivityShareSheet(items: [url])
+                ManagerActivityShareSheet(fileURL: url) {
+                    csvShareURL = nil
+                }
             }
         }
     }
@@ -267,23 +275,37 @@ struct ManagerPortalView: View {
                         }
                         .foregroundColor(.white)
                         .padding(.horizontal, 8)
-                        .frame(minHeight: 30)
+                        .frame(minHeight: 44)
                         .background(Color.white.opacity(0.22))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.3), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white.opacity(0.3), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Переключиться в режим инженера")
                 }
+                Button {
+                    showPrivacySheet = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(Color.white.opacity(0.18))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Настройки, тема, обновления и политика 152-ФЗ")
                 Button {
                     Task { await refreshActiveTab() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.white)
-                        .frame(minWidth: 30, minHeight: 30)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Обновить данные")
@@ -293,12 +315,21 @@ struct ManagerPortalView: View {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.white)
-                        .frame(minWidth: 30, minHeight: 30)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Выйти из аккаунта")
+            }
+
+            if let update = repository.availableUpdate, update.hasUpdate {
+                AppUpdateNoticeBanner(update: update) {
+                    showPrivacySheet = true
+                }
+                .background(IntraColors.surfaceWhite)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .padding(.horizontal, 12)
@@ -326,16 +357,22 @@ struct ManagerPortalView: View {
             selectedTab = tab
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.subheadline.weight(.semibold))
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(active ? IntraColors.brandPrimary : IntraColors.textSecondary)
                 Text(label)
-                    .font(.caption.weight(active ? .bold : .medium))
+                    .font(.caption.bold())
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
+                    .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
             }
-            .foregroundColor(active ? IntraColors.brandPrimary : IntraColors.textSecondary)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(active ? IntraColors.skyTint : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(active ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(active ? IntraColors.brandPrimary : Color.clear, lineWidth: active ? 1.5 : 0)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -353,7 +390,7 @@ struct ManagerPortalView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.footnote)
                                 .foregroundColor(IntraColors.textTertiary)
-                            TextField("ФИО, логин, СЦ, адрес...", text: $liveSearch)
+                            TextField("ФИО, логин, сервисный центр, адрес...", text: $liveSearch)
                                 .textInputAutocapitalization(.never)
                                 .font(.footnote)
                             if !liveSearch.isEmpty {
@@ -361,15 +398,19 @@ struct ManagerPortalView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.footnote)
                                         .foregroundColor(IntraColors.textTertiary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                                 .accessibilityLabel("Очистить поиск")
                             }
                         }
-                        .padding(.horizontal, 9)
-                        .frame(minHeight: 34)
+                        .padding(.leading, 9)
+                        .padding(.trailing, liveSearch.isEmpty ? 9 : 2)
+                        .frame(minHeight: 44)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
                         mapStyleToggle
                     }
@@ -442,7 +483,8 @@ struct ManagerPortalView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
                                     .background(IntraColors.surfaceWhite.opacity(0.96))
-                                    .clipShape(Capsule())
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                                     .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
                             }
                             .buttonStyle(.plain)
@@ -460,7 +502,8 @@ struct ManagerPortalView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
                                     .background(IntraColors.surfaceWhite.opacity(0.96))
-                                    .clipShape(Capsule())
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                                     .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
                             }
                             .buttonStyle(.plain)
@@ -509,14 +552,18 @@ struct ManagerPortalView: View {
                                     }
                                 } label: {
                                     Text(isSelectMode ? "Отмена" : "Отметить своих")
-                                        .font(.caption2.weight(.bold))
+                                        .font(.caption2.bold())
                                         .lineLimit(1)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
-                                        .background(isSelectMode ? IntraColors.brandPrimary : IntraColors.skyTint)
-                                        .foregroundColor(isSelectMode ? .white : IntraColors.brandPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .background(isSelectMode ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.skyTint)
+                                        .foregroundColor(isSelectMode ? IntraColors.textPrimary : IntraColors.brandPrimary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .stroke(isSelectMode ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isSelectMode ? 1.5 : 1)
+                                        )
                                 }
                                 .buttonStyle(.plain)
 
@@ -527,10 +574,11 @@ struct ManagerPortalView: View {
                                         Image(systemName: "arrow.triangle.2.circlepath")
                                             .font(.caption.weight(.semibold))
                                             .foregroundColor(IntraColors.textSecondary)
-                                            .frame(minWidth: 26, minHeight: 24)
+                                            .frame(minWidth: 44, minHeight: 44)
                                             .background(IntraColors.surfaceMuted)
-                                            .clipShape(RoundedRectangle(cornerRadius: 7))
-                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(IntraColors.subtleBorder))
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(isSyncingDir)
@@ -551,7 +599,7 @@ struct ManagerPortalView: View {
                                         .padding(.vertical, 4)
                                         .background(IntraColors.surfaceMuted)
                                         .foregroundColor(IntraColors.brandPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -612,7 +660,7 @@ struct ManagerPortalView: View {
         }
         .padding(3)
         .background(IntraColors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
     }
@@ -624,14 +672,18 @@ struct ManagerPortalView: View {
             teamScope = scope
         } label: {
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.caption2.bold())
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(active ? IntraColors.brandPrimary : Color.clear)
-                .foregroundColor(active ? .white : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(active ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(active ? IntraColors.brandPrimary : Color.clear, lineWidth: active ? 1.5 : 0)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -648,7 +700,7 @@ struct ManagerPortalView: View {
                     .font(.body)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(eng.fio.isEmpty ? eng.login : eng.fio)
-                        .font(.footnote.weight(.bold))
+                        .font(.footnote.bold())
                         .foregroundColor(IntraColors.textPrimary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -660,9 +712,9 @@ struct ManagerPortalView: View {
                 Spacer()
             }
             .padding(9)
-            .background(checked ? IntraColors.skyTint : IntraColors.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(checked ? IntraColors.brandPrimary : IntraColors.subtleBorder))
+            .background(checked ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(checked ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: checked ? 1.5 : 1))
         }
         .buttonStyle(.plain)
     }
@@ -680,11 +732,10 @@ struct ManagerPortalView: View {
                     .font(.caption.bold())
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .background(draftSelectedLogins.isEmpty ? Color.gray.opacity(0.4) : IntraColors.brandPrimary)
                     .foregroundColor(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .disabled(isSavingPrefs || draftSelectedLogins.isEmpty)
@@ -700,10 +751,10 @@ struct ManagerPortalView: View {
                 .font(.caption.bold())
                 .lineLimit(1)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .frame(minHeight: 40)
                 .background(IntraColors.surfaceMuted)
                 .foregroundColor(IntraColors.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .disabled(isSavingPrefs)
             }
         }
@@ -733,7 +784,7 @@ struct ManagerPortalView: View {
                                 .foregroundColor(IntraColors.textPrimary)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("\(eng.login)\(!eng.department.isEmpty ? " - \(eng.department)" : (eng.platform.isEmpty ? "" : " - \(eng.platform)"))")
+                            Text("\(eng.login)\(!eng.department.isEmpty ? " - \(eng.department)" : (eng.platform.isEmpty ? "" : " - \(Self.localizedPlatform(eng.platform))"))")
                                 .font(.caption2)
                                 .foregroundColor(IntraColors.textSecondary)
                                 .lineLimit(1)
@@ -773,7 +824,9 @@ struct ManagerPortalView: View {
                             .padding(.vertical, 3)
                             .background(IntraColors.emeraldTint)
                             .foregroundColor(IntraColors.emeraldDeep)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Добавить \(displayName) в Мои")
@@ -789,7 +842,9 @@ struct ManagerPortalView: View {
                             .padding(.vertical, 3)
                             .background(IntraColors.surfaceMuted)
                             .foregroundColor(IntraColors.textSecondary)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Скрыть \(displayName)")
@@ -804,8 +859,8 @@ struct ManagerPortalView: View {
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(IntraColors.surfaceWhite)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
     }
 
     private func selectedEngineerView(_ eng: ManagerLiveEngineer) -> some View {
@@ -846,7 +901,7 @@ struct ManagerPortalView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(IntraColors.backgroundIce)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 HStack {
                     Text("Заявки инженера (\(eng.tickets.count))").font(.caption.bold())
@@ -876,8 +931,8 @@ struct ManagerPortalView: View {
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(t.isOverdue ? IntraColors.errorTint.opacity(0.45) : IntraColors.surfaceWhite)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(t.isOverdue ? IntraColors.errorRed.opacity(0.45) : IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.isOverdue ? IntraColors.errorRed.opacity(0.45) : IntraColors.subtleBorder))
                     }
                 }
             }
@@ -912,8 +967,6 @@ struct ManagerPortalView: View {
         let chronological = Array(visibleGeoPoints.reversed())
         let safeIdx = chronological.isEmpty ? 0 : min(max(0, geoPlayIndex), chronological.count - 1)
         let activePt = chronological.isEmpty ? nil : chronological[safeIdx]
-        let todayStr = Self.formatRuDate(Date())
-        let yestStr = Self.formatRuDate(Date(timeIntervalSinceNow: -86400))
 
         let defaultEngLabel = isMineScope ? "Мои инженеры (\(myEngineersCount))" : "Все инженеры"
         let selLabel: String = {
@@ -937,12 +990,16 @@ struct ManagerPortalView: View {
                                 Task { await loadGeoHistory(scopeOverride: .mine) }
                             } label: {
                                 Text("Мои (\(myEngineersCount))")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundColor(isMineScope ? .white : IntraColors.textSecondary)
+                                    .font(.caption2.bold())
+                                    .foregroundColor(isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(isMineScope ? IntraColors.brandPrimary : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    .background(isMineScope ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: isMineScope ? 1.5 : 0)
+                                    )
                             }
                             .buttonStyle(.plain)
 
@@ -951,19 +1008,23 @@ struct ManagerPortalView: View {
                                 Task { await loadGeoHistory(scopeOverride: .all) }
                             } label: {
                                 Text("Все (\(engineers.count))")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundColor(!isMineScope ? .white : IntraColors.textSecondary)
+                                    .font(.caption2.bold())
+                                    .foregroundColor(!isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(!isMineScope ? IntraColors.brandPrimary : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    .background(!isMineScope ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(!isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: !isMineScope ? 1.5 : 0)
+                                    )
                             }
                             .buttonStyle(.plain)
                         }
                         .padding(2)
                         .background(IntraColors.backgroundIce)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
 
                         Spacer()
 
@@ -978,14 +1039,14 @@ struct ManagerPortalView: View {
                                     .font(.caption2.weight(.bold))
                                     .lineLimit(1)
                             }
-                            .foregroundColor(IntraColors.brandPrimary)
+                            .foregroundColor(IntraColors.textPrimary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.skyTint : IntraColors.backgroundIce)
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .background((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.backgroundIce)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9)
-                                    .stroke((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary : IntraColors.subtleBorder)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: (isGeoFiltersExpanded || hasActiveFilter) ? 1.5 : 1)
                             )
                         }
                         .buttonStyle(.plain)
@@ -1022,16 +1083,19 @@ struct ManagerPortalView: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.caption)
                                     .foregroundColor(IntraColors.textTertiary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Очистить поиск по истории GPS")
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 34)
+                    .padding(.leading, 8)
+                    .padding(.trailing, geoSearchQuery.isEmpty ? 8 : 2)
+                    .frame(minHeight: 44)
                     .background(IntraColors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
                     if isGeoFiltersExpanded {
                         HStack(spacing: 6) {
@@ -1046,28 +1110,16 @@ struct ManagerPortalView: View {
                             Spacer()
                             mapStyleToggle
                         }
-                        HStack(spacing: 5) {
-                            chipPill("Сегодня", active: geoFilterDate == todayStr) {
-                                geoFilterDate = todayStr
-                                Task { await loadGeoHistory() }
-                            }
-                            chipPill("Вчера", active: geoFilterDate == yestStr) {
-                                geoFilterDate = yestStr
-                                Task { await loadGeoHistory() }
-                            }
-                            chipPill("Все даты", active: geoFilterDate.isEmpty) {
-                                geoFilterDate = ""
-                                Task { await loadGeoHistory() }
-                            }
-                            Spacer()
+                        DateQuickFilterBar(selectedDate: $geoFilterDate) {
+                            Task { await loadGeoHistory() }
                         }
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(IntraColors.surfaceWhite)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
 
                 ZStack(alignment: .bottomTrailing) {
                     IosLeafletHistoryMapView(
@@ -1077,8 +1129,8 @@ struct ManagerPortalView: View {
                         onSelectPoint: { idx in geoPlayIndex = idx }
                     )
                     .frame(height: isGeoMapExpanded ? 370 : 205)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
@@ -1096,8 +1148,8 @@ struct ManagerPortalView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(IntraColors.surfaceWhite.opacity(0.94))
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                     }
                     .buttonStyle(.plain)
@@ -1113,7 +1165,7 @@ struct ManagerPortalView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(IntraColors.brandPrimary)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             if let pt = activePt {
                                 Text(pt.fio.isEmpty ? pt.login : pt.fio)
                                     .font(.caption.weight(.semibold))
@@ -1134,9 +1186,10 @@ struct ManagerPortalView: View {
                                     Image(systemName: "chevron.left")
                                         .font(.caption2.weight(.bold))
                                         .foregroundColor(safeIdx > 0 ? IntraColors.brandPrimary : IntraColors.textTertiary)
-                                        .frame(minWidth: 28, minHeight: 28)
+                                        .frame(minWidth: 44, minHeight: 44)
                                         .background(safeIdx > 0 ? IntraColors.skyTint : IntraColors.backgroundIce)
-                                        .clipShape(Circle())
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(safeIdx <= 0)
@@ -1157,9 +1210,10 @@ struct ManagerPortalView: View {
                                     Image(systemName: "chevron.right")
                                         .font(.caption2.weight(.bold))
                                         .foregroundColor(safeIdx < chronological.count - 1 ? IntraColors.brandPrimary : IntraColors.textTertiary)
-                                        .frame(minWidth: 28, minHeight: 28)
+                                        .frame(minWidth: 44, minHeight: 44)
                                         .background(safeIdx < chronological.count - 1 ? IntraColors.skyTint : IntraColors.backgroundIce)
-                                        .clipShape(Circle())
+                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(safeIdx >= chronological.count - 1)
@@ -1172,7 +1226,7 @@ struct ManagerPortalView: View {
                                     .foregroundColor(IntraColors.textSecondary)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(pt.eventType.isEmpty ? "GPS" : pt.eventType)
+                                Text(Self.localizedEventType(pt.eventType))
                                     .font(.caption2.weight(.bold))
                                     .foregroundColor(IntraColors.textSecondary)
                                     .padding(.horizontal, 5)
@@ -1185,8 +1239,8 @@ struct ManagerPortalView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .background(IntraColors.surfaceWhite)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
                 }
 
                 if isMineScope && teamPrefs.selectedLogins.isEmpty {
@@ -1208,8 +1262,8 @@ struct ManagerPortalView: View {
                             .padding(.vertical, 6)
                             .background(IntraColors.backgroundIce)
                             .foregroundColor(IntraColors.brandPrimary)
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.brandPrimary))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.brandPrimary))
 
                             Button("Показать всех (\(engineers.count))") {
                                 teamScope = .all
@@ -1220,14 +1274,14 @@ struct ManagerPortalView: View {
                             .padding(.vertical, 6)
                             .background(IntraColors.brandPrimary)
                             .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(14)
                     .background(IntraColors.surfaceWhite)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
                 } else if isGeoLoading && visibleGeoPoints.isEmpty {
                     ProgressView("Загрузка маршрута...").padding(16)
                 } else if visibleGeoPoints.isEmpty {
@@ -1237,8 +1291,8 @@ struct ManagerPortalView: View {
                         .frame(maxWidth: .infinity)
                         .padding(14)
                         .background(IntraColors.surfaceWhite)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
                 } else {
                     LazyVStack(spacing: 6) {
                         ForEach(Array(visibleGeoPoints.enumerated()), id: \.offset) { idx, pt in
@@ -1252,9 +1306,9 @@ struct ManagerPortalView: View {
                                         Text("\(chronoIdx + 1)")
                                             .font(.caption2.weight(.bold))
                                             .foregroundColor(isCur ? .white : IntraColors.textPrimary)
-                                            .frame(minWidth: 18, minHeight: 18)
+                                            .frame(minWidth: 20, minHeight: 20)
                                             .background(isCur ? IntraColors.brandPrimary : IntraColors.backgroundIce)
-                                            .clipShape(Circle())
+                                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                         Text(pt.fio.isEmpty ? pt.login : pt.fio)
                                             .font(.caption.weight(.semibold))
                                             .foregroundColor(IntraColors.textPrimary)
@@ -1276,7 +1330,7 @@ struct ManagerPortalView: View {
                                                 .font(.caption2.weight(.bold))
                                                 .foregroundColor(IntraColors.brandPrimary)
                                         }
-                                        Text(pt.eventType.isEmpty ? "GPS" : pt.eventType)
+                                        Text(Self.localizedEventType(pt.eventType))
                                             .font(.caption2.weight(.semibold))
                                             .foregroundColor(IntraColors.textSecondary)
                                             .padding(.horizontal, 4)
@@ -1288,9 +1342,9 @@ struct ManagerPortalView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(isCur ? IntraColors.skyTint : IntraColors.surfaceWhite)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(isCur ? IntraColors.brandPrimary : IntraColors.subtleBorder))
+                                .background(isCur ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(isCur ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isCur ? 1.5 : 1))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1326,27 +1380,13 @@ struct ManagerPortalView: View {
                     }
                     HStack(spacing: 6) {
                         chipPill("Все", active: logFilterLevel.isEmpty) { logFilterLevel = ""; Task { await loadAdminLogs() } }
-                        chipPill("ERROR", active: logFilterLevel == "error") { logFilterLevel = "error"; Task { await loadAdminLogs() } }
-                        chipPill("WARN", active: logFilterLevel == "warn") { logFilterLevel = "warn"; Task { await loadAdminLogs() } }
-                        chipPill("INFO", active: logFilterLevel == "info") { logFilterLevel = "info"; Task { await loadAdminLogs() } }
+                        chipPill("Ошибки", active: logFilterLevel == "error") { logFilterLevel = "error"; Task { await loadAdminLogs() } }
+                        chipPill("Предупреждения", active: logFilterLevel == "warn") { logFilterLevel = "warn"; Task { await loadAdminLogs() } }
+                        chipPill("Информация", active: logFilterLevel == "info") { logFilterLevel = "info"; Task { await loadAdminLogs() } }
                         Spacer()
                     }
-                    HStack(spacing: 5) {
-                        let todayStr = Self.formatRuDate(Date())
-                        let yestStr = Self.formatRuDate(Date(timeIntervalSinceNow: -86400))
-                        chipPill("Сегодня", active: logFilterDate == todayStr) {
-                            logFilterDate = todayStr
-                            Task { await loadAdminLogs() }
-                        }
-                        chipPill("Вчера", active: logFilterDate == yestStr) {
-                            logFilterDate = yestStr
-                            Task { await loadAdminLogs() }
-                        }
-                        chipPill("Все даты", active: logFilterDate.isEmpty) {
-                            logFilterDate = ""
-                            Task { await loadAdminLogs() }
-                        }
-                        Spacer()
+                    DateQuickFilterBar(selectedDate: $logFilterDate) {
+                        Task { await loadAdminLogs() }
                     }
                     HStack(spacing: 8) {
                         TextField("Дата (ДД.ММ.ГГГГ)", text: $logFilterDate)
@@ -1360,12 +1400,14 @@ struct ManagerPortalView: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(IntraColors.textTertiary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     HStack(spacing: 8) {
-                        TextField("Поиск (TIMEOUT, HTTP 400...)", text: $logFilterSearch)
+                        TextField("Поиск (таймаут, ошибка сети, HTTP 400...)", text: $logFilterSearch)
                             .textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never)
                         Button("Найти") { Task { await loadAdminLogs() } }
@@ -1374,7 +1416,8 @@ struct ManagerPortalView: View {
                 }
                 .padding(10)
                 .background(IntraColors.surfaceWhite)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
 
                 if isLogsLoading && adminLogs.isEmpty {
                     ProgressView("Загрузка скрытых логов...").padding(20)
@@ -1394,12 +1437,12 @@ struct ManagerPortalView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
-                                        miniHeaderPill(lvl.uppercased(), bg: accent)
-                                        Text(row.eventType).font(.caption.bold()).foregroundColor(IntraColors.textPrimary)
+                                        miniHeaderPill(Self.localizedLogLevel(lvl), bg: accent)
+                                        Text(Self.localizedEventType(row.eventType)).font(.caption.bold()).foregroundColor(IntraColors.textPrimary)
                                         Spacer()
                                         Text(row.createdText).font(.caption2).foregroundColor(IntraColors.textTertiary)
                                     }
-                                    Text("\(row.fio.isEmpty ? row.login : row.fio) (\(row.login)) - \(row.platform) \(row.appVersion)")
+                                    Text("\(row.fio.isEmpty ? row.login : row.fio) (\(row.login)) - \(Self.localizedPlatform(row.platform)) \(row.appVersion)")
                                         .font(.caption2)
                                         .foregroundColor(IntraColors.textSecondary)
                                     Text(row.message)
@@ -1412,14 +1455,14 @@ struct ManagerPortalView: View {
                                             .padding(8)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .background(Color(red: 0.06, green: 0.09, blue: 0.16))
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     }
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(IntraColors.surfaceWhite)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.35)))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(accent.opacity(0.45)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1436,20 +1479,28 @@ struct ManagerPortalView: View {
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(mapStyle == "yandex" ? IntraColors.brandPrimary : Color.clear)
-                .foregroundColor(mapStyle == "yandex" ? .white : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-            Button("OSM") { mapStyle = "osm" }
+                .background(mapStyle == "yandex" ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .foregroundColor(mapStyle == "yandex" ? IntraColors.textPrimary : IntraColors.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(mapStyle == "yandex" ? IntraColors.brandPrimary : Color.clear, lineWidth: mapStyle == "yandex" ? 1.5 : 0)
+                )
+            Button("Открытая карта") { mapStyle = "osm" }
                 .font(.caption2.bold())
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(mapStyle == "osm" ? IntraColors.brandPrimary : Color.clear)
-                .foregroundColor(mapStyle == "osm" ? .white : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .background(mapStyle == "osm" ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .foregroundColor(mapStyle == "osm" ? IntraColors.textPrimary : IntraColors.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(mapStyle == "osm" ? IntraColors.brandPrimary : Color.clear, lineWidth: mapStyle == "osm" ? 1.5 : 0)
+                )
         }
         .padding(2)
         .background(IntraColors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func miniHeaderPill(_ text: String, bg: Color) -> some View {
@@ -1461,20 +1512,26 @@ struct ManagerPortalView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(bg)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func chipPill(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(.caption2.bold())
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundColor(active ? .white : IntraColors.textSecondary)
+                .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
                 .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(active ? IntraColors.brandPrimary : IntraColors.surfaceMuted)
-                .clipShape(Capsule())
+                .padding(.vertical, 5)
+                .background(active ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
+                )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1514,7 +1571,7 @@ struct ManagerPortalView: View {
             repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
         } catch {
             isLiveLoading = false
-            if !silent { errorMessage = error.localizedDescription }
+            if !silent { errorMessage = IntraDomainLogic.localizeNetworkError(error) }
         }
     }
 
@@ -1542,7 +1599,7 @@ struct ManagerPortalView: View {
             repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
         } catch {
             isSavingPrefs = false
-            errorMessage = error.localizedDescription
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
@@ -1558,7 +1615,7 @@ struct ManagerPortalView: View {
             repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
         } catch {
             isSyncingDir = false
-            errorMessage = error.localizedDescription
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
@@ -1597,7 +1654,7 @@ struct ManagerPortalView: View {
             repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
         } catch {
             isGeoLoading = false
-            errorMessage = error.localizedDescription
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
@@ -1621,7 +1678,7 @@ struct ManagerPortalView: View {
             repository.forceLogout(reason: "Сессия истекла. Войдите повторно.")
         } catch {
             isLogsLoading = false
-            errorMessage = error.localizedDescription
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
@@ -1639,7 +1696,7 @@ struct ManagerPortalView: View {
             csvShareURL = url
             showCsvShareSheet = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
@@ -1650,14 +1707,43 @@ struct ManagerPortalView: View {
         do {
             try await repository.switchAdminWorkspaceMode(toEngineer: true)
         } catch {
-            switchErrorText = error.localizedDescription
+            switchErrorText = IntraDomainLogic.localizeNetworkError(error)
         }
     }
 
-    private static func formatRuDate(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "dd.MM.yyyy"
-        return f.string(from: date)
+    private static func localizedLogLevel(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "error": return "ОШИБКА"
+        case "warn", "warning": return "ПРЕДУПРЕЖДЕНИЕ"
+        case "info": return "ИНФОРМАЦИЯ"
+        default: return raw.uppercased()
+        }
+    }
+
+    private static func localizedPlatform(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ios": return "iOS"
+        case "android": return "Android"
+        case "web": return "Веб-портал"
+        case "desktop": return "ПК"
+        default: return raw
+        }
+    }
+
+    private static func localizedEventType(_ raw: String) -> String {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch key {
+        case "", "GEO", "GEO_CAPTURE", "GPS": return "Геолокация"
+        case "DETAIL_OPEN": return "Открытие заявки"
+        case "TICKET_SAVE", "TASK_SAVE": return "Сохранение заявки"
+        case "TICKET_SAVE_ERROR": return "Ошибка сохранения"
+        case "LOGIN_SUCCESS": return "Вход инженера"
+        case "MANAGER_LOGIN_SUCCESS": return "Вход менеджера"
+        case "TICKET_TRANSITION": return "Смена статуса"
+        case "OUTBOX_SYNC": return "Очередь отправки"
+        case "APP_ERROR": return "Ошибка приложения"
+        default: return raw
+        }
     }
 
     private static func formatTimeHms(_ date: Date) -> String {
@@ -1668,9 +1754,18 @@ struct ManagerPortalView: View {
 }
 
 private struct ManagerActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
+    let fileURL: URL
+    let onComplete: () -> Void
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: fileURL)
+            DispatchQueue.main.async {
+                onComplete()
+            }
+        }
+        return vc
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
@@ -1686,6 +1781,7 @@ private struct IosMapMarkerPayload: Encodable {
 }
 
 private enum IosMapHtmlLoader {
+    static let jsonEncoder = JSONEncoder()
     static let baseURL = URL(string: "https://intraservice-mobile.lantaservice.ru/manager_map/")!
     static let safariMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -1767,7 +1863,7 @@ private struct IosLeafletLiveMapView: UIViewRepresentable {
                 overdueCount: e.overdueCount
             )
         }
-        let encoder = JSONEncoder()
+        let encoder = IosMapHtmlLoader.jsonEncoder
         let engJson = (try? encoder.encode(compactMarkers)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let selJson = (try? encoder.encode(selectedLogin)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
         let styleJson = (try? encoder.encode(mapStyle)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"yandex\""
@@ -1853,7 +1949,7 @@ private struct IosLeafletHistoryMapView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onSelectPoint = onSelectPoint
-        let encoder = JSONEncoder()
+        let encoder = IosMapHtmlLoader.jsonEncoder
         let ptsJson = (try? encoder.encode(points)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let styleJson = (try? encoder.encode(mapStyle)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"yandex\""
         let js = "window.renderHistoryMap && window.renderHistoryMap(\(ptsJson), \(activeIndex), \(styleJson));"

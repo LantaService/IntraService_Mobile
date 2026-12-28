@@ -3207,4 +3207,39 @@ class IntraLogicTest {
         assertFalse(IntraRepository.isOutboxEntryBackoffReady(backoffEntry, 130_000L))
         assertTrue(IntraRepository.isOutboxEntryBackoffReady(backoffEntry, 140_000L))
     }
+
+    @Test
+    fun stormHyperion2026ThemesAndAccentsProvide13PresetsWithStrictPureContrastAndLegacyCompat() {
+        val registry = com.lantaservice.intra.ui.theme.StormThemeRegistry
+        assertEquals(13, registry.themes.size)
+        assertEquals((1..13).map { "t%02d".format(java.util.Locale.US, it) }, registry.themes.map { it.id })
+        assertEquals("STORM DAY", registry.themes.first().displayName)
+        assertEquals("STORM CITY", registry.themes.last().displayName)
+        val elements = registry.themes.first { it.id == "t05" }
+        assertEquals("STORM ELEMENTS", elements.displayName)
+        assertEquals(0xFFEFEDE4L, elements.backgroundHex)
+
+        // Pure #000000 on ALL light themes, #FFFFFF on ALL dark themes
+        registry.themes.forEach { theme ->
+            if (theme.isDark) {
+                assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), theme.textPrimary)
+            } else {
+                assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), theme.textPrimary)
+            }
+        }
+
+        // Backward compatibility with LIGHT / DARK / SYSTEM
+        assertEquals("t01", registry.normalizeThemeId("LIGHT", systemInDarkTheme = true))
+        assertEquals("t02", registry.normalizeThemeId("dark", systemInDarkTheme = false))
+        assertEquals("t01", registry.normalizeThemeId("SYSTEM", systemInDarkTheme = false))
+        assertEquals("t02", registry.normalizeThemeId("system", systemInDarkTheme = true))
+        assertEquals("t11", registry.normalizeThemeId("t11", systemInDarkTheme = false))
+
+        // 13 accents with #2563EB default
+        assertEquals(13, registry.accents.size)
+        assertEquals("#2563EB", registry.accents.first().hex)
+        assertEquals("#475569", registry.accents.last().hex)
+        assertEquals("#2563EB", registry.resolveAccent(null).hex)
+        assertEquals("#7C3AED", registry.resolveAccent("7c3aed").hex)
+    }
 }

@@ -25,9 +25,9 @@ extension TaskDetailView {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(postponeDeadline ? IntraColors.warningTint : IntraColors.surfaceWhite)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(postponeDeadline ? IntraColors.warningAmber : IntraColors.warningAmber.opacity(0.55), lineWidth: postponeDeadline ? 1.5 : 1)
             )
         }
@@ -57,9 +57,6 @@ extension TaskDetailView {
             .buttonStyle(.plain)
 
             if isInfoExpanded {
-                HStack {
-                    IntraPill(text: d.statusName)
-                }
                 Divider()
                 kvRowAlways("Клиент", cf.clientName.isEmpty ? "Не указан" : cf.clientName)
                 kvRowAlways(
@@ -95,7 +92,6 @@ extension TaskDetailView {
                 } else {
                     kvRowAlways("Адрес", "Не указан")
                 }
-                kvRowAlways("Модель аппарата", displayModel.isEmpty ? "Не указана" : displayModel)
                 printerModelPickerBlock(d)
                 kvRowAlways("Серийный номер аппарата", cf.deviceSerial.isEmpty ? "Не указан" : cf.deviceSerial)
                 kvRowAlways("Что сделать", cf.whatToDo.isEmpty ? "Не указано" : cf.whatToDo)
@@ -144,33 +140,46 @@ extension TaskDetailView {
         }
 
         return VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    isPrinterPickerExpanded.toggle()
-                    if isPrinterPickerExpanded && printerModelQuery.isEmpty {
-                        printerModelQuery = currentModel
+            HStack(alignment: .center, spacing: 10) {
+                Text("Модель аппарата")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .frame(width: kvLabelWidth, alignment: .leading)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isPrinterPickerExpanded.toggle()
+                        if isPrinterPickerExpanded && printerModelQuery.isEmpty {
+                            printerModelQuery = currentModel
+                        }
                     }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "printer.fill")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.brandPrimary)
+                        Text(currentModel.isEmpty ? "Выбрать модель для OCR" : currentModel)
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: isPrinterPickerExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.bold())
+                            .foregroundColor(IntraColors.textSecondary)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .background(IntraColors.skyTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(IntraColors.brandPrimary.opacity(0.4), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "printer.fill")
-                        .font(.caption)
-                        .foregroundColor(IntraColors.brandPrimary)
-                    Text(currentModel.isEmpty ? "Выбрать модель аппарата (OCR)" : "Модель для OCR: \(currentModel)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(IntraColors.brandPrimary)
-                        .lineLimit(1)
-                    Spacer()
-                    Image(systemName: isPrinterPickerExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundColor(IntraColors.textSecondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(IntraColors.skyTint.opacity(0.65))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             if isPrinterPickerExpanded {
                 VStack(alignment: .leading, spacing: 6) {
@@ -189,6 +198,8 @@ extension TaskDetailView {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.caption)
                                     .foregroundColor(IntraColors.textTertiary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -196,8 +207,8 @@ extension TaskDetailView {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 7)
                     .background(IntraColors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
                     if !trimmedQuery.isEmpty && !hasExactSuggestion {
                         Button {
@@ -215,7 +226,7 @@ extension TaskDetailView {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .background(IntraColors.skyTint)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -254,11 +265,11 @@ extension TaskDetailView {
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 6)
-                                    .background(isChosen ? IntraColors.skyTint : IntraColors.surfaceWhite)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .background(isChosen ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .stroke(isChosen ? IntraColors.brandPrimary.opacity(0.45) : IntraColors.subtleBorder)
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(isChosen ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isChosen ? 1.5 : 1)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -268,8 +279,8 @@ extension TaskDetailView {
                 }
                 .padding(8)
                 .background(IntraColors.backgroundIce)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(IntraColors.subtleBorder))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
             }
 
             Divider().opacity(0.45)
@@ -302,7 +313,7 @@ extension TaskDetailView {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(IntraColors.emeraldTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     if let reason = d.repairedUnavailableReason, !reason.isEmpty {
@@ -327,7 +338,7 @@ extension TaskDetailView {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(IntraColors.warningTint)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .intraCard()
@@ -346,8 +357,8 @@ extension TaskDetailView {
                 .frame(minHeight: 74)
                 .padding(6)
                 .background(IntraColors.surfaceMuted)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
         }
         .intraCard()
     }
@@ -400,8 +411,8 @@ extension TaskDetailView {
                     }
                     .padding(10)
                     .background(IntraColors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                 }
                 .buttonStyle(.plain)
 
@@ -413,7 +424,7 @@ extension TaskDetailView {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Выбранный склад")
-                                    .font(.caption2)
+                                    .font(.caption2.bold())
                                     .foregroundColor(IntraColors.textTertiary)
                                 Text(selectedWarehouseOption?.name ?? "Выберите склад из списка...")
                                     .font(.subheadline)
@@ -427,8 +438,8 @@ extension TaskDetailView {
                         }
                         .padding(12)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                     }
                     .buttonStyle(.plain)
 
@@ -473,7 +484,7 @@ extension TaskDetailView {
                     Text("Товары заявки").font(.headline).foregroundColor(IntraColors.textPrimary)
                     Spacer()
                     IntraPill(
-                        text: filledCount > 0 ? "\(filledCount) шт." : "1 стр.",
+                        text: filledCount > 0 ? "\(filledCount) штук" : "1 страница",
                         fg: filledCount > 0 ? IntraColors.brandPrimary : IntraColors.textSecondary,
                         bg: filledCount > 0 ? IntraColors.skyTint : IntraColors.backgroundIce
                     )
@@ -513,8 +524,8 @@ extension TaskDetailView {
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Парт-номер (артикул) *")
-                                    .font(.caption2)
-                                    .foregroundColor(missingPartNumber ? IntraColors.errorRed : IntraColors.textSecondary)
+                                    .font(.caption2.bold())
+                                    .foregroundColor(missingPartNumber ? IntraColors.errorRed : IntraColors.textPrimary)
                                 TextField("Например: TK-1170 / 106R02773", text: Binding(
                                     get: { partItems.indices.contains(idx) ? partItems[idx].partNumber : "" },
                                     set: { val in
@@ -534,8 +545,8 @@ extension TaskDetailView {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("УТ *")
-                                        .font(.caption2)
-                                        .foregroundColor(missingUt ? IntraColors.errorRed : IntraColors.textSecondary)
+                                        .font(.caption2.bold())
+                                        .foregroundColor(missingUt ? IntraColors.errorRed : IntraColors.textPrimary)
                                     TextField("УТ", text: Binding(
                                         get: { partItems.indices.contains(idx) ? partItems[idx].ut : "" },
                                         set: { val in
@@ -554,8 +565,8 @@ extension TaskDetailView {
 
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Количество *")
-                                        .font(.caption2)
-                                        .foregroundColor(missingQty ? IntraColors.errorRed : IntraColors.textSecondary)
+                                        .font(.caption2.bold())
+                                        .foregroundColor(missingQty ? IntraColors.errorRed : IntraColors.textPrimary)
                                     TextField("1", text: Binding(
                                         get: { partItems.indices.contains(idx) ? partItems[idx].quantity : "" },
                                         set: { val in
@@ -583,9 +594,9 @@ extension TaskDetailView {
                         }
                         .padding(10)
                         .background(incompleteRow ? IntraColors.errorRed.opacity(0.06) : IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .stroke(incompleteRow ? IntraColors.errorRed : IntraColors.subtleBorder)
                         )
                     }
@@ -627,7 +638,7 @@ extension TaskDetailView {
                 }
                 .padding(10)
                 .background(IntraColors.surfaceMuted)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .padding(12)
 
                 List {
@@ -716,11 +727,11 @@ extension TaskDetailView {
                         Spacer()
                     }
                     .padding(10)
-                    .background(noAccess ? IntraColors.skyTint : IntraColors.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .background(noAccess ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(noAccess ? IntraColors.brandPrimary.opacity(0.45) : IntraColors.subtleBorder, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(noAccess ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: noAccess ? 1.5 : 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -829,8 +840,10 @@ extension TaskDetailView {
                                         Image(systemName: "xmark.circle.fill")
                                             .foregroundColor(IntraColors.errorRed)
                                             .background(IntraColors.surfaceWhite.clipShape(Circle()))
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
-                                    .padding(4)
+                                    .buttonStyle(.plain)
                                     .accessibilityLabel("Удалить фото \(p.documentType.shortTitle)")
                                 }
                                 PhotoTypeCountdownButton(createdAtEpochMs: p.createdAtEpochMs) {
@@ -839,8 +852,8 @@ extension TaskDetailView {
                             }
                             .padding(6)
                             .background(IntraColors.surfaceWhite)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
                         }
                     }
                 }
@@ -881,8 +894,8 @@ extension TaskDetailView {
         }
         .padding(12)
         .background(IntraColors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(IntraColors.subtleBorder))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
     }
 
     func avrCounterBanner(hasAvrPhoto: Bool, isOptional: Bool) -> some View {
@@ -904,7 +917,7 @@ extension TaskDetailView {
             }
             if isOptional { return "Необязательно (нет доступа)" }
             return ocrAttemptedNoCounter
-                ? "Не распознан по тест-листу, ЛК и АВР - введите вручную"
+                ? "Не распознан по тест-листу, листу конфигурации и АВР - введите вручную"
                 : "Проверка: Тест-лист -> Лист конфигурации -> АВР (или вручную)"
         }()
         return HStack(alignment: .top, spacing: 10) {
@@ -940,7 +953,7 @@ extension TaskDetailView {
         }
         .padding(10)
         .background(neutralBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     func avrColorCounterBanner() -> some View {
@@ -980,9 +993,9 @@ extension TaskDetailView {
         }
         .padding(10)
         .background(neutralBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(valid ? IntraColors.emeraldSuccess.opacity(0.45) : IntraColors.brandPrimary.opacity(0.35), lineWidth: 1)
         )
     }
@@ -1010,7 +1023,7 @@ extension TaskDetailView {
                 .foregroundColor(IntraColors.textPrimary)
             if hasSn && hasExpected {
                 IntraPill(
-                    text: isMatch ? "Совпадает с заявкой" : "Не совпадает с заявкой (\(EquipmentScanParser.normalizePrinterSerial(expectedTrimmed)))",
+                    text: isMatch ? "Совпадает с заявкой" : "Не совпадает с номером в заявке",
                     fg: isMatch ? IntraColors.emeraldDeep : IntraColors.errorRed,
                     bg: isMatch ? IntraColors.emeraldTint : IntraColors.errorTint
                 )
@@ -1021,8 +1034,8 @@ extension TaskDetailView {
         }
         .padding(10)
         .background(hasSn ? IntraColors.emeraldTint : IntraColors.surfaceWhite)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(IntraColors.subtleBorder))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
     }
 
     func historyCard(_ d: TicketDetail) -> some View {
@@ -1074,7 +1087,7 @@ extension TaskDetailView {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
@@ -1088,7 +1101,7 @@ extension TaskDetailView {
             if let g = geoSnapshot, g.accuracyMeters > 0 {
                 return "±\(Int(g.accuracyMeters.rounded())) м"
             }
-            return locationService.accessStatus == .ready ? "Готов" : "Откл."
+            return locationService.accessStatus == .ready ? "Готов" : "Отключено"
         }()
         let gpsPillFg: Color = {
             if let g = geoSnapshot, g.jammerSuspected { return IntraColors.warningAmber }
@@ -1125,7 +1138,10 @@ extension TaskDetailView {
                 Button {
                     Task { geoSnapshot = await locationService.captureFreshSnapshot() }
                 } label: {
-                    Image(systemName: "arrow.clockwise").font(.subheadline.bold())
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.bold())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.bordered)
                 .accessibilityLabel("Обновить геолокацию")
@@ -1140,7 +1156,7 @@ extension TaskDetailView {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(IntraColors.skyTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                         geoTile("Координаты", g.formatCoordinates())
@@ -1159,13 +1175,13 @@ extension TaskDetailView {
 
     func geoTile(_ k: String, _ v: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(k).font(.caption2).foregroundColor(IntraColors.textTertiary)
-            Text(v.isEmpty ? "Уточняется" : v).font(.caption.bold())
+            Text(k).font(.caption2.bold()).foregroundColor(IntraColors.textTertiary)
+            Text(v.isEmpty ? "Уточняется" : v).font(.caption.bold()).foregroundColor(IntraColors.textPrimary)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(IntraColors.backgroundIce)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     func bottomStickyBar(_ d: TicketDetail) -> some View {
@@ -1222,28 +1238,7 @@ extension TaskDetailView {
         let ctaTitle = postponeDeadline ? "СПВ" : "Починил"
         return VStack(spacing: 6) {
             if gpsMissingForSubmit {
-                HStack(spacing: 8) {
-                    Image(systemName: "location.slash.fill")
-                        .font(.caption)
-                        .foregroundColor(IntraColors.warningAmber)
-                    Text("Режим просмотра: для отправки ремонта или СПВ включите GPS.")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(IntraColors.textPrimary)
-                    Spacer()
-                    Button(locationService.accessStatus == .notDetermined ? "Разрешить" : "Настройки") {
-                        if locationService.accessStatus == .notDetermined {
-                            locationService.requestAuthorization()
-                        } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .font(.caption2.bold())
-                    .buttonStyle(.bordered)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(IntraColors.warningTint)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                GeoStatusWarningBanner(locationService: locationService, presentation: .compactBar)
             }
 
             if let actionError {
@@ -1262,7 +1257,7 @@ extension TaskDetailView {
                 }
                 .padding(8)
                 .background(IntraColors.errorTint)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             if !isSaving, let tip = tooltipInfo {
@@ -1291,9 +1286,9 @@ extension TaskDetailView {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(IntraColors.backgroundIce)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .stroke(dotColor.opacity(0.45), lineWidth: 1)
                     )
                 }
@@ -1322,7 +1317,8 @@ extension TaskDetailView {
                     Text(isSaving ? (postponeDeadline ? "Перевод в СПВ..." : "Сохранение...") : ctaTitle)
                         .font(.subheadline.bold())
                 }
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.borderedProminent)
             .tint(postponeDeadline ? IntraColors.warningAmber : IntraColors.emeraldSuccess)
@@ -1379,11 +1375,11 @@ extension TaskDetailView {
                 Image(systemName: systemName)
                     .font(.callout.weight(.semibold))
                     .foregroundColor(fg)
-                    .frame(minWidth: 34, minHeight: 34)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(bg)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .stroke(selected ? fg : (tone == .gray ? IntraColors.subtleBorder : fg.opacity(0.45)), lineWidth: selected ? 1.5 : 1)
                     )
                 if tone != .gray {

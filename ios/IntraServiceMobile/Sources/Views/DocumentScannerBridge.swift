@@ -103,7 +103,7 @@ struct PhotoReviewSheet: View {
                         .scaledToFit()
                         .frame(maxHeight: 340)
                         .background(Color.black.opacity(0.9))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                     Picker("Режим обработки", selection: $selectedVariant) {
                         ForEach(DocumentEnhancementVariant.allCases) { v in
@@ -114,7 +114,7 @@ struct PhotoReviewSheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Выберите тип документа:")
-                            .font(.subheadline.weight(.bold))
+                            .font(.subheadline.bold())
                             .foregroundColor(IntraColors.textPrimary)
 
                         ForEach(PhotoDocumentType.allCases) { dt in
@@ -136,11 +136,11 @@ struct PhotoReviewSheet: View {
                                     }
                                 }
                                 .padding(12)
-                                .background(selectedDocType == dt ? IntraColors.emeraldTint : IntraColors.surfaceMuted)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .background(selectedDocType == dt ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .stroke(selectedDocType == dt ? IntraColors.emeraldSuccess : IntraColors.subtleBorder, lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(selectedDocType == dt ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: selectedDocType == dt ? 1.5 : 1)
                                 )
                             }
                             .buttonStyle(.plain)

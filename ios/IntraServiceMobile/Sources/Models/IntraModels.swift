@@ -4,7 +4,7 @@ enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let defaultPortalBaseURL = "https://intraservice-mobile.lantaservice.ru"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let fallbackAppVersion = "2.15.0"
+    static let fallbackAppVersion = "2.16.0"
     static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? fallbackAppVersion
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
@@ -372,8 +372,8 @@ enum PhotoDocumentType: String, Codable, CaseIterable, Identifiable {
     var captureButtonLabel: String {
         switch self {
         case .avr: return "Снять АВР"
-        case .testList: return "Снять ТЛ"
-        case .configList: return "Снять ЛК"
+        case .testList: return "Снять тест-лист"
+        case .configList: return "Снять лист конфигурации"
         }
     }
 }
@@ -396,33 +396,6 @@ enum TicketTab: String, CaseIterable, Identifiable {
         case .observer: return "В наблюдателях"
         case .closed: return "Закрытые"
         case .rejected: return "Отклонена"
-        }
-    }
-}
-
-enum TicketFilter: String, CaseIterable, Identifiable {
-    case all = "ALL"
-    case requiresDocument = "REQUIRES_DOCUMENT"
-    case observer = "OBSERVER"
-    case closed = "CLOSED"
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .all: return "Все"
-        case .requiresDocument: return "Требуется документ"
-        case .observer: return "В наблюдателях"
-        case .closed: return "Закрытые"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .all: return "list.bullet"
-        case .requiresDocument: return "doc.badge.exclamationmark"
-        case .observer: return "eye"
-        case .closed: return "archivebox"
         }
     }
 }

@@ -37,7 +37,7 @@ final class IntraServiceMobileUITests: XCTestCase {
         XCTAssertTrue(privacyButton.waitForExistence(timeout: 5), "Privacy & About button should exist on Login screen")
         privacyButton.tap()
 
-        let navBar = app.navigationBars["Сведения и 152-ФЗ"]
+        let navBar = app.navigationBars["Настройки и сведения"]
         XCTAssertTrue(navBar.waitForExistence(timeout: 3), "Privacy sheet navigation bar should appear")
 
         let policyHeader = app.staticTexts.matching(

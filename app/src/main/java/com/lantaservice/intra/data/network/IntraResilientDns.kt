@@ -3,7 +3,7 @@ package com.lantaservice.intra.data.network
 import android.content.Context
 import android.net.Network
 import com.lantaservice.intra.BuildConfig
-import kotlinx.serialization.json.Json
+import com.lantaservice.intra.util.IntraJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -54,7 +54,7 @@ class IntraResilientDns(context: Context) : Dns {
 
     fun lookupOnNetwork(hostname: String, network: Network?): List<InetAddress> {
         val cleanHost = hostname.trim().lowercase(Locale.ROOT)
-        if (cleanHost.isEmpty()) throw UnknownHostException("Empty host")
+        if (cleanHost.isEmpty()) throw UnknownHostException("Пустой адрес сервера")
 
         val cacheKey = "${cleanHost}|${network?.toString() ?: "default"}"
         val now = System.currentTimeMillis()
@@ -65,7 +65,7 @@ class IntraResilientDns(context: Context) : Dns {
         val negExpiresAt = negCache[cacheKey]
         if (negExpiresAt != null) {
             if (now < negExpiresAt) {
-                throw UnknownHostException("Unable to resolve host \"$hostname\" (cached)")
+                throw UnknownHostException("Не удалось определить адрес \"$hostname\" (кэш)")
             }
             negCache.remove(cacheKey, negExpiresAt)
         }
@@ -111,7 +111,7 @@ class IntraResilientDns(context: Context) : Dns {
             if (oldest != null) negCache.remove(oldest)
         }
         negCache[cacheKey] = System.currentTimeMillis() + NEG_CACHE_TTL_MS
-        throw UnknownHostException("Unable to resolve host \"$hostname\"")
+        throw UnknownHostException("Не удалось определить адрес \"$hostname\"")
     }
 
     fun resolveDirectFixedHostAddresses(hostname: String): List<InetAddress> {
@@ -285,8 +285,6 @@ class IntraResilientDns(context: Context) : Dns {
             }
         }
 
-        private val dohJson = Json { ignoreUnknownKeys = true }
-
         fun buildDnsQueryPacket(hostname: String, transactionId: Int): ByteArray {
             val out = ByteArrayOutputStream(64)
             out.write((transactionId ushr 8) and 0xFF)
@@ -366,7 +364,7 @@ class IntraResilientDns(context: Context) : Dns {
         fun parseDohJsonARecords(jsonBody: String): List<ByteArray> {
             if (jsonBody.isBlank()) return emptyList()
             return runCatching {
-                val root = dohJson.parseToJsonElement(jsonBody).jsonObject
+                val root = IntraJson.lenient.parseToJsonElement(jsonBody).jsonObject
                 val answers = root["Answer"]?.jsonArray ?: return emptyList()
                 answers.mapNotNull { elem ->
                     val obj = elem as? JsonObject ?: return@mapNotNull null

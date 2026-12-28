@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.provider.Settings
 import com.lantaservice.intra.BuildConfig
+import com.lantaservice.intra.util.UrlNormalizer
 import okhttp3.Call
 import okhttp3.CipherSuite
 import okhttp3.ConnectionPool
@@ -316,7 +317,7 @@ class IntraConnectionManager(
             if (!isUsableResponse(resp, vpnActive, request.method)) {
                 val blockedCode = resp.code
                 resp.close()
-                throw HttpStatusBlockedException(blockedCode, "HTTP $blockedCode (VPN/WAF)")
+                throw HttpStatusBlockedException(blockedCode, "HTTP $blockedCode (блокировка VPN/WAF)")
             }
             resp
         }
@@ -486,7 +487,7 @@ class IntraConnectionManager(
             Thread.currentThread().interrupt()
             activeCalls.forEach { runCatching { it.cancel() } }
             futures.forEach { it.cancel(true) }
-            if (lastError == null) lastError = IOException("Interrupted", interrupted)
+            if (lastError == null) lastError = IOException("Запрос прерван", interrupted)
         } finally {
             // Ensure no leaked response objects remain on any completed futures
             futures.forEach { f ->
@@ -573,7 +574,7 @@ class IntraConnectionManager(
      * and returns the Cookie header string if ASP.NET Forms Auth succeeded.
      */
     fun authenticateViaWebForm(loginInput: String, password: String): String? {
-        val baseUrl = SessionCredentialsProvider.FIXED_BASE_URL.trimEnd('/')
+        val baseUrl = UrlNormalizer.stripTrailingSlash(SessionCredentialsProvider.FIXED_BASE_URL)
         val collectedCookies = LinkedHashMap<String, String>()
 
         val attempts = listOf(
@@ -618,7 +619,7 @@ class IntraConnectionManager(
     }
 
     fun fetchCurrentUserWithCookie(cookieHeader: String): Response {
-        val baseUrl = SessionCredentialsProvider.FIXED_BASE_URL.trimEnd('/')
+        val baseUrl = UrlNormalizer.stripTrailingSlash(SessionCredentialsProvider.FIXED_BASE_URL)
         val req = Request.Builder()
             .url("$baseUrl/api/user?getcurrentuserinfo=true")
             .header("Accept", "application/json")

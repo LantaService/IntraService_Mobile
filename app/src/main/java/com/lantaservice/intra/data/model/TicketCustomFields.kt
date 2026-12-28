@@ -806,7 +806,7 @@ object IntraCustomFieldsLogic {
                     listOfNotNull(
                         row.partNumber.trim().takeIf { it.isNotEmpty() }?.let { "Артикул: $it" },
                         row.ut.trim().takeIf { it.isNotEmpty() }?.let { "УТ: $it" },
-                        row.quantity.trim().takeIf { it.isNotEmpty() }?.let { "Кол-во: $it" }
+                        row.quantity.trim().takeIf { it.isNotEmpty() }?.let { "Количество: $it" }
                     ).joinToString(" | ")
                 }
                 if (formatted.isNotEmpty()) {
@@ -818,7 +818,7 @@ object IntraCustomFieldsLogic {
                 val segs = listOfNotNull(
                     row.partNumber.trim().takeIf { it.isNotEmpty() }?.let { "Парт-номер: $it" },
                     row.ut.trim().takeIf { it.isNotEmpty() }?.let { "УТ: $it" },
-                    row.quantity.trim().takeIf { it.isNotEmpty() }?.let { "Кол-во: $it" }
+                    row.quantity.trim().takeIf { it.isNotEmpty() }?.let { "Количество: $it" }
                 )
                 "${idx + 1}. ${segs.joinToString(", ")}"
             }

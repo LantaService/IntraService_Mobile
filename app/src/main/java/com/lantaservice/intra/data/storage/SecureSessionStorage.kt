@@ -239,11 +239,19 @@ class SecureSessionStorage(context: Context) {
     }
 
     fun loadThemeMode(): String {
-        return prefs.getString(KEY_THEME_MODE, THEME_MODE_LIGHT).orEmpty().ifBlank { THEME_MODE_LIGHT }
+        return prefs.getString(KEY_THEME_MODE, THEME_ID_DEFAULT).orEmpty().ifBlank { THEME_ID_DEFAULT }
     }
 
     fun saveThemeMode(mode: String) {
         prefs.edit().putString(KEY_THEME_MODE, mode).apply()
+    }
+
+    fun loadAccentHex(): String {
+        return prefs.getString(KEY_ACCENT_HEX, ACCENT_HEX_DEFAULT).orEmpty().ifBlank { ACCENT_HEX_DEFAULT }
+    }
+
+    fun saveAccentHex(hex: String) {
+        prefs.edit().putString(KEY_ACCENT_HEX, hex).apply()
     }
 
     fun encryptCachePayload(plainText: String): String {
@@ -325,6 +333,9 @@ class SecureSessionStorage(context: Context) {
         private const val KEY_TELEMETRY_KEY = "portal_telemetry_key"
         private const val KEY_PRIVACY_ACCEPTED = "privacy_policy_accepted_v1"
         private const val KEY_THEME_MODE = "ui_theme_mode"
+        private const val KEY_ACCENT_HEX = "ui_accent_hex"
+        const val THEME_ID_DEFAULT = "t01"
+        const val ACCENT_HEX_DEFAULT = "#2563EB"
         const val THEME_MODE_LIGHT = "LIGHT"
         const val THEME_MODE_DARK = "DARK"
         const val THEME_MODE_SYSTEM = "SYSTEM"

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.data.geo.GeoAddressSnapshot
 import com.lantaservice.intra.data.geo.GeoLocationEngine
 import com.lantaservice.intra.data.geo.ReverseGeocoderService
@@ -33,6 +34,7 @@ import com.lantaservice.intra.data.model.TicketSaveResult
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.model.extractFileTokensFromRaw
 import com.lantaservice.intra.data.network.IntraApiService
+import com.lantaservice.intra.util.IntraJson
 import com.lantaservice.intra.data.network.IntraConnectionManager
 import com.lantaservice.intra.data.network.ManagerPortalClient
 import com.lantaservice.intra.data.network.SessionCredentialsProvider
@@ -2333,7 +2335,7 @@ class IntraRepository(
                 fallbackContactName = fallbackContactName,
                 fallbackContactPhone = fallbackContactPhone
             )
-            runCatching {
+            if (BuildConfig.DEBUG) runCatching {
                 Log.d(
                     "IntraFields",
                     "task=$taskId type=$resolvedTypeId svc=$resolvedServiceId defs=${resolvedFieldDefs.size} vals=${customFieldValues.size} " +
@@ -2711,7 +2713,7 @@ class IntraRepository(
                 )
             )
         } catch (t: Throwable) {
-            Log.e(
+            if (BuildConfig.DEBUG) Log.e(
                 "IntraSave",
                 "saveTicketChanges failed task=$taskId statusId=$newStatusId type=${t.javaClass.simpleName}: ${t.message}",
                 t
@@ -3364,7 +3366,7 @@ class IntraRepository(
 
         fun encodeTaskUpdateJson(
             payload: JsonObject,
-            json: Json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+            json: Json = IntraJson.lenient
         ): String =
             IntraStatusTransitionEngine.encodeTaskUpdateJson(payload, json)
 
@@ -3373,7 +3375,7 @@ class IntraRepository(
             rawBody: String?,
             stage: String? = null,
             sentKeys: Collection<String> = emptyList(),
-            json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
+            json: Json = IntraJson.lenient
         ): String =
             IntraStatusTransitionEngine.formatDetailedApiError(code, rawBody, stage, sentKeys, json)
 

@@ -1,6 +1,6 @@
 import Foundation
 
-final class OfflineStore {
+final class OfflineStore: @unchecked Sendable {
     static let shared = OfflineStore()
 
     private let fm = FileManager.default
@@ -319,6 +319,21 @@ final class OfflineStore {
                 let vals = try? item.resourceValues(forKeys: Set(keys))
                 let date = vals?.contentModificationDate ?? vals?.creationDate
                 if let date, date < cutoff {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+    }
+
+    func sweepStaleTempExports() {
+        let dir = fm.temporaryDirectory
+        ioQueue.async { [fm] in
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+            for item in items {
+                let name = item.lastPathComponent.lowercased()
+                let isPrivacyJson = name.hasPrefix("intraservice-privacy-") && name.hasSuffix(".json")
+                let isLogsCsv = name.hasPrefix("intraservice-logs") && name.hasSuffix(".csv")
+                if isPrivacyJson || isLogsCsv {
                     try? fm.removeItem(at: item)
                 }
             }

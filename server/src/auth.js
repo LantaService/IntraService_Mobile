@@ -23,19 +23,6 @@ function parseScryptParts(storedPassword) {
   return { salt, expectedHex, keyLen: expectedHex.length / 2 };
 }
 
-export function verifyPassword(plainInput, storedPassword) {
-  const input = String(plainInput || '');
-  const expected = String(storedPassword || '');
-  if (!input || !expected) return false;
-  if (expected.startsWith('scrypt$')) {
-    const parsed = parseScryptParts(expected);
-    if (!parsed) return false;
-    const derivedHex = crypto.scryptSync(input, parsed.salt, parsed.keyLen).toString('hex');
-    return timingSafeStrEqual(derivedHex, parsed.expectedHex);
-  }
-  return timingSafeStrEqual(input, expected);
-}
-
 export async function verifyPasswordAsync(plainInput, storedPassword) {
   const input = String(plainInput || '');
   const expected = String(storedPassword || '');

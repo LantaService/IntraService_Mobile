@@ -1,8 +1,32 @@
 export const FIXED_BASE_URL = 'https://intra.lantaservice.com';
 export const SERVER_HOST_DISPLAY = 'intra.lantaservice.com';
 export const SERVER_GATEWAY_BASE_URL = 'https://intraservice-mobile.lantaservice.ru';
-export const APP_VERSION = '2.15.0';
-export const APP_BUILD = 56;
+export const APP_VERSION = '2.16.0';
+export const APP_BUILD = 57;
+
+export function esc(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, {
+      ...options,
+      signal: controller ? controller.signal : undefined
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, status: resp.status, data };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const LS_PORTAL_BASE_URL = 'intra_pwa_portal_base_url';
 const LS_TELEMETRY_KEY = 'intra_pwa_telemetry_key';

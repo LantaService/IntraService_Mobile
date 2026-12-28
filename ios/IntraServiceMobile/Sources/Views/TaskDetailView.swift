@@ -11,6 +11,7 @@ struct TaskDetailView: View {
     let onSavedSwitchToCompleted: (Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var themeManager = IntraThemeManager.shared
 
     final class CachedServerOcrEntry: NSObject {
         let snapshots: [DocumentOcrSnapshot]
@@ -52,7 +53,6 @@ struct TaskDetailView: View {
     @State var isLoading = true
     @State var loadError: String?
 
-    @State var markAsRepaired = false
     @State var commentText = ""
     @State var pendingPhotos: [PendingPhoto] = []
     @State var counterValue = ""
@@ -147,7 +147,6 @@ struct TaskDetailView: View {
             (warehouseAutoSelected && selectedWarehouseOption != nil && initialWh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         return !pendingPhotos.isEmpty ||
             !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-            markAsRepaired ||
             noAccess ||
             postponeDeadline ||
             partsEdited ||
@@ -364,14 +363,16 @@ struct TaskDetailView: View {
                 Image(systemName: "chevron.left")
                     .font(.headline)
                     .foregroundColor(.white)
-                    .frame(minWidth: 36, minHeight: 36)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Назад к списку заявок")
             VStack(alignment: .leading, spacing: 2) {
-                Text("Заявка #\(taskId)").font(.headline).foregroundColor(.white)
-                Text(detail?.statusName ?? "Загрузка...").font(.caption).foregroundColor(.white.opacity(0.9))
+                Text("Заявка #\(taskId)").font(.headline.bold()).foregroundColor(.white)
+                Text(detail?.statusName ?? "Загрузка...").font(.caption).foregroundColor(.white.opacity(0.92))
             }
             Spacer()
             Button {
@@ -380,10 +381,12 @@ struct TaskDetailView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.body.weight(.semibold))
                     .foregroundColor(.white)
-                    .frame(minWidth: 36, minHeight: 36)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Обновить заявку")
         }
         .padding(.horizontal, 14)
@@ -422,7 +425,7 @@ struct TaskDetailView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(IntraColors.warningTint)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 ticketInfoCard(d)
@@ -460,7 +463,6 @@ struct TaskDetailView: View {
         showColorCounter = false
         pendingPhotos = []
         serialNumber = ""
-        markAsRepaired = false
         postponeDeadline = false
         noAccess = false
         partItems = [TicketPartItemRow()]
@@ -510,7 +512,6 @@ struct TaskDetailView: View {
                 counterEditedByUser = !queued.counterValue.isEmpty
                 colorCounterEditedByUser = !queued.colorCounterValue.isEmpty
                 serialEditedByUser = !queued.serialNumber.isEmpty
-                markAsRepaired = queued.newStatusId != nil
                 noAccess = queued.noAccess
                 pendingPhotos = queued.photos.map { ref in
                     let uid = repository.currentSession?.userId ?? queued.userId
@@ -531,7 +532,7 @@ struct TaskDetailView: View {
             Task { await prefetchOcrTemplates(for: modelForOcr) }
             runServerAttachmentsOcrIfNeeded(for: loaded)
         } catch {
-            loadError = error.localizedDescription
+            loadError = IntraDomainLogic.localizeNetworkError(error)
             isLoading = false
         }
     }
@@ -710,7 +711,7 @@ struct TaskDetailView: View {
                 } else {
                     await MainActor.run {
                         isSaving = false
-                        actionError = error.localizedDescription
+                        actionError = IntraDomainLogic.localizeNetworkError(error)
                     }
                 }
             }
@@ -804,14 +805,14 @@ struct TaskDetailView: View {
             } catch {
                 await MainActor.run {
                     isTransitioningStatus = false
-                    actionError = error.localizedDescription
+                    actionError = IntraDomainLogic.localizeNetworkError(error)
                 }
             }
         }
     }
 }
 
-final class ThumbnailImageCache {
+final class ThumbnailImageCache: @unchecked Sendable {
     static let shared = ThumbnailImageCache()
     private let cache = NSCache<NSString, UIImage>()
     private let lock = NSLock()

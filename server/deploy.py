@@ -243,11 +243,18 @@ PREV_APP=$(readlink -f /opt/intraservice-mobile/app 2>/dev/null || true)
 PREV_SERVER=$(readlink -f /opt/intraservice-mobile/server 2>/dev/null || true)
 PREV_PWA=$(readlink -f /opt/intraservice-mobile/pwa 2>/dev/null || true)
 PREV_NGINX_BAK="/tmp/intraservice-nginx-prev-${TS}.conf"
+PREV_NGINX_INC_BAK="/tmp/intraservice-nginx-inc-prev-${TS}.inc"
 HAD_PREV_NGINX="0"
+HAD_PREV_NGINX_INC="0"
 if [ -f /etc/nginx/sites-available/intraservice-mobile ]; then
   cp /etc/nginx/sites-available/intraservice-mobile "$PREV_NGINX_BAK"
   chmod 600 "$PREV_NGINX_BAK"
   HAD_PREV_NGINX="1"
+fi
+if [ -f /etc/nginx/nginx.common.inc ]; then
+  cp /etc/nginx/nginx.common.inc "$PREV_NGINX_INC_BAK"
+  chmod 600 "$PREV_NGINX_INC_BAK"
+  HAD_PREV_NGINX_INC="1"
 fi
 
 SWITCHED="0"
@@ -268,11 +275,14 @@ rollback_release() {
       cp "$PREV_NGINX_BAK" /etc/nginx/sites-available/intraservice-mobile
       ln -sf /etc/nginx/sites-available/intraservice-mobile /etc/nginx/sites-enabled/intraservice-mobile
     fi
+    if [ "$HAD_PREV_NGINX_INC" = "1" ] && [ -f "$PREV_NGINX_INC_BAK" ]; then
+      cp "$PREV_NGINX_INC_BAK" /etc/nginx/nginx.common.inc
+    fi
     nginx -t >/dev/null 2>&1 || true
     systemctl restart intraservice-api >/dev/null 2>&1 || true
     systemctl restart nginx >/dev/null 2>&1 || true
   fi
-  rm -f "$PREV_NGINX_BAK" /tmp/intraservice-runtime.env || true
+  rm -f "$PREV_NGINX_BAK" "$PREV_NGINX_INC_BAK" /tmp/intraservice-runtime.env || true
   exit "$rc"
 }
 trap rollback_release ERR
@@ -394,6 +404,8 @@ MemoryMax=512M
 WantedBy=multi-user.target
 EOF
 
+cp /opt/intraservice-mobile/server/nginx/nginx.common.inc /etc/nginx/nginx.common.inc
+chmod 644 /etc/nginx/nginx.common.inc
 cp /opt/intraservice-mobile/server/nginx/nginx.port80.conf /etc/nginx/sites-available/intraservice-mobile
 if [ -n "$LAN_HOST" ]; then
   sed -i "s|server_name intraservice-mobile\\.lantaservice\\.ru _;|server_name intraservice-mobile.lantaservice.ru ${LAN_HOST} _;|" /etc/nginx/sites-available/intraservice-mobile
@@ -432,7 +444,7 @@ curl -sS -f http://127.0.0.1/api/health
 echo ""
 
 trap - ERR
-rm -f "$PREV_NGINX_BAK"
+rm -f "$PREV_NGINX_BAK" "$PREV_NGINX_INC_BAK"
 ls -1dt /opt/intraservice-mobile/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
 ls -1dt /opt/intraservice-mobile/*.prev-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
 

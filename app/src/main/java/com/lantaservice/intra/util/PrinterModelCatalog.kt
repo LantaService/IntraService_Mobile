@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.lantaservice.intra.data.network.IntraConnectionManager
 import com.lantaservice.intra.data.network.IntraResilientDns
+import com.lantaservice.intra.util.IntraJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,19 +46,13 @@ object PrinterModelCatalogEngine {
         val compactModelLower: String
     )
 
-    private val catalogJson = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-        coerceInputValues = true
-    }
-
     private val priorityBrands = listOf(
         "HP", "Kyocera", "Lexmark", "Xerox", "Canon", "Ricoh",
         "Konica Minolta", "Pantum", "Катюша", "Brother", "Epson",
         "Samsung", "Sharp", "Toshiba", "OKI", "Zebra", "TSC"
     )
 
-    fun parseCatalogJson(rawJson: String, json: Json = catalogJson): List<PrinterCatalogEntry> {
+    fun parseCatalogJson(rawJson: String, json: Json = IntraJson.lenient): List<PrinterCatalogEntry> {
         if (rawJson.isBlank()) return emptyList()
         return runCatching {
             json.decodeFromString(ListSerializer(PrinterCatalogEntry.serializer()), rawJson)

@@ -1,9 +1,12 @@
 package com.lantaservice.intra
 
+import com.lantaservice.intra.data.model.ManagerLiveEngineer
 import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.model.managerPortalViewModelKey
 import com.lantaservice.intra.data.network.ManagerPortalClient
+import com.lantaservice.intra.ui.manager.LiveFilterChip
+import com.lantaservice.intra.ui.manager.filterManagerEngineers
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
@@ -11,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ManagerPortalLogicTest {
 
@@ -118,5 +122,36 @@ class ManagerPortalLogicTest {
         assertNotEquals(key1, managerPortalViewModelKey(secondVpsManagerDifferentLogin))
         assertNotEquals(key1, managerPortalViewModelKey(secondVpsManagerDifferentToken))
         assertEquals(key1, managerPortalViewModelKey(sameManagerUppercase))
+    }
+
+    @Test
+    fun compactBottomNavItem_usesFixedHeightInsteadOfHeightInWithFillMaxSize() {
+        val candidates = listOf(
+            File("src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt"),
+            File("app/src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt")
+        )
+        val sourceFile = candidates.firstOrNull { it.isFile }
+            ?: error("ManagerPortalScreen.kt not found")
+        val content = sourceFile.readText(Charsets.UTF_8)
+        val start = content.indexOf("private fun CompactBottomNavItem(")
+        assertTrue("CompactBottomNavItem must exist", start >= 0)
+        val snippet = content.substring(start, (start + 950).coerceAtMost(content.length))
+        assertTrue("CompactBottomNavItem must use fixed .height(48.dp)", snippet.contains(".height(48.dp)"))
+        assertFalse("CompactBottomNavItem must NOT use heightIn", snippet.contains("heightIn("))
+        assertFalse("CompactBottomNavItem must NOT use fillMaxSize", snippet.contains("fillMaxSize("))
+        assertFalse("CompactBottomNavItem must NOT use fillMaxHeight", snippet.contains("fillMaxHeight("))
+        assertTrue("CompactBottomNavItem Row must use fillMaxWidth()", snippet.contains("fillMaxWidth()"))
+    }
+
+    @Test
+    fun filterManagerEngineers_filtersByChipAndQuery() {
+        val list = listOf(
+            ManagerLiveEngineer(login = "ivanov", fio = "Иванов Сергей", online = true, overdueCount = 0, lastAddress = "ул. Ленина 10"),
+            ManagerLiveEngineer(login = "petrov", fio = "Петров Павел", online = false, overdueCount = 2, lastAddress = "ул. Мира 5")
+        )
+        assertEquals(1, filterManagerEngineers(list, "", LiveFilterChip.ONLINE).size)
+        assertEquals("petrov", filterManagerEngineers(list, "", LiveFilterChip.OVERDUE).single().login)
+        assertEquals("ivanov", filterManagerEngineers(list, "ленина", LiveFilterChip.ALL).single().login)
+        assertEquals(2, filterManagerEngineers(list, "", LiveFilterChip.ONLINE, ignoreStatusFilter = true).size)
     }
 }

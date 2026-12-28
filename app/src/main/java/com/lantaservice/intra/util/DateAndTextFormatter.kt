@@ -12,7 +12,7 @@ import java.util.Locale
 
 object DateAndTextFormatter {
 
-    private val ruLocale = Locale.forLanguageTag("ru")
+    private val ruLocale = Locale.forLanguageTag("ru-RU")
     private val outputDateOnlyFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy", ruLocale)
     private val outputDateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm", ruLocale)
 
@@ -219,9 +219,20 @@ object DateAndTextFormatter {
     fun formatBytes(bytes: Long): String {
         if (bytes < 1024L) return "$bytes Б"
         val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format(Locale.US, "%.0f КБ", kb)
+        if (kb < 1024.0) return String.format(ruLocale, "%.0f КБ", kb)
         val mb = kb / 1024.0
-        return String.format(Locale.US, "%.1f МБ", mb)
+        return String.format(ruLocale, "%.1f МБ", mb)
+    }
+
+    fun formatSpeedMbPerSec(mbPerSec: Double): String {
+        return String.format(ruLocale, "%.1f МБ/с", mbPerSec)
+    }
+
+    fun todayAndYesterdayDateStrings(nowMillis: Long = System.currentTimeMillis()): Pair<String, String> {
+        val zone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val yesterday = today.minusDays(1)
+        return formatLocalDate(today) to formatLocalDate(yesterday)
     }
 
     fun initialsOf(name: String): String {

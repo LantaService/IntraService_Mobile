@@ -1,6 +1,7 @@
 package com.lantaservice.intra.data.repository
 
 import android.util.Log
+import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.data.model.TaskFormDto
 import com.lantaservice.intra.data.model.TaskPriorityDto
 import com.lantaservice.intra.data.model.TaskStatusDto
@@ -12,6 +13,7 @@ import com.lantaservice.intra.data.model.TicketLifetimeEvent
 import com.lantaservice.intra.data.network.IntraApiService
 import com.lantaservice.intra.data.network.SessionCredentialsProvider
 import com.lantaservice.intra.util.DateAndTextFormatter
+import com.lantaservice.intra.util.IntraJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -359,7 +361,7 @@ internal class IntraStatusTransitionEngine(
                 }
                 val retryCode = retryResp.code()
                 val retryMsg = parseErrorMessage(retryResp, stage = stageLabel, sentKeys = payload.keys)
-                Log.w("IntraSave", "Hop retry failed task=$taskId stage=$stageLabel code=$retryCode msg=$retryMsg")
+                logWarn("IntraSave", "Hop retry failed task=$taskId stage=$stageLabel code=$retryCode msg=$retryMsg")
                 lastErrCode = retryCode
                 lastErrMsg = retryMsg
                 if (retryCode !in retryableServerCodes || hop == 1) {
@@ -404,11 +406,11 @@ internal class IntraStatusTransitionEngine(
 
             val initialCheck = fetchActualState() ?: return
             if (isAtTarget(initialCheck.first, initialCheck.second)) {
-                Log.d("IntraSave", "Verified task=$taskId status=${initialCheck.second} (${initialCheck.first})")
+                logDebug("IntraSave", "Verified task=$taskId status=${initialCheck.second} (${initialCheck.first})")
                 return
             }
 
-            Log.w(
+            logWarn(
                 "IntraSave",
                 "Server kept task=$taskId at status=${initialCheck.second} (${initialCheck.first}) instead of $targetStatusId; retrying status-only PUT"
             )
@@ -425,7 +427,7 @@ internal class IntraStatusTransitionEngine(
             if (retryStatusResp?.isSuccessful == true) {
                 val afterStatusRetry = fetchActualState()
                 if (afterStatusRetry != null && isAtTarget(afterStatusRetry.first, afterStatusRetry.second)) {
-                    Log.d("IntraSave", "Verified task=$taskId after status-only retry")
+                    logDebug("IntraSave", "Verified task=$taskId after status-only retry")
                     return
                 }
             }
@@ -450,7 +452,7 @@ internal class IntraStatusTransitionEngine(
                 hopPutResp?.body()?.close()
                 currentState = fetchActualState() ?: currentState
                 if (isAtTarget(currentState.first, currentState.second)) {
-                    Log.d("IntraSave", "Verified task=$taskId after hop ${intermediate.name}")
+                    logDebug("IntraSave", "Verified task=$taskId after hop ${intermediate.name}")
                     return
                 }
                 curId = currentState.first
@@ -524,18 +526,18 @@ internal class IntraStatusTransitionEngine(
                 customFields = customFields,
                 numericFieldKeys = numericCustomFieldKeys
             )
-            Log.d("IntraSave", "Stage1 PUT task=$taskId keys=${stage1Payload.keys}")
+            logDebug("IntraSave", "Stage1 PUT task=$taskId keys=${stage1Payload.keys}")
             var putResp = api.updateTask(taskId = taskId, body = stage1Payload.toJsonRequestBody())
             if (putResp.isSuccessful) {
                 putResp.body()?.close()
-                Log.d("IntraSave", "Stage1 PUT succeeded task=$taskId")
+                logDebug("IntraSave", "Stage1 PUT succeeded task=$taskId")
                 return
             }
             var (lastCode, lastMsg, raw1) = captureError(putResp, "PUT api/task/$taskId", stage1Payload.keys)
             stage1ErrorMsg = lastMsg
             stage1RawBody = raw1
             stagesTrace += "S1:$lastCode"
-            Log.w("IntraSave", "Stage1 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+            logWarn("IntraSave", "Stage1 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
 
             if (lastCode in retryableServerCodes && customFields.isNotEmpty()) {
                 val fallbackFields = LinkedHashMap(customFields).apply {
@@ -553,14 +555,14 @@ internal class IntraStatusTransitionEngine(
                     putResp = api.updateTask(taskId = taskId, body = stage2Payload.toJsonRequestBody())
                     if (putResp.isSuccessful) {
                         putResp.body()?.close()
-                        Log.d("IntraSave", "Stage2 PUT succeeded task=$taskId")
+                        logDebug("IntraSave", "Stage2 PUT succeeded task=$taskId")
                         return
                     }
                     val e2 = captureError(putResp, "PUT api/task/$taskId (имена полей)", stage2Payload.keys)
                     lastCode = e2.first
                     lastMsg = e2.second
                     stagesTrace += "S2:$lastCode"
-                    Log.w("IntraSave", "Stage2 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                    logWarn("IntraSave", "Stage2 PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                 }
             }
 
@@ -574,7 +576,7 @@ internal class IntraStatusTransitionEngine(
                 val coreResp = api.updateTask(taskId = taskId, body = corePayload.toJsonRequestBody())
                 if (coreResp.isSuccessful) {
                     coreResp.body()?.close()
-                    Log.d("IntraSave", "Stage3 core PUT succeeded task=$taskId; sending CF best-effort")
+                    logDebug("IntraSave", "Stage3 core PUT succeeded task=$taskId; sending CF best-effort")
                     bestEffortPutCustomFieldsOnly()
                     return
                 }
@@ -582,13 +584,13 @@ internal class IntraStatusTransitionEngine(
                 lastCode = e3.first
                 lastMsg = e3.second
                 stagesTrace += "S3:$lastCode"
-                Log.w("IntraSave", "Stage3 core PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                logWarn("IntraSave", "Stage3 core PUT failed task=$taskId code=$lastCode msg=$lastMsg")
             }
 
             if (lastCode in retryableServerCodes && newStatusId != null && corePayload.isNotEmpty()) {
                 val (hopOk, hopCode, hopMsg) = tryWithWorkflowHops(corePayload, "PUT api/task/$taskId (переход статуса)")
                 if (hopOk) {
-                    Log.d("IntraSave", "Stage4 workflow hop succeeded task=$taskId")
+                    logDebug("IntraSave", "Stage4 workflow hop succeeded task=$taskId")
                     bestEffortPutCustomFieldsOnly()
                     return
                 }
@@ -625,14 +627,14 @@ internal class IntraStatusTransitionEngine(
                         val statusWithCfResp = api.updateTask(taskId = taskId, body = statusWithCfPayload.toJsonRequestBody())
                         if (statusWithCfResp.isSuccessful) {
                             statusWithCfResp.body()?.close()
-                            Log.d("IntraSave", "Stage5b status+CF PUT succeeded task=$taskId")
+                            logDebug("IntraSave", "Stage5b status+CF PUT succeeded task=$taskId")
                             statusApplied = true
                         } else {
                             val e5bCf = captureError(statusWithCfResp, "PUT api/task/$taskId (смена статуса + поля)", statusWithCfPayload.keys)
                             lastCode = e5bCf.first
                             lastMsg = e5bCf.second
                             stagesTrace += "S5bCf:$lastCode"
-                            Log.w("IntraSave", "Stage5b status+CF PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                            logWarn("IntraSave", "Stage5b status+CF PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                         }
                     }
                     if (!statusApplied) {
@@ -644,7 +646,7 @@ internal class IntraStatusTransitionEngine(
                         val statusResp = api.updateTask(taskId = taskId, body = statusPayload.toJsonRequestBody())
                         if (statusResp.isSuccessful) {
                             statusResp.body()?.close()
-                            Log.d("IntraSave", "Stage5b split PUT succeeded task=$taskId")
+                            logDebug("IntraSave", "Stage5b split PUT succeeded task=$taskId")
                             bestEffortPutCustomFieldsOnly()
                             return
                         }
@@ -652,7 +654,7 @@ internal class IntraStatusTransitionEngine(
                         lastCode = e5b.first
                         lastMsg = e5b.second
                         stagesTrace += "S5b:$lastCode"
-                        Log.w("IntraSave", "Stage5b status PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                        logWarn("IntraSave", "Stage5b status PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                         if (lastCode in retryableServerCodes) {
                             val (hopOk2, hopCode2, hopMsg2) = tryWithWorkflowHops(statusPayload, "PUT api/task/$taskId (переход + статус)")
                             if (hopOk2) {
@@ -673,7 +675,7 @@ internal class IntraStatusTransitionEngine(
                     lastCode = e5a.first
                     lastMsg = e5a.second
                     stagesTrace += "S5a:$lastCode"
-                    Log.w("IntraSave", "Stage5a attach PUT failed task=$taskId code=$lastCode msg=$lastMsg")
+                    logWarn("IntraSave", "Stage5a attach PUT failed task=$taskId code=$lastCode msg=$lastMsg")
                 }
             }
 
@@ -976,9 +978,17 @@ internal class IntraStatusTransitionEngine(
             }
         }
 
+        private fun logDebug(tag: String, msg: String) {
+            if (BuildConfig.DEBUG) Log.d(tag, msg)
+        }
+
+        private fun logWarn(tag: String, msg: String) {
+            if (BuildConfig.DEBUG) Log.w(tag, msg)
+        }
+
         fun encodeTaskUpdateJson(
             payload: JsonObject,
-            json: Json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+            json: Json = IntraJson.lenient
         ): String = json.encodeToString(JsonObject.serializer(), payload)
 
         fun formatDetailedApiError(
@@ -986,7 +996,7 @@ internal class IntraStatusTransitionEngine(
             rawBody: String?,
             stage: String? = null,
             sentKeys: Collection<String> = emptyList(),
-            json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
+            json: Json = IntraJson.lenient
         ): String {
             val genericBoilerplate = setOf(
                 "произошла одна или несколько ошибок.",
@@ -1074,7 +1084,6 @@ internal class IntraStatusTransitionEngine(
                                         if (s.isNotEmpty()) addPart("$dk: $s")
                                     }
                                     is JsonArray, is JsonObject -> collectFromJson(dv, depth + 1)
-                                    else -> {}
                                 }
                             }
                         } else if (dataEl is JsonArray || dataEl is JsonPrimitive) {

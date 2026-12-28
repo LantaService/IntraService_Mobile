@@ -7,6 +7,7 @@ final class IntraAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        OfflineStore.shared.sweepStaleTempExports()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: IntraServiceMobileApp.bgRefreshTaskId, using: nil) { task in
             IntraServiceMobileApp.handleAppRefresh(task)
         }
@@ -20,8 +21,12 @@ struct IntraServiceMobileApp: App {
     @StateObject private var repository = IntraRepository()
     @StateObject private var locationService = LocationService()
     @StateObject private var notificationManager = NotificationManager.shared
+    @ObservedObject private var themeManager = IntraThemeManager.shared
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("intra_color_scheme") private var colorSchemePref: String = IntraThemePreference.system.rawValue
+    @Environment(\.colorScheme) private var systemColorScheme
+    @AppStorage(IntraThemeStorage.themeKey) private var storedThemeId: String = ""
+    @AppStorage(IntraThemeStorage.accentKey) private var storedAccentId: String = StormHyperionAccent.electricBlue.rawValue
+    @AppStorage(IntraThemeStorage.legacySchemeKey) private var legacyColorSchemePref: String = ""
     @State private var showGpsRecoveryOverlay = false
     @State private var allowReadOnlyWithoutGps = false
 
@@ -29,7 +34,6 @@ struct IntraServiceMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
-            let resolvedScheme = IntraThemePreference(rawValue: colorSchemePref)?.colorScheme
             ZStack {
                 Group {
                     if let session = repository.currentSession, session.shouldOpenManagerPortal {
@@ -47,48 +51,20 @@ struct IntraServiceMobileApp: App {
                    let session = repository.currentSession,
                    !session.isManagerRole && !session.shouldOpenManagerPortal {
                     Color.black.opacity(0.42).ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        Image(systemName: "location.slash.fill")
-                            .font(.largeTitle)
-                            .foregroundColor(IntraColors.warningAmber)
-                        Text(locationService.accessStatus == .serviceDisabled
-                             ? "Геолокация отключена"
-                             : "Требуется доступ к GPS")
-                            .font(.headline)
-                            .foregroundColor(IntraColors.textPrimary)
-                        Text("Черновик заявки и снятые фото сохранены. Включите геолокацию, чтобы продолжить отправку, или откройте заявки только для просмотра.")
-                            .font(.subheadline)
-                            .foregroundColor(IntraColors.textSecondary)
-                            .multilineTextAlignment(.center)
-                        HStack(spacing: 10) {
-                            Button("Проверить") {
-                                locationService.refreshAccessStatus()
-                            }
-                            .buttonStyle(.bordered)
-                            Button("Настройки") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(IntraColors.brandPrimary)
-                        }
-                        Button("Продолжить в режиме просмотра") {
+                    GeoStatusWarningBanner(
+                        locationService: locationService,
+                        presentation: .recoveryOverlay,
+                        onContinueReadOnly: {
                             allowReadOnlyWithoutGps = true
                             showGpsRecoveryOverlay = false
                         }
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(IntraColors.textSecondary)
-                    }
-                    .padding(20)
-                    .background(IntraColors.surfaceWhite)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                    .shadow(radius: 16)
-                    .padding(24)
+                    )
                 }
             }
-            .preferredColorScheme(resolvedScheme)
+            .preferredColorScheme(themeManager.activeTheme.colorScheme)
+            .tint(IntraColors.brandPrimary)
             .task {
+                syncThemePreferences()
                 await notificationManager.requestAuthorizationOnFirstLaunch()
                 await locationService.refreshAccessStatusAsync()
                 if locationService.accessStatus != .ready && locationService.accessStatus != .notDetermined,
@@ -96,7 +72,12 @@ struct IntraServiceMobileApp: App {
                    !session.isManagerRole && !session.shouldOpenManagerPortal && !allowReadOnlyWithoutGps {
                     showGpsRecoveryOverlay = true
                 }
+                await repository.checkForUpdates()
             }
+            .onChange(of: storedThemeId) { _ in syncThemePreferences() }
+            .onChange(of: storedAccentId) { _ in syncThemePreferences() }
+            .onChange(of: legacyColorSchemePref) { _ in syncThemePreferences() }
+            .onChange(of: systemColorScheme) { _ in syncThemePreferences() }
             .onChange(of: repository.currentSession) { newSession in
                 guard let session = newSession else {
                     showGpsRecoveryOverlay = false
@@ -136,6 +117,15 @@ struct IntraServiceMobileApp: App {
                 }
             }
         }
+    }
+
+    private func syncThemePreferences() {
+        themeManager.syncFromPreferences(
+            storedTheme: storedThemeId,
+            storedAccent: storedAccentId,
+            legacyColorScheme: legacyColorSchemePref,
+            systemIsDark: systemColorScheme == .dark
+        )
     }
 
     static func handleAppRefresh(_ task: BGTask) {

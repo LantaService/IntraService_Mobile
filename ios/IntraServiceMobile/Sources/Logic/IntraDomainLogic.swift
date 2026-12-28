@@ -802,6 +802,15 @@ enum IntraDomainLogic {
     }
 }
 
+struct AppUpdateInfo: Equatable, Sendable {
+    let latestVersion: String
+    let currentVersion: String
+    let hasUpdate: Bool
+    let changelog: String
+    let htmlUrl: String
+    let downloadUrl: String
+}
+
 enum DeadlineUrgencyDetector {
     static func parseDeadlineDate(ticket: TicketItem) -> Date? {
         if let d = IntraDomainLogic.parseApiDate(ticket.deadlineRaw) {
@@ -840,5 +849,171 @@ enum DeadlineUrgencyDetector {
             }
         }
         return result.sorted { $0.minutesLeft < $1.minutesLeft }
+    }
+}
+
+extension IntraDomainLogic {
+    static func localizeNetworkError(_ error: Error) -> String {
+        if error is CancellationError {
+            return "Запрос отменён"
+        }
+        if let apiErr = error as? IntraApiError {
+            return apiErr.localizedDescription
+        }
+        if let portalErr = error as? ManagerPortalError {
+            return portalErr.localizedDescription
+        }
+        let urlCode: URLError.Code? = {
+            if let urlErr = error as? URLError {
+                return urlErr.code
+            }
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain {
+                return URLError.Code(rawValue: ns.code)
+            }
+            return nil
+        }()
+        if let code = urlCode {
+            switch code {
+            case .timedOut:
+                return "Превышено время ожидания ответа от сервера"
+            case .notConnectedToInternet:
+                return "Нет подключения к интернету"
+            case .networkConnectionLost:
+                return "Соединение с сетью было прервано"
+            case .cannotFindHost:
+                return "Не удалось найти адрес сервера"
+            case .cannotConnectToHost:
+                return "Не удалось подключиться к серверу"
+            case .dnsLookupFailed:
+                return "Ошибка определения адреса сервера"
+            case .secureConnectionFailed:
+                return "Не удалось установить защищённое соединение"
+            case .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid:
+                return "Ошибка проверки сертификата безопасности сервера"
+            case .cancelled:
+                return "Запрос отменён"
+            case .dataNotAllowed:
+                return "Передача данных ограничена настройками сети"
+            case .internationalRoamingOff:
+                return "Отключён роуминг передачи данных"
+            case .badServerResponse,
+                 .cannotDecodeContentData,
+                 .cannotDecodeRawData,
+                 .cannotParseResponse:
+                return "Получен некорректный ответ от сервера"
+            case .badURL, .unsupportedURL:
+                return "Некорректный адрес запроса"
+            default:
+                return "Ошибка сетевого соединения (код \(code.rawValue))"
+            }
+        }
+        let desc = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !desc.isEmpty && desc.range(of: "[А-Яа-яЁё]", options: .regularExpression) != nil {
+            return desc
+        }
+        if !desc.isEmpty {
+            return "Ошибка соединения: \(desc)"
+        }
+        return "Ошибка сетевого соединения"
+    }
+
+    static func stripVersionPrefix(_ raw: String) -> String {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasPrefix("v") || clean.hasPrefix("V") {
+            clean.removeFirst()
+        }
+        return clean.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+        func parseParts(_ v: String) -> [Int] {
+            let clean = stripVersionPrefix(v)
+            let base = clean.split(separator: "-").first.map(String.init) ?? clean
+            return base.split(separator: ".").map { part in
+                let digits = part.filter(\.isNumber)
+                return Int(digits) ?? 0
+            }
+        }
+        let candParts = parseParts(candidate)
+        let curParts = parseParts(current)
+        let count = max(candParts.count, curParts.count)
+        for idx in 0..<count {
+            let c = idx < candParts.count ? candParts[idx] : 0
+            let k = idx < curParts.count ? curParts[idx] : 0
+            if c != k { return c > k }
+        }
+        return false
+    }
+
+    static func sanitizeAndLocalizeChangelog(raw: String, versionName: String) -> String {
+        let cleanVer = stripVersionPrefix(versionName)
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2012}", with: "-")
+            .replacingOccurrences(of: "\u{2013}", with: "-")
+            .replacingOccurrences(of: "\u{2014}", with: "-")
+            .replacingOccurrences(of: "\u{2015}", with: "-")
+            .replacingOccurrences(of: "\u{2026}", with: "...")
+            .replacingOccurrences(of: "\u{00B7}", with: "-")
+
+        let mdLinkRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\([^\\)]+\\)")
+        let shaHexRegex = try? NSRegularExpression(pattern: "\\b[a-f0-9]{40,64}\\b", options: .caseInsensitive)
+
+        var keptLines: [String] = []
+        for rawLine in normalized.components(separatedBy: "\n") {
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+
+            let lower = line.lowercased()
+            if lower.contains("sha-256") || lower.contains("sha256") || lower.contains("контрольная сумма") || lower.contains("checksum") {
+                continue
+            }
+            if let rx = shaHexRegex, rx.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                continue
+            }
+            if lower.hasPrefix("full changelog") || lower.contains("https://github.com/") || lower.contains("http://github.com/") {
+                if let rx = mdLinkRegex {
+                    let ns = line as NSString
+                    line = rx.stringByReplacingMatches(in: line, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+                }
+                if line.lowercased().contains("github.com") || line.lowercased().hasPrefix("full changelog") {
+                    continue
+                }
+            } else if let rx = mdLinkRegex {
+                let ns = line as NSString
+                line = rx.stringByReplacingMatches(in: line, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+            }
+
+            line = line
+                .replacingOccurrences(of: "^#{1,6}\\s*", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\*\\*", with: "")
+                .replacingOccurrences(of: "__", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if line.isEmpty || line.allSatisfy({ $0 == "-" || $0 == "=" || $0 == "*" }) {
+                continue
+            }
+            let strippedForTitle = stripVersionPrefix(line)
+            if !cleanVer.isEmpty && (strippedForTitle == cleanVer || line.localizedCaseInsensitiveContains("IntraService Mobile \(cleanVer)") || line.localizedCaseInsensitiveContains("Release \(cleanVer)") || line.localizedCaseInsensitiveContains("Релиз \(cleanVer)")) {
+                continue
+            }
+            if line.range(of: "[А-Яа-яЁё]", options: .regularExpression) == nil {
+                continue
+            }
+            if !keptLines.contains(line) {
+                keptLines.append(line)
+            }
+        }
+
+        if keptLines.isEmpty {
+            let verPart = cleanVer.isEmpty ? "" : " до версии \(cleanVer)"
+            return "Обновление\(verPart): улучшения стабильности, безопасности и интерфейса приложения."
+        }
+        return keptLines.joined(separator: "\n")
     }
 }

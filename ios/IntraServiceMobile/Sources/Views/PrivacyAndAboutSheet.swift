@@ -2,10 +2,18 @@ import SwiftUI
 import UIKit
 
 private struct PrivacyActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
+    let fileURL: URL
+    let onComplete: () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: fileURL)
+            DispatchQueue.main.async {
+                onComplete()
+            }
+        }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -15,7 +23,7 @@ struct PrivacyAndAboutSheet: View {
     var repository: IntraRepository? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("intra_color_scheme") private var colorSchemePref: String = IntraThemePreference.system.rawValue
+    @ObservedObject private var themeManager = IntraThemeManager.shared
 
     @State private var isExporting = false
     @State private var isDeleting = false
@@ -25,139 +33,40 @@ struct PrivacyAndAboutSheet: View {
     @State private var exportShareURL: URL?
     @State private var showExportShareSheet = false
 
+    @State private var localUpdateInfo: AppUpdateInfo?
+    @State private var isCheckingLocalUpdate = false
+    @State private var localUpdateError: String?
+
     private var isAuthenticated: Bool {
         repository?.currentSession != nil
     }
 
+    private var displayedUpdate: AppUpdateInfo? {
+        repository?.availableUpdate ?? localUpdateInfo
+    }
+
+    private var isCheckingUpdates: Bool {
+        (repository?.isCheckingUpdates ?? false) || isCheckingLocalUpdate
+    }
+
+    private var updateErrorText: String? {
+        repository?.updateCheckError ?? localUpdateError
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section("Оформление") {
-                    Picker("Тема интерфейса", selection: $colorSchemePref) {
-                        ForEach(IntraThemePreference.allCases) { pref in
-                            Text(pref.label).tag(pref.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    appearanceSection
+                    updatesSection
+                    privacySection
+                    licensesSection
+                    versionFooterSection
                 }
-
-                Section("Политика конфиденциальности (152-ФЗ)") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Оператор и назначение")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(IntraColors.textPrimary)
-                            .accessibilityIdentifier("privacy_policy_section")
-                        Text("Приложение IntraService Mobile предназначено для корпоративного сопровождения выездных сервисных заявок ООО «ЛантаСервис» в системе IntraService (\(IntraConfig.serverDisplayHost)).")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-
-                        Text("Состав обрабатываемых данных")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(IntraColors.textPrimary)
-                            .padding(.top, 4)
-                        Text("1. Учётные данные и токены сессии (хранятся в Keychain с защитой kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly только при включённой опции «Запомнить меня»).\n2. Координаты геолокации и адрес объекта при открытии и закрытии заявки (для подтверждения прибытия инженера и отображения маршрута в Отделе менеджера).\n3. Фотографии документов (АВР, тест-лист, лист конфигурации) и распознанные счётчики/серийные номера.\n4. Техническая диагностика ошибок и телеметрия для расследования сбоев синхронизации.")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-
-                        Text("Сроки хранения, экспорт и удаление (ст. 14, 21 152-ФЗ)")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(IntraColors.textPrimary)
-                            .padding(.top, 4)
-                        Text("Локальные кэши заявок и завершённых работ хранятся 30 дней с автоматической очисткой и исключены из резервных копий iCloud. Временные фото вложений удаляются сразу после отправки или через 7 дней. При выходе из аккаунта очищаются сессия, ключи уведомлений и кэши. Самостоятельный экспорт (GET /api/privacy/export) и удаление данных (DELETE /api/privacy/data) доступны в авторизованной сессии на портале \(IntraConfig.defaultPortalBaseURL).")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-
-                        if isAuthenticated {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Divider()
-                                    .padding(.vertical, 2)
-                                Button {
-                                    exportMyData()
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        if isExporting {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                        } else {
-                                            Image(systemName: "square.and.arrow.up")
-                                        }
-                                        Text(isExporting ? "Выгрузка данных..." : "Выгрузить мои данные (JSON)")
-                                            .font(.caption.weight(.semibold))
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(IntraColors.brandPrimary)
-                                .disabled(isExporting || isDeleting)
-                                .accessibilityIdentifier("privacy_export_button")
-
-                                Button(role: .destructive) {
-                                    showDeleteConfirm = true
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        if isDeleting {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                        } else {
-                                            Image(systemName: "trash")
-                                        }
-                                        Text(isDeleting ? "Удаление данных..." : "Удалить мои данные на портале")
-                                            .font(.caption.weight(.semibold))
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(isExporting || isDeleting)
-                                .accessibilityIdentifier("privacy_delete_button")
-                            }
-                        }
-
-                        if let statusMessage {
-                            Text(statusMessage)
-                                .font(.caption.weight(.medium))
-                                .foregroundColor(statusIsError ? IntraColors.errorRed : IntraColors.emeraldDeep)
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(statusIsError ? IntraColors.errorTint : IntraColors.emeraldTint)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section("Сторонние компоненты и картографические лицензии") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Leaflet (BSD-2-Clause License)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(IntraColors.textPrimary)
-                        Text("Copyright (c) 2010-2024 Vladimir Agafonkin, CloudMade. Используется для интерактивной карты инженеров и маршрутов.")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-
-                        Divider()
-
-                        Text("Картографические данные и геокодирование")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(IntraColors.textPrimary)
-                        Text("- OpenStreetMap contributors (ODbL)\n- CARTO Basemaps\n- Яндекс Карты (tile attribution)\n- Apple CoreLocation / CLGeocoder / Vision")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section("Версия приложения") {
-                    HStack {
-                        Text("IntraService Mobile")
-                            .font(.subheadline)
-                        Spacer()
-                        Text("Версия \(IntraConfig.appVersion)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(IntraColors.textSecondary)
-                    }
-                }
+                .padding(14)
             }
-            .navigationTitle("Сведения и 152-ФЗ")
+            .background(IntraColors.backgroundIce.ignoresSafeArea())
+            .navigationTitle("Настройки и сведения")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -175,8 +84,335 @@ struct PrivacyAndAboutSheet: View {
             }
             .sheet(isPresented: $showExportShareSheet) {
                 if let url = exportShareURL {
-                    PrivacyActivityShareSheet(items: [url])
+                    PrivacyActivityShareSheet(fileURL: url) {
+                        exportShareURL = nil
+                    }
                 }
+            }
+            .task {
+                if displayedUpdate == nil && !isCheckingUpdates {
+                    await triggerUpdateCheck(force: false)
+                }
+            }
+        }
+    }
+
+    private var appearanceSection: some View {
+        let themeCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        let accentCols = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Оформление")
+                .font(.headline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+
+            Text("Тема интерфейса")
+                .font(.caption.bold())
+                .foregroundColor(IntraColors.textSecondary)
+
+            LazyVGrid(columns: themeCols, spacing: 8) {
+                ForEach(StormHyperionTheme.allCases) { theme in
+                    let selected = themeManager.activeTheme == theme
+                    Button {
+                        themeManager.setTheme(theme)
+                    } label: {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color(hex: theme.swatchHex))
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(IntraColors.textPrimary.opacity(0.35), lineWidth: 1)
+                                )
+                            Text(theme.displayName)
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 2)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(selected ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(selected ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: selected ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("Цветовой акцент")
+                .font(.caption.bold())
+                .foregroundColor(IntraColors.textSecondary)
+                .padding(.top, 4)
+
+            LazyVGrid(columns: accentCols, spacing: 8) {
+                ForEach(StormHyperionAccent.allCases) { accent in
+                    let selected = themeManager.activeAccent == accent
+                    Button {
+                        themeManager.setAccent(accent)
+                    } label: {
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(accent.color)
+                                .frame(width: 14, height: 14)
+                            Text(accent.displayName)
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(selected ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(selected ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: selected ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var updatesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Обновления приложения")
+                    .font(.headline.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                Spacer()
+                IntraPill(
+                    text: IntraConfig.appVersion,
+                    fg: IntraColors.textPrimary,
+                    bg: IntraColors.brandPrimary.opacity(0.14),
+                    borderColor: IntraColors.brandPrimary
+                )
+            }
+
+            Button {
+                Task { await triggerUpdateCheck(force: true) }
+            } label: {
+                HStack(spacing: 8) {
+                    if isCheckingUpdates {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                    Text(isCheckingUpdates ? "Проверка обновлений..." : "Проверить обновления")
+                        .font(.caption.bold())
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(IntraColors.brandPrimary)
+            .disabled(isCheckingUpdates)
+
+            if let err = updateErrorText, !err.isEmpty {
+                Text("Ошибка проверки обновлений: \(err)")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.errorRed)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(IntraColors.errorTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else if let info = displayedUpdate {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(info.hasUpdate
+                         ? "Доступна новая версия \(info.latestVersion) (установлена \(info.currentVersion))"
+                         : "Установлена актуальная версия \(info.currentVersion)")
+                        .font(.caption.bold())
+                        .foregroundColor(info.hasUpdate ? IntraColors.brandPrimary : IntraColors.emeraldDeep)
+
+                    if !info.changelog.isEmpty {
+                        Text("Список изменений:")
+                            .font(.caption2.bold())
+                            .foregroundColor(IntraColors.textSecondary)
+                        Text(info.changelog)
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textPrimary)
+                    }
+
+                    if info.hasUpdate, let url = URL(string: info.downloadUrl) ?? URL(string: info.htmlUrl) {
+                        Button {
+                            UIApplication.shared.open(url)
+                        } label: {
+                            Label("Скачать обновление (GitHub / SideStore)", systemImage: "arrow.down.circle.fill")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(IntraColors.subtleBorder, lineWidth: 1)
+                )
+            }
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var privacySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Политика конфиденциальности (152-ФЗ)")
+                .font(.headline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+
+            Text("Оператор и назначение")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+                .accessibilityIdentifier("privacy_policy_section")
+            Text("Приложение IntraService Mobile предназначено для корпоративного сопровождения выездных сервисных заявок ООО «ЛантаСервис» в системе IntraService (\(IntraConfig.serverDisplayHost)).")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            Text("Состав обрабатываемых данных")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+                .padding(.top, 4)
+            Text("1. Учётные данные и токены сессии хранятся в защищённом хранилище устройства (Keychain) без облачного резервного копирования только при включённой опции «Запомнить меня».\n2. Координаты геолокации и адрес объекта при открытии и закрытии заявки фиксируются для подтверждения прибытия инженера и отображения маршрута в Отделе менеджера.\n3. Фотографии документов (АВР, тест-лист, лист конфигурации) и распознанные счётчики или серийные номера передаются в карточку заявки.\n4. Техническая диагностика ошибок используется для расследования сбоев синхронизации.")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            Text("Сроки хранения, экспорт и удаление (ст. 14, 21 152-ФЗ)")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+                .padding(.top, 4)
+            Text("Локальные кэши заявок и завершённых работ хранятся 30 дней с автоматической очисткой и исключены из резервных копий iCloud. Временные фото вложений удаляются сразу после отправки или через 7 дней. При выходе из аккаунта очищаются сессия, ключи уведомлений и кэши. Самостоятельный экспорт и удаление ваших данных на портале \(IntraConfig.defaultPortalBaseURL) доступны прямо из этого раздела в авторизованной сессии.")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            if isAuthenticated {
+                VStack(alignment: .leading, spacing: 8) {
+                    Divider().padding(.vertical, 2)
+                    Button {
+                        exportMyData()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isExporting {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            Text(isExporting ? "Выгрузка данных..." : "Выгрузить мои данные (JSON)")
+                                .font(.caption.bold())
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IntraColors.brandPrimary)
+                    .disabled(isExporting || isDeleting)
+                    .accessibilityIdentifier("privacy_export_button")
+
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isDeleting {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "trash")
+                            }
+                            Text(isDeleting ? "Удаление данных..." : "Удалить мои данные на портале")
+                                .font(.caption.bold())
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isExporting || isDeleting)
+                    .accessibilityIdentifier("privacy_delete_button")
+                }
+            }
+
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(statusIsError ? IntraColors.errorRed : IntraColors.emeraldDeep)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(statusIsError ? IntraColors.errorTint : IntraColors.emeraldTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var licensesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Сторонние компоненты и картографические лицензии")
+                .font(.headline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+
+            Text("Leaflet (лицензия BSD-2-Clause)")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+            Text("Copyright (c) 2010-2024 Vladimir Agafonkin, CloudMade. Используется для интерактивной карты инженеров и маршрутов.")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            Divider()
+
+            Text("Картографические данные и геокодирование")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+            Text("- Данные OpenStreetMap (ODbL)\n- Подложка карт CARTO\n- Яндекс Карты\n- Системные службы Apple (геолокация, геокодирование и распознавание текста)")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var versionFooterSection: some View {
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "57"
+        return HStack {
+            Text("IntraService Mobile")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textPrimary)
+            Spacer()
+            Text("Версия \(IntraConfig.appVersion) (сборка \(buildNumber))")
+                .font(.subheadline.bold())
+                .foregroundColor(IntraColors.textSecondary)
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private func triggerUpdateCheck(force: Bool) async {
+        if let repository {
+            await repository.checkForUpdates(force: force)
+            return
+        }
+        if isCheckingLocalUpdate { return }
+        isCheckingLocalUpdate = true
+        localUpdateError = nil
+        do {
+            let client = ManagerPortalClient()
+            let info = try await client.checkLatestRelease(currentVersion: IntraConfig.appVersion)
+            await MainActor.run {
+                localUpdateInfo = info
+                isCheckingLocalUpdate = false
+            }
+        } catch {
+            await MainActor.run {
+                localUpdateError = IntraDomainLogic.localizeNetworkError(error)
+                isCheckingLocalUpdate = false
             }
         }
     }
@@ -208,7 +444,7 @@ struct PrivacyAndAboutSheet: View {
                 await MainActor.run {
                     isExporting = false
                     statusIsError = true
-                    statusMessage = "Ошибка экспорта: \(error.localizedDescription)"
+                    statusMessage = "Ошибка экспорта: \(IntraDomainLogic.localizeNetworkError(error))"
                 }
             }
         }
@@ -236,7 +472,7 @@ struct PrivacyAndAboutSheet: View {
                 await MainActor.run {
                     isDeleting = false
                     statusIsError = true
-                    statusMessage = "Ошибка удаления: \(error.localizedDescription)"
+                    statusMessage = "Ошибка удаления: \(IntraDomainLogic.localizeNetworkError(error))"
                 }
             }
         }

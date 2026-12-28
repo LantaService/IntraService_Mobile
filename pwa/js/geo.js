@@ -1,3 +1,4 @@
+import { fetchJsonWithTimeout as fetchJsonRaw } from './constants.js';
 import { formatLocalDateTime } from './formatters.js';
 import { StorageService } from './storage.js';
 
@@ -52,24 +53,19 @@ export function accuracyQualityLabel(accuracyMeters) {
   return 'приблизительная';
 }
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function fetchJsonOrNull(url, options = {}, timeoutMs = 6500) {
   try {
-    const resp = await fetch(url, { ...options, signal: controller.signal });
-    if (!resp.ok) return null;
-    return await resp.json();
+    const res = await fetchJsonRaw(url, options, timeoutMs);
+    return res && res.ok ? res.data : null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 async function queryNominatim(lat, lon) {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&addressdetails=1&accept-language=ru&zoom=18`;
   const data = await enqueueRateLimitedGeocoder(() =>
-    fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 6500)
+    fetchJsonOrNull(url, { headers: { Accept: 'application/json' } }, 6500)
   );
   if (!data || !data.address) return null;
   const a = data.address;
@@ -100,7 +96,7 @@ async function queryNominatim(lat, lon) {
 async function queryPhoton(lat, lon) {
   const url = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&limit=3`;
   const data = await enqueueRateLimitedGeocoder(() =>
-    fetchJsonWithTimeout(url, { headers: { Accept: 'application/json' } }, 5500)
+    fetchJsonOrNull(url, { headers: { Accept: 'application/json' } }, 5500)
   );
   const feat = data?.features?.[0];
   if (!feat || !feat.properties) return null;
@@ -181,7 +177,7 @@ async function queryOverpassBuildingAndEntrance(lat, lon, expectedStreet = '') {
   ];
   for (const endpoint of endpoints) {
     const data = await enqueueRateLimitedGeocoder(() =>
-      fetchJsonWithTimeout(endpoint, {
+      fetchJsonOrNull(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
         body: `data=${encodeURIComponent(q)}`
@@ -259,7 +255,7 @@ export async function reverseGeocodeSnapshot(snapshot) {
     placeName,
     entrance,
     fullAddress,
-    geocoderProvider: primary ? `${primary.provider}${overpass ? ' + Overpass' : ''}` : 'Overpass OSM'
+    geocoderProvider: primary ? `${primary.provider}${overpass ? ' + Overpass' : ''}` : 'OpenStreetMap Overpass'
   };
 
   if (fullAddress) {

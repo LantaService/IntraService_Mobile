@@ -6,8 +6,14 @@ let ocrIdleTimer = null;
 let _canvasFilterSupported = null;
 const OCR_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 
-const TESSERACT_CDN_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
-const ZXING_CDN_URL = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/esm/index.js';
+export const OCR_OFFLINE_FALLBACK_MESSAGE = 'Локальный OCR недоступен офлайн - введите счётчик вручную';
+
+const TESSERACT_LOCAL_URL = new URL('../vendor/tesseract/tesseract.esm.min.js', import.meta.url).href;
+const TESSERACT_WORKER_URL = new URL('../vendor/tesseract/worker.min.js', import.meta.url).href;
+const TESSERACT_CORE_SIMD_URL = new URL('../vendor/tesseract/tesseract-core-simd.wasm.js', import.meta.url).href;
+const TESSERACT_CORE_PLAIN_URL = new URL('../vendor/tesseract/tesseract-core.wasm.js', import.meta.url).href;
+const TESSERACT_LANG_URL = new URL('../vendor/tessdata', import.meta.url).href;
+const ZXING_LOCAL_URL = new URL('../vendor/zxing/zxing-browser.min.js', import.meta.url).href;
 
 function resolveVendorUrl(key, fallbackUrl) {
   try {
@@ -17,6 +23,44 @@ function resolveVendorUrl(key, fallbackUrl) {
     // Ignore
   }
   return fallbackUrl;
+}
+
+function supportsWasmSimd() {
+  try {
+    if (typeof WebAssembly === 'undefined' || typeof WebAssembly.validate !== 'function') return false;
+    return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+  } catch {
+    return false;
+  }
+}
+
+function loadClassicScript(url) {
+  return new Promise((resolve, reject) => {
+    if (typeof document === 'undefined') {
+      reject(new Error('DOM недоступен'));
+      return;
+    }
+    const existing = document.querySelector(`script[data-vendor-src="${url}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === '1') {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Ошибка загрузки скрипта')), { once: true });
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = url;
+    s.async = true;
+    s.dataset.vendorSrc = url;
+    s.onload = () => {
+      s.dataset.loaded = '1';
+      resolve();
+    };
+    s.onerror = () => reject(new Error('Ошибка загрузки локального сканера'));
+    document.head.appendChild(s);
+  });
 }
 
 function yieldToEventLoop() {
@@ -81,11 +125,18 @@ async function getOcrWorker() {
     return tesseractWorkerPromise;
   }
   tesseractWorkerPromise = (async () => {
-    const modUrl = resolveVendorUrl('tesseract', TESSERACT_CDN_URL);
+    const modUrl = resolveVendorUrl('tesseract', TESSERACT_LOCAL_URL);
     const mod = await import(modUrl);
     const createWorker = mod.createWorker || mod.default?.createWorker;
     if (!createWorker) return null;
+    const workerPath = resolveVendorUrl('tesseractWorker', TESSERACT_WORKER_URL);
+    const corePath = resolveVendorUrl('tesseractCore', supportsWasmSimd() ? TESSERACT_CORE_SIMD_URL : TESSERACT_CORE_PLAIN_URL);
+    const langPath = resolveVendorUrl('tesseractLang', TESSERACT_LANG_URL);
     const worker = await createWorker('rus+eng', 1, {
+      workerPath,
+      corePath,
+      langPath,
+      workerBlobURL: false,
       logger: () => {}
     });
     resetOcrIdleTimer();
@@ -98,9 +149,18 @@ async function getOcrWorker() {
 }
 
 export async function getZxingBrowser() {
+  if (typeof globalThis !== 'undefined' && globalThis.ZXingBrowser?.BrowserMultiFormatReader) {
+    return globalThis.ZXingBrowser;
+  }
   if (zxingModulePromise) return zxingModulePromise;
-  const modUrl = resolveVendorUrl('zxing', ZXING_CDN_URL);
-  zxingModulePromise = import(modUrl).catch(() => {
+  const override = resolveVendorUrl('zxing', '');
+  zxingModulePromise = (async () => {
+    if (override) {
+      return await import(override);
+    }
+    await loadClassicScript(ZXING_LOCAL_URL);
+    return globalThis.ZXingBrowser || null;
+  })().catch(() => {
     zxingModulePromise = null;
     return null;
   });

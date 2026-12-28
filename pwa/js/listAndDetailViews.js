@@ -3,8 +3,11 @@ import {
   PHOTO_DOC_TYPES,
   REPAIRED_STATUS_NAME,
   SERVER_HOST_DISPLAY,
+  esc,
   resolvePortalBaseUrl
 } from './constants.js';
+
+export { esc };
 import { isManagerRole } from './manager-portal.js';
 import {
   PhotoDocumentTypeLock,
@@ -31,21 +34,14 @@ import {
   svgIcon
 } from './icons.js';
 
-export function esc(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 export function isStandaloneMode() {
-  return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true;
 }
 
 export function isIosDevice() {
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (typeof navigator === 'undefined') return false;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || '');
 }
 
 export function formatKb(bytes) {
@@ -95,7 +91,6 @@ export function renderLoginHtml(state) {
 
         <form class="login-card" id="login-form">
           <div class="card-header-row">
-            <img src="./icons/logo-mark.png" alt="" style="width:28px;height:28px;border-radius:7px;">
             <div class="card-title" style="font-size:20px;font-weight:700;">Авторизация</div>
           </div>
 
@@ -114,18 +109,15 @@ export function renderLoginHtml(state) {
               <span class="m3-ico">${svgIcon('lock', 19)}</span>
               <input id="password-input" type="${state.showPassword ? 'text' : 'password'}" autocomplete="current-password"
                 value="${esc(state.passwordInput)}">
-              <button type="button" id="toggle-pw-btn" style="color:var(--text-secondary);padding:6px;" title="Показать пароль">
+              <button type="button" id="toggle-pw-btn" style="color:var(--text-secondary);padding:6px;" title="Показать пароль" aria-label="Показать или скрыть пароль">
                 ${svgIcon(state.showPassword ? 'eyeOff' : 'eye', 19)}
               </button>
             </div>
           </div>
 
-          <div class="toggle-row">
-            <span style="font-size:14px;color:var(--text-secondary);">Запомнить меня</span>
-            <label class="switch">
-              <input type="checkbox" class="hv-switch-input" id="remember-me-chk" ${state.rememberMe ? 'checked' : ''}>
-              <span class="slider"></span>
-            </label>
+          <div class="hyp-switch-card toggle-row">
+            <label class="hv-field-label" for="remember-me-chk" style="cursor:pointer;">Запомнить меня</label>
+            <input type="checkbox" class="hv-switch-input" id="remember-me-chk" role="switch" aria-checked="${state.rememberMe ? 'true' : 'false'}" ${state.rememberMe ? 'checked' : ''}>
           </div>
 
           ${renderPrivacyLoginDisclosureHtml()}
@@ -195,7 +187,7 @@ export function renderLoginHtml(state) {
 
         <div class="footer-pills">
           <span class="pill-frosted">${svgIcon('https', 14)} ${esc(SERVER_HOST_DISPLAY)}</span>
-          <button type="button" class="pill-frosted" id="open-theme-login-btn" title="Оформление">${svgIcon('palette', 14)} Тема</button>
+          <button type="button" class="pill-frosted" id="open-settings-login-btn" title="Настройки" aria-label="Настройки">${svgIcon('settings', 14)} Настройки</button>
           <span class="pill-frosted" id="login-version-pill" style="cursor:pointer;">Версия ${esc(APP_VERSION)}</span>
         </div>
       </div>
@@ -270,9 +262,9 @@ export function renderListCardsHtml(state, visible) {
             ${t.creatorName ? `<div style="color:var(--text-tertiary);">Заявитель: ${esc(t.creatorName)}</div>` : ''}
           </div>
           <div class="badges-row">
-            ${t.attachmentCount > 0 ? `<span class="pill pill-neutral" style="border-radius:8px;padding:3px 7px;">${svgIcon('paperclip', 13)} ${t.attachmentCount}</span>` : ''}
-            ${queued ? `<span class="pill pill-amber" style="border-radius:8px;padding:3px 7px;">${svgIcon('cloudUpload', 13)} В очереди: ${esc(queued.recordedAtText)}</span>` : ''}
-            ${t.hasHadRepairedStatus && !isCurRepaired ? `<span class="pill pill-emerald" style="border-radius:8px;padding:3px 7px;">${svgIcon('checkCircle', 13)} ${REPAIRED_STATUS_NAME}</span>` : ''}
+            ${t.attachmentCount > 0 ? `<span class="pill pill-neutral" style="padding:3px 7px;">${svgIcon('paperclip', 13)} ${t.attachmentCount}</span>` : ''}
+            ${queued ? `<span class="pill pill-amber" style="padding:3px 7px;">${svgIcon('cloudUpload', 13)} В очереди: ${esc(queued.recordedAtText)}</span>` : ''}
+            ${t.hasHadRepairedStatus && !isCurRepaired ? `<span class="pill pill-emerald" style="padding:3px 7px;">${svgIcon('checkCircle', 13)} ${REPAIRED_STATUS_NAME}</span>` : ''}
           </div>
         </div>
 
@@ -401,7 +393,7 @@ export function patchListUiInPlaceView({
     const hasQ = Boolean(state.searchQuery);
     const hasBtn = Boolean(clearSlot.querySelector('#clear-search-btn'));
     if (hasQ && !hasBtn) {
-      clearSlot.innerHTML = `<button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить">${svgIcon('close', 16)}</button>`;
+      clearSlot.innerHTML = `<button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить" aria-label="Очистить поиск">${svgIcon('close', 16)}</button>`;
       document.getElementById('clear-search-btn')?.addEventListener('click', () => {
         onClearSearch();
       });
@@ -467,16 +459,13 @@ export function renderListHtml(state, user) {
               </button>
             ` : ''}
           </div>
-          <button type="button" class="icon-btn-header" id="open-theme-list-btn" title="Оформление">
-            ${svgIcon('palette', 20)}
+          <button type="button" class="icon-btn-header" id="open-settings-list-btn" title="Настройки" aria-label="Настройки">
+            ${svgIcon('settings', 20)}
           </button>
-          <button type="button" class="icon-btn-header" id="open-privacy-list-btn" title="Политика ПДн и лицензии">
-            ${svgIcon('info', 20)}
-          </button>
-          <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить">
+          <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить" aria-label="Обновить">
             ${svgIcon('refresh', 20)}
           </button>
-          <button type="button" class="icon-btn-header" id="logout-btn" title="Выйти">
+          <button type="button" class="icon-btn-header" id="logout-btn" title="Выйти" aria-label="Выйти">
             ${svgIcon('logout', 20)}
           </button>
         </div>
@@ -489,7 +478,7 @@ export function renderListHtml(state, user) {
           <span class="input-ico">${svgIcon('search', 18)}</span>
           <input id="search-input" type="text" placeholder="Поиск по всем разделам..." value="${esc(state.searchQuery)}">
           <span id="clear-search-slot">${state.searchQuery ? `
-            <button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить">
+            <button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить" aria-label="Очистить поиск">
               ${svgIcon('close', 16)}
             </button>
           ` : ''}</span>
@@ -630,7 +619,7 @@ export function renderPhotoCategoryBlockHtml({
           </div>
         </div>
       ` : `
-        <button type="button" class="btn btn-outline btn-sm btn-full" id="add-color-counter-btn" style="border-radius:12px;">
+        <button type="button" class="btn btn-outline btn-sm btn-full" id="add-color-counter-btn">
           + Добавить цветной счётчик
         </button>
       `}
@@ -661,10 +650,10 @@ export function renderPhotoCategoryBlockHtml({
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <strong style="font-size:15px;">${esc(meta.shortTitle)}</strong>
             ${hasAny
-              ? `<span class="pill pill-emerald" style="border-radius:8px;padding:2px 8px;font-size:11px;">Приложено: ${pendingOfType.length + serverOfType.length}</span>`
+              ? `<span class="pill pill-emerald" style="padding:2px 8px;font-size:11px;">Приложено: ${pendingOfType.length + serverOfType.length}</span>`
               : (isReqEffective
-                ? '<span class="pill pill-amber" style="border-radius:8px;padding:2px 8px;font-size:11px;">Обязательно</span>'
-                : '<span class="pill pill-neutral" style="border-radius:8px;padding:2px 8px;font-size:11px;">Необязательно</span>')}
+                ? '<span class="pill pill-amber" style="padding:2px 8px;font-size:11px;">Обязательно</span>'
+                : '<span class="pill pill-neutral" style="padding:2px 8px;font-size:11px;">Необязательно</span>')}
           </div>
           <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${esc(meta.fullTitle)}</div>
         </div>
@@ -687,10 +676,10 @@ export function renderPhotoCategoryBlockHtml({
                   <button type="button" class="thumb-del-btn" data-remove-pending="${p.id}" title="Удалить">${svgIcon('close', 13)}</button>
                 </div>
                 ${canChange
-                  ? `<button type="button" class="btn btn-soft btn-sm" style="font-size:11px;min-height:28px;padding:3px 6px;border-radius:9px;" data-cycle-type="${p.id}">
+                  ? `<button type="button" class="btn btn-soft btn-sm" style="font-size:11px;min-height:28px;padding:3px 6px;" data-cycle-type="${p.id}">
                        ${svgIcon('swapHoriz', 12)} <span>Сменить (${PhotoDocumentTypeLock.formatRemainingMmSs(p.createdAtEpochMs)})</span>
                      </button>`
-                  : `<span class="pill pill-neutral" style="justify-content:center;font-size:11px;border-radius:9px;">${svgIcon('lock', 11)} Зафиксировано</span>`}
+                  : `<span class="pill pill-neutral" style="justify-content:center;font-size:11px;">${svgIcon('lock', 11)} Зафиксировано</span>`}
               </div>
             `;
           }).join('')}
@@ -818,13 +807,7 @@ export function renderDetailBodyHtml({
       )
     : [];
   const geoCoordsOk = Boolean(geo && !geo.coordinatesWithheld && geo.latitude != null && geo.longitude != null);
-  const geoPillText = state.geoLoading
-    ? 'Определение геолокации...'
-    : geoCoordsOk
-      ? (geo.jammerSuspected
-        ? `Геопозиция резервная${geo.accuracyMeters ? ` / точность ${Math.round(geo.accuracyMeters)} м` : ''}`
-        : `Геопозиция активна${geo.accuracyMeters ? ` / точность ${Math.round(geo.accuracyMeters)} м` : ''}`)
-      : (state.geoError || 'Геопозиция недоступна');
+  const geoPillText = formatDetailGeoPillText(state);
   const commentRequired = Boolean(
     (isSpvMode && d.isCommentRequiredForSpv) ||
     (!isSpvMode && !d.isCurrentlyRepaired && d.isCommentRequiredForRepaired)
@@ -832,17 +815,19 @@ export function renderDetailBodyHtml({
 
   return `
     <main class="detail-scroll">
-      ${renderGeoRecoveryBannerHtml(state)}
-
-      <div class="detail-geo-pill-bar ${geoCoordsOk && !geo.jammerSuspected ? 'ok' : 'warn'}">
-        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
-          ${svgIcon(geoCoordsOk ? 'location' : 'locationOff', 16)}
-          <span id="detail-geo-addr" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(geoPillText)}</span>
-        </span>
-        <button type="button" class="btn btn-outline btn-sm" id="refresh-geo-btn" ${state.geoLoading ? 'disabled' : ''}>
-          ${svgIcon('myLocation', 14)} Обновить GPS
-        </button>
-      </div>
+      ${state.locationStatus !== 'READY'
+        ? renderGeoRecoveryBannerHtml(state)
+        : `
+          <div id="detail-geo-pill-bar" class="detail-geo-pill-bar ${geoCoordsOk && !geo.jammerSuspected ? 'ok' : 'warn'}">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+              ${svgIcon(geoCoordsOk ? 'location' : 'locationOff', 16)}
+              <span id="detail-geo-addr" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(geoPillText)}</span>
+            </span>
+            <button type="button" class="btn btn-outline btn-sm" id="refresh-geo-btn" ${state.geoLoading ? 'disabled' : ''}>
+              ${svgIcon('myLocation', 14)} Обновить GPS
+            </button>
+          </div>
+        `}
 
       ${queued ? `
         <div class="banner banner-warn">
@@ -917,7 +902,7 @@ export function renderDetailBodyHtml({
       </section>
 
       <!-- 1.5 Postpone deadline (СПВ) card in scrollable area -->
-      <label class="spv-postpone-card ${isSpvMode ? 'checked' : ''}" for="spv-postpone-cb">
+      <label class="hyp-switch-card spv-postpone-card ${isSpvMode ? 'checked' : ''}" for="spv-postpone-cb">
         <input type="checkbox" id="spv-postpone-cb" ${isSpvMode ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
         <span class="spv-postpone-text">
           <strong>Перенос срока</strong>
@@ -940,7 +925,7 @@ export function renderDetailBodyHtml({
 
         ${state.isDocsExpanded ? `
           <div class="card-collapse-body">
-            <label class="no-access-row ${state.noAccess ? 'checked' : ''}" for="no-access-checkbox">
+            <label class="hyp-switch-card no-access-row ${state.noAccess ? 'checked' : ''}" for="no-access-checkbox">
               <input type="checkbox" id="no-access-checkbox" ${state.noAccess ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
               <div style="flex:1;min-width:0;">
                 <div style="font-size:13.5px;font-weight:700;color:var(--text-primary);">Нет доступа</div>
@@ -993,7 +978,7 @@ export function renderDetailBodyHtml({
                 <span class="card-title">Товары заявки</span>
               </span>
               <span style="display:inline-flex;align-items:center;gap:6px;">
-                <span class="pill ${filledRows > 0 ? 'pill-emerald' : 'pill-neutral'}" style="border-radius:8px;padding:2px 8px;font-size:11px;">
+                <span class="pill ${filledRows > 0 ? 'pill-emerald' : 'pill-neutral'}" style="padding:2px 8px;font-size:11px;">
                   ${filledRows > 0 ? `Строк: ${filledRows}` : 'Добавить'}
                 </span>
                 <span class="collapse-chevron">${svgIcon(state.isPartsExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
@@ -1060,7 +1045,7 @@ export function renderDetailBodyHtml({
                 <span class="card-title">Склад (${esc(wField.name || 'Инженер ОТС')})</span>
               </span>
               <span style="display:inline-flex;align-items:center;gap:6px;">
-                <span class="pill ${sel ? 'pill-emerald' : 'pill-neutral'}" style="border-radius:8px;padding:2px 8px;font-size:11px;">
+                <span class="pill ${sel ? 'pill-emerald' : 'pill-neutral'}" style="padding:2px 8px;font-size:11px;">
                   ${sel ? (state.warehouseAutoSelected ? 'Авто' : 'Выбран') : 'Не выбран'}
                 </span>
                 <span class="collapse-chevron">${svgIcon(state.isWarehouseExpanded ? 'chevronUp' : 'chevronDown', 22)}</span>
@@ -1075,7 +1060,7 @@ export function renderDetailBodyHtml({
                   </div>
                   <span style="color:var(--text-secondary);">${svgIcon('chevronDown', 20)}</span>
                 </button>
-                <label class="no-access-row ${state.otherWarehouse ? 'checked' : ''}" for="other-warehouse-checkbox">
+                <label class="hyp-switch-card no-access-row ${state.otherWarehouse ? 'checked' : ''}" for="other-warehouse-checkbox">
                   <input type="checkbox" id="other-warehouse-checkbox" ${state.otherWarehouse ? 'checked' : ''} ${state.isSaving ? 'disabled' : ''}>
                   <div style="flex:1;min-width:0;">
                     <div style="font-size:13.5px;font-weight:700;color:var(--text-primary);">Другой склад</div>
@@ -1107,7 +1092,7 @@ export function renderDetailBodyHtml({
     <!-- Stylized Status Check Icons + Починил Sticky Bar -->
     <div class="sticky-save-bar">
       <div class="sticky-save-inner">
-        ${state.saveActionMessage ? `<div style="font-size:12px;color:var(--red);font-weight:600;text-align:left;background:var(--red-tint);border-radius:10px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;max-height:140px;overflow-y:auto;line-height:1.35;">${esc(state.saveActionMessage)}</div>` : ''}
+        ${state.saveActionMessage ? `<div style="font-size:12px;color:var(--red);font-weight:600;text-align:left;background:var(--red-tint);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;max-height:140px;overflow-y:auto;line-height:1.35;">${esc(state.saveActionMessage)}</div>` : ''}
         ${!state.isSaving && tooltipMeta ? `
           <div class="status-tooltip-box tone-${tooltipMeta.tone}" id="status-tooltip-box" role="status">
             <span class="status-tooltip-dot"></span>
@@ -1166,7 +1151,7 @@ export function renderDetailHtml({
       ${headerWaveRibbonSvg()}
       <div class="header-row">
         <div class="header-left">
-          <button type="button" class="icon-btn-plain" id="detail-back-btn" title="Назад">
+          <button type="button" class="icon-btn-plain" id="detail-back-btn" title="Назад" aria-label="Назад">
             ${svgIcon('arrowBack', 22)}
           </button>
           <div class="header-title-wrap">
@@ -1175,7 +1160,10 @@ export function renderDetailHtml({
           </div>
         </div>
         <div class="header-actions">
-          <button type="button" class="icon-btn-plain" id="detail-refresh-btn" title="Обновить">
+          <button type="button" class="icon-btn-plain" id="open-settings-detail-btn" title="Настройки" aria-label="Настройки">
+            ${svgIcon('settings', 20)}
+          </button>
+          <button type="button" class="icon-btn-plain" id="detail-refresh-btn" title="Обновить" aria-label="Обновить">
             ${svgIcon('refresh', 22)}
           </button>
         </div>
@@ -1315,11 +1303,29 @@ export function patchDetailOcrInPlaceView({ state, updateSaveBtnReadiness }) {
   return true;
 }
 
+export function formatDetailGeoPillText(state) {
+  const geo = state?.geoSnapshot;
+  const geoCoordsOk = Boolean(geo && !geo.coordinatesWithheld && geo.latitude != null && geo.longitude != null);
+  if (state?.geoLoading) return 'Определение геолокации...';
+  if (!geoCoordsOk) return state?.geoError || 'Геопозиция недоступна';
+  const accPart = geo.accuracyMeters ? ` / точность ${Math.round(geo.accuracyMeters)} м` : '';
+  const base = geo.jammerSuspected ? `Геопозиция резервная${accPart}` : `Геопозиция активна${accPart}`;
+  return geo.fullAddress ? `${base} - ${geo.fullAddress}` : base;
+}
+
 export function patchDetailGeoInPlaceView({ state, updateSaveBtnReadiness }) {
   if (state.screen !== 'DETAIL') return false;
+  const pillBar = document.getElementById('detail-geo-pill-bar') || document.querySelector('.detail-geo-pill-bar');
+  const geo = state.geoSnapshot;
+  const geoCoordsOk = Boolean(geo && !geo.coordinatesWithheld && geo.latitude != null && geo.longitude != null);
+  const isOk = Boolean(geoCoordsOk && !geo.jammerSuspected);
+  if (pillBar) {
+    pillBar.classList.toggle('ok', isOk);
+    pillBar.classList.toggle('warn', !isOk);
+  }
   const addrEl = document.getElementById('detail-geo-addr');
   if (addrEl) {
-    addrEl.textContent = state.geoSnapshot?.fullAddress || state.geoError || 'Координаты получены';
+    addrEl.textContent = formatDetailGeoPillText(state);
   }
   const refreshBtn = document.getElementById('refresh-geo-btn');
   if (refreshBtn) {

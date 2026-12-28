@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseCookies, signSessionCookie, verifyPassword, verifyPasswordAsync } from '../src/auth.js';
+import { parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
 import { PortalDb, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
@@ -228,7 +228,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
-    assert.equal(cfg.version, '2.15.0');
+    assert.equal(cfg.version, '2.16.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
@@ -849,10 +849,9 @@ test('2.14.0 RBAC blocks engineer role from /api/manager/* with 403 and async sc
     });
     assert.equal(badCookieResp.status, 401);
 
-    assert.equal(verifyPassword('secret', 'scrypt$salt$zzzz'), false);
-    assert.equal(verifyPassword('secret', 'scrypt$salt$abc'), false);
-    assert.equal(verifyPassword('secret', 'scrypt$salt$'), false);
     assert.equal(await verifyPasswordAsync('secret', 'scrypt$salt$zzzz'), false);
+    assert.equal(await verifyPasswordAsync('secret', 'scrypt$salt$abc'), false);
+    assert.equal(await verifyPasswordAsync('secret', 'scrypt$salt$'), false);
   } finally {
     await app.close();
   }
@@ -1087,7 +1086,7 @@ test('2.15.0 P1-057/P1-058/P0-024/P0-025/P1-050/P1-052/P0-032 security, validati
     // 5. P0-025: Static serving + path traversal rejection
     const portalHtml = await fetch(`${app.baseUrl}/portal/`);
     assert.equal(portalHtml.status, 200);
-    assert.ok((await portalHtml.text()).includes('IntraService Portal'));
+    assert.ok((await portalHtml.text()).includes('IntraService - Отдел менеджера'));
 
     const leafletJs = await fetch(`${app.baseUrl}/vendor/leaflet/leaflet.js`);
     assert.equal(leafletJs.status, 200);
@@ -1446,6 +1445,112 @@ test('2.15.1 RBAC hardening: engineer token 403 on all manager/admin routes, man
     assert.equal(geoHist.items.some((p) => p.login === 'arbitrary_alias_mgr' || p.login === 'arbitrary_alias_adm'), false);
   } finally {
     await app.close();
+  }
+});
+
+test('2.16.0 privacy & auth/me rate limiters, /api/auth/login 502 upstream propagation, stale ticket clearing, and duplicate login ticket migration', async () => {
+  // 1. Rate limiting on /api/privacy/export, /api/privacy/data, /api/auth/me + 502 on IntraService failure in /api/auth/login
+  const app = await startTestServer({
+    authRateLimitMax: 4,
+    privacyRateLimitMax: 2,
+    managers: [
+      { username: 'mgr_demo', password: 'ManagerPassword!1', displayName: 'Менеджер Демо' },
+      { username: 'mgr_intra_down', displayName: 'Интра Менеджер' }
+    ],
+    verifyIntraCredentials: async (login) => {
+      if (login === 'mgr_intra_down') {
+        return { ok: false, status: 502, error: 'NETWORK_ERROR' };
+      }
+      return { ok: false, status: 401, error: 'Неверный логин или пароль' };
+    }
+  });
+  try {
+    // 502 on upstream error from /api/auth/login
+    const badUpstream = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'mgr_intra_down', password: 'AnyPassword1!' })
+    });
+    assert.equal(badUpstream.status, 502);
+
+    // Valid manager login -> token
+    const okLogin = await fetch(`${app.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'mgr_demo', password: 'ManagerPassword!1' })
+    });
+    assert.equal(okLogin.status, 200);
+    const { token } = await okLogin.json();
+    const authHeaders = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    // /api/privacy/export + /api/privacy/data share privacyRateLimitMax = 2
+    assert.equal((await fetch(`${app.baseUrl}/api/privacy/export`, { headers: authHeaders })).status, 200);
+    assert.equal((await fetch(`${app.baseUrl}/api/privacy/data`, { method: 'DELETE', headers: authHeaders, body: '{}' })).status, 200);
+    const limitedPrivacy = await fetch(`${app.baseUrl}/api/privacy/export`, { headers: authHeaders });
+    assert.equal(limitedPrivacy.status, 429);
+
+    // /api/auth/session returns 200 { authenticated: false, user: null } without noise when unauthenticated
+    const anonSess = await fetch(`${app.baseUrl}/api/auth/session`);
+    assert.equal(anonSess.status, 200);
+    assert.deepEqual(await anonSess.json(), { authenticated: false, user: null });
+
+    // /api/auth/me shares authLimiter (max 4, 2 login + 1 session calls already used -> 1 allowed, next -> 429)
+    assert.equal((await fetch(`${app.baseUrl}/api/auth/me`, { headers: authHeaders })).status, 200);
+    const limitedMe = await fetch(`${app.baseUrl}/api/auth/me`, { headers: authHeaders });
+    assert.equal(limitedMe.status, 429);
+  } finally {
+    await app.close();
+  }
+
+  // 2. DB upsertDirectoryEngineers clears stale tickets when tickets: [] is explicitly provided
+  const db = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+  try {
+    const t0 = Date.UTC(2026, 11, 28, 10, 0, 0);
+    db.upsertDirectoryEngineers([
+      {
+        login: 'eng_clear_test',
+        fio: 'Тестов Тест',
+        tickets: [{ id: 5001, name: 'Старая заявка', statusName: 'В работе', bucket: 'IN_WORK', isOverdue: false }]
+      }
+    ], t0, { pruneStale: false });
+    let snap = db.getLiveSnapshot(t0 + 1000);
+    assert.equal(snap.find((e) => e.login === 'eng_clear_test')?.tickets.length, 1);
+
+    db.upsertDirectoryEngineers([
+      {
+        login: 'eng_clear_test',
+        fio: 'Тестов Тест',
+        tickets: []
+      }
+    ], t0 + 5000, { pruneStale: false });
+    snap = db.getLiveSnapshot(t0 + 6000);
+    assert.equal(snap.find((e) => e.login === 'eng_clear_test')?.tickets.length, 0);
+  } finally {
+    db.close();
+  }
+
+  // 3. DB _deduplicateEngineerLogins migrates engineer_tickets before deleting duplicate non-canonical login
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intra-dedup-test-'));
+  const dbFile = path.join(tmpDir, 'dedup.db');
+  try {
+    const firstDb = new PortalDb(dbFile, { tzOffsetMinutes: 180 });
+    firstDb.db.prepare('INSERT INTO engineers (login, fio, source) VALUES (?, ?, ?)').run('eng_dup', 'Дубликат', 'telemetry');
+    firstDb.db.prepare('INSERT INTO engineers (login, fio, source) VALUES (?, ?, ?)').run('CORP\\Eng_Dup', 'Дубликат Доменный', 'intraservice');
+    firstDb.db.prepare('INSERT INTO engineer_tickets (login, ticket_id, name, status_name, bucket, is_overdue, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?)').run('eng_dup', 9001, 'Существующая', 'В работе', 'IN_WORK', 0, 1000);
+    firstDb.db.prepare('INSERT INTO engineer_tickets (login, ticket_id, name, status_name, bucket, is_overdue, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?)').run('CORP\\Eng_Dup', 9002, 'Мигрируемая', 'В работе', 'IN_WORK', 1, 2000);
+    firstDb.close();
+
+    const reopened = new PortalDb(dbFile, { tzOffsetMinutes: 180 });
+    const rows = reopened.db.prepare('SELECT login FROM engineers').all();
+    assert.deepEqual(rows.map((r) => r.login), ['eng_dup']);
+    const tix = reopened.db.prepare('SELECT login, ticket_id, name FROM engineer_tickets ORDER BY ticket_id ASC').all();
+    assert.deepEqual(tix.map((t) => ({ login: t.login, id: t.ticket_id })), [
+      { login: 'eng_dup', id: 9001 },
+      { login: 'eng_dup', id: 9002 }
+    ]);
+    reopened.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

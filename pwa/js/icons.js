@@ -258,15 +258,64 @@ const ICON_DEFS = {
     tone: 'pink',
     accent: 'violet',
     body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-violet)" d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8z"/><circle cx="7.5" cy="11.5" r="1.4" fill="var(--ico-rose)"/><circle cx="10" cy="7.5" r="1.4" fill="var(--ico-amber)"/><circle cx="14.5" cy="7.5" r="1.4" fill="var(--ico-emerald)"/><circle cx="17" cy="11.5" r="1.4" fill="var(--ico-pink)"/></svg>'
+  },
+  settings: {
+    tone: 'indigo',
+    accent: 'cyan',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-indigo)" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.44.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58z"/><circle cx="12" cy="12" r="3.4" fill="var(--ico-cyan)"/></svg>'
   }
 };
 
-export function svgIcon(name, size = 18, className = '') {
+export const STORM_ICON_PACKS = [
+  { id: 'minimal', label: 'Минимал' },
+  { id: 'studio_3d', label: 'Объём 3D', default: true },
+  { id: 'neo_enamel', label: 'Нео-эмаль' },
+  { id: 'vector_ink', label: 'Вектор' },
+  { id: 'duotone_pro', label: 'Дуотон Про' }
+];
+
+let _activeIconPack = 'studio_3d';
+
+export function setActiveIconPack(packId) {
+  if (STORM_ICON_PACKS.some((p) => p.id === packId)) {
+    _activeIconPack = packId;
+  } else {
+    _activeIconPack = 'studio_3d';
+  }
+  return _activeIconPack;
+}
+
+export function getActiveIconPack() {
+  try {
+    if (typeof document !== 'undefined') {
+      const attr = document.documentElement?.getAttribute('data-icon-pack') || document.body?.getAttribute('data-icon-pack');
+      if (attr && STORM_ICON_PACKS.some((p) => p.id === attr)) {
+        return attr;
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return _activeIconPack;
+}
+
+export function svgIcon(name, size = 18, className = '', packOverride = '') {
+  const pack = STORM_ICON_PACKS.some((p) => p.id === packOverride) ? packOverride : getActiveIconPack();
+  const packCls = `ico-pack-${pack}`;
   const def = ICON_DEFS[name];
   if (!def) {
-    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" class="svg-ico ${className}"><circle cx="12" cy="12" r="8" fill="var(--ico-sky)"/></svg>`;
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" data-icon-pack="${pack}" class="svg-ico ${packCls} ${className}"><circle cx="12" cy="12" r="8" fill="var(--ico-sky)"/></svg>`;
   }
-  return def.body.replace('<svg viewBox="0 0 24 24" aria-hidden="true">', `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" class="svg-ico ico-${def.tone} ${className}" style="color:var(--ico-${def.tone}, var(--ico-sky));">`);
+  let svg = def.body.replace(
+    '<svg viewBox="0 0 24 24" aria-hidden="true">',
+    `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" data-icon-pack="${pack}" class="svg-ico ico-${def.tone} ${packCls} ${className}" style="color:var(--ico-${def.tone}, var(--ico-sky));">`
+  );
+  if (pack === 'vector_ink') {
+    svg = svg.replace('<svg ', '<svg stroke="var(--text-primary, currentColor)" stroke-width="0.55" stroke-linejoin="round" ');
+  } else if (pack === 'neo_enamel') {
+    svg = svg.replace('<svg ', '<svg stroke="var(--ico-' + def.accent + ')" stroke-width="0.45" ');
+  }
+  return svg;
 }
 
 export function shieldBadgeSvg(size = 30) {

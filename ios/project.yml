@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "2.15.0"
-    CURRENT_PROJECT_VERSION: "56"
+    MARKETING_VERSION: "2.16.0"
+    CURRENT_PROJECT_VERSION: "57"
     SWIFT_VERSION: "5.9"
     SWIFT_STRICT_CONCURRENCY: targeted
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -23,6 +23,8 @@ targets:
     sources:
       - path: IntraServiceMobile/Sources
       - path: IntraServiceMobile/Resources/Assets.xcassets
+      - path: IntraServiceMobile/Resources/ru.lproj/Localizable.strings
+        buildPhase: resources
       - path: IntraServiceMobile/Resources/printer_models_catalog.json
         buildPhase: resources
       - path: IntraServiceMobile/Resources/manager_map

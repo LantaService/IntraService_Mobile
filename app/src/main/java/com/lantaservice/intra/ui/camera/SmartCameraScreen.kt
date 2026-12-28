@@ -270,7 +270,7 @@ fun SmartCameraScreen(
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = Color.Black.copy(alpha = 0.55f),
                                     modifier = Modifier.weight(1f, fill = false)
                                 ) {
@@ -346,7 +346,7 @@ fun SmartCameraScreen(
                             // Primary live hint pill
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = Color.Black.copy(alpha = 0.68f),
                                 border = BorderStroke(1.dp, frameColor.copy(alpha = 0.7f))
                             ) {
@@ -561,7 +561,7 @@ fun SmartCameraScreen(
                                     }
 
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(6.dp),
                                         color = Color.Black.copy(alpha = 0.50f),
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
@@ -662,7 +662,7 @@ fun SmartCameraScreen(
                         ) {
                             val needsRetake = activePhoto.isBlurryWarning || !activePhoto.qualityWarning.isNullOrBlank()
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f, fill = false),
                                 color = if (needsRetake) {
                                     IntraColors.ErrorRed.copy(alpha = 0.92f)
@@ -728,7 +728,7 @@ fun SmartCameraScreen(
                         ) {
                             if (reviewNeedsRetake) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = IntraColors.ErrorRed.copy(alpha = 0.22f),
                                     border = BorderStroke(1.dp, IntraColors.ErrorRed.copy(alpha = 0.75f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -789,7 +789,7 @@ fun SmartCameraScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(50.dp),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = IntraColors.WarningAmber,
                                             contentColor = Color.White
@@ -809,7 +809,7 @@ fun SmartCameraScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(50.dp),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
                                     ) {
                                         Text("Всё равно прикрепить", color = Color.White.copy(alpha = 0.88f), maxLines = 1)
@@ -820,7 +820,7 @@ fun SmartCameraScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(50.dp),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
                                     ) {
                                         Icon(
@@ -838,7 +838,7 @@ fun SmartCameraScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(50.dp),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = IntraColors.EmeraldSuccess,
                                             contentColor = Color.White
@@ -880,7 +880,7 @@ private fun ConditionPill(
         PillState.BAD -> IntraColors.ErrorRed.copy(alpha = 0.85f)
     }
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(6.dp),
         color = bg
     ) {
         Row(
@@ -912,19 +912,20 @@ private fun ReviewModeChip(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) IntraColors.BrandPrimary else Color.White.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) IntraColors.BrandPrimary.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f),
         border = BorderStroke(
-            1.dp,
-            if (selected) IntraColors.BrandCyan else Color.White.copy(alpha = 0.25f)
+            if (selected) 1.5.dp else 1.dp,
+            if (selected) IntraColors.BrandPrimary else Color.White.copy(alpha = 0.25f)
         )
     ) {
         Text(
             text = label,
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
         )

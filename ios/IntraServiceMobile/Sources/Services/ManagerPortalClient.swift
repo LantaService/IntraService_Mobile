@@ -14,19 +14,6 @@ enum ManagerPortalHelper {
         }
         return "https://\(clean)"
     }
-
-    static func shortSurnameLabel(fio: String?, login: String?) -> String {
-        let clean = (fio ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty {
-            let fallback = (login ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return String((fallback.isEmpty ? "Инженер" : fallback).prefix(14))
-        }
-        let parts = clean.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        if parts.count >= 2, let firstChar = parts[1].first {
-            return "\(parts[0]) \(String(firstChar).uppercased())."
-        }
-        return String(parts[0].prefix(16))
-    }
 }
 
 struct ManagerEngineerTicket: Codable, Identifiable, Equatable {
@@ -813,6 +800,49 @@ final class ManagerPortalClient: @unchecked Sendable {
         }
         req.httpBody = body
         _ = try? await perform(req)
+    }
+
+    func checkLatestRelease(currentVersion: String = IntraConfig.appVersion) async throws -> AppUpdateInfo {
+        guard let url = URL(string: "https://api.github.com/repos/LantaService/IntraService_Mobile/releases/latest") else {
+            throw ManagerPortalError.server("Некорректный адрес обновлений")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.httpMethod = "GET"
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("IntraServiceMobile/\(IntraDomainLogic.stripVersionPrefix(currentVersion))", forHTTPHeaderField: "User-Agent")
+
+        let (data, resp) = try await perform(req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else {
+            throw ManagerPortalError.server("Не удалось проверить обновления (HTTP \(code))")
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ManagerPortalError.server("Некорректный ответ сервера обновлений")
+        }
+        let rawTag = (root["tag_name"] as? String) ?? (root["name"] as? String) ?? ""
+        let latestVersion = IntraDomainLogic.stripVersionPrefix(rawTag)
+        let cleanCurrent = IntraDomainLogic.stripVersionPrefix(currentVersion)
+        let rawBody = (root["body"] as? String) ?? ""
+        let defaultUrl = "https://github.com/LantaService/IntraService_Mobile/releases/latest"
+        let htmlUrl = ((root["html_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? defaultUrl
+        var downloadUrl = htmlUrl
+        if let assets = root["assets"] as? [[String: Any]] {
+            if let ipaAsset = assets.first(where: { (($0["name"] as? String) ?? "").lowercased().hasSuffix(".ipa") }),
+               let ipaUrl = (ipaAsset["browser_download_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !ipaUrl.isEmpty {
+                downloadUrl = ipaUrl
+            }
+        }
+        let hasUpdate = !latestVersion.isEmpty && IntraDomainLogic.isVersion(latestVersion, newerThan: cleanCurrent)
+        let changelog = IntraDomainLogic.sanitizeAndLocalizeChangelog(raw: rawBody, versionName: latestVersion)
+        return AppUpdateInfo(
+            latestVersion: latestVersion.isEmpty ? cleanCurrent : latestVersion,
+            currentVersion: cleanCurrent,
+            hasUpdate: hasUpdate,
+            changelog: changelog,
+            htmlUrl: htmlUrl,
+            downloadUrl: downloadUrl
+        )
     }
 
     private func validatePortalResponse(data: Data, resp: URLResponse) throws {

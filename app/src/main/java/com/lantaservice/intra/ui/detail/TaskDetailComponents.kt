@@ -181,7 +181,7 @@ fun PhotoTypePickerDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(8.dp),
             color = IntraColors.SurfaceWhite,
             shadowElevation = 16.dp
         ) {
@@ -231,9 +231,9 @@ fun PhotoTypePickerDialog(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { onSelect(docType) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = if (isSelected) accent.copy(alpha = 0.08f) else IntraColors.BackgroundIce,
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
@@ -245,7 +245,7 @@ fun PhotoTypePickerDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = accent.copy(alpha = 0.14f),
                                     modifier = Modifier.size(44.dp)
                                 ) {
@@ -274,7 +274,7 @@ fun PhotoTypePickerDialog(
                                             color = IntraColors.TextPrimary
                                         )
                                         Surface(
-                                            shape = RoundedCornerShape(50),
+                                            shape = RoundedCornerShape(6.dp),
                                             color = if (docType.isRequired) {
                                                 IntraColors.WarningTint
                                             } else {
@@ -335,7 +335,7 @@ fun CounterInputDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(8.dp),
             color = IntraColors.SurfaceWhite,
             shadowElevation = 14.dp
         ) {
@@ -374,7 +374,7 @@ fun CounterInputDialog(
                     singleLine = true,
                     label = { Text(inputLabel) },
                     placeholder = { Text(placeholderText) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(6.dp),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Done
@@ -401,7 +401,7 @@ fun CounterInputDialog(
                     OutlinedButton(
                         onClick = onOpenCropDialog,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.45f))
                     ) {
                         Icon(
@@ -429,7 +429,7 @@ fun CounterInputDialog(
                     Button(
                         onClick = { onConfirm(digitsOnly) },
                         enabled = isValid,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White
@@ -446,6 +446,8 @@ fun CounterInputDialog(
 @Composable
 fun TicketInfoCard(
     detail: TicketDetail,
+    currentPrinterModel: String = "",
+    currentSerialNumber: String = "",
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onCallPhone: (String) -> Unit,
@@ -453,7 +455,7 @@ fun TicketInfoCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         shadowElevation = 2.dp
@@ -465,7 +467,7 @@ fun TicketInfoCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onToggleExpand),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -506,18 +508,6 @@ fun TicketInfoCard(
                 val resolvedAddress = cf.fullAddress.ifBlank { detail.addressText }
                 val resolvedContactPhone = cf.contactPhone
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StatusPill(
-                            text = detail.statusName,
-                            isRepaired = detail.isCurrentlyRepaired,
-                            isOverdue = detail.isOverdue && !detail.isCurrentlyRepaired
-                        )
-                    }
-
                     HorizontalDivider(color = IntraColors.SubtleBorder)
 
                     DetailMetaRow(
@@ -563,13 +553,13 @@ fun TicketInfoCard(
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(6.dp))
                                         .clickable { onOpenAddressOnMap(resolvedAddress) },
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     Surface(
                                         modifier = Modifier.height(34.dp),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         color = Color.Transparent,
                                         border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.45f))
                                     ) {
@@ -598,14 +588,18 @@ fun TicketInfoCard(
                     } else {
                         DetailMetaRow(label = "Адрес", value = "Не указан")
                     }
-                    DetailMetaRow(
-                        label = "Модель аппарата",
-                        value = cf.deviceModel.ifBlank { "Не указана" }
-                    )
-                    DetailMetaRow(
-                        label = "Серийный номер аппарата",
-                        value = cf.deviceSerial.ifBlank { "Не указан" }
-                    )
+                    if (cf.deviceModel.isNotBlank() && !cf.deviceModel.equals(currentPrinterModel, ignoreCase = true)) {
+                        DetailMetaRow(
+                            label = "Модель аппарата",
+                            value = cf.deviceModel
+                        )
+                    }
+                    if (cf.deviceSerial.isNotBlank() && !cf.deviceSerial.equals(currentSerialNumber, ignoreCase = true)) {
+                        DetailMetaRow(
+                            label = "Серийный номер аппарата",
+                            value = cf.deviceSerial
+                        )
+                    }
                     DetailMetaRow(
                         label = "Что сделать",
                         value = cf.whatToDo.ifBlank { "Не указано" }
@@ -618,7 +612,7 @@ fun TicketInfoCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { onCallPhone(resolvedContactPhone) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -687,7 +681,7 @@ fun GeoCaptureStatusPill(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(6.dp),
         color = bgColor,
         border = BorderStroke(1.dp, tintColor.copy(alpha = 0.35f))
     ) {
@@ -781,108 +775,6 @@ fun DetailMetaRow(
 }
 
 @Composable
-fun StatusTransitionNoticeCard(
-    detail: TicketDetail,
-    isSaving: Boolean,
-    isTransitioningStatus: Boolean,
-    onTransitionStatus: (com.lantaservice.intra.data.model.TaskStatusSimpleViewDto) -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = IntraColors.SurfaceWhite,
-        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        shadowElevation = 2.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (detail.isCurrentlyRepaired) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = IntraColors.EmeraldTint
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = IntraColors.EmeraldDeep
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Статус «${detail.statusName}» уже установлен",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = IntraColors.EmeraldDeep
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = IntraColors.WarningTint
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!detail.repairedUnavailableReason.isNullOrBlank()) {
-                            Text(
-                                text = detail.repairedUnavailableReason,
-                                color = IntraColors.WarningAmber,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        if (detail.availableTransitions.isNotEmpty()) {
-                            Text(
-                                text = "Переведите заявку в «В работе» или «Направлен СИ», чтобы открыть статус «Починил»:",
-                                color = IntraColors.TextSecondary,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                detail.availableTransitions.forEach { st ->
-                                    val isPreferred = com.lantaservice.intra.data.repository.IntraRepository
-                                        .isDirectRepairedEligibleStatus(st.name)
-                                    OutlinedButton(
-                                        onClick = { onTransitionStatus(st) },
-                                        enabled = !isTransitioningStatus && !isSaving,
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = if (isPreferred) IntraColors.BrandPrimary.copy(alpha = 0.10f) else Color.Transparent
-                                        ),
-                                        border = BorderStroke(
-                                            if (isPreferred) 1.5.dp else 1.dp,
-                                            IntraColors.BrandPrimary
-                                        )
-                                    ) {
-                                        Text(
-                                            text = if (isTransitioningStatus) "Перевод..." else "Перевести в «${st.name}»",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (isPreferred) FontWeight.Bold else FontWeight.Medium,
-                                            color = IntraColors.BrandPrimary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun TicketCommentCard(
     commentText: String,
     isRequired: Boolean,
@@ -891,7 +783,7 @@ fun TicketCommentCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         shadowElevation = 2.dp
@@ -922,7 +814,7 @@ fun TicketCommentCard(
                 minLines = 2,
                 maxLines = 4,
                 placeholder = { Text("Введите комментарий при необходимости...") },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(6.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = IntraColors.BrandPrimary,
                     unfocusedBorderColor = IntraColors.SubtleBorder
@@ -951,9 +843,9 @@ fun AvrCounterBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = !isSaving && !isRecognizing, onClick = onEditCounter),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         color = when {
             isRecognizing -> IntraColors.SurfaceWhite
             hasCounter -> IntraColors.EmeraldTint
@@ -1051,7 +943,7 @@ fun AvrCounterBanner(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.SurfaceWhite
                         ) {
                             Row(
@@ -1079,9 +971,9 @@ fun AvrCounterBanner(
                             Surface(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = !isSaving, onClick = onSelectRegion),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = IntraColors.BrandPrimary.copy(alpha = 0.12f)
                             ) {
                                 Row(
@@ -1124,9 +1016,9 @@ fun AvrColorCounterBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = !isSaving, onClick = onEditColorCounter),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         color = if (hasCounter) IntraColors.EmeraldTint else IntraColors.SurfaceWhite,
         border = BorderStroke(
             1.dp,
@@ -1186,7 +1078,7 @@ fun AvrColorCounterBanner(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = IntraColors.SurfaceWhite,
                     border = if (hasCounter) null else BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.25f))
                 ) {
@@ -1214,9 +1106,9 @@ fun AvrColorCounterBanner(
                 Surface(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !isSaving, onClick = onRemoveColorCounter),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = IntraColors.ErrorTint
                 ) {
                     Row(
@@ -1259,9 +1151,9 @@ fun AvrSerialBanner(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = !isSaving, onClick = onEditSerial),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(6.dp),
         color = when {
             isMismatch -> IntraColors.ErrorTint
             hasSerial -> IntraColors.EmeraldTint
@@ -1296,7 +1188,7 @@ fun AvrSerialBanner(
                     }
                 )
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = IntraColors.SurfaceWhite
                 ) {
                     Row(
@@ -1385,7 +1277,7 @@ fun DeferredOutboxCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.WarningTint,
         border = BorderStroke(1.dp, IntraColors.WarningAmber.copy(alpha = 0.55f))
     ) {
@@ -1435,7 +1327,7 @@ fun DeferredOutboxCard(
                     enabled = !isSaving,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = IntraColors.WarningAmber,
                         contentColor = Color.White
@@ -1469,15 +1361,15 @@ fun PostponeDeadlineCard(
     onToggle: (Boolean) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (checked) Color(0xFFFEF3C7) else Color(0xFFFFFBEB),
+        shape = RoundedCornerShape(8.dp),
+        color = if (checked) IntraColors.WarningTint else IntraColors.SurfaceMuted,
         border = BorderStroke(
             width = if (checked) 1.5.dp else 1.dp,
-            color = if (checked) Color(0xFFD97706) else Color(0xFFF59E0B)
+            color = if (checked) IntraColors.WarningAmber else IntraColors.SubtleBorder
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled) { onToggle(!checked) }
     ) {
         Row(
@@ -1492,8 +1384,8 @@ fun PostponeDeadlineCard(
                 enabled = enabled,
                 onCheckedChange = onToggle,
                 colors = CheckboxDefaults.colors(
-                    checkedColor = Color(0xFFD97706),
-                    uncheckedColor = Color(0xFFB45309)
+                    checkedColor = IntraColors.WarningAmber,
+                    uncheckedColor = IntraColors.TextSecondary
                 )
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -1501,12 +1393,12 @@ fun PostponeDeadlineCard(
                     text = "Перенос срока",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF78350F)
+                    color = IntraColors.TextPrimary
                 )
                 Text(
                     text = "Статус СПВ (требуется АВР)",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFB45309)
+                    color = IntraColors.TextSecondary
                 )
             }
         }
@@ -1518,65 +1410,6 @@ fun BottomStickyBar(
     state: TaskDetailUiState,
     onSaveClick: () -> Unit
 ) {
-    val readiness = state.saveReadiness
-    var activeTooltip by remember { mutableStateOf<StatusCheckIconKind?>(null) }
-
-    LaunchedEffect(readiness.hasIncompletePartRows) {
-        if (!readiness.hasIncompletePartRows && activeTooltip == StatusCheckIconKind.PARTS) {
-            activeTooltip = null
-        }
-    }
-
-    val avrTone = if (readiness.hasAvr) StatusIconTone.GREEN else StatusIconTone.GRAY
-    val testTone = when {
-        readiness.hasTestList -> StatusIconTone.GREEN
-        readiness.skipTestListAndCounter -> StatusIconTone.BLUE
-        else -> StatusIconTone.GRAY
-    }
-    val counterTone = when {
-        readiness.hasValidCounter -> StatusIconTone.GREEN
-        readiness.skipTestListAndCounter -> StatusIconTone.BLUE
-        else -> StatusIconTone.GRAY
-    }
-    val partsTone = when {
-        readiness.hasIncompletePartRows -> StatusIconTone.ERROR
-        state.completePartRowsCount > 0 -> StatusIconTone.GREEN
-        else -> StatusIconTone.GRAY
-    }
-
-    val tooltipContent: Pair<String, String>? = when (activeTooltip) {
-        StatusCheckIconKind.AVR -> "АВР" to if (readiness.hasAvr) {
-            "Документ приложен"
-        } else {
-            "Не приложен (обязательно)"
-        }
-        StatusCheckIconKind.TEST_LIST -> "Тест-лист" to when {
-            readiness.hasTestList -> "Документ приложен"
-            readiness.skipTestListAndCounter ->
-                if (state.postponeDeadline) "Не требуется для СПВ (Перенос срока)" else "Не требуется (отмечено «Нет доступа»)"
-            else -> "Не приложен (обязательно)"
-        }
-        StatusCheckIconKind.COUNTER -> "Счётчик" to when {
-            readiness.hasValidCounter && TaskSaveValidator.isValidCounter(state.colorCounterValue) ->
-                "Указан: ${AvrCounterParser.formatCounterDisplay(state.counterValue)} / ${AvrCounterParser.formatCounterDisplay(state.colorCounterValue)}"
-            readiness.hasValidCounter ->
-                "Указан: ${AvrCounterParser.formatCounterDisplay(state.counterValue)}"
-            readiness.skipTestListAndCounter ->
-                if (state.postponeDeadline) "Не требуется для СПВ (Перенос срока)" else "Не требуется (отмечено «Нет доступа»)"
-            else ->
-                "Не указан (обязательно)"
-        }
-        StatusCheckIconKind.PARTS -> "Товары (необязательно)" to when {
-            readiness.hasIncompletePartRows ->
-                "Заполните все 3 поля: Парт-номер, УТ и Количество (> 0)"
-            state.completePartRowsCount > 0 ->
-                "Добавлено позиций: ${state.completePartRowsCount}"
-            else ->
-                "Не добавлены (поле необязательно)"
-        }
-        null -> null
-    }
-
     val isSpvMode = state.postponeDeadline
     val ctaLabel = if (state.queuedOutbox != null) "Обновить очередь" else if (isSpvMode) "СПВ" else "Починил"
 
@@ -1594,7 +1427,7 @@ fun BottomStickyBar(
         ) {
             AnimatedVisibility(visible = state.actionMessage != null) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = IntraColors.ErrorTint,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1611,126 +1444,16 @@ fun BottomStickyBar(
                 }
             }
 
-            AnimatedVisibility(
-                visible = !state.isSaving && tooltipContent != null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                tooltipContent?.let { (title, desc) ->
-                    val tipTone = when (activeTooltip) {
-                        StatusCheckIconKind.AVR -> avrTone
-                        StatusCheckIconKind.TEST_LIST -> testTone
-                        StatusCheckIconKind.COUNTER -> counterTone
-                        StatusCheckIconKind.PARTS -> partsTone
-                        null -> StatusIconTone.GRAY
-                    }
-                    val dotColor = when (tipTone) {
-                        StatusIconTone.GREEN -> IntraColors.EmeraldSuccess
-                        StatusIconTone.BLUE -> IntraColors.BrandPrimary
-                        StatusIconTone.ERROR -> IntraColors.ErrorRed
-                        StatusIconTone.GRAY -> IntraColors.TextTertiary
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { activeTooltip = null },
-                        shape = RoundedCornerShape(12.dp),
-                        color = IntraColors.BackgroundIce,
-                        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.4f)),
-                        shadowElevation = 2.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .background(dotColor, RoundedCornerShape(50))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = IntraColors.TextPrimary
-                                )
-                                Text(
-                                    text = desc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = IntraColors.TextSecondary
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Закрыть подсказку",
-                                tint = IntraColors.TextTertiary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!state.isSaving) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StatusCheckIconBadge(
-                        icon = Icons.Rounded.Description,
-                        contentDescription = "АВР",
-                        tone = avrTone,
-                        selected = activeTooltip == StatusCheckIconKind.AVR,
-                        onClick = {
-                            activeTooltip = if (activeTooltip == StatusCheckIconKind.AVR) null else StatusCheckIconKind.AVR
-                        }
-                    )
-                    StatusCheckIconBadge(
-                        icon = Icons.AutoMirrored.Rounded.FactCheck,
-                        contentDescription = "Тест-лист",
-                        tone = testTone,
-                        selected = activeTooltip == StatusCheckIconKind.TEST_LIST,
-                        onClick = {
-                            activeTooltip = if (activeTooltip == StatusCheckIconKind.TEST_LIST) null else StatusCheckIconKind.TEST_LIST
-                        }
-                    )
-                    StatusCheckIconBadge(
-                        icon = Icons.Rounded.Speed,
-                        contentDescription = "Счётчик",
-                        tone = counterTone,
-                        selected = activeTooltip == StatusCheckIconKind.COUNTER,
-                        onClick = {
-                            activeTooltip = if (activeTooltip == StatusCheckIconKind.COUNTER) null else StatusCheckIconKind.COUNTER
-                        }
-                    )
-                    if (readiness.hasIncompletePartRows) {
-                        StatusCheckIconBadge(
-                            icon = Icons.Rounded.Inventory2,
-                            contentDescription = "Товары",
-                            tone = partsTone,
-                            selected = activeTooltip == StatusCheckIconKind.PARTS,
-                            onClick = {
-                                activeTooltip = if (activeTooltip == StatusCheckIconKind.PARTS) null else StatusCheckIconKind.PARTS
-                            }
-                        )
-                    }
-                }
-            }
-
             Button(
                 onClick = onSaveClick,
                 enabled = state.canSave,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp),
+                    .height(48.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(6.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSpvMode) Color(0xFFD97706) else IntraColors.EmeraldSuccess,
+                    containerColor = if (isSpvMode) IntraColors.WarningAmber else IntraColors.EmeraldSuccess,
                     contentColor = Color.White,
                     disabledContainerColor = IntraColors.SubtleBorder,
                     disabledContentColor = IntraColors.TextTertiary
@@ -1802,13 +1525,13 @@ fun StatusCheckIconBadge(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier.size(34.dp),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(6.dp),
             color = bgColor,
             border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
             shadowElevation = if (selected) 2.dp else 0.5.dp
@@ -1826,7 +1549,7 @@ fun StatusCheckIconBadge(
                             .align(Alignment.TopEnd)
                             .padding(3.dp)
                             .size(5.dp)
-                            .background(iconColor, RoundedCornerShape(50))
+                            .background(iconColor, androidx.compose.foundation.shape.CircleShape)
                     )
                 }
             }
@@ -1861,7 +1584,7 @@ fun SerialNumberInputDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(8.dp),
             color = IntraColors.SurfaceWhite,
             shadowElevation = 14.dp
         ) {
@@ -1895,7 +1618,7 @@ fun SerialNumberInputDialog(
                     OutlinedButton(
                         onClick = { inputText = EquipmentScanParser.normalizePrinterSerial(expectedSerial) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.45f))
                     ) {
                         Text(
@@ -1915,7 +1638,7 @@ fun SerialNumberInputDialog(
                     singleLine = true,
                     label = { Text("Серийный номер (S/N)") },
                     placeholder = { Text("Например: CNG9D4V0G3") },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(6.dp),
                     keyboardOptions = KeyboardOptions(
                         imeAction = ImeAction.Done
                     ),
@@ -1949,7 +1672,7 @@ fun SerialNumberInputDialog(
                 OutlinedButton(
                     onClick = onOpenScanner,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.45f))
                 ) {
                     Icon(
@@ -1982,7 +1705,7 @@ fun SerialNumberInputDialog(
                     Button(
                         onClick = { onConfirm(normalized) },
                         enabled = normalized.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White
@@ -2010,7 +1733,7 @@ fun PartsItemsCard(
     val filledCount = rows.count { !it.isBlankRow }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         shadowElevation = 2.dp
@@ -2024,7 +1747,7 @@ fun PartsItemsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onToggleExpand)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2078,7 +1801,7 @@ fun PartsItemsCard(
                         val qtyErr = isRowIncomplete && !row.isQuantityPositive
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.SurfaceMuted,
                             border = BorderStroke(
                                 1.dp,
@@ -2130,7 +1853,7 @@ fun PartsItemsCard(
                                     isError = partErr,
                                     enabled = enabled,
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = IntraColors.BrandPrimary,
                                         unfocusedBorderColor = IntraColors.SubtleBorder,
@@ -2153,7 +1876,7 @@ fun PartsItemsCard(
                                         isError = utErr,
                                         enabled = enabled,
                                         modifier = Modifier.weight(1.25f),
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = IntraColors.BrandPrimary,
                                             unfocusedBorderColor = IntraColors.SubtleBorder,
@@ -2172,7 +1895,7 @@ fun PartsItemsCard(
                                         enabled = enabled,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = IntraColors.BrandPrimary,
                                             unfocusedBorderColor = IntraColors.SubtleBorder,
@@ -2197,7 +1920,7 @@ fun PartsItemsCard(
                     OutlinedButton(
                         onClick = onAddRow,
                         enabled = enabled,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -2250,7 +1973,7 @@ fun WarehouseSelectorCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         shadowElevation = 2.dp
@@ -2264,7 +1987,7 @@ fun WarehouseSelectorCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onToggleExpand)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2321,11 +2044,11 @@ fun WarehouseSelectorCard(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable(enabled = enabled && selectionState.visibleOptions.isNotEmpty()) {
                                 showPickerDialog = true
                             },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = IntraColors.SurfaceMuted,
                         border = BorderStroke(
                             1.dp,
@@ -2372,7 +2095,7 @@ fun WarehouseSelectorCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(if (otherWarehouse) IntraColors.BrandPrimary.copy(alpha = 0.08f) else IntraColors.SurfaceMuted)
                             .clickable(enabled = enabled) { onToggleOtherWarehouse(!otherWarehouse) }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2424,7 +2147,7 @@ fun WarehousePickerDialog(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .heightIn(max = 560.dp),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(8.dp),
             color = IntraColors.SurfaceWhite,
             border = BorderStroke(1.dp, IntraColors.SubtleBorder),
             shadowElevation = 8.dp
@@ -2458,7 +2181,7 @@ fun WarehousePickerDialog(
                     placeholder = { Text("Поиск склада...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = IntraColors.BrandPrimary,
@@ -2479,9 +2202,9 @@ fun WarehousePickerDialog(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { onSelect(opt) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = if (isSel) IntraColors.EmeraldTint else IntraColors.SurfaceMuted,
                             border = BorderStroke(
                                 1.dp,

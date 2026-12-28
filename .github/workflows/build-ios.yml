@@ -26,11 +26,11 @@ on:
       runner:
         description: 'GitHub-hosted macOS runner label'
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-15'
         type: choice
         options:
-          - macos-15-intel
           - macos-15
+          - macos-15-intel
           - macos-26
 
 permissions:
@@ -44,7 +44,7 @@ jobs:
   build-ipa:
     permissions:
       contents: write
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -220,8 +220,6 @@ jobs:
           TARGET_TAG=""
           if gh release view "${APP_VERSION}" >/dev/null 2>&1; then
             TARGET_TAG="${APP_VERSION}"
-          elif gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
-            TARGET_TAG="v${APP_VERSION}"
           fi
 
           if [ -n "$TARGET_TAG" ]; then
@@ -231,6 +229,6 @@ jobs:
             gh release create "${APP_VERSION}" "./${IPA_NAME}" \
               --draft \
               --title "IntraService Mobile ${APP_VERSION}" \
-              --notes "Automated iOS build ${APP_VERSION} (${IPA_BYTES} bytes)"
+              --notes "Автоматическая сборка iOS ${APP_VERSION} (${IPA_BYTES} байт)"
             echo "Created draft release ${APP_VERSION} with ${IPA_NAME} (${IPA_BYTES} bytes)."
           fi

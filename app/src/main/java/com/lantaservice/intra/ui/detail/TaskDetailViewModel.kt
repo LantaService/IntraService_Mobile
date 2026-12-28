@@ -713,7 +713,7 @@ class TaskDetailViewModel(
                     ocrSnapshotsByKey[snap.key] = snap
                     collectedSnaps += snap
                     reconcileDocumentOcrFields()
-                    _uiState.update { st -> st.copy(serverOcrPhoto = firstCropCandidate ?: st.serverOcrPhoto) }
+                    _uiState.update { st -> st.copy(serverOcrPhoto = firstCropCandidate) }
                 }
                 if (firstCropCandidate != null) {
                     serverCropPhotoCache[sig] = firstCropCandidate

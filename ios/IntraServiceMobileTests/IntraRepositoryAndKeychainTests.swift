@@ -110,7 +110,7 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
         )
     }
 
-    private func httpResponse(url: URL, status: Int, headers: [String: String]? = nil) -> HTTPURLResponse {
+    private static func httpResponse(url: URL, status: Int, headers: [String: String]? = nil) -> HTTPURLResponse {
         HTTPURLResponse(
             url: url,
             statusCode: status,
@@ -174,7 +174,7 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
         // 1. Recoverable 503 -> increments attemptCount, sets nextRetryAtMs in future, keeps entry
         StubURLProtocol.setHandler { req in
             let url = req.url ?? URL(string: IntraConfig.fixedBaseURL)!
-            return (self.httpResponse(url: url, status: 503), Data("{\"error\":\"unavailable\"}".utf8))
+            return (Self.httpResponse(url: url, status: 503), Data("{\"error\":\"unavailable\"}".utf8))
         }
         let syncedOn503 = await repo.syncPendingOutboxNow()
         XCTAssertEqual(syncedOn503, 0)
@@ -191,7 +191,7 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
         StubURLProtocol.setHandler { req in
             let url = req.url ?? URL(string: IntraConfig.fixedBaseURL)!
             let payload = Data("{\"Task\":{\"Id\":9001,\"StatusId\":21,\"StatusName\":\"Починил\"}}".utf8)
-            return (self.httpResponse(url: url, status: 200), payload)
+            return (Self.httpResponse(url: url, status: 200), payload)
         }
         let syncedOn200 = await repo.syncPendingOutboxNow()
         XCTAssertEqual(syncedOn200, 1)
@@ -236,12 +236,15 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
         {"Task":{"Id":777,"Name":"Принтер #777","StatusId":10,"StatusName":"В работе"},"Statuses":[{"Id":10,"Name":"В работе"}]}
         """
         StubURLProtocol.setHandler { req in
-            DispatchQueue.main.sync {
+            let sem = DispatchSemaphore(value: 0)
+            Task { @MainActor in
                 repo.currentSession = sessionB
                 repo.api.currentCredentials = sessionB
+                sem.signal()
             }
+            _ = sem.wait(timeout: .now() + 5)
             let url = req.url ?? URL(string: IntraConfig.fixedBaseURL)!
-            return (self.httpResponse(url: url, status: 200), Data(jsonStr.utf8))
+            return (Self.httpResponse(url: url, status: 200), Data(jsonStr.utf8))
         }
 
         do {
@@ -265,12 +268,12 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
             let url = req.url ?? URL(string: IntraConfig.fixedBaseURL)!
             let path = url.path.lowercased()
             if path.contains("/api/app-auth") {
-                return (self.httpResponse(url: url, status: 200), Data("{\"ok\":true,\"role\":\"engineer\",\"user\":{\"username\":\"eng.gpsoff\"}}".utf8))
+                return (Self.httpResponse(url: url, status: 200), Data("{\"ok\":true,\"role\":\"engineer\",\"user\":{\"username\":\"eng.gpsoff\"}}".utf8))
             }
             let userJson = """
             {"Id":\(uid),"Login":"eng.gpsoff","Name":"Инженер Без GPS","Email":"eng@lantaservice.com","IsArchive":false}
             """
-            return (self.httpResponse(url: url, status: 200), Data(userJson.utf8))
+            return (Self.httpResponse(url: url, status: 200), Data(userJson.utf8))
         }
 
         let session = try await repo.login(
@@ -293,13 +296,13 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
 
             if req.httpMethod == "GET" && url.path == "/api/privacy/export" {
                 let body = Data("{\"ok\":true,\"login\":\"eng.test\",\"geoCount\":2}".utf8)
-                return (self.httpResponse(url: url, status: 200), body)
+                return (Self.httpResponse(url: url, status: 200), body)
             }
             if req.httpMethod == "DELETE" && url.path == "/api/privacy/data" {
                 let body = Data("{\"ok\":true,\"geoDeleted\":4,\"logsDeleted\":7,\"ticketsDeleted\":2,\"profileScrubbed\":false}".utf8)
-                return (self.httpResponse(url: url, status: 200), body)
+                return (Self.httpResponse(url: url, status: 200), body)
             }
-            return (self.httpResponse(url: url, status: 404), Data("{}".utf8))
+            return (Self.httpResponse(url: url, status: 404), Data("{}".utf8))
         }
 
         let exported = try await client.exportPrivacyData(

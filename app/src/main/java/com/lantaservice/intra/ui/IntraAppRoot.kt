@@ -72,6 +72,7 @@ import com.lantaservice.intra.ui.tasks.TaskListScreen
 import com.lantaservice.intra.ui.manager.ManagerPortalScreen
 import com.lantaservice.intra.ui.tasks.TaskListViewModel
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationAccessStatus
 import com.lantaservice.intra.util.LocationPermissionHelper
 import kotlinx.coroutines.delay
@@ -90,8 +91,10 @@ fun IntraAppRoot(
     repository: IntraRepository,
     appUpdateManager: AppUpdateManager,
     sessionStorage: SecureSessionStorage,
-    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    themeMode: String = StormThemeRegistry.DEFAULT_THEME_ID,
     onThemeModeChange: (String) -> Unit = {},
+    accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
+    onAccentHexChange: (String) -> Unit = {},
     locationPermissionGranted: Boolean,
     locationServiceEnabled: Boolean,
     notificationsEnabled: Boolean = true,
@@ -209,7 +212,7 @@ fun IntraAppRoot(
                                 contentDescription = "IntraService Mobile",
                                 modifier = Modifier
                                     .size(72.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
@@ -238,6 +241,8 @@ fun IntraAppRoot(
                         sessionStorage = sessionStorage,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        accentHex = accentHex,
+                        onAccentHexChange = onAccentHexChange,
                         locationStatus = locationStatus,
                         forcedLogoutNotice = forcedLogoutNotice,
                         onDismissForcedLogoutNotice = repository::clearForcedLogoutNotice,
@@ -260,6 +265,18 @@ fun IntraAppRoot(
                     ManagerPortalScreen(
                         session = session,
                         repository = repository,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        accentHex = accentHex,
+                        onAccentHexChange = onAccentHexChange,
+                        hasAvailableUpdate = updateState !is UpdateUiState.Idle,
+                        onOpenUpdateDialog = appUpdateManager::reopenDialog,
+                        onCheckUpdate = {
+                            appUpdateManager.triggerCheckForUpdateAsync(
+                                force = true,
+                                reopenIfAvailable = true
+                            )
+                        },
                         onSwitchToEngineerMode = { onComplete ->
                             if (locationStatus != LocationAccessStatus.READY && locationStatus != LocationAccessStatus.SERVICE_DISABLED) {
                                 onRequestLocationAgain()
@@ -328,6 +345,8 @@ fun IntraAppRoot(
                                 notificationsEnabled = notificationsEnabled,
                                 themeMode = themeMode,
                                 onThemeModeChange = onThemeModeChange,
+                                accentHex = accentHex,
+                                onAccentHexChange = onAccentHexChange,
                                 onEnableNotifications = onEnableNotifications,
                                 onOpenUpdateDialog = appUpdateManager::reopenDialog,
                                 onCheckUpdate = {
@@ -392,7 +411,7 @@ fun IntraAppRoot(
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.WarningTint,
                 border = BorderStroke(1.dp, IntraColors.WarningAmber),
                 shadowElevation = 6.dp

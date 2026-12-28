@@ -27,7 +27,7 @@ import {
   isPartRowQuantityPositive,
   parsePartRowsFromFields
 } from './formatters.js';
-import { normalizePrinterModel } from './printerCatalog.js';
+import { loadPrinterCatalog, normalizePrinterModel } from './printerCatalog.js';
 import {
   acceptPrivacyNotice,
   applyThemeToDocument,
@@ -49,6 +49,7 @@ import {
 } from './geo.js';
 import { IntraRepository } from './api.js';
 import {
+  OCR_OFFLINE_FALLBACK_MESSAGE,
   getZxingBrowser,
   processCapturedDocument,
   runAvrOcrAnalysis,
@@ -159,6 +160,7 @@ const state = {
   saveActionMessage: null,
   activeStatusTooltip: null,
   swUpdateWaiting: false,
+  swUpdateDismissed: false,
 
   modal: null
 };
@@ -180,10 +182,6 @@ function isTextFieldFocused() {
   return Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
 }
 
-function isUserBusyForSwUpdate() {
-  return state.screen === 'DETAIL' || state.isSaving || state.pendingPhotos.length > 0;
-}
-
 function renderSwUpdateBanner() {
   let banner = document.getElementById('sw-update-banner');
   if (!state.swUpdateWaiting) {
@@ -193,13 +191,21 @@ function renderSwUpdateBanner() {
   if (banner) return;
   banner = document.createElement('div');
   banner.id = 'sw-update-banner';
-  banner.className = 'banner banner-sky';
-  banner.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(var(--safe-top) + 64px);z-index:90;flex-direction:row;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 8px 24px rgba(15,23,42,0.18);max-width:520px;margin:0 auto;';
+  banner.className = 'sw-update-banner banner banner-sky';
+  banner.style.zIndex = '9600';
   banner.innerHTML = `
-    <span style="font-size:13px;font-weight:600;">Доступно обновление приложения</span>
-    <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Обновить</button>
+    <span class="sw-update-text">Доступно обновление IntraService Mobile</span>
+    <div class="sw-update-actions">
+      <button type="button" class="btn btn-outline-neutral btn-sm" id="sw-update-dismiss-btn">Позже</button>
+      <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Обновить сейчас</button>
+    </div>
   `;
   document.body.appendChild(banner);
+  banner.querySelector('#sw-update-dismiss-btn')?.addEventListener('click', () => {
+    state.swUpdateWaiting = false;
+    state.swUpdateDismissed = true;
+    renderSwUpdateBanner();
+  });
   banner.querySelector('#sw-update-apply-btn')?.addEventListener('click', async () => {
     userApprovedSwReload = true;
     const worker = waitingSwWorker ||
@@ -215,12 +221,36 @@ function renderSwUpdateBanner() {
 function handleSwUpdateReady(worker) {
   if (!worker) return;
   waitingSwWorker = worker;
-  if (!isUserBusyForSwUpdate()) {
-    worker.postMessage({ type: 'SKIP_WAITING' });
-    return;
-  }
+  if (state.swUpdateDismissed) return;
   state.swUpdateWaiting = true;
   renderSwUpdateBanner();
+}
+
+async function checkForAppUpdates() {
+  if (!('serviceWorker' in navigator)) {
+    showToast('Автообновление недоступно в данном браузере', 'info');
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) {
+      showToast('Установлена актуальная версия приложения', 'info');
+      return;
+    }
+    await reg.update();
+    const pending = reg.waiting || waitingSwWorker;
+    if (pending) {
+      waitingSwWorker = pending;
+      state.swUpdateDismissed = false;
+      state.swUpdateWaiting = true;
+      closeActiveModal();
+      renderSwUpdateBanner();
+    } else {
+      showToast(`Установлена актуальная версия ${APP_VERSION}`, 'success');
+    }
+  } catch {
+    showToast('Не удалось проверить обновления в офлайн-режиме', 'info');
+  }
 }
 
 let sharedAlertAudioCtx = null;
@@ -666,6 +696,10 @@ const managerPortal = new ManagerPortalController({
     render();
   },
   onSwitchToEngineer: switchAdminToEngineerMode,
+  onOpenSettings: () => {
+    state.modal = { kind: 'SETTINGS', section: 'appearance' };
+    renderModal();
+  },
   onToast: (msg, isError = false) => showToast(msg, isError ? 'error' : 'success')
 });
 
@@ -1628,7 +1662,7 @@ async function runOcrForDocumentPhoto(photoId, { promptManualIfMissing = false }
     if (!res.offline) {
       openManualCounterModal('Не удалось автоматически распознать счётчик по тест-листу, листу конфигурации и АВР. Введите вручную или выделите область.');
     } else {
-      openManualCounterModal('Офлайн-режим: введите счётчик копий вручную.');
+      openManualCounterModal(OCR_OFFLINE_FALLBACK_MESSAGE);
     }
   }
 }
@@ -1762,6 +1796,8 @@ async function captureFrameAndOcrSerial() {
   if (res.serial?.serialNumber) {
     m.foundSerial = res.serial.serialNumber;
     m.statusText = `Считан S/N: ${m.foundSerial}`;
+  } else if (res.offline) {
+    m.statusText = OCR_OFFLINE_FALLBACK_MESSAGE;
   } else {
     m.statusText = 'S/N не распознан - приблизьте камеру или введите вручную';
   }
@@ -2131,7 +2167,8 @@ function renderModal() {
     updateSerialWithTicketCheck,
     requestNotificationPermissionSync,
     processWebNotificationsForTickets,
-    playAlertTone
+    playAlertTone,
+    checkForAppUpdates
   });
 }
 
@@ -2160,11 +2197,11 @@ function bindEvents() {
       }
     });
     document.getElementById('open-privacy-login-btn')?.addEventListener('click', () => {
-      state.modal = { kind: 'PRIVACY_POLICY' };
+      state.modal = { kind: 'SETTINGS', section: 'privacy' };
       renderModal();
     });
-    document.getElementById('open-theme-login-btn')?.addEventListener('click', () => {
-      state.modal = { kind: 'THEME_SETTINGS' };
+    document.getElementById('open-settings-login-btn')?.addEventListener('click', () => {
+      state.modal = { kind: 'SETTINGS', section: 'appearance' };
       renderModal();
     });
     document.getElementById('grant-geo-btn')?.addEventListener('click', requestGeoOnLogin);
@@ -2175,7 +2212,7 @@ function bindEvents() {
       if (versionTapTimer) clearTimeout(versionTapTimer);
       if (versionTapCount >= 5) {
         versionTapCount = 0;
-        state.modal = { kind: 'VPS_CONFIG' };
+        state.modal = { kind: 'SETTINGS', section: 'vps' };
         renderModal();
       } else {
         versionTapTimer = setTimeout(() => { versionTapCount = 0; }, 3000);
@@ -2234,12 +2271,8 @@ function bindEvents() {
       });
     });
 
-    document.getElementById('open-theme-list-btn')?.addEventListener('click', () => {
-      state.modal = { kind: 'THEME_SETTINGS' };
-      renderModal();
-    });
-    document.getElementById('open-privacy-list-btn')?.addEventListener('click', () => {
-      state.modal = { kind: 'PRIVACY_POLICY' };
+    document.getElementById('open-settings-list-btn')?.addEventListener('click', () => {
+      state.modal = { kind: 'SETTINGS', section: 'appearance' };
       renderModal();
     });
     document.getElementById('list-refresh-btn')?.addEventListener('click', () => loadTickets(true));
@@ -2259,6 +2292,10 @@ function bindEvents() {
       state.screen = 'LIST';
       state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
       render();
+    });
+    document.getElementById('open-settings-detail-btn')?.addEventListener('click', () => {
+      state.modal = { kind: 'SETTINGS', section: 'appearance' };
+      renderModal();
     });
     document.getElementById('detail-refresh-btn')?.addEventListener('click', () => reloadDetailPreservingEdits({ forceRefresh: true }));
     document.getElementById('detail-retry-btn')?.addEventListener('click', () => reloadDetailPreservingEdits({ forceRefresh: true }));
@@ -2535,6 +2572,7 @@ let lastVisibilityReloadMs = 0;
 
 async function bootstrap() {
   applyThemeToDocument(loadThemePrefs());
+  loadPrinterCatalog().catch(() => {});
   bootstrapPortalUrlFromQuery();
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && state.modal) {
@@ -2546,15 +2584,15 @@ async function bootstrap() {
     let reloadingForSw = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloadingForSw) return;
-      if (!userApprovedSwReload && isUserBusyForSwUpdate()) {
-        state.swUpdateWaiting = true;
-        renderSwUpdateBanner();
+      if (!userApprovedSwReload) {
+        if (!state.swUpdateDismissed) {
+          state.swUpdateWaiting = true;
+          renderSwUpdateBanner();
+        }
         return;
       }
-      const reloadKey = `intra_sw_reloaded_${APP_VERSION}`;
-      if (!userApprovedSwReload && sessionStorage.getItem(reloadKey)) return;
       reloadingForSw = true;
-      sessionStorage.setItem(reloadKey, '1');
+      sessionStorage.setItem(`intra_sw_reloaded_${APP_VERSION}`, '1');
       window.location.reload();
     });
     navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`, {

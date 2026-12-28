@@ -22,7 +22,7 @@ import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
 import { parseExtraSystemLogins, syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
-const SERVER_VERSION = '2.15.0';
+const SERVER_VERSION = '2.16.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const BASE_TEST_DUMMY_LOGINS = ['testsc'];
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -119,7 +119,7 @@ async function readJsonBody(req) {
   for await (const chunk of req) {
     total += chunk.length;
     if (total > MAX_BODY_BYTES) {
-      const err = new Error('Payload too large');
+      const err = new Error('Размер тела запроса превышает 256 КБ');
       err.statusCode = 413;
       throw err;
     }
@@ -130,7 +130,7 @@ async function readJsonBody(req) {
   try {
     return JSON.parse(raw);
   } catch {
-    const err = new Error('Invalid JSON');
+    const err = new Error('Некорректный формат JSON');
     err.statusCode = 400;
     throw err;
   }
@@ -204,6 +204,7 @@ export function createPortalServer(options = {}) {
   const ocrLimiter = createRateLimiter({ maxRequests: Number(options.ocrRateLimitMax) || 90, windowMs: 60_000 });
   const managerLimiter = createRateLimiter({ maxRequests: Number(options.managerRateLimitMax) || 120, windowMs: 60_000 });
   const adminLimiter = createRateLimiter({ maxRequests: Number(options.adminRateLimitMax) || 120, windowMs: 60_000 });
+  const privacyLimiter = createRateLimiter({ maxRequests: Number(options.privacyRateLimitMax) || 20, windowMs: 15 * 60_000 });
 
   const replyJson = (req, res, status, obj, extraHeaders = {}) =>
     sendJson(req, res, status, obj, extraHeaders, allowedOriginSet);
@@ -502,7 +503,7 @@ export function createPortalServer(options = {}) {
     stream.on('error', (err) => {
       if (!res.headersSent) {
         const status = err?.code === 'ENOENT' ? 404 : 500;
-        replyJson(req, res, status, { error: status === 404 ? 'Not found' : 'Internal server error' });
+        replyJson(req, res, status, { error: status === 404 ? 'Ресурс не найден' : 'Внутренняя ошибка сервера' });
       } else {
         res.destroy(err);
       }
@@ -516,7 +517,7 @@ export function createPortalServer(options = {}) {
       try {
         parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       } catch {
-        replyJson(req, res, 400, { error: 'Bad Request' });
+        replyJson(req, res, 400, { error: 'Некорректный запрос' });
         return;
       }
       const pathname = parsedUrl.pathname;
@@ -535,7 +536,7 @@ export function createPortalServer(options = {}) {
           console.error('Healthcheck DB ping failed:', dbErr?.message || dbErr);
           replyJson(req, res, 503, {
             ok: false,
-            error: 'Database unavailable',
+            error: 'База данных временно недоступна',
             version: SERVER_VERSION
           });
           return;
@@ -657,6 +658,11 @@ export function createPortalServer(options = {}) {
                 hasIntraSession: true
               };
               await syncOnLoginIfPossible(user.username, intraRes);
+            } else if (intraRes && intraRes.status !== 400 && intraRes.status !== 401 && intraRes.status !== 403) {
+              replyJson(req, res, 502, {
+                error: `Не удалось проверить учетную запись в IntraService: ${intraRes.error || intraRes.status || 'ошибка сети'}`
+              });
+              return;
             }
           }
         }
@@ -688,6 +694,7 @@ export function createPortalServer(options = {}) {
       }
 
       if (method === 'GET' && pathname === '/api/auth/me') {
+        if (!enforceRateLimit(authLimiter, req, res)) return;
         const user = authenticateRequest(req);
         if (!user) {
           replyJson(req, res, 401, { error: 'Требуется авторизация' });
@@ -697,8 +704,16 @@ export function createPortalServer(options = {}) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/auth/session') {
+        if (!enforceRateLimit(authLimiter, req, res)) return;
+        const user = authenticateRequest(req);
+        replyJson(req, res, 200, { authenticated: Boolean(user), user: user || null });
+        return;
+      }
+
       // Self-service privacy API (authenticated user exports or deletes own data)
       if (method === 'GET' && pathname === '/api/privacy/export') {
+        if (!enforceRateLimit(privacyLimiter, req, res)) return;
         const user = authenticateRequest(req);
         if (!user) {
           replyJson(req, res, 401, { error: 'Требуется авторизация' });
@@ -710,6 +725,7 @@ export function createPortalServer(options = {}) {
       }
 
       if (method === 'DELETE' && pathname === '/api/privacy/data') {
+        if (!enforceRateLimit(privacyLimiter, req, res)) return;
         const user = authenticateRequest(req);
         if (!user) {
           replyJson(req, res, 401, { error: 'Требуется авторизация' });
@@ -729,7 +745,7 @@ export function createPortalServer(options = {}) {
       if (method === 'POST' && pathname === '/api/telemetry/log') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const body = await readJsonBody(req);
@@ -742,7 +758,7 @@ export function createPortalServer(options = {}) {
       if (method === 'POST' && pathname === '/api/telemetry/geo') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const body = await readJsonBody(req);
@@ -758,7 +774,7 @@ export function createPortalServer(options = {}) {
       if (method === 'POST' && pathname === '/api/telemetry/tickets') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const body = await readJsonBody(req);
@@ -775,7 +791,7 @@ export function createPortalServer(options = {}) {
       if (method === 'GET' && pathname === '/api/ocr/templates') {
         if (!enforceRateLimit(ocrLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const result = db.queryOcrTemplates({
@@ -790,7 +806,7 @@ export function createPortalServer(options = {}) {
       if (method === 'POST' && pathname === '/api/ocr/learn') {
         if (!enforceRateLimit(ocrLimiter, req, res)) return;
         if (!checkTelemetryKey(req)) {
-          replyJson(req, res, 401, { error: 'Invalid telemetry key' });
+          replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const body = await readJsonBody(req);
@@ -962,7 +978,7 @@ export function createPortalServer(options = {}) {
         try {
           decodedRel = decodeURIComponent(pathname.slice('/vendor/leaflet/'.length)).replace(/^\/+/, '');
         } catch {
-          replyJson(req, res, 400, { error: 'Bad Request' });
+          replyJson(req, res, 400, { error: 'Некорректный запрос' });
           return;
         }
         const resolvedVendor = path.resolve(vendorRoot, decodedRel);
@@ -982,7 +998,7 @@ export function createPortalServer(options = {}) {
         try {
           decodedPath = decodeURIComponent(pathname);
         } catch {
-          replyJson(req, res, 400, { error: 'Bad Request' });
+          replyJson(req, res, 400, { error: 'Некорректный запрос' });
           return;
         }
         const relPath = decodedPath.startsWith('/portal/')
@@ -1000,14 +1016,14 @@ export function createPortalServer(options = {}) {
         }
       }
 
-      replyJson(req, res, 404, { error: 'Not found' });
+      replyJson(req, res, 404, { error: 'Ресурс не найден' });
     } catch (err) {
       const status = Number(err?.statusCode) || 500;
       if (status >= 500) {
         console.error('Unhandled request error:', err);
-        replyJson(req, res, status, { error: 'Internal server error' });
+        replyJson(req, res, status, { error: 'Внутренняя ошибка сервера' });
       } else {
-        replyJson(req, res, status, { error: err?.message || 'Bad Request' });
+        replyJson(req, res, status, { error: err?.message || 'Некорректный запрос' });
       }
     }
   });

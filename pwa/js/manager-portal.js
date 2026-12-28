@@ -1,14 +1,5 @@
-import { normalizePortalBaseUrl } from './constants.js';
+import { esc, fetchJsonWithTimeout, normalizePortalBaseUrl } from './constants.js';
 import { headerWaveRibbonSvg, svgIcon } from './icons.js';
-
-function esc(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 export function isManagerRole(session) {
   const role = String(session?.role || '').toLowerCase();
@@ -47,28 +38,13 @@ export function shortSurnameLabel(fio, login) {
   return parts[0].slice(0, 16);
 }
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const resp = await fetch(url, {
-      ...options,
-      signal: controller ? controller.signal : undefined
-    });
-    const data = await resp.json().catch(() => ({}));
-    return { ok: resp.ok, status: resp.status, data };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 export const ManagerApiClient = {
   async checkConfig(baseUrl) {
     const base = normalizePortalBaseUrl(baseUrl);
     if (!base) throw new Error('Укажите адрес сервера VPS');
     const res = await fetchJsonWithTimeout(`${base}/api/app-config`, { method: 'GET' }, 7000);
     if (!res.ok || !res.data?.ok) {
-      throw new Error(res.data?.error || `Сервер ответил HTTP ${res.status}`);
+      throw new Error(res.data?.error || `Сервер ответил кодом ${res.status}`);
     }
     return res.data;
   },
@@ -92,7 +68,7 @@ export const ManagerApiClient = {
       throw err;
     }
     if (!res.ok) {
-      const err = new Error(res.data?.error || `Ошибка сервера (HTTP ${res.status})`);
+      const err = new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
       err.status = res.status;
       throw err;
     }
@@ -114,7 +90,7 @@ export const ManagerApiClient = {
       err.status = 401;
       throw err;
     }
-    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return {
       engineers: Array.isArray(res.data?.engineers) ? res.data.engineers : [],
       managerPrefs: res.data?.managerPrefs || { filterConfigured: false, selectedLogins: [] },
@@ -141,7 +117,7 @@ export const ManagerApiClient = {
       err.status = 401;
       throw err;
     }
-    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return res.data?.managerPrefs || { filterConfigured: false, selectedLogins: [] };
   },
 
@@ -164,7 +140,7 @@ export const ManagerApiClient = {
       err.status = 401;
       throw err;
     }
-    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return res.data || { ok: false };
   },
 
@@ -189,7 +165,7 @@ export const ManagerApiClient = {
       err.status = 401;
       throw err;
     }
-    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return res.data.items || [];
   },
 
@@ -217,7 +193,7 @@ export const ManagerApiClient = {
     if (res.status === 403) {
       throw new Error('Доступ к скрытым логам разрешён только администратору');
     }
-    if (!res.ok) throw new Error(res.data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return res.data.items || [];
   },
 
@@ -233,7 +209,7 @@ export const ManagerApiClient = {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` }
     });
-    if (!resp.ok) throw new Error(`Не удалось скачать CSV (HTTP ${resp.status})`);
+    if (!resp.ok) throw new Error(`Не удалось скачать CSV-файл (код ${resp.status})`);
     const blob = await resp.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -310,11 +286,12 @@ function mountTileLayerWithCartoFallback(L, map, cfg) {
 }
 
 export class ManagerPortalController {
-  constructor({ onRequestRender, onLogout, onUnauthorized, onSwitchToEngineer, onToast }) {
+  constructor({ onRequestRender, onLogout, onUnauthorized, onSwitchToEngineer, onOpenSettings, onToast }) {
     this.onRequestRender = onRequestRender;
     this.onLogout = onLogout;
     this.onUnauthorized = onUnauthorized;
     this.onSwitchToEngineer = onSwitchToEngineer;
+    this.onOpenSettings = onOpenSettings;
     this.onToast = onToast;
 
     this.mapStyle = 'yandex'; // yandex | osm
@@ -766,10 +743,13 @@ export class ManagerPortalController {
                   <span class="mgr-switch-label-short">Инженер</span>
                 </button>
               ` : ''}
-              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-refresh-btn" title="Обновить">
+              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-settings-btn" title="Настройки" aria-label="Настройки">
+                ${svgIcon('settings', 18)}
+              </button>
+              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-refresh-btn" title="Обновить" aria-label="Обновить">
                 ${svgIcon('refresh', 18, (this.loading || this.geoLoading || this.logsLoading) ? 'spin-ico' : '')}
               </button>
-              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-logout-btn" title="Выйти">
+              <button type="button" class="icon-btn-header mgr-icon-btn" id="mgr-logout-btn" title="Выйти" aria-label="Выйти">
                 ${svgIcon('logout', 18)}
               </button>
             </div>
@@ -892,7 +872,7 @@ export class ManagerPortalController {
             </div>
             <div class="mgr-layer-toggle">
               <button type="button" class="${this.mapStyle === 'yandex' ? 'active' : ''}" data-map-style="yandex">Яндекс</button>
-              <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OSM</button>
+              <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OpenStreetMap</button>
             </div>
           </div>
           <div class="mgr-chips-overlay" id="mgr-chips-slot">
@@ -1233,7 +1213,7 @@ export class ManagerPortalController {
         ` : ''}
         <div class="mgr-timeline-addr-row">
           <span class="mgr-timeline-addr">${esc(addr)}</span>
-          <span class="mgr-point-evt-badge">${esc(activePoint?.eventType || 'GPS')}</span>
+          <span class="mgr-point-evt-badge">${esc(activePoint?.eventType || 'Геопозиция')}</span>
         </div>
       </div>
     `;
@@ -1278,7 +1258,7 @@ export class ManagerPortalController {
           <div class="mgr-point-line2">
             <span class="mgr-point-addr">${esc(addr)}</span>
             ${pt.ticketId ? `<span class="mgr-point-ticket">#${esc(pt.ticketId)}</span>` : ''}
-            <span class="mgr-point-evt-badge">${esc(pt.eventType || 'GPS')}</span>
+            <span class="mgr-point-evt-badge">${esc(pt.eventType || 'Геопозиция')}</span>
           </div>
         </button>
       `;
@@ -1291,7 +1271,7 @@ export class ManagerPortalController {
         <div class="mgr-history-map-pane">
           <div class="mgr-layer-toggle mgr-layer-toggle-floating">
             <button type="button" class="${this.mapStyle === 'yandex' ? 'active' : ''}" data-map-style="yandex">Яндекс</button>
-            <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OSM</button>
+            <button type="button" class="${this.mapStyle === 'osm' ? 'active' : ''}" data-map-style="osm">OpenStreetMap</button>
           </div>
           <div class="mgr-map-fab-row">
             <button type="button" class="mgr-map-fab mgr-mobile-only" id="mgr-history-map-expand-btn">
@@ -1357,21 +1337,21 @@ export class ManagerPortalController {
                 </option>
               `).join('')}
             </select>
-            <select id="mgr-log-level-sel" class="mgr-select hv-select" style="max-width:130px;">
+            <select id="mgr-log-level-sel" class="mgr-select hv-select" style="max-width:160px;">
               <option value="">Все уровни</option>
-              <option value="error" ${this.logFilterLevel === 'error' ? 'selected' : ''}>ERROR</option>
-              <option value="warn" ${this.logFilterLevel === 'warn' ? 'selected' : ''}>WARN</option>
-              <option value="info" ${this.logFilterLevel === 'info' ? 'selected' : ''}>INFO</option>
+              <option value="error" ${this.logFilterLevel === 'error' ? 'selected' : ''}>Ошибки</option>
+              <option value="warn" ${this.logFilterLevel === 'warn' ? 'selected' : ''}>Предупреждения</option>
+              <option value="info" ${this.logFilterLevel === 'info' ? 'selected' : ''}>События</option>
             </select>
           </div>
           <div class="mgr-filter-row">
-            <input id="mgr-log-search-inp" type="text" class="mgr-input" placeholder="Поиск (TIMEOUT, HTTP 400, CORS...)" value="${esc(this.logFilterSearch)}">
-            <input id="mgr-log-date-inp" type="text" class="mgr-input" style="max-width:130px;" placeholder="dd.MM.yyyy" value="${esc(this.logFilterDate)}">
+            <input id="mgr-log-search-inp" type="text" class="mgr-input" placeholder="Поиск (таймаут, ошибка сети, код ответа...)" value="${esc(this.logFilterSearch)}">
+            <input id="mgr-log-date-inp" type="text" class="mgr-input" style="max-width:130px;" placeholder="дд.мм.гггг" value="${esc(this.logFilterDate)}">
           </div>
           <div class="mgr-filter-row">
             <button type="button" class="btn btn-sm btn-primary" id="mgr-log-apply-btn">Применить</button>
             <button type="button" class="btn btn-sm btn-outline-neutral" id="mgr-log-csv-btn">
-              ${svgIcon('download', 15)} Скачать CSV (Excel)
+              ${svgIcon('download', 15)} Скачать таблицу CSV
             </button>
           </div>
         </div>
@@ -1383,13 +1363,14 @@ export class ManagerPortalController {
               ? '<div class="mgr-empty-state">Записей логов по фильтру не найдено.</div>'
               : items.map((row) => {
                 const lvl = String(row.level || 'info').toLowerCase();
+                const lvlLabel = lvl === 'error' ? 'ОШИБКА' : (lvl === 'warn' ? 'ВНИМАНИЕ' : 'ИНФО');
                 const expanded = this.expandedLogId === row.id;
                 return `
                   <div class="mgr-log-card lvl-${esc(lvl)}">
                     <button type="button" class="mgr-log-card-btn" data-toggle-log="${esc(row.id)}">
                       <div class="mgr-log-top">
-                        <span class="mgr-log-lvl ${esc(lvl)}">${esc(lvl.toUpperCase())}</span>
-                        <span class="mgr-log-type">${esc(row.eventType || 'EVENT')}</span>
+                        <span class="mgr-log-lvl ${esc(lvl)}">${lvlLabel}</span>
+                        <span class="mgr-log-type">${esc(row.eventType || 'Событие')}</span>
                         <span class="mgr-log-time">${esc(row.createdText || '')}</span>
                       </div>
                       <div class="mgr-log-user">
@@ -1529,7 +1510,7 @@ export class ManagerPortalController {
       const addrEl = timelineSlot.querySelector('.mgr-timeline-addr');
       if (addrEl) addrEl.textContent = addr;
       const evtEl = timelineSlot.querySelector('.mgr-point-evt-badge');
-      if (evtEl) evtEl.textContent = activePoint?.eventType || 'GPS';
+      if (evtEl) evtEl.textContent = activePoint?.eventType || 'Геопозиция';
       const sliderEl = document.getElementById('mgr-geo-slider');
       if (sliderEl && Number(sliderEl.value) !== safeIdx) sliderEl.value = String(safeIdx);
       const prevBtn = document.getElementById('mgr-geo-prev-btn');
@@ -1639,6 +1620,7 @@ export class ManagerPortalController {
   }
 
   bindEvents() {
+    document.getElementById('mgr-settings-btn')?.addEventListener('click', () => this.onOpenSettings?.());
     document.getElementById('mgr-refresh-btn')?.addEventListener('click', () => this.refreshCurrentTab());
     document.getElementById('mgr-retry-btn')?.addEventListener('click', () => this.refreshCurrentTab());
     document.getElementById('mgr-logout-btn')?.addEventListener('click', () => this.onLogout?.());

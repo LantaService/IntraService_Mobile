@@ -8,11 +8,6 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertEqual(ManagerPortalHelper.normalizePortalBaseUrl("   "), "")
     }
 
-    func testShortSurnameLabel() {
-        XCTAssertEqual(ManagerPortalHelper.shortSurnameLabel(fio: "Петухов Максим Андреевич", login: "m.petukhov"), "Петухов М.")
-        XCTAssertEqual(ManagerPortalHelper.shortSurnameLabel(fio: "", login: "m.petukhov"), "m.petukhov")
-    }
-
     func testUserSessionRoleRouting() {
         let eng = UserSession(
             baseUrl: IntraConfig.fixedBaseURL,
@@ -205,5 +200,39 @@ final class ManagerPortalLogicTests: XCTestCase {
 
         XCTAssertNotEqual(mgr1.managerPortalIdentity, mgr2DifferentLogin.managerPortalIdentity)
         XCTAssertNotEqual(mgr1.managerPortalIdentity, mgr3DifferentToken.managerPortalIdentity)
+    }
+
+    func testManagerPortalClientCheckLatestReleaseParsesAndSanitizesWithoutCredentials() async throws {
+        final class UpdateStubProtocol: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+                let url = request.url ?? URL(string: "https://api.github.com/repos/LantaService/IntraService_Mobile/releases/latest")!
+                let json = """
+                {
+                  "tag_name": "v2.17.0",
+                  "html_url": "https://github.com/LantaService/IntraService_Mobile/releases/tag/v2.17.0",
+                  "body": "### IntraService Mobile 2.17.0\\n- Улучшен экран заявок\\n- SHA-256: abcdef0123456789abcdef0123456789abcdef01",
+                  "assets": [
+                    {"name": "IntraServiceMobile-2.17.0.ipa", "browser_download_url": "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.17.0/IntraServiceMobile.ipa"}
+                  ]
+                }
+                """
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(json.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let client = ManagerPortalClient(protocolClasses: [UpdateStubProtocol.self])
+        let info = try await client.checkLatestRelease(currentVersion: "2.16.0")
+        XCTAssertEqual(info.latestVersion, "2.17.0")
+        XCTAssertTrue(info.hasUpdate)
+        XCTAssertEqual(info.changelog, "- Улучшен экран заявок")
+        XCTAssertEqual(info.downloadUrl, "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.17.0/IntraServiceMobile.ipa")
     }
 }

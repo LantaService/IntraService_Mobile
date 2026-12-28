@@ -37,11 +37,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Https
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
@@ -95,14 +95,17 @@ import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraWaveBackground
 import com.lantaservice.intra.ui.components.PrivacyConsentRow
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationAccessStatus
 
 @Composable
 fun LoginScreen(
     viewModel: LoginViewModel,
     sessionStorage: SecureSessionStorage? = null,
-    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    themeMode: String = StormThemeRegistry.DEFAULT_THEME_ID,
     onThemeModeChange: (String) -> Unit = {},
+    accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
+    onAccentHexChange: (String) -> Unit = {},
     locationStatus: LocationAccessStatus,
     forcedLogoutNotice: String? = null,
     onDismissForcedLogoutNotice: () -> Unit = {},
@@ -123,6 +126,8 @@ fun LoginScreen(
         AboutAndPrivacyDialog(
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
+            accentHex = accentHex,
+            onAccentHexChange = onAccentHexChange,
             onDismiss = { showPrivacyAndAboutDialog = false }
         )
     }
@@ -170,7 +175,7 @@ fun LoginScreen(
                     contentDescription = "IntraService Mobile",
                     modifier = Modifier
                         .size(64.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
@@ -183,7 +188,7 @@ fun LoginScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.White.copy(alpha = 0.18f)
                 ) {
                     Text(
@@ -200,36 +205,27 @@ fun LoginScreen(
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.SurfaceWhite,
-                border = BorderStroke(1.dp, IntraColors.BrandSteelBorder.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, IntraColors.BrandSteelBorder),
                 shadowElevation = 14.dp
             ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_app_logo_mark),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Авторизация",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = IntraColors.TextPrimary
-                        )
-                    }
+                    Text(
+                        text = "Авторизация",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = IntraColors.TextPrimary
+                    )
 
                     OutlinedTextField(
                         value = state.login,
                         onValueChange = viewModel::onLoginChange,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Логин или E-mail") },
+                        label = { Text("Логин или E-mail", fontWeight = FontWeight.Bold) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
@@ -239,7 +235,7 @@ fun LoginScreen(
                         },
                         singleLine = true,
                         enabled = !state.isLoading,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = IntraColors.BrandPrimary,
                             unfocusedBorderColor = IntraColors.SubtleBorder
@@ -257,7 +253,7 @@ fun LoginScreen(
                         value = state.password,
                         onValueChange = viewModel::onPasswordChange,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Пароль") },
+                        label = { Text("Пароль", fontWeight = FontWeight.Bold) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
@@ -279,7 +275,7 @@ fun LoginScreen(
                         },
                         singleLine = true,
                         enabled = !state.isLoading,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = IntraColors.BrandPrimary,
                             unfocusedBorderColor = IntraColors.SubtleBorder
@@ -313,25 +309,35 @@ fun LoginScreen(
                         onOpenPolicyDialog = { showPrivacyAndAboutDialog = true }
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Запомнить меня",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = IntraColors.TextSecondary
-                        )
-                        Switch(
-                            checked = state.rememberMe,
-                            onCheckedChange = viewModel::onRememberMeChange,
-                            enabled = !state.isLoading,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = IntraColors.BrandPrimary
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Запомнить меня",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.TextPrimary
                             )
-                        )
+                            Switch(
+                                checked = state.rememberMe,
+                                onCheckedChange = viewModel::onRememberMeChange,
+                                enabled = !state.isLoading,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = IntraColors.BrandPrimary
+                                )
+                            )
+                        }
                     }
 
                     AnimatedVisibility(
@@ -340,7 +346,7 @@ fun LoginScreen(
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = IntraColors.ErrorTint,
                             border = BorderStroke(1.dp, IntraColors.ErrorRed.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
@@ -375,7 +381,7 @@ fun LoginScreen(
                     ) {
                         val isServiceDisabled = locationStatus == LocationAccessStatus.SERVICE_DISABLED
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = IntraColors.WarningTint,
                             border = BorderStroke(1.dp, IntraColors.WarningAmber.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
@@ -417,7 +423,7 @@ fun LoginScreen(
                                 OutlinedButton(
                                     onClick = if (isServiceDisabled) onOpenLocationSettings else onRequestLocationAgain,
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     border = BorderStroke(1.dp, IntraColors.WarningAmber)
                                 ) {
                                     Icon(
@@ -444,7 +450,7 @@ fun LoginScreen(
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = IntraColors.ErrorTint,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -471,7 +477,7 @@ fun LoginScreen(
                                     OutlinedButton(
                                         onClick = { IntraConnectionManager.openVpnSettings(context) },
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, IntraColors.ErrorRed)
                                     ) {
                                         Icon(
@@ -498,7 +504,7 @@ fun LoginScreen(
                                             ).show()
                                         },
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, IntraColors.BrandPrimary)
                                     ) {
                                         Icon(
@@ -529,7 +535,7 @@ fun LoginScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White
@@ -560,7 +566,7 @@ fun LoginScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.White.copy(alpha = 0.16f)
                 ) {
                     Row(
@@ -657,7 +663,7 @@ fun LoginScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier.clickable { showPrivacyAndAboutDialog = true }
                 ) {
@@ -666,22 +672,23 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = "О приложении и ПДн",
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Настройки и 152-ФЗ",
                             tint = Color.White.copy(alpha = 0.9f),
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "О приложении / ПДн",
+                            text = "Настройки и 152-ФЗ",
                             color = Color.White.copy(alpha = 0.92f),
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier.clickable {
                         val now = System.currentTimeMillis()

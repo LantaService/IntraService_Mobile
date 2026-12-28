@@ -6,8 +6,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -284,7 +288,7 @@ fun StatusPill(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(6.dp),
         color = bgColor
     ) {
         Text(
@@ -344,7 +348,7 @@ fun ShimmerTicketCard(modifier: Modifier = Modifier) {
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         shadowElevation = 1.dp
     ) {
@@ -364,7 +368,7 @@ fun ShimmerTicketCard(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .width(96.dp)
                         .height(22.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(placeholderColor)
                 )
             }
@@ -451,7 +455,7 @@ fun FullscreenPhotoViewer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.Black.copy(alpha = 0.55f),
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
@@ -476,5 +480,77 @@ fun FullscreenPhotoViewer(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun HyperionHeaderPill(
+    text: String,
+    bg: Color,
+    fg: Color = Color.White
+) {
+    Surface(shape = RoundedCornerShape(6.dp), color = bg) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+fun HyperionBadgeChip(
+    text: String,
+    bg: Color,
+    fg: Color,
+    border: Color? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bg,
+        border = border?.let { BorderStroke(1.dp, it) }
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+fun HyperionFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+        ),
+        modifier = modifier.minimumInteractiveComponentSize()
+    ) {
+        Text(
+            text = label,
+            color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
     }
 }

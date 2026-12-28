@@ -8,13 +8,14 @@ final class IntraRepository: ObservableObject {
     @Published var currentSession: UserSession?
     @Published var tickets: [TicketItem] = []
     @Published var bucketTickets: [TicketTab: [TicketItem]] = [:]
-    @Published var filteredListTickets: [TicketItem] = []
-    @Published var selectedFilter: TicketFilter = .all
     @Published var outboxEntries: [PendingOutboxEntry] = []
     @Published var isSyncingOutbox: Bool = false
     @Published var lastUpdatedTime: String = ""
     @Published var forcedLogoutNotice: String?
     @Published var hasActiveDetailDraft: Bool = false
+    @Published var availableUpdate: AppUpdateInfo?
+    @Published var isCheckingUpdates: Bool = false
+    @Published var updateCheckError: String?
 
     let api: IntraApiClient
     let portalClient: ManagerPortalClient
@@ -23,7 +24,6 @@ final class IntraRepository: ObservableObject {
     var detailCache: [Int: TicketDetail] = [:]
     var detailFreshAtMs: [Int: Int64] = [:]
     private var inFlightDetailTasks: [Int: Task<TicketDetail, Error>] = [:]
-    private var filterCache: [TicketFilter: [TicketItem]] = [:]
     private var taskTypeFieldsCache: [String: [TaskTypeFieldDef]] = [:]
     private var taskTypeFetchedKeys: Set<String> = []
     private var activeDetailPrefetchTask: Task<Void, Never>?
@@ -48,6 +48,7 @@ final class IntraRepository: ObservableObject {
             Self.activeShared = self
         }
         OfflineStore.shared.sweepStaleTempUploads(olderThanDays: 7)
+        OfflineStore.shared.sweepStaleTempExports()
         let savedSession = loadSavedSession ? KeychainStorage.loadSession() : nil
         self.currentSession = savedSession
         self.shouldPersistSessionToKeychain = (savedSession != nil)
@@ -65,21 +66,23 @@ final class IntraRepository: ObservableObject {
             let merged = mergedCachedTickets(userId: uid)
             self.tickets = merged
             self.bucketTickets = Self.hydratedCachedBuckets(userId: uid, fallbackTickets: merged)
-            self.filteredListTickets = merged
-            self.filterCache[.all] = merged
             self.outboxEntries = OfflineStore.shared.loadOutbox(userId: uid)
             for d in OfflineStore.shared.loadDetailCache(userId: uid) {
                 self.detailCache[d.id] = d
             }
         }
         self.api.onUnauthorized = { [weak self] in
-            self?.forceLogout(reason: "Сессия истекла (401). Войдите повторно.")
+            Task { @MainActor [weak self] in
+                self?.forceLogout(reason: "Сессия истекла (401). Войдите повторно.")
+            }
         }
         self.api.onSessionRefreshed = { [weak self] refreshed in
-            guard let self, self.currentSession?.userId == refreshed.userId else { return }
-            self.currentSession = refreshed
-            if self.shouldPersistSessionToKeychain {
-                KeychainStorage.saveSession(refreshed, persistPassword: true)
+            Task { @MainActor [weak self] in
+                guard let self, self.currentSession?.userId == refreshed.userId else { return }
+                self.currentSession = refreshed
+                if self.shouldPersistSessionToKeychain {
+                    KeychainStorage.saveSession(refreshed, persistPassword: true)
+                }
             }
         }
 
@@ -325,9 +328,6 @@ final class IntraRepository: ObservableObject {
         let merged = mergedCachedTickets(userId: userId)
         tickets = merged
         bucketTickets = Self.hydratedCachedBuckets(userId: userId, fallbackTickets: merged)
-        filteredListTickets = merged
-        filterCache = [.all: merged]
-        selectedFilter = .all
         outboxEntries = OfflineStore.shared.loadOutbox(userId: userId)
         for d in OfflineStore.shared.loadDetailCache(userId: userId) {
             detailCache[d.id] = d
@@ -470,13 +470,10 @@ final class IntraRepository: ObservableObject {
         KeychainStorage.clearSession()
         tickets = []
         bucketTickets = [:]
-        filteredListTickets = []
-        filterCache = [:]
         detailCache = [:]
         detailFreshAtMs = [:]
         taskTypeFieldsCache = [:]
         taskTypeFetchedKeys = []
-        selectedFilter = .all
         outboxEntries = []
     }
 
@@ -928,7 +925,6 @@ final class IntraRepository: ObservableObject {
         )
         bucketTickets = wave1Buckets
         tickets = wave1Merged
-        filterCache[.all] = wave1Merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
         if !skipPrefetch {
             prefetchTopTicketDetails(userId: session.userId, buckets: wave1Buckets)
@@ -958,7 +954,6 @@ final class IntraRepository: ObservableObject {
 
         bucketTickets = finalBuckets
         tickets = merged
-        filterCache[.all] = merged
         lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
         refreshOutboxState()
         if !skipPrefetch {
@@ -1024,242 +1019,19 @@ final class IntraRepository: ObservableObject {
         }
     }
 
-    func loadOpenTickets() async throws {
-        guard let session = currentSession else {
-            throw IntraApiError.unauthorized("Требуется авторизация")
+    func checkForUpdates(force: Bool = false) async {
+        if isCheckingUpdates { return }
+        if !force && availableUpdate != nil { return }
+        isCheckingUpdates = true
+        updateCheckError = nil
+        do {
+            let info = try await portalClient.checkLatestRelease(currentVersion: IntraConfig.appVersion)
+            availableUpdate = info
+            isCheckingUpdates = false
+        } catch {
+            isCheckingUpdates = false
+            updateCheckError = IntraDomainLogic.localizeNetworkError(error)
         }
-        await ensureFullStatusCatalog()
-        guard currentSession?.userId == session.userId else { return }
-        let targetIds = allStatusesList()
-            .filter { IntraDomainLogic.isAllowedListStatusName($0.Name) }
-            .map(\.Id)
-
-        let allTasks = try await fetchPagedTasks(executorId: session.userId, statusIds: targetIds)
-        guard currentSession?.userId == session.userId else { return }
-
-        var seen = Set<Int>()
-        var active: [TicketItem] = []
-
-        for t in allTasks {
-            if seen.contains(t.Id) { continue }
-            seen.insert(t.Id)
-            let stObj = t.StatusId.flatMap { statusesById[$0] }
-            let stName = (t.StatusName ?? stObj?.Name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !IntraDomainLogic.isAllowedListStatusName(stName) { continue }
-            if t.StatusIsFinal == true || stObj?.IsFinal == true || !(t.Closed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                continue
-            }
-            active.append(buildTicketItem(from: t, isObserver: false))
-        }
-
-        // Load repaired + closed tickets for the last 30 days so "Выполнено" stays complete across reinstalls
-        let sinceDate = IntraCustomFieldsLogic.thirtyDaysAgoIsoDate()
-        let repIds = allStatusesList()
-            .filter { $0.Name.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword) }
-            .map(\.Id)
-        let closedIds = IntraDomainLogic.findClosedStatusIds(allStatusesList())
-        let hintRepId = (findCatalogRepairedStatus(allStatusesList()) ?? OfflineStore.shared.loadRepairedStatusHint())?.Id
-        let doneIds = Array(Set(repIds + closedIds + (hintRepId.map { [$0] } ?? [])))
-
-        var serverDoneItems: [TicketItem] = []
-        var serverDoneIds = Set<Int>()
-        if !doneIds.isEmpty {
-            let openDone = (try? await fetchPagedTasks(
-                executorId: session.userId,
-                statusIds: doneIds,
-                archive: false,
-                changedMoreThan: sinceDate,
-                maxPages: 4
-            )) ?? []
-            let archDone = (try? await fetchPagedTasks(
-                executorId: session.userId,
-                statusIds: doneIds,
-                archive: true,
-                changedMoreThan: sinceDate,
-                maxPages: 4
-            )) ?? []
-            guard currentSession?.userId == session.userId else { return }
-            for t in (openDone + archDone) where !serverDoneIds.contains(t.Id) {
-                let item = buildTicketItem(from: t, isObserver: false)
-                guard IntraCustomFieldsLogic.isWithinLast30Days(
-                    rawDate: t.Changed ?? t.Closed,
-                    formattedDate: item.changedText
-                ) else { continue }
-                serverDoneIds.insert(t.Id)
-                serverDoneItems.append(TicketItem(
-                    id: item.id, name: item.name, descriptionPreview: item.descriptionPreview,
-                    statusId: item.statusId, statusName: item.statusName, priorityId: item.priorityId,
-                    priorityName: item.priorityName, serviceName: item.serviceName, creatorName: item.creatorName,
-                    createdText: item.createdText, changedText: item.changedText, changedRaw: item.changedRaw,
-                    deadlineText: item.deadlineText, deadlineRaw: item.deadlineRaw,
-                    isOverdue: item.isOverdue, attachmentCount: item.attachmentCount,
-                    hasHadRepairedStatus: true, isLifetimeChecked: true,
-                    executors: item.executors, descriptionFull: item.descriptionFull, creatorPhone: item.creatorPhone,
-                    categories: item.categories, typeName: item.typeName,
-                    isClosed: item.isClosed, isRejected: item.isRejected, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false,
-                    typeId: item.typeId, serviceId: item.serviceId
-                ))
-            }
-        }
-
-        let localCompleted30 = OfflineStore.shared.loadAppCompletedRepaired(userId: session.userId).filter {
-            IntraCustomFieldsLogic.isWithinLast30Days(rawDate: $0.changedRaw, formattedDate: $0.changedText)
-        }
-        var mergedDone: [TicketItem] = []
-        var seenDone = Set<Int>()
-        for item in (serverDoneItems + localCompleted30) where !seenDone.contains(item.id) {
-            seenDone.insert(item.id)
-            mergedDone.append(item)
-        }
-        OfflineStore.shared.saveAppCompletedRepaired(userId: session.userId, tickets: mergedDone)
-        OfflineStore.shared.saveTicketCache(userId: session.userId, tickets: active)
-        let merged = IntraDomainLogic.mergeActiveWithAppCompletedRepaired(activeTickets: active, appCompletedRepaired: mergedDone)
-        tickets = merged
-        filterCache[.all] = merged
-        if selectedFilter == .all {
-            filteredListTickets = merged
-        }
-        lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
-        refreshOutboxState()
-        await NotificationManager.shared.processTicketsAndSchedule(userId: session.userId, tickets: active)
-    }
-
-    func selectFilter(_ filter: TicketFilter) {
-        selectedFilter = filter
-        if filter == .all {
-            filteredListTickets = tickets
-        } else if let cached = filterCache[filter] {
-            filteredListTickets = cached
-        }
-    }
-
-    func loadFilteredTickets(_ filter: TicketFilter) async throws {
-        guard let session = currentSession else {
-            throw IntraApiError.unauthorized("Требуется авторизация")
-        }
-        selectedFilter = filter
-        if filter == .all {
-            try await loadOpenTickets()
-            filteredListTickets = tickets
-            filterCache[.all] = tickets
-            return
-        }
-
-        await ensureFullStatusCatalog()
-        guard currentSession?.userId == session.userId else { return }
-        let result: [TicketItem]
-
-        switch filter {
-        case .all:
-            result = tickets
-
-        case .requiresDocument:
-            let docIds = IntraDomainLogic.findDocumentRequiredStatusIds(allStatusesList())
-            if !docIds.isEmpty {
-                let tasks = try await fetchPagedTasks(executorId: session.userId, statusIds: docIds, maxPages: 6)
-                guard currentSession?.userId == session.userId else { return }
-                var seen = Set<Int>()
-                var items: [TicketItem] = []
-                for t in tasks where !seen.contains(t.Id) {
-                    seen.insert(t.Id)
-                    let item = buildTicketItem(from: t, isObserver: false)
-                    if !item.isClosed {
-                        items.append(item)
-                    }
-                }
-                result = items
-            } else {
-                try await loadOpenTickets()
-                result = tickets.filter { !$0.hasAvrAttached && !$0.hasHadRepairedStatus && !$0.isClosed }
-            }
-
-        case .observer:
-            let sinceDate = IntraCustomFieldsLogic.thirtyDaysAgoIsoDate()
-            let activeObs = try await fetchPagedTasks(observerId: session.userId, statusIds: [], archive: false, maxPages: 6)
-            let archObs = (try? await fetchPagedTasks(
-                observerId: session.userId,
-                statusIds: [],
-                archive: true,
-                changedMoreThan: sinceDate,
-                maxPages: 2
-            )) ?? []
-            guard currentSession?.userId == session.userId else { return }
-            var seen = Set<Int>()
-            var items: [TicketItem] = []
-            for t in (activeObs + archObs) where !seen.contains(t.Id) {
-                seen.insert(t.Id)
-                let built = buildTicketItem(from: t, isObserver: true)
-                let isDone = built.hasHadRepairedStatus || built.isClosed
-                if isDone && !IntraCustomFieldsLogic.isWithinLast30Days(rawDate: t.Changed ?? t.Closed, formattedDate: built.changedText) {
-                    continue
-                }
-                items.append(TicketItem(
-                    id: built.id, name: built.name, descriptionPreview: built.descriptionPreview,
-                    statusId: built.statusId, statusName: built.statusName, priorityId: built.priorityId,
-                    priorityName: built.priorityName, serviceName: built.serviceName, creatorName: built.creatorName,
-                    createdText: built.createdText, changedText: built.changedText, changedRaw: built.changedRaw,
-                    deadlineText: built.deadlineText, deadlineRaw: built.deadlineRaw,
-                    isOverdue: built.isOverdue, attachmentCount: built.attachmentCount,
-                    hasHadRepairedStatus: isDone, isLifetimeChecked: true,
-                    executors: built.executors, descriptionFull: built.descriptionFull, creatorPhone: built.creatorPhone,
-                    categories: built.categories, typeName: built.typeName,
-                    isClosed: built.isClosed, isRejected: built.isRejected, hasAvrAttached: built.hasAvrAttached, isObserverTicket: true,
-                    typeId: built.typeId, serviceId: built.serviceId
-                ))
-            }
-            result = items
-
-        case .closed:
-            let sinceDate = IntraCustomFieldsLogic.thirtyDaysAgoIsoDate()
-            let closedIds = IntraDomainLogic.findClosedStatusIds(allStatusesList())
-            let archTasks = (try? await fetchPagedTasks(
-                executorId: session.userId,
-                statusIds: closedIds,
-                archive: true,
-                changedMoreThan: sinceDate,
-                maxPages: 4
-            )) ?? []
-            let nonArchTasks = try await fetchPagedTasks(
-                executorId: session.userId,
-                statusIds: closedIds,
-                archive: false,
-                changedMoreThan: sinceDate,
-                maxPages: 4
-            )
-            guard currentSession?.userId == session.userId else { return }
-            var seen = Set<Int>()
-            var items: [TicketItem] = []
-            for t in (nonArchTasks + archTasks) where !seen.contains(t.Id) {
-                seen.insert(t.Id)
-                let item = buildTicketItem(from: t, isObserver: false)
-                if item.isClosed && IntraCustomFieldsLogic.isWithinLast30Days(
-                    rawDate: t.Changed ?? t.Closed,
-                    formattedDate: item.changedText
-                ) {
-                    items.append(TicketItem(
-                        id: item.id, name: item.name, descriptionPreview: item.descriptionPreview,
-                        statusId: item.statusId, statusName: item.statusName, priorityId: item.priorityId,
-                        priorityName: item.priorityName, serviceName: item.serviceName, creatorName: item.creatorName,
-                        createdText: item.createdText, changedText: item.changedText, changedRaw: item.changedRaw,
-                        deadlineText: item.deadlineText, deadlineRaw: item.deadlineRaw,
-                        isOverdue: item.isOverdue, attachmentCount: item.attachmentCount,
-                        hasHadRepairedStatus: true, isLifetimeChecked: true,
-                        executors: item.executors, descriptionFull: item.descriptionFull, creatorPhone: item.creatorPhone,
-                        categories: item.categories, typeName: item.typeName,
-                        isClosed: true, isRejected: item.isRejected, hasAvrAttached: item.hasAvrAttached, isObserverTicket: false,
-                        typeId: item.typeId, serviceId: item.serviceId
-                    ))
-                }
-            }
-            result = items
-        }
-
-        filterCache[filter] = result
-        if selectedFilter == filter {
-            filteredListTickets = result
-        }
-        lastUpdatedTime = IntraDomainLogic.formatLocalDateTime()
-        refreshOutboxState()
     }
 
     func refreshForBackgroundAppRefresh() async -> Bool {
@@ -1276,7 +1048,6 @@ final class IntraRepository: ObservableObject {
         if let cached = detailCache[taskId] { return cached }
         let bucketHit = bucketTickets.values.joined().first { $0.id == taskId }
         guard let item = bucketHit
-            ?? filteredListTickets.first(where: { $0.id == taskId })
             ?? tickets.first(where: { $0.id == taskId }) else { return nil }
         let rep = findCatalogRepairedStatus(allStatusesList()) ?? OfflineStore.shared.loadRepairedStatusHint()
         let isCurrRep = item.statusName.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword) ||
@@ -1350,7 +1121,6 @@ final class IntraRepository: ObservableObject {
             throw IntraApiError.unauthorized("Требуется авторизация")
         }
         let bucketItem = bucketTickets.values.joined().first { $0.id == taskId }
-            ?? filteredListTickets.first { $0.id == taskId }
             ?? tickets.first { $0.id == taskId }
         let knownPrev = detailCache[taskId]
         let knownTypeId = knownPrev?.typeId ?? bucketItem?.typeId
@@ -1436,7 +1206,7 @@ final class IntraRepository: ObservableObject {
         let hasLocalRep = OfflineStore.shared.loadAppCompletedRepaired(userId: session.userId).contains { $0.id == taskId }
         let hasHistRep = prevHist.contains { $0.statusName.localizedCaseInsensitiveContains(IntraConfig.repairedStatusKeyword) }
 
-        let cachedItem = filteredListTickets.first { $0.id == taskId } ?? tickets.first { $0.id == taskId }
+        let cachedItem = bucketTickets.values.joined().first { $0.id == taskId } ?? tickets.first { $0.id == taskId }
         let trimmedExec = (t.Executors ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedExecutors = trimmedExec.isEmpty
             ? (cachedItem?.executors.isEmpty == false ? cachedItem!.executors : session.displayName)

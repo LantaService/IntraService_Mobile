@@ -383,7 +383,7 @@ fun EquipmentScannerScreen(
                         Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
                     }
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(6.dp),
                         color = Color.Black.copy(alpha = 0.55f)
                     ) {
                         Text(
@@ -406,8 +406,9 @@ fun EquipmentScannerScreen(
                                         cameraRef?.cameraControl?.setZoomRatio(if (next) 2f else 1f)
                                     }
                                 },
-                            shape = RoundedCornerShape(50),
-                            color = if (zoom2x) IntraColors.BrandCyan else Color.Black.copy(alpha = 0.55f)
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (zoom2x) IntraColors.BrandPrimary.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.55f),
+                            border = if (zoom2x) BorderStroke(1.5.dp, IntraColors.BrandCyan) else null
                         ) {
                             Text(
                                 text = if (zoom2x) "2x" else "1x",
@@ -445,7 +446,7 @@ fun EquipmentScannerScreen(
                     ).joinToString(" - ")
                     if (expectedLine.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.BrandPrimary.copy(alpha = 0.85f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -464,7 +465,7 @@ fun EquipmentScannerScreen(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.Black.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -498,7 +499,7 @@ fun EquipmentScannerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White
@@ -529,7 +530,7 @@ fun EquipmentScannerScreen(
                         ) ?: EquipmentScanResult(rawSource = res.rawSource)
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = IntraColors.SurfaceWhite,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -568,7 +569,7 @@ fun EquipmentScannerScreen(
                                     OutlinedButton(
                                         onClick = { capturePlateOcr() },
                                         enabled = !isScanningOcr,
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, IntraColors.BrandPrimary)
                                     ) {
                                         Text(
@@ -600,18 +601,18 @@ fun EquipmentScannerScreen(
                                         val isChosen = editSerial.equals(candidate, ignoreCase = true)
                                         Surface(
                                             modifier = Modifier.clickable { editSerial = candidate },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isChosen) IntraColors.BrandPrimary else IntraColors.BackgroundIce,
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isChosen) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
                                             border = BorderStroke(
-                                                1.dp,
+                                                if (isChosen) 1.5.dp else 1.dp,
                                                 if (isChosen) IntraColors.BrandPrimary else IntraColors.SubtleBorder
                                             )
                                         ) {
                                             Text(
                                                 text = candidate,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isChosen) Color.White else IntraColors.TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.TextPrimary,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -648,7 +649,7 @@ fun EquipmentScannerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(6.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -661,7 +662,7 @@ fun EquipmentScannerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = IntraColors.EmeraldSuccess,
                                 contentColor = Color.White

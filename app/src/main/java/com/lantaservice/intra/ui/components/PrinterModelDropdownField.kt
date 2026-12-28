@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,7 +112,7 @@ fun PrinterModelDropdownField(
                                 onValueChange("")
                                 expanded = true
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -123,7 +124,7 @@ fun PrinterModelDropdownField(
                     }
                     IconButton(
                         onClick = { if (enabled) expanded = !expanded },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
@@ -133,7 +134,7 @@ fun PrinterModelDropdownField(
                     }
                 }
             },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(6.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = IntraColors.BrandPrimary,
                 unfocusedBorderColor = IntraColors.SubtleBorder
@@ -154,7 +155,7 @@ fun PrinterModelDropdownField(
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.SurfaceWhite,
                 border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.28f)),
                 shadowElevation = 6.dp
@@ -264,21 +265,22 @@ private fun BrandFilterChip(
 ) {
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
-        color = if (selected) IntraColors.BrandPrimary else IntraColors.BackgroundIce,
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
         border = BorderStroke(
-            width = 1.dp,
+            width = if (selected) 1.5.dp else 1.dp,
             color = if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder
         )
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else IntraColors.TextSecondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            fontWeight = FontWeight.Bold,
+            color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }
 }

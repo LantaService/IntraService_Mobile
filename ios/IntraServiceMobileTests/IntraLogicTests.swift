@@ -427,12 +427,6 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertTrue(IntraCustomFieldsLogic.isWithinLast30Days(rawDate: recent, now: now))
         XCTAssertFalse(IntraCustomFieldsLogic.isWithinLast30Days(rawDate: stale, now: now))
         XCTAssertEqual(IntraCustomFieldsLogic.thirtyDaysAgoIsoDate(now: now).count, 10)
-
-        // Smart tab auto-switching checks
-        XCTAssertTrue(IntraCustomFieldsLogic.resolveTabForFilter(filter: .closed, currentTabIsDone: false))
-        XCTAssertFalse(IntraCustomFieldsLogic.resolveTabForFilter(filter: .requiresDocument, currentTabIsDone: true))
-        XCTAssertTrue(IntraCustomFieldsLogic.resolveTabForFilter(filter: .observer, currentTabIsDone: false, observerOpenCount: 0, observerDoneCount: 3))
-        XCTAssertFalse(IntraCustomFieldsLogic.resolveTabForFilter(filter: .observer, currentTabIsDone: true, observerOpenCount: 2, observerDoneCount: 0))
     }
 
     func testRejectedStatusSeparationAndGlobalSearchAcrossSixTabs() {
@@ -661,6 +655,8 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(payload.fieldValues["Field10"], "Тестовый товар 1")
         XCTAssertEqual(payload.fieldValues["Field11"], "УТ111111")
         XCTAssertEqual(payload.fieldValues["Field12"], "17")
+        let humanSummary = payload.humanFallbackLines.joined(separator: "\n")
+        XCTAssertTrue(humanSummary.contains("Количество: 17"))
     }
 
     func testStructuredInfoFieldsResolveComboAndTextAndRepairedButtonNeedsNoCheckbox() {
@@ -976,8 +972,68 @@ final class IntraLogicTests: XCTestCase {
     }
 
     func testIntraConfigAppVersionFallback() {
-        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.15.0")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.16.0")
         XCTAssertFalse(IntraConfig.appVersion.isEmpty)
+    }
+
+    func testStormHyperion2026ThemesAccentsContrastAndLegacyMigration() {
+        XCTAssertEqual(StormHyperionTheme.allCases.count, 13)
+        XCTAssertEqual(StormHyperionAccent.allCases.count, 13)
+        XCTAssertEqual(StormHyperionTheme.t01.displayName, "STORM DAY")
+        XCTAssertEqual(StormHyperionTheme.t05.displayName, "STORM ELEMENTS")
+        XCTAssertEqual(StormHyperionTheme.t05.bg2Hex, 0xE8E4D4)
+        XCTAssertEqual(StormHyperionTheme.t13.displayName, "STORM CITY")
+        XCTAssertEqual(StormHyperionAccent.electricBlue.hex, 0x2563EB)
+
+        for theme in StormHyperionTheme.allCases {
+            if theme.isDark {
+                XCTAssertEqual(theme.textPrimaryHex, 0xFFFFFF, "\(theme.rawValue) must use pure #FFFFFF text")
+            } else {
+                XCTAssertEqual(theme.textPrimaryHex, 0x000000, "\(theme.rawValue) must use pure #000000 text")
+            }
+        }
+
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: nil, systemIsDark: false), .t01)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "light", systemIsDark: true), .t01)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "dark", systemIsDark: false), .t02)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "system", systemIsDark: false), .t01)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "system", systemIsDark: true), .t02)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: "t11", legacyColorScheme: "light", systemIsDark: false), .t11)
+        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: nil), .electricBlue)
+        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: "crimson").hex, 0xDC2626)
+    }
+
+    func testRussianNetworkErrorLocalizationAndChangelogSanitization() {
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.timedOut)), "Превышено время ожидания ответа от сервера")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.notConnectedToInternet)), "Нет подключения к интернету")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.networkConnectionLost)), "Соединение с сетью было прервано")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.cannotFindHost)), "Не удалось найти адрес сервера")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.cannotConnectToHost)), "Не удалось подключиться к серверу")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.secureConnectionFailed)), "Не удалось установить защищённое соединение")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.serverCertificateUntrusted)), "Ошибка проверки сертификата безопасности сервера")
+        XCTAssertEqual(IntraDomainLogic.localizeNetworkError(URLError(.cancelled)), "Запрос отменён")
+
+        let mixedBody = """
+        ### IntraService Mobile 2.16.0
+        - Добавлены 13 тем [STORM HYPERION](https://example.com/theme)
+        - SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        **Full Changelog**: https://github.com/LantaService/IntraService_Mobile/compare/v2.15.0...v2.16.0
+        """
+        let cleanRu = IntraDomainLogic.sanitizeAndLocalizeChangelog(raw: mixedBody, versionName: "v2.16.0")
+        XCTAssertTrue(cleanRu.contains("Добавлены 13 тем STORM HYPERION"))
+        XCTAssertFalse(cleanRu.contains("SHA-256"))
+        XCTAssertFalse(cleanRu.contains("https://"))
+        XCTAssertFalse(cleanRu.contains("IntraService Mobile 2.16.0"))
+
+        let englishOnly = """
+        ## What's Changed
+        - Fixed background crash on iOS 18
+        - SHA256: deadbeef
+        """
+        let fallbackRu = IntraDomainLogic.sanitizeAndLocalizeChangelog(raw: englishOnly, versionName: "2.16.0")
+        XCTAssertTrue(fallbackRu.contains("Обновление до версии 2.16.0"))
+        XCTAssertTrue(IntraDomainLogic.isVersion("v2.17.0", newerThan: "2.16.0"))
+        XCTAssertFalse(IntraDomainLogic.isVersion("2.16.0", newerThan: "2.16.0"))
     }
 
     func testFormUrlEncodeEncodesAllReservedCharacters() {

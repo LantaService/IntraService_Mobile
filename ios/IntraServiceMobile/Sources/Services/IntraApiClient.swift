@@ -87,8 +87,9 @@ final class IntraApiClient: @unchecked Sendable {
         var preferredVpnSessionIdx: Int?
         var currentCredentials: UserSession?
         var didNotifyUnauthorized: Bool = false
-        var onUnauthorized: (() -> Void)?
-        var onSessionRefreshed: ((UserSession) -> Void)?
+        var onUnauthorized: (@Sendable () -> Void)?
+        var onSessionRefreshed: (@Sendable (UserSession) -> Void)?
+        var authLoginHints: [String: String] = [:]
     }
 
     private let session: URLSession
@@ -114,12 +115,12 @@ final class IntraApiClient: @unchecked Sendable {
         }
     }
 
-    var onUnauthorized: (() -> Void)? {
+    var onUnauthorized: (@Sendable () -> Void)? {
         get { stateLock.withLock { $0.onUnauthorized } }
         set { stateLock.withLock { $0.onUnauthorized = newValue } }
     }
 
-    var onSessionRefreshed: ((UserSession) -> Void)? {
+    var onSessionRefreshed: (@Sendable (UserSession) -> Void)? {
         get { stateLock.withLock { $0.onSessionRefreshed } }
         set { stateLock.withLock { $0.onSessionRefreshed = newValue } }
     }
@@ -292,7 +293,7 @@ final class IntraApiClient: @unchecked Sendable {
                         }
                         return try await perform(retryReq, allowUnauthorizedCallback: true, allowSilentReauth: false)
                     }
-                    let callback: (() -> Void)? = stateLock.withLock { state in
+                    let callback: (@Sendable () -> Void)? = stateLock.withLock { state in
                         guard state.currentCredentials != nil, !state.didNotifyUnauthorized else { return nil }
                         state.didNotifyUnauthorized = true
                         return state.onUnauthorized
@@ -318,7 +319,7 @@ final class IntraApiClient: @unchecked Sendable {
             } catch let urlErr as URLError where urlErr.code == .cancelled {
                 throw urlErr
             } catch let urlErr as URLError where urlErr.code == .notConnectedToInternet {
-                throw IntraApiError.network(urlErr.localizedDescription)
+                throw IntraApiError.network(IntraDomainLogic.localizeNetworkError(urlErr))
             } catch let apiErr as IntraApiError {
                 throw apiErr
             } catch {
@@ -339,7 +340,7 @@ final class IntraApiClient: @unchecked Sendable {
                 "Сервер intra.lantaservice.com не отвечает через активный VPN\(codeSuffix). Добавьте домен intra.lantaservice.com в исключения VPN или отключите VPN."
             )
         }
-        throw IntraApiError.network(lastError?.localizedDescription ?? "Некорректный ответ сервера")
+        throw IntraApiError.network(lastError.map { IntraDomainLogic.localizeNetworkError($0) } ?? "Некорректный ответ сервера")
     }
 
     private func silentReauthenticateCookieSession(_ existing: UserSession) async throws -> UserSession? {
@@ -391,7 +392,7 @@ final class IntraApiClient: @unchecked Sendable {
             }
         }
         guard let updated = refreshed else { return nil }
-        let cb = stateLock.withLock { state -> ((UserSession) -> Void)? in
+        let cb = stateLock.withLock { state -> (@Sendable (UserSession) -> Void)? in
             state.currentCredentials = updated
             state.didNotifyUnauthorized = false
             return state.onSessionRefreshed
@@ -408,9 +409,10 @@ final class IntraApiClient: @unchecked Sendable {
             throw IntraApiError.unauthorized("Укажите логин или E-mail и пароль")
         }
 
-        let hintKey = "intra_auth_hint_\(cleanLogin.lowercased())"
+        Self.clearAuthHintDefaults()
+        let hintKey = cleanLogin.lowercased()
         var candidates: [(login: String, isEmailFallback: Bool)] = []
-        if let hinted = UserDefaults.standard.string(forKey: hintKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let hinted = stateLock.withLock({ $0.authLoginHints[hintKey] })?.trimmingCharacters(in: .whitespacesAndNewlines),
            !hinted.isEmpty, hinted.caseInsensitiveCompare(cleanLogin) != .orderedSame {
             candidates.append((hinted, false))
         }
@@ -440,7 +442,7 @@ final class IntraApiClient: @unchecked Sendable {
                     ? user.Login!.trimmingCharacters(in: .whitespacesAndNewlines)
                     : candidate
                 if effectiveLogin.caseInsensitiveCompare(cleanLogin) != .orderedSame {
-                    UserDefaults.standard.set(effectiveLogin, forKey: hintKey)
+                    stateLock.withLock { $0.authLoginHints[hintKey] = effectiveLogin }
                 }
                 return UserSession(
                     baseUrl: IntraConfig.fixedBaseURL,

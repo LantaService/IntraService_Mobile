@@ -5,20 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>IntraService Mobile</title>
   <meta name="description" content="Мобильное рабочее место инженера IntraService">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openstreetmap.org https://*.maps.yandex.net https://core-renderer-tiles.maps.yandex.net https://*.basemaps.cartocdn.com https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru; connect-src 'self' blob: data: https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru https://*.lantaservice.ru https://*.lantaservice.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://maps.mail.ru; worker-src 'self' blob: https://cdn.jsdelivr.net; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openstreetmap.org https://*.maps.yandex.net https://core-renderer-tiles.maps.yandex.net https://*.basemaps.cartocdn.com https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru; connect-src 'self' blob: data: https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru https://*.lantaservice.ru https://*.lantaservice.com https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://maps.mail.ru; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#1A6FB5">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="IntraService">
   <meta name="format-detection" content="telephone=no">
-  <link rel="manifest" href="./manifest.webmanifest?v=2.15.0">
+  <link rel="manifest" href="./manifest.webmanifest?v=2.16.0">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css?v=2.15.0">
-  <link rel="stylesheet" href="./css/app.css?v=2.15.0">
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css?v=2.16.0">
+  <link rel="stylesheet" href="./css/app.css?v=2.16.0">
 </head>
-<body class="theme-day" data-theme="day">
+<body class="theme-day" data-theme="day" data-icon-pack="studio_3d">
   <div id="app" class="app-root">
     <div class="boot-splash">
       <img src="./icons/logo-mark.png" alt="IntraService" class="boot-logo">
@@ -28,7 +28,7 @@
   </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
-  <script src="./vendor/leaflet/leaflet.js?v=2.15.0"></script>
-  <script type="module" src="./js/app.js?v=2.15.0"></script>
+  <script src="./vendor/leaflet/leaflet.js?v=2.16.0"></script>
+  <script type="module" src="./js/app.js?v=2.16.0"></script>
 </body>
 </html>

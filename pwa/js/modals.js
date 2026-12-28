@@ -15,8 +15,7 @@ import {
   acceptPrivacyNotice,
   applyThemeToDocument,
   loadThemePrefs,
-  renderPrivacyModalHtml,
-  renderThemeSettingsModalHtml,
+  renderUnifiedSettingsModalHtml,
   saveThemePrefs
 } from './privacyAndTheme.js';
 import { StorageService } from './storage.js';
@@ -24,6 +23,76 @@ import { recognizeCounterInCropRect } from './cameraAndScan.js';
 import { svgIcon } from './icons.js';
 
 let lastFocusedBeforeModal = null;
+let activeModalKeydownHandler = null;
+
+function detachModalFocusTrap() {
+  if (typeof document !== 'undefined' && activeModalKeydownHandler) {
+    document.removeEventListener('keydown', activeModalKeydownHandler, true);
+  }
+  activeModalKeydownHandler = null;
+}
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  const sel = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  return Array.from(container.querySelectorAll(sel)).filter((el) => {
+    if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false;
+    return true;
+  });
+}
+
+function installModalFocusTrap(modalRoot, { allowBackdropClose = true, closeActiveModal }) {
+  detachModalFocusTrap();
+  const sheet = modalRoot.querySelector('.modal-sheet');
+  const backdrop = modalRoot.querySelector('.modal-backdrop');
+  if (!sheet) return;
+
+  if (!sheet.hasAttribute('tabindex')) {
+    sheet.setAttribute('tabindex', '-1');
+  }
+
+  activeModalKeydownHandler = (ev) => {
+    if (ev.key !== 'Tab') return;
+    const focusables = getFocusableElements(sheet);
+    if (focusables.length === 0) {
+      ev.preventDefault();
+      sheet.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (ev.shiftKey) {
+      if (active === first || !sheet.contains(active)) {
+        ev.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !sheet.contains(active)) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', activeModalKeydownHandler, true);
+
+  if (allowBackdropClose && backdrop) {
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) closeActiveModal();
+    });
+  }
+
+  requestAnimationFrame(() => {
+    if (!sheet.isConnected) return;
+    const active = document.activeElement;
+    if (!active || !sheet.contains(active)) {
+      const focusables = getFocusableElements(sheet);
+      if (focusables.length > 0) {
+        try { focusables[0].focus({ preventScroll: true }); } catch { try { focusables[0].focus(); } catch {} }
+      } else {
+        try { sheet.focus({ preventScroll: true }); } catch {}
+      }
+    }
+  });
+}
 
 export function closeActiveModalView({
   state,
@@ -68,11 +137,13 @@ export function renderModalView(ctx) {
     updateSerialWithTicketCheck,
     requestNotificationPermissionSync,
     processWebNotificationsForTickets,
-    playAlertTone
+    playAlertTone,
+    checkForAppUpdates
   } = ctx;
 
   const m = state.modal;
   if (!m) {
+    detachModalFocusTrap();
     modalRoot.innerHTML = '';
     if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function' && lastFocusedBeforeModal.isConnected) {
       try { lastFocusedBeforeModal.focus(); } catch {}
@@ -84,45 +155,122 @@ export function renderModalView(ctx) {
     lastFocusedBeforeModal = document.activeElement;
   }
 
-  if (m.kind === 'PRIVACY_POLICY') {
-    modalRoot.innerHTML = renderPrivacyModalHtml(esc);
-    modalRoot.querySelector('#close-privacy-modal').onclick =
-      modalRoot.querySelector('#accept-privacy-modal-btn').onclick = () => {
-        acceptPrivacyNotice();
-        closeActiveModal();
-      };
-    return;
-  }
+  if (m.kind === 'SETTINGS' || m.kind === 'THEME_SETTINGS' || m.kind === 'PRIVACY_POLICY' || m.kind === 'VPS_CONFIG') {
+    const activeSection = m.section ||
+      (m.kind === 'PRIVACY_POLICY' ? 'privacy' : (m.kind === 'VPS_CONFIG' ? 'vps' : 'appearance'));
+    m.section = activeSection;
 
-  if (m.kind === 'THEME_SETTINGS') {
-    modalRoot.innerHTML = renderThemeSettingsModalHtml(esc);
-    modalRoot.querySelector('#close-theme-modal').onclick =
-      modalRoot.querySelector('#close-theme-done-btn').onclick = closeActiveModal;
-    modalRoot.querySelector('#hv-theme-select')?.addEventListener('change', (ev) => {
-      const nextTheme = ev.target.value;
-      const cur = loadThemePrefs();
-      saveThemePrefs({ theme: nextTheme, accent: cur.accent });
-      applyThemeToDocument({ theme: nextTheme, accent: cur.accent });
+    modalRoot.innerHTML = renderUnifiedSettingsModalHtml(esc, {
+      activeSection,
+      swUpdateWaiting: Boolean(state.swUpdateWaiting)
     });
+
+    const finishSettings = () => {
+      if (activeSection === 'privacy') acceptPrivacyNotice();
+      closeActiveModal();
+    };
+    modalRoot.querySelector('#close-settings-modal').onclick = finishSettings;
+    modalRoot.querySelector('#close-settings-done-btn').onclick = finishSettings;
+
+    modalRoot.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        m.kind = 'SETTINGS';
+        m.section = btn.dataset.settingsTab;
+        renderModal();
+      });
+    });
+
+    modalRoot.querySelectorAll('[data-pick-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTheme = btn.dataset.pickTheme;
+        const cur = loadThemePrefs();
+        saveThemePrefs({ theme: nextTheme, accent: cur.accent, iconPack: cur.iconPack });
+        applyThemeToDocument({ theme: nextTheme, accent: cur.accent, iconPack: cur.iconPack });
+        render();
+        renderModal();
+      });
+    });
+
     modalRoot.querySelectorAll('[data-pick-accent]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextAccent = btn.dataset.pickAccent;
         const cur = loadThemePrefs();
-        saveThemePrefs({ theme: cur.theme, accent: nextAccent });
-        applyThemeToDocument({ theme: cur.theme, accent: nextAccent });
+        saveThemePrefs({ theme: cur.theme, accent: nextAccent, iconPack: cur.iconPack });
+        applyThemeToDocument({ theme: cur.theme, accent: nextAccent, iconPack: cur.iconPack });
+        render();
         renderModal();
       });
     });
+
+    modalRoot.querySelectorAll('[data-pick-icon-pack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPack = btn.dataset.pickIconPack;
+        const cur = loadThemePrefs();
+        saveThemePrefs({ theme: cur.theme, accent: cur.accent, iconPack: nextPack });
+        applyThemeToDocument({ theme: cur.theme, accent: cur.accent, iconPack: nextPack });
+        render();
+        renderModal();
+      });
+    });
+
+    modalRoot.querySelector('#clear-vps-btn')?.addEventListener('click', () => {
+      savePortalBaseUrl('');
+      saveTelemetryKey('');
+      closeActiveModal();
+      render();
+      showToast('Адрес сервера сброшен');
+    });
+
+    modalRoot.querySelector('#save-vps-btn')?.addEventListener('click', async () => {
+      const urlVal = modalRoot.querySelector('#vps-url-input')?.value.trim() || '';
+      const keyVal = modalRoot.querySelector('#vps-key-input')?.value.trim() || '';
+      const statusEl = modalRoot.querySelector('#vps-status-msg');
+      if (!urlVal) {
+        savePortalBaseUrl('');
+        saveTelemetryKey('');
+        closeActiveModal();
+        render();
+        return;
+      }
+      if (statusEl) {
+        statusEl.textContent = 'Проверка подключения к серверу...';
+        statusEl.style.color = 'var(--text-secondary)';
+      }
+      try {
+        await ManagerApiClient.checkConfig(urlVal);
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        closeActiveModal();
+        render();
+        showToast('Сервер подключён и сохранён', 'success');
+      } catch (err) {
+        savePortalBaseUrl(urlVal);
+        saveTelemetryKey(keyVal);
+        if (statusEl) {
+          statusEl.textContent = `Адрес сохранён, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
+          statusEl.style.color = 'var(--amber)';
+        }
+        render();
+      }
+    });
+
+    modalRoot.querySelector('#check-sw-update-btn')?.addEventListener('click', () => {
+      if (typeof checkForAppUpdates === 'function') {
+        checkForAppUpdates();
+      }
+    });
+
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'LOGOUT_CONFIRM') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Выйти из аккаунта?</strong>
-            <button type="button" id="close-logout-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
+          <div class="modal-head-row">
+            <strong id="logout-modal-title" style="font-size:17px;">Выйти из аккаунта?</strong>
+            <button type="button" class="icon-btn-close" id="close-logout-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:14px;color:var(--text-secondary);">Текущая сессия будет завершена.</div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -133,7 +281,7 @@ export function renderModalView(ctx) {
       </div>
     `;
     modalRoot.querySelector('#close-logout-modal').onclick =
-      modalRoot.querySelector('#cancel-logout-btn').onclick = () => { state.modal = null; renderModal(); };
+      modalRoot.querySelector('#cancel-logout-btn').onclick = closeActiveModal;
     modalRoot.querySelector('#confirm-logout-btn').onclick = () => {
       state.modal = null;
       renderModal();
@@ -143,85 +291,17 @@ export function renderModalView(ctx) {
       state.screen = 'LOGIN';
       render();
     };
-    return;
-  }
-
-  if (m.kind === 'VPS_CONFIG') {
-    const curUrl = resolvePortalBaseUrl();
-    const curKey = resolveTelemetryKey();
-    modalRoot.innerHTML = `
-      <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Сервер Отдела менеджера (VPS)</strong>
-            <button type="button" id="close-vps-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
-          </div>
-          <div style="font-size:13px;color:var(--text-secondary);">
-            Укажите адрес вашего сервера (по умолчанию <code>https://intraservice-mobile.lantaservice.ru</code>) для Отдела менеджера, карты GPS и скрытых логов.
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Адрес сервера (URL)</label>
-            <input id="vps-url-input" type="url" class="mgr-input" placeholder="https://intraservice-mobile.lantaservice.ru" value="${esc(curUrl)}">
-            <label style="font-size:12px;font-weight:600;color:var(--text-secondary);">Ключ телеметрии X-Telemetry-Key (необязательно)</label>
-            <input id="vps-key-input" type="text" class="mgr-input" placeholder="Оставьте пустым, если не задан" value="${esc(curKey)}">
-          </div>
-          <div id="vps-status-msg" style="font-size:12px;color:var(--text-secondary);"></div>
-          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline-neutral" id="clear-vps-btn">Сбросить</button>
-            <button type="button" class="btn btn-primary" id="save-vps-btn">Проверить и сохранить</button>
-          </div>
-        </div>
-      </div>
-    `;
-    modalRoot.querySelector('#close-vps-modal').onclick = () => { state.modal = null; renderModal(); };
-    modalRoot.querySelector('#clear-vps-btn').onclick = () => {
-      savePortalBaseUrl('');
-      saveTelemetryKey('');
-      state.modal = null;
-      renderModal();
-      render();
-      showToast('Адрес сервера VPS сброшен');
-    };
-    modalRoot.querySelector('#save-vps-btn').onclick = async () => {
-      const urlVal = modalRoot.querySelector('#vps-url-input').value.trim();
-      const keyVal = modalRoot.querySelector('#vps-key-input').value.trim();
-      const statusEl = modalRoot.querySelector('#vps-status-msg');
-      if (!urlVal) {
-        savePortalBaseUrl('');
-        saveTelemetryKey('');
-        state.modal = null;
-        renderModal();
-        render();
-        return;
-      }
-      statusEl.textContent = 'Проверка подключения к серверу...';
-      statusEl.style.color = 'var(--text-secondary)';
-      try {
-        await ManagerApiClient.checkConfig(urlVal);
-        savePortalBaseUrl(urlVal);
-        saveTelemetryKey(keyVal);
-        state.modal = null;
-        renderModal();
-        render();
-        showToast('Сервер VPS подключён и сохранён', 'success');
-      } catch (err) {
-        savePortalBaseUrl(urlVal);
-        saveTelemetryKey(keyVal);
-        statusEl.textContent = `Адрес сохранён, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
-        statusEl.style.color = 'var(--amber)';
-        render();
-      }
-    };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'TRANSITION_CONFIRM') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Сменить этап заявки?</strong>
-            <button type="button" id="close-tr-modal" style="padding:4px;">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="tr-modal-title">
+          <div class="modal-head-row">
+            <strong id="tr-modal-title" style="font-size:17px;">Сменить этап заявки?</strong>
+            <button type="button" class="icon-btn-close" id="close-tr-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:14px;color:var(--text-secondary);">
             Перевести заявку в статус <strong>«${esc(m.statusName)}»</strong>, чтобы затем открыть статус «Починил»?
@@ -234,37 +314,38 @@ export function renderModalView(ctx) {
       </div>
     `;
     modalRoot.querySelector('#close-tr-modal').onclick =
-      modalRoot.querySelector('#cancel-tr-btn').onclick = () => { state.modal = null; renderModal(); };
+      modalRoot.querySelector('#cancel-tr-btn').onclick = closeActiveModal;
     modalRoot.querySelector('#confirm-tr-btn').onclick = () => {
       const { statusId, statusName } = m;
       state.modal = null;
       renderModal();
       performIntermediateTransition(statusId, statusName);
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'CHOOSE_DOC_BEFORE_CAPTURE') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Тип документа</strong>
-            <button type="button" id="close-choose-doc-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="choose-doc-modal-title">
+          <div class="modal-head-row">
+            <strong id="choose-doc-modal-title" style="font-size:17px;">Тип документа</strong>
+            <button type="button" class="icon-btn-close" id="close-choose-doc-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:13px;color:var(--text-secondary);">Выберите категорию перед съёмкой или выбором фото:</div>
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${Object.values(PHOTO_DOC_TYPES).map((meta) => `
               <button type="button" class="btn btn-outline-neutral" style="justify-content:space-between;" data-pick-doc-before="${meta.key}">
                 <span><strong>${esc(meta.shortTitle)}</strong> - ${esc(meta.fullTitle)}</span>
-                ${meta.isRequired ? '<span class="pill pill-amber">Обяз.</span>' : ''}
+                ${meta.isRequired ? '<span class="pill pill-amber">Обязательно</span>' : ''}
               </button>
             `).join('')}
           </div>
         </div>
       </div>
     `;
-    modalRoot.querySelector('#close-choose-doc-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#close-choose-doc-modal').onclick = closeActiveModal;
     modalRoot.querySelectorAll('[data-pick-doc-before]').forEach((b) => {
       b.onclick = () => {
         const docKey = b.dataset.pickDocBefore;
@@ -274,6 +355,7 @@ export function renderModalView(ctx) {
         triggerPhotoInput({ preferCamera, preselectedType: docKey });
       };
     });
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
@@ -281,18 +363,18 @@ export function renderModalView(ctx) {
     const imgUrl = m.previewUrls[m.selectedVariant];
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Проверка скана и выбор формата</strong>
-            <button type="button" id="modal-cancel-photo" style="padding:4px;">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="photo-review-title">
+          <div class="modal-head-row">
+            <strong id="photo-review-title" style="font-size:17px;">Проверка скана и выбор формата</strong>
+            <button type="button" class="icon-btn-close" id="modal-cancel-photo" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
-          <img src="${esc(imgUrl)}" alt="Предпросмотр" style="width:100%;max-height:38dvh;object-fit:contain;border-radius:12px;background:#0F172A;">
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
-            <button type="button" class="btn btn-sm ${m.selectedVariant === 'SCAN_BW' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="SCAN_BW">Ч/Б Скан</button>
-            <button type="button" class="btn btn-sm ${m.selectedVariant === 'COLOR' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="COLOR">Цвет</button>
-            <button type="button" class="btn btn-sm ${m.selectedVariant === 'ORIGINAL' ? 'btn-primary' : 'btn-outline-neutral'}" data-variant="ORIGINAL">Оригинал</button>
+          <img src="${esc(imgUrl)}" alt="Предпросмотр" style="width:100%;max-height:38dvh;object-fit:contain;border-radius:8px;background:#0F172A;">
+          <div class="hyp-option-grid cols-3" data-option-group="scan-variant">
+            <button type="button" class="hyp-option-btn ${m.selectedVariant === 'SCAN_BW' ? 'active' : ''}" data-variant="SCAN_BW">Чёрно-белый скан</button>
+            <button type="button" class="hyp-option-btn ${m.selectedVariant === 'COLOR' ? 'active' : ''}" data-variant="COLOR">Цвет</button>
+            <button type="button" class="hyp-option-btn ${m.selectedVariant === 'ORIGINAL' ? 'active' : ''}" data-variant="ORIGINAL">Оригинал</button>
           </div>
-          <div style="font-size:13px;font-weight:700;margin-top:4px;">Тип документа:</div>
+          <div class="hv-field-label" style="margin-top:4px;">Тип документа:</div>
           <div style="display:flex;flex-direction:column;gap:6px;">
             ${Object.values(PHOTO_DOC_TYPES).map((meta) => `
               <button type="button" class="btn btn-sm ${m.selectedDocType === meta.key ? 'btn-emerald' : 'btn-outline-neutral'}"
@@ -308,11 +390,7 @@ export function renderModalView(ctx) {
         </div>
       </div>
     `;
-    modalRoot.querySelector('#modal-cancel-photo').onclick = () => {
-      Object.values(m.previewUrls).forEach((u) => URL.revokeObjectURL(u));
-      state.modal = null;
-      renderModal();
-    };
+    modalRoot.querySelector('#modal-cancel-photo').onclick = closeActiveModal;
     modalRoot.querySelectorAll('[data-variant]').forEach((b) => {
       b.onclick = () => { m.selectedVariant = b.dataset.variant; renderModal(); };
     });
@@ -320,6 +398,7 @@ export function renderModalView(ctx) {
       b.onclick = () => { m.selectedDocType = b.dataset.chooseDoctype; renderModal(); };
     });
     modalRoot.querySelector('#modal-confirm-photo').onclick = confirmPhotoReviewModal;
+    installModalFocusTrap(modalRoot, { allowBackdropClose: false, closeActiveModal });
     return;
   }
 
@@ -327,10 +406,10 @@ export function renderModalView(ctx) {
     const isColor = Boolean(m.isColor);
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">${isColor ? 'Цветной счётчик копий' : 'Счётчик копий (АВР)'}</strong>
-            <button type="button" id="close-counter-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="counter-modal-title">
+          <div class="modal-head-row">
+            <strong id="counter-modal-title" style="font-size:17px;">${isColor ? 'Цветной счётчик копий' : 'Счётчик копий (АВР)'}</strong>
+            <button type="button" class="icon-btn-close" id="close-counter-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           ${m.hint ? `<div class="banner banner-warn">${esc(m.hint)}</div>` : ''}
           <div class="input-box">
@@ -346,7 +425,7 @@ export function renderModalView(ctx) {
     const inputEl = modalRoot.querySelector('#manual-counter-input');
     inputEl.focus();
     modalRoot.querySelector('#close-counter-modal').onclick =
-      modalRoot.querySelector('#cancel-counter-btn').onclick = () => { state.modal = null; renderModal(); };
+      modalRoot.querySelector('#cancel-counter-btn').onclick = closeActiveModal;
     modalRoot.querySelector('#save-counter-btn').onclick = () => {
       const clean = TaskSaveValidator.normalizeCounterDigits(inputEl.value);
       if (isColor) {
@@ -362,6 +441,7 @@ export function renderModalView(ctx) {
       renderModal();
       render();
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
@@ -369,10 +449,10 @@ export function renderModalView(ctx) {
     const r = m.rect;
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Область счётчика на АВР</strong>
-            <button type="button" id="close-crop-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="crop-modal-title">
+          <div class="modal-head-row">
+            <strong id="crop-modal-title" style="font-size:17px;">Область счётчика на АВР</strong>
+            <button type="button" class="icon-btn-close" id="close-crop-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:13px;color:var(--text-secondary);">Проведите пальцем по фото АВР, чтобы выделить рамкой поле со счётчиком копий.</div>
           <div class="crop-stage" id="crop-stage">
@@ -381,9 +461,9 @@ export function renderModalView(ctx) {
               <div class="crop-rect" style="left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%;"></div>
             </div>
           </div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-primary);cursor:pointer;">
-            <input type="checkbox" id="remember-crop-tpl-chk" ${m.rememberTemplate ? 'checked' : ''} style="width:17px;height:17px;accent-color:var(--brand-primary);">
-            Запомнить шаблон АВР для следующих заявок
+          <label class="hyp-switch-card no-access-row" for="remember-crop-tpl-chk">
+            <input type="checkbox" id="remember-crop-tpl-chk" ${m.rememberTemplate ? 'checked' : ''}>
+            <span style="font-size:13px;color:var(--text-primary);font-weight:600;">Запомнить шаблон АВР для следующих заявок</span>
           </label>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
             <button type="button" class="btn btn-outline-neutral" id="cancel-crop-btn">Отмена</button>
@@ -429,7 +509,7 @@ export function renderModalView(ctx) {
     stageInner.onpointercancel = onUp;
 
     modalRoot.querySelector('#close-crop-modal').onclick =
-      modalRoot.querySelector('#cancel-crop-btn').onclick = () => { state.modal = null; renderModal(); };
+      modalRoot.querySelector('#cancel-crop-btn').onclick = closeActiveModal;
     modalRoot.querySelector('#apply-crop-btn').onclick = async () => {
       if (m.rememberTemplate) {
         StorageService.saveAvrCropRoiTemplate(m.rect);
@@ -453,6 +533,7 @@ export function renderModalView(ctx) {
         showToast('Цифры в области не распознаны - уточните рамку или введите вручную', 'error');
       }
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: false, closeActiveModal });
     return;
   }
 
@@ -460,10 +541,10 @@ export function renderModalView(ctx) {
     const expectedFromTicket = extractExpectedSerialFromTicket(state.detail?.name || '', state.detail?.description || '');
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Серийный номер (S/N)</strong>
-            <button type="button" id="close-sn-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="sn-modal-title">
+          <div class="modal-head-row">
+            <strong id="sn-modal-title" style="font-size:17px;">Серийный номер (S/N)</strong>
+            <button type="button" class="icon-btn-close" id="close-sn-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div style="font-size:12px;color:var(--text-secondary);">Буквы O автоматически заменяются на цифру 0.</div>
           <div class="input-box">
@@ -484,7 +565,7 @@ export function renderModalView(ctx) {
     `;
     const inputEl = modalRoot.querySelector('#manual-sn-input');
     inputEl.focus();
-    modalRoot.querySelector('#close-sn-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#close-sn-modal').onclick = closeActiveModal;
     modalRoot.querySelector('#fill-sn-from-ticket-btn')?.addEventListener('click', () => {
       inputEl.value = expectedFromTicket;
     });
@@ -503,16 +584,17 @@ export function renderModalView(ctx) {
       renderModal();
       render();
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'SERIAL_SCANNER') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Сканировать серийный номер</strong>
-            <button type="button" id="close-scan-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="scan-modal-title">
+          <div class="modal-head-row">
+            <strong id="scan-modal-title" style="font-size:17px;">Сканировать серийный номер</strong>
+            <button type="button" class="icon-btn-close" id="close-scan-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div class="camera-video-wrap">
             <video id="serial-scan-video" playsinline muted></video>
@@ -550,6 +632,7 @@ export function renderModalView(ctx) {
       stopSerialScannerModal();
       render();
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: false, closeActiveModal });
     return;
   }
 
@@ -572,10 +655,10 @@ export function renderModalView(ctx) {
     };
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">${esc(m.title)}</strong>
-            <button type="button" id="close-wh-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="wh-modal-title">
+          <div class="modal-head-row">
+            <strong id="wh-modal-title" style="font-size:17px;">${esc(m.title)}</strong>
+            <button type="button" class="icon-btn-close" id="close-wh-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <div class="input-box">
             <span class="input-ico">${svgIcon('search', 18)}</span>
@@ -592,7 +675,7 @@ export function renderModalView(ctx) {
       m.search = e.target.value;
       if (listEl) listEl.innerHTML = renderWhItems(m.search);
     });
-    modalRoot.querySelector('#close-wh-modal').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#close-wh-modal').onclick = closeActiveModal;
     listEl?.addEventListener('click', (ev) => {
       const btn = ev.target.closest('[data-pick-wh]');
       if (!btn) return;
@@ -607,14 +690,15 @@ export function renderModalView(ctx) {
       renderModal();
       render();
     });
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'NOTIF_FIRST_PROMPT') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <strong style="font-size:18px;">Уведомления о заявках и сроках</strong>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="notif-first-title">
+          <strong id="notif-first-title" style="font-size:18px;">Уведомления о заявках и сроках</strong>
           <p style="font-size:14px;color:var(--text-secondary);line-height:1.45;">
             Разрешите системные уведомления, чтобы сразу получать сигнал о новых заявках и предупреждение за 1 час до истечения срока.
           </p>
@@ -627,8 +711,7 @@ export function renderModalView(ctx) {
     `;
     modalRoot.querySelector('#notif-prompt-later').onclick = () => {
       try { localStorage.setItem('intra_pwa_notif_prompt_seen', '1'); } catch {}
-      state.modal = null;
-      renderModal();
+      closeActiveModal();
     };
     const allowBtn = modalRoot.querySelector('#notif-prompt-allow');
     allowBtn.onclick = () => {
@@ -636,6 +719,7 @@ export function renderModalView(ctx) {
       allowBtn.textContent = 'Запрос...';
       requestNotificationPermissionSync(true);
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
@@ -643,15 +727,15 @@ export function renderModalView(ctx) {
     const ios = isIosDevice();
     modalRoot.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:17px;">Сброс блокировки уведомлений</strong>
-            <button type="button" id="close-notif-help">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="notif-reset-title">
+          <div class="modal-head-row">
+            <strong id="notif-reset-title" style="font-size:17px;">Сброс блокировки уведомлений</strong>
+            <button type="button" class="icon-btn-close" id="close-notif-help" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
           <p style="font-size:13px;color:var(--text-secondary);line-height:1.45;">
             Браузер ранее запретил уведомления для этого сайта - политикой браузеров сайт не может сам сбросить запрет. Сделайте 2 шага:
           </p>
-          <div style="background:var(--bg-ice);border:1px solid var(--subtle-border);border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;color:var(--text-primary);">
+          <div style="background:var(--bg-ice);border:1px solid var(--subtle-border);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;color:var(--text-primary);">
             ${ios ? `
               1. Откройте на iPhone <strong>Настройки -> Уведомления -> IntraService</strong> и включите <strong>Допуск уведомлений</strong>.<br>
               2. Если открыто в Safari (не на экране «Домой»), сначала добавьте сайт: <strong>Поделиться -> На экран «Домой»</strong>.
@@ -667,7 +751,7 @@ export function renderModalView(ctx) {
         </div>
       </div>
     `;
-    modalRoot.querySelector('#close-notif-help').onclick = () => { state.modal = null; renderModal(); };
+    modalRoot.querySelector('#close-notif-help').onclick = closeActiveModal;
     modalRoot.querySelector('#notif-help-recheck').onclick = () => {
       const cur = getNotifPermState();
       state.notificationPermission = cur;
@@ -696,25 +780,23 @@ export function renderModalView(ctx) {
       showToast('Звуковые и экранные оповещения о новых заявках и сроках включены', 'success');
       render();
     };
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
 
   if (m.kind === 'IMAGE_PREVIEW') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop" id="preview-backdrop">
-        <div class="modal-sheet" role="dialog" aria-modal="true">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:15px;">${esc(m.title)}</strong>
-            <button type="button" id="close-preview-modal">${svgIcon('close', 20)}</button>
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="img-preview-title">
+          <div class="modal-head-row">
+            <strong id="img-preview-title" style="font-size:15px;">${esc(m.title)}</strong>
+            <button type="button" class="icon-btn-close" id="close-preview-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
           </div>
-          <img src="${esc(m.url)}" alt="${esc(m.title)}" style="width:100%;max-height:70dvh;object-fit:contain;border-radius:10px;background:#0F172A;">
+          <img src="${esc(m.url)}" alt="${esc(m.title)}" style="width:100%;max-height:70dvh;object-fit:contain;border-radius:8px;background:#0F172A;">
         </div>
       </div>
     `;
-    modalRoot.querySelector('#close-preview-modal').onclick = () => {
-      if (m.ownedUrl) URL.revokeObjectURL(m.url);
-      state.modal = null;
-      renderModal();
-    };
+    modalRoot.querySelector('#close-preview-modal').onclick = closeActiveModal;
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
   }
 }

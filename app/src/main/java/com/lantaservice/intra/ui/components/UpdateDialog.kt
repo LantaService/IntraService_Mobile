@@ -62,7 +62,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.lantaservice.intra.BuildConfig
 import com.lantaservice.intra.data.update.UpdateUiState
 import com.lantaservice.intra.ui.theme.IntraColors
-import java.util.Locale
+import com.lantaservice.intra.util.DateAndTextFormatter
 
 internal sealed interface ReleaseNoteBlock {
     data class Heading(val text: String, val level: Int) : ReleaseNoteBlock
@@ -255,8 +255,7 @@ private fun AvailableUpdateCard(
     val parsedBlocks = remember(changelog, cleanNew) {
         parseReleaseNotes(changelog.ifBlank { "IntraService Mobile $cleanNew" })
     }
-    val sizeMb = if (sizeBytes > 0L) sizeBytes.toDouble() / (1024.0 * 1024.0) else 0.0
-    val sizeLabel = if (sizeMb > 0.0) String.format(Locale.US, "%.1f МБ", sizeMb) else ""
+    val sizeLabel = if (sizeBytes > 0L) DateAndTextFormatter.formatBytes(sizeBytes) else ""
 
     UpdateDialogCardShell(onDismissBackdrop = onRemindLater) {
         // Header
@@ -269,9 +268,9 @@ private fun AvailableUpdateCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .background(IntraColors.EmeraldSuccess.copy(alpha = 0.14f))
-                    .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -299,19 +298,26 @@ private fun AvailableUpdateCard(
             }
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(IntraColors.SurfaceMuted)
-                    .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(9.dp))
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onRemindLater),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Закрыть",
-                    tint = IntraColors.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(IntraColors.SurfaceMuted)
+                        .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрыть",
+                        tint = IntraColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 
@@ -334,9 +340,9 @@ private fun AvailableUpdateCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(IntraColors.SurfaceMuted)
-                    .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 VersionBadgeColumn(
@@ -349,7 +355,7 @@ private fun AvailableUpdateCard(
                     modifier = Modifier
                         .padding(horizontal = 8.dp)
                         .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.EmeraldSuccess.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -399,9 +405,9 @@ private fun AvailableUpdateCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 110.dp, max = 240.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(IntraColors.BackgroundIce)
-                    .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(8.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -476,7 +482,7 @@ private fun AvailableUpdateCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .background(IntraColors.SurfaceWhite.copy(alpha = 0.85f))
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -511,7 +517,8 @@ private fun AvailableUpdateCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(IntraColors.EmeraldSuccess)
                     .clickable(onClick = onUpdateNow)
                     .padding(vertical = 13.dp),
@@ -600,9 +607,9 @@ private fun DownloadingUpdateCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.EmeraldSuccess.copy(alpha = 0.14f))
-                        .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                        .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -658,17 +665,9 @@ private fun DownloadingUpdateCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val leftLabel = when {
-                    totalBytes > 0L -> String.format(
-                        Locale.US,
-                        "%.1f МБ / %.1f МБ",
-                        downloadedBytes.toDouble() / (1024.0 * 1024.0),
-                        totalBytes.toDouble() / (1024.0 * 1024.0)
-                    )
-                    downloadedBytes > 0L -> String.format(
-                        Locale.US,
-                        "%.1f МБ",
-                        downloadedBytes.toDouble() / (1024.0 * 1024.0)
-                    )
+                    totalBytes > 0L ->
+                        "${DateAndTextFormatter.formatBytes(downloadedBytes)} / ${DateAndTextFormatter.formatBytes(totalBytes)}"
+                    downloadedBytes > 0L -> DateAndTextFormatter.formatBytes(downloadedBytes)
                     else -> "Подготовка загрузки..."
                 }
                 Text(
@@ -680,7 +679,7 @@ private fun DownloadingUpdateCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (speedMbPerSec > 0.05) {
                         Text(
-                            text = String.format(Locale.US, "%.1f МБ/с", speedMbPerSec),
+                            text = DateAndTextFormatter.formatSpeedMbPerSec(speedMbPerSec),
                             color = IntraColors.TextSecondary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp
@@ -724,9 +723,9 @@ private fun ReadyToInstallCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.EmeraldSuccess.copy(alpha = 0.14f))
-                        .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                        .border(1.dp, IntraColors.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -773,7 +772,8 @@ private fun ReadyToInstallCard(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(11.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.EmeraldSuccess)
                         .clickable(onClick = onInstallNow)
                         .padding(vertical = 11.dp),
@@ -809,9 +809,9 @@ private fun ErrorUpdateCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.ErrorRed.copy(alpha = 0.14f))
-                        .border(1.dp, IntraColors.ErrorRed.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                        .border(1.dp, IntraColors.ErrorRed.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -844,7 +844,7 @@ private fun ErrorUpdateCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(IntraColors.ErrorTint)
                     .padding(10.dp)
             ) {
@@ -868,7 +868,8 @@ private fun ErrorUpdateCard(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(11.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(IntraColors.BrandPrimary)
                         .clickable(onClick = onDismiss)
                         .padding(vertical = 11.dp),
@@ -908,9 +909,9 @@ private fun UpdateDialogCardShell(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(IntraColors.SurfaceWhite)
-                .border(1.2.dp, IntraColors.SubtleBorder, RoundedCornerShape(20.dp))
+                .border(1.2.dp, IntraColors.SubtleBorder, RoundedCornerShape(8.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -931,12 +932,12 @@ private fun VersionBadgeColumn(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (accent) IntraColors.EmeraldSuccess.copy(alpha = 0.14f) else IntraColors.BackgroundIce)
             .border(
                 1.dp,
                 if (accent) IntraColors.EmeraldSuccess.copy(alpha = 0.48f) else IntraColors.SubtleBorder,
-                RoundedCornerShape(10.dp)
+                RoundedCornerShape(6.dp)
             )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -971,12 +972,12 @@ private fun MetadataChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (highlighted) IntraColors.EmeraldSuccess.copy(alpha = 0.12f) else IntraColors.SurfaceMuted)
             .border(
                 1.dp,
                 if (highlighted) IntraColors.EmeraldSuccess.copy(alpha = 0.40f) else IntraColors.SubtleBorder,
-                RoundedCornerShape(9.dp)
+                RoundedCornerShape(6.dp)
             )
             .padding(horizontal = 9.dp, vertical = 5.dp)
     ) {
@@ -1004,9 +1005,10 @@ private fun SecondaryActionButton(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(6.dp))
             .background(IntraColors.SurfaceMuted)
-            .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(11.dp))
+            .border(1.dp, IntraColors.SubtleBorder, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center

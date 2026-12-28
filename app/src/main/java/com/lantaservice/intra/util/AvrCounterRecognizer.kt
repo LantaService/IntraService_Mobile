@@ -554,8 +554,9 @@ object AvrCounterRecognizer {
                                 ?.let { mapStripRoiToFull(it, stripRect, oriented.width, oriented.height) }
                                 ?: rectToNormalized(stripRect, oriented.width, oriented.height)
                         }
-                        if (bestSerial.isNullOrBlank() && !stripRes?.serialNumber.isNullOrBlank()) {
-                            bestSerial = stripRes?.serialNumber
+                        val stripSerial = stripRes?.serialNumber?.takeIf { it.isNotBlank() }
+                        if (bestSerial.isNullOrBlank() && stripSerial != null) {
+                            bestSerial = stripSerial
                         }
                     }
                 }
@@ -566,8 +567,9 @@ object AvrCounterRecognizer {
                     if (serialBox != null) {
                         val stripRect = computeRowStripRect(serialBox, oriented.width, oriented.height)
                         val stripRes = recognizeStripFields(oriented, stripRect)
-                        if (!stripRes?.serialNumber.isNullOrBlank()) {
-                            bestSerial = stripRes?.serialNumber
+                        val stripSerial = stripRes?.serialNumber?.takeIf { it.isNotBlank() }
+                        if (stripSerial != null) {
+                            bestSerial = stripSerial
                         }
                     }
                 }

@@ -41,6 +41,7 @@ import com.lantaservice.intra.data.worker.TicketNotificationHelper
 import com.lantaservice.intra.data.worker.TicketSyncWorker
 import com.lantaservice.intra.ui.IntraAppRoot
 import com.lantaservice.intra.ui.theme.IntraTheme
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationPermissionHelper
 
 class MainActivity : ComponentActivity() {
@@ -74,14 +75,16 @@ class MainActivity : ComponentActivity() {
         val appUpdateManager = app.appUpdateManager
 
         setContent {
-            var themeMode by remember { mutableStateOf(app.sessionStorage.loadThemeMode()) }
             val systemDark = isSystemInDarkTheme()
-            val isDarkTheme = when (themeMode) {
-                SecureSessionStorage.THEME_MODE_DARK -> true
-                SecureSessionStorage.THEME_MODE_LIGHT -> false
-                else -> systemDark
+            var themeMode by remember {
+                mutableStateOf(
+                    StormThemeRegistry.normalizeThemeId(app.sessionStorage.loadThemeMode(), systemDark)
+                )
             }
-            IntraTheme(darkTheme = isDarkTheme) {
+            var accentHex by remember {
+                mutableStateOf(StormThemeRegistry.resolveAccent(app.sessionStorage.loadAccentHex()).hex)
+            }
+            IntraTheme(themeId = themeMode, accentHex = accentHex) {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var locationPermissionGranted by remember {
                     mutableStateOf(LocationPermissionHelper.hasLocationPermission(this))
@@ -326,8 +329,15 @@ class MainActivity : ComponentActivity() {
                     sessionStorage = app.sessionStorage,
                     themeMode = themeMode,
                     onThemeModeChange = { next ->
-                        themeMode = next
-                        app.sessionStorage.saveThemeMode(next)
+                        val norm = StormThemeRegistry.normalizeThemeId(next, systemDark)
+                        themeMode = norm
+                        app.sessionStorage.saveThemeMode(norm)
+                    },
+                    accentHex = accentHex,
+                    onAccentHexChange = { nextHex ->
+                        val normHex = StormThemeRegistry.resolveAccent(nextHex).hex
+                        accentHex = normHex
+                        app.sessionStorage.saveAccentHex(normHex)
                     },
                     locationPermissionGranted = locationPermissionGranted,
                     locationServiceEnabled = locationServiceEnabled,

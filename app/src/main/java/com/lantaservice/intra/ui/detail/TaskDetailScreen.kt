@@ -1,9 +1,6 @@
 package com.lantaservice.intra.ui.detail
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -629,6 +626,8 @@ fun TaskDetailScreen(
                         item(key = "ticket_info", contentType = "ticket_info") {
                             TicketInfoCard(
                                 detail = detail,
+                                currentPrinterModel = state.printerModelInput,
+                                currentSerialNumber = state.equipmentScan?.serialNumber.orEmpty(),
                                 expanded = state.isInfoExpanded,
                                 onToggleExpand = viewModel::toggleInfoExpanded,
                                 onCallPhone = { phone ->
@@ -790,17 +789,6 @@ fun TaskDetailScreen(
     }
 }
 
-private fun copyToClipboard(
-    context: Context,
-    label: String,
-    text: String,
-    toastMessage: String
-) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
-}
-
 @Composable
 private fun AttachmentsCard(
     detail: TicketDetail,
@@ -841,7 +829,7 @@ private fun AttachmentsCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         shadowElevation = 2.dp
@@ -853,7 +841,7 @@ private fun AttachmentsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onToggleExpand),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -898,9 +886,9 @@ private fun AttachmentsCard(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable(enabled = !isSaving) { onToggleNoAccess() },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(6.dp),
                 color = if (noAccess) IntraColors.WarningTint else IntraColors.BackgroundIce,
                 border = BorderStroke(
                     width = 1.dp,
@@ -944,7 +932,7 @@ private fun AttachmentsCard(
                             .weight(1f)
                             .height(48.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White
@@ -966,7 +954,7 @@ private fun AttachmentsCard(
                             .weight(1f)
                             .height(48.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, IntraColors.BrandPrimary)
                     ) {
                         Icon(
@@ -1056,7 +1044,7 @@ private fun AttachmentsCard(
                                     onClick = onAddColorCounter,
                                     enabled = !isSaving,
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.35f)),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
@@ -1087,7 +1075,7 @@ private fun AttachmentsCard(
                                 var modelPickerExpanded by remember { mutableStateOf(printerModelInput.isNotBlank()) }
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = IntraColors.SurfaceWhite,
                                     border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                                 ) {
@@ -1163,7 +1151,7 @@ private fun AttachmentsCard(
                             Box(
                                 modifier = Modifier
                                     .size(90.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .background(IntraColors.BackgroundIce)
                                     .clickable { onClickExistingAttachment(img) }
                             ) {
@@ -1182,9 +1170,9 @@ private fun AttachmentsCard(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable { onClickExistingAttachment(fileAtt) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = IntraColors.BackgroundIce
                     ) {
                         Row(
@@ -1252,7 +1240,7 @@ private fun PhotoCategoryBlock(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, borderColor)
     ) {
@@ -1277,7 +1265,7 @@ private fun PhotoCategoryBlock(
                             color = IntraColors.TextPrimary
                         )
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(6.dp),
                             color = when {
                                 hasAny -> IntraColors.EmeraldTint
                                 isRequiredOverride -> IntraColors.WarningTint
@@ -1320,14 +1308,14 @@ private fun PhotoCategoryBlock(
                     Button(
                         onClick = onQuickCapture,
                         enabled = !isSaving,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = btnColor,
                             contentColor = Color.White
                         ),
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CameraAlt,
@@ -1354,7 +1342,7 @@ private fun PhotoCategoryBlock(
                             Box(
                                 modifier = Modifier
                                     .size(126.dp, 108.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(6.dp))
                                     .background(IntraColors.SurfaceWhite)
                                     .clickable { onPreviewPending(pending) }
                             ) {
@@ -1411,7 +1399,7 @@ private fun PhotoCategoryBlock(
                                         ) {
                                             Surface(
                                                 modifier = Modifier.size(24.dp),
-                                                shape = RoundedCornerShape(50),
+                                                shape = RoundedCornerShape(6.dp),
                                                 color = Color.Black.copy(alpha = 0.6f)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
@@ -1440,7 +1428,7 @@ private fun PhotoCategoryBlock(
                         Box(
                             modifier = Modifier
                                 .size(100.dp, 108.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(IntraColors.SurfaceWhite)
                                 .clickable { onClickExistingAttachment(att) }
                         ) {
@@ -1548,7 +1536,7 @@ private fun AvrCounterCropDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(8.dp),
             color = IntraColors.SurfaceWhite,
             shadowElevation = 16.dp
         ) {
@@ -1607,7 +1595,7 @@ private fun AvrCounterCropDialog(
                     Box(
                         modifier = Modifier
                             .aspectRatio(imageAspectRatio)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(Color.Black)
                             .onSizeChanged { canvasSize = it }
                             .pointerInput(photo.id, canvasSize) {
@@ -1703,7 +1691,7 @@ private fun AvrCounterCropDialog(
                     Button(
                         onClick = { onRecognizeRegion(roi, saveAsTemplate) },
                         enabled = !isRecognizing,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = IntraColors.BrandPrimary,
                             contentColor = Color.White

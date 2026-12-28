@@ -12,7 +12,7 @@ enum DocumentEnhancementVariant: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .scanBW: return "Ч/Б Скан"
+        case .scanBW: return "Чёрно-белый скан"
         case .color: return "Цвет"
         case .original: return "Оригинал"
         }

@@ -728,7 +728,7 @@ export const StorageService = {
     if (_dbPromise) return _dbPromise;
     _dbPromise = new Promise((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
-        reject(new Error('IndexedDB unavailable'));
+        reject(new Error('Локальное хранилище IndexedDB недоступно'));
         return;
       }
       const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -759,7 +759,7 @@ export const StorageService = {
         };
         resolve(db);
       };
-      req.onerror = () => reject(req.error || new Error('IndexedDB open error'));
+      req.onerror = () => reject(req.error || new Error('Ошибка открытия локального хранилища IndexedDB'));
     }).catch((err) => {
       _dbPromise = null;
       throw err;
@@ -795,7 +795,7 @@ export const StorageService = {
 
   async saveOutboxEntry(entry) {
     if (!entry || !hasUserId(entry.userId) || entry.taskId == null) {
-      throw new Error('Invalid outbox entry');
+      throw new Error('Некорректная запись офлайн-очереди');
     }
     const db = await this._openDb();
     const key = `${entry.userId}:${entry.taskId}`;

@@ -322,4 +322,63 @@ class SecurityAndOutboxTest {
         )
         assertEquals(setOf(1, 2, 3, 4, 5, 6), managerState.visibleTickets.map { it.id }.toSet())
     }
+
+    @Test
+    fun sanitizeAndLocalizeChangelogHandlesEnglishFallbackAndStripsChecksumsWhilePreservingSha256() {
+        val englishOnly = """
+            ## IntraService Mobile 2.16.0
+            ### What's New
+            - Fixed layout bugs and improved performance.
+            - See [release notes](https://github.com/LantaService/IntraService_Mobile) for <code>details</code>.
+            ### Integrity
+            SHA-256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        """.trimIndent()
+
+        val englishSanitized = AppUpdateManager.sanitizeAndLocalizeChangelog(englishOnly, "2.16.0")
+        assertTrue(englishSanitized.contains("Доступна новая версия IntraService Mobile 2.16.0"))
+        assertFalse(englishSanitized.contains("0123456789abcdef"))
+
+        val fakeHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        val rawBody = """
+            ## IntraService Mobile 2.16.0
+            <!-- ru -->
+            ### Что нового
+            - Исправлен экран карты и обновлена [документация](https://example.com/docs).
+            - Улучшен <code>OCR</code> счётчиков.
+            ### Контроль целостности
+            SHA-256: $fakeHash
+            <!-- en -->
+            ### What's new
+            - English summary
+        """.trimIndent()
+
+        val releaseJson = """
+            {
+              "tag_name": "2.16.0",
+              "name": "IntraService Mobile 2.16.0",
+              "body": ${kotlinx.serialization.json.JsonPrimitive(rawBody)},
+              "published_at": "2026-12-28T10:00:00Z",
+              "assets": [
+                {
+                  "name": "IntraService-Mobile-2.16.0.apk",
+                  "browser_download_url": "https://github.com/LantaService/IntraService_Mobile/releases/download/2.16.0/IntraService-Mobile-2.16.0.apk",
+                  "size": 12345678
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = AppUpdateManager.parseReleaseApiJson(releaseJson)
+        assertNotNull(parsed)
+        assertEquals(fakeHash, parsed?.expectedSha256)
+        val visible = parsed?.changelog.orEmpty()
+        assertTrue(visible.contains("Исправлен экран карты"))
+        assertTrue(visible.contains("документация"))
+        assertFalse(visible.contains("https://example.com/docs"))
+        assertFalse(visible.contains("<code>"))
+        assertFalse(visible.contains(fakeHash))
+        assertFalse(visible.contains("Контроль целостности"))
+        assertFalse(visible.contains("English summary"))
+        assertFalse(visible.contains("## IntraService Mobile 2.16.0"))
+    }
 }

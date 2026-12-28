@@ -1,11 +1,11 @@
-# Серверный шлюз и портал IntraService Mobile
+# Серверный шлюз и портал IntraService Mobile (`2.16.0`)
 
 Единый серверный стек для **IntraService Mobile**:
-1. **Обратный HTTPS-прокси (`/intra-api/`)**: принимает соединения от пользователей по современному **TLS 1.3 + HTTP/2** (работает через любой VPN, корпоративные прокси, мобильных операторов, iPhone Safari, Chrome и Android/iOS) и передает их на `intra.lantaservice.com` (IIS 8.5) по строгому **TLS 1.2** с проверкой сертификата (`proxy_ssl_verify on`) и keepalive upstream (`intra_upstream`).
-2. **Скрытая таблица логов (`/api/admin/logs` и вкладка «Скрытые логи (Админ)»)**: прием событий запуска, входа, работы с заявками и сетевых ошибок; фильтр по логину/ФИО/дате/уровню и экспорт в CSV для Excel; доступ строго по роли `admin` (для менеджеров возвращается `HTTP 403`).
+1. **Обратный HTTPS-прокси (`/intra-api/`)**: принимает соединения от пользователей по современному **TLS 1.3 + HTTP/2** (работает через любой VPN, корпоративные прокси, мобильных операторов, iPhone Safari, Chrome и Android/iOS) и передает их на `intra.lantaservice.com` (IIS 8.5) по строгому **TLS 1.2** с проверкой сертификата (`proxy_ssl_verify on`) и keepalive upstream (`intra_upstream`). Общие правила прокси, статики, CORS и заголовки безопасности (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) вынесены в единый файл `nginx/nginx.common.inc`.
+2. **Скрытая таблица логов (`/api/admin/logs` и вкладка «Скрытые логи»)**: прием событий запуска, входа, работы с заявками и сетевых ошибок; фильтр по логину/ФИО/дате/уровню (`Информация` / `Предупреждения` / `Ошибки`) и экспорт в CSV для Excel; доступ строго по роли `admin` (для менеджеров возвращается `HTTP 403`).
 3. **История геолокации (`dd.MM.yyyy HH:mm`)**: автоматическая запись координат, точности, адреса и события (`APP_BOOT`, `LOGIN`, `TICKET_SAVE`) с фильтром по логину, ФИО и дате.
-4. **Портал менеджеров с картой в стиле Яндекс Go (`/portal/`)**: живые маркеры инженеров (онлайн/офлайн, ФИО, адрес, активные и просроченные заявки), карта маршрутов перемещения за выбранное время, светлая/темная тема и панель конфиденциальности.
-5. **Self-service Privacy API**: аутентифицированные эндпоинты `GET /api/privacy/export` (выгрузка профиля, геоистории, заявок и логов пользователя) и `DELETE /api/privacy/data` (удаление геоистории, логов, кэшированных заявок и опциональная очистка профиля с возвратом счетчиков удаленных записей).
+4. **Веб-портал отдела менеджера в дизайне STORM HYPERION 2026 (`3.0.0`, `/portal/`)**: верхняя сводка KPI (`Всего`, `Онлайн`, `В работе`, `Просрочено`), изменяемая по ширине и сворачиваемая боковая панель инженеров, живые маркеры (Яндекс Карты / OpenStreetMap / CARTO), карточка деталей и заявок, карта маршрутов, 13 тем (`STORM DAY` .. `STORM CITY`), 13 акцентов, 5 наборов многоцветных SVG-иконок и единое окно «Настройки» с разделом приватности.
+5. **Self-service Privacy API и защита от перебора**: аутентифицированные эндпоинты `GET /api/privacy/export` и `DELETE /api/privacy/data` с отдельным rate-лимитом (`20 req / 15 min`), а также rate-лимит на `/api/auth/me` и корректный возврат `HTTP 502` при недоступности IntraService в `/api/auth/login`.
 
 ---
 
@@ -27,7 +27,8 @@
 - Перед переключением релиза выполняет горячий бэкап SQLite через `VACUUM INTO` (`PRAGMA busy_timeout=5000`) и прерывает деплой при ошибке бэкапа (если не передан флаг `--skip-backup`).
 - Устанавливает ежедневный таймер `systemd` (`intraservice-db-backup.service` + `intraservice-db-backup.timer`) с хранением 14 последних бэкапов в `/var/backups/intraservice-mobile/`.
 - Настраивает лимит логов `journald` (`/etc/systemd/journald.conf.d/intraservice-mobile.conf`).
-- При ошибке рестарта или провале `curl -f http://127.0.0.1/api/health` автоматически откатывает симлинки релиза (`/opt/intraservice-mobile/{app,server,pwa}`) и конфигурацию Nginx.
+- Скрипт `deploy.py` копирует `nginx/nginx.common.inc` в `/etc/nginx/nginx.common.inc` и `nginx/nginx.port80.conf` в `/etc/nginx/sites-available/intraservice-mobile` с автоматическим резервным копированием и откатом обеих конфигураций при ошибке.
+- При ошибке рестарта или провале `curl -f http://127.0.0.1/api/health` автоматически откатывает симлинки релиза (`/opt/intraservice-mobile/{app,server,pwa}`) и конфигурацию Nginx (`nginx.common.inc` + `sites-available/intraservice-mobile`).
 
 ```bash
 python server/deploy.py

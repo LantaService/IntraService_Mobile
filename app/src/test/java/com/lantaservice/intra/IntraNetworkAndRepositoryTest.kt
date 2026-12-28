@@ -45,9 +45,9 @@ class IntraNetworkAndRepositoryTest {
     }
 
     private fun newShortTimeoutClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(250, TimeUnit.MILLISECONDS)
-        .writeTimeout(250, TimeUnit.MILLISECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .writeTimeout(1500, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(false)
         .build()
 

@@ -1,6 +1,7 @@
 package com.lantaservice.intra.data.model
 
 import androidx.compose.runtime.Immutable
+import com.lantaservice.intra.util.UrlNormalizer
 import kotlinx.serialization.Serializable
 
 object ManagerPortalHelper {
@@ -10,17 +11,7 @@ object ManagerPortalHelper {
     const val MODE_ENGINEER = "engineer"
     const val MODE_MANAGER = "manager"
 
-    fun normalizePortalBaseUrl(raw: String?): String {
-        val clean = raw.orEmpty().trim().trimEnd('/')
-        if (clean.isEmpty()) return ""
-        return if (clean.startsWith("http://", ignoreCase = true) ||
-            clean.startsWith("https://", ignoreCase = true)
-        ) {
-            clean
-        } else {
-            "https://$clean"
-        }
-    }
+    fun normalizePortalBaseUrl(raw: String?): String = UrlNormalizer.normalizeBaseUrl(raw)
 
     fun shortSurnameLabel(fio: String?, login: String?): String {
         val clean = fio.orEmpty().trim()

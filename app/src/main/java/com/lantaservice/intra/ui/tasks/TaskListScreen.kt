@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
@@ -53,6 +52,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -101,7 +101,6 @@ import com.lantaservice.intra.data.model.TicketItem
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.network.IntraConnectionManager
 import com.lantaservice.intra.data.storage.PendingOutboxEntry
-import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.data.update.UpdateUiState
 import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraHeaderBanner
@@ -110,6 +109,7 @@ import com.lantaservice.intra.ui.components.PriorityDotAndLabel
 import com.lantaservice.intra.ui.components.ShimmerTicketCard
 import com.lantaservice.intra.ui.components.StatusPill
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.DateAndTextFormatter
 import kotlinx.coroutines.delay
 
@@ -121,8 +121,10 @@ fun TaskListScreen(
     hasAvailableUpdate: Boolean = false,
     updateState: UpdateUiState = UpdateUiState.Idle,
     notificationsEnabled: Boolean = true,
-    themeMode: String = SecureSessionStorage.THEME_MODE_LIGHT,
+    themeMode: String = StormThemeRegistry.DEFAULT_THEME_ID,
     onThemeModeChange: (String) -> Unit = {},
+    accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
+    onAccentHexChange: (String) -> Unit = {},
     onEnableNotifications: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -143,6 +145,12 @@ fun TaskListScreen(
         AboutAndPrivacyDialog(
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
+            accentHex = accentHex,
+            onAccentHexChange = onAccentHexChange,
+            hasAvailableUpdate = hasAvailableUpdate,
+            onCheckUpdate = {
+                if (hasAvailableUpdate) onOpenUpdateDialog() else onCheckUpdate()
+            },
             onDismiss = { showAboutDialog = false }
         )
     }
@@ -258,206 +266,19 @@ fun TaskListScreen(
                         }
                     }
 
-                    val btnSize = 48.dp
-                    val iconSize = 19.dp
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (canSwitchToManager && !isLandscape) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = Color.White.copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color(0xFF9AF5C6),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = "GPS",
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            lineHeight = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .clickable(onClick = onSwitchToManager),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = Color.White.copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Map,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Менеджер",
-                                                color = Color.White,
-                                                fontSize = 10.5.sp,
-                                                lineHeight = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color.White.copy(alpha = 0.2f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LocationOn,
-                                        contentDescription = null,
-                                        tint = Color(0xFF9AF5C6),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = "GPS",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            if (canSwitchToManager) {
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(onClick = onSwitchToManager),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Map,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = "Менеджер",
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (hasAvailableUpdate) {
-                            IconButton(
-                                onClick = onOpenUpdateDialog,
-                                modifier = Modifier.size(btnSize),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.16f),
-                                    contentColor = Color(0xFF9AF5C6)
-                                )
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SystemUpdate,
-                                    contentDescription = "Обновление",
-                                    modifier = Modifier.size(iconSize)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showAboutDialog = true },
-                            modifier = Modifier.size(btnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.16f),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(
-                                Icons.Rounded.Info,
-                                contentDescription = "О приложении, ПДн и тема",
-                                modifier = Modifier.size(iconSize)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.loadTickets(isPullToRefresh = true)
-                                onCheckUpdate()
-                            },
-                            modifier = Modifier.size(btnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.16f),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = "Обновить",
-                                modifier = Modifier.size(iconSize)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showLogoutConfirm = true },
-                            modifier = Modifier.size(btnSize),
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.16f),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = "Выйти",
-                                modifier = Modifier.size(iconSize)
-                            )
-                        }
-                    }
+                    TaskListHeaderBadges(
+                        isLandscape = isLandscape,
+                        canSwitchToManager = canSwitchToManager,
+                        hasAvailableUpdate = hasAvailableUpdate,
+                        onSwitchToManager = onSwitchToManager,
+                        onOpenUpdateDialog = onOpenUpdateDialog,
+                        onOpenSettings = { showAboutDialog = true },
+                        onRefresh = {
+                            viewModel.loadTickets(isPullToRefresh = true)
+                            onCheckUpdate()
+                        },
+                        onLogout = { showLogoutConfirm = true }
+                    )
                 }
             }
         }
@@ -581,7 +402,7 @@ fun TaskListScreen(
 
             if (state.searchQuery.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = IntraColors.SkyTint,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -625,7 +446,7 @@ fun TaskListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 5.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.WarningTint,
                 border = BorderStroke(1.dp, IntraColors.WarningAmber.copy(alpha = 0.45f))
             ) {
@@ -682,7 +503,7 @@ fun TaskListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.WarningTint,
                 border = BorderStroke(1.dp, IntraColors.WarningAmber.copy(alpha = 0.45f))
             ) {
@@ -747,7 +568,7 @@ fun TaskListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.ErrorTint
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -894,9 +715,9 @@ private fun UpdateAvailableBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(8.dp),
         color = if (isError) IntraColors.ErrorTint else IntraColors.EmeraldTint,
         border = BorderStroke(
             1.dp,
@@ -936,7 +757,7 @@ private fun UpdateAvailableBanner(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(6.dp),
                     color = if (isError) IntraColors.ErrorRed else IntraColors.EmeraldSuccess
                 ) {
                     Text(
@@ -976,7 +797,7 @@ private fun CompactSearchField(
 
     Surface(
         modifier = modifier.height(height),
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(6.dp),
         color = IntraColors.SurfaceMuted,
         border = BorderStroke(
             width = 1.dp,
@@ -1083,7 +904,7 @@ private fun TicketTabSwitcher(
     val gap = if (compact) 4.dp else 6.dp
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder)
     ) {
@@ -1138,7 +959,7 @@ private fun TabSegmentItem(
     modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (selected) activeColor else IntraColors.SurfaceWhite,
+        targetValue = if (selected) activeColor.copy(alpha = 0.14f) else IntraColors.SurfaceWhite,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_bg"
     )
@@ -1148,12 +969,12 @@ private fun TabSegmentItem(
         label = "tab_border"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) Color.White else IntraColors.TextPrimary,
+        targetValue = IntraColors.TextPrimary,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_fg"
     )
     val iconColor by animateColorAsState(
-        targetValue = if (selected) Color.White else inactiveIconTint,
+        targetValue = if (selected) activeColor else inactiveIconTint,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_ico"
     )
@@ -1165,11 +986,11 @@ private fun TabSegmentItem(
             .semantics(mergeDescendants = true) {
                 contentDescription = "$label: $count"
             }
-            .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
+        shape = RoundedCornerShape(6.dp),
         color = bgColor,
-        border = BorderStroke(1.dp, borderColor)
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier
@@ -1209,9 +1030,9 @@ private fun TicketCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(8.dp),
         color = IntraColors.SurfaceWhite,
         border = BorderStroke(
             1.dp,
@@ -1299,7 +1120,7 @@ private fun TicketCard(
                 ) {
                     if (ticket.attachmentCount > 0) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.BackgroundIce
                         ) {
                             Row(
@@ -1323,7 +1144,7 @@ private fun TicketCard(
 
                     if (queuedEntry != null) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.WarningTint
                         ) {
                             Row(
@@ -1348,7 +1169,7 @@ private fun TicketCard(
 
                     if (ticket.hasHadRepairedStatus && !isCurrentlyRepaired) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.EmeraldTint
                         ) {
                             Row(
@@ -1464,13 +1285,178 @@ private fun EmptyTicketsState(
             )
             Button(
                 onClick = onRefresh,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(6.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Обновить")
             }
+        }
+    }
+}
+
+@Composable
+private fun TaskListHeaderBadges(
+    isLandscape: Boolean,
+    canSwitchToManager: Boolean,
+    hasAvailableUpdate: Boolean,
+    onSwitchToManager: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRefresh: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val btnSize = 48.dp
+    val iconSize = 19.dp
+    val gpsBadge: @Composable (Boolean) -> Unit = { compact ->
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color.White.copy(alpha = 0.2f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+        ) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 8.dp else 7.dp,
+                    vertical = if (compact) 2.dp else 4.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocationOn,
+                    contentDescription = null,
+                    tint = Color(0xFF9AF5C6),
+                    modifier = Modifier.size(if (compact) 11.dp else 12.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "GPS",
+                    color = Color.White,
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    lineHeight = if (compact) 12.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+    val managerSwitchBtn: @Composable (Boolean) -> Unit = { compact ->
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onSwitchToManager),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.White.copy(alpha = 0.22f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = 8.dp,
+                        vertical = if (compact) 4.dp else 6.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Map,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (compact) 13.dp else 15.dp)
+                    )
+                    Text(
+                        text = "Менеджер",
+                        color = Color.White,
+                        fontSize = if (compact) 10.5.sp else 11.sp,
+                        lineHeight = if (compact) 12.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (canSwitchToManager && !isLandscape) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                gpsBadge(true)
+                managerSwitchBtn(true)
+            }
+        } else {
+            gpsBadge(false)
+            if (canSwitchToManager) {
+                managerSwitchBtn(false)
+            }
+        }
+        if (hasAvailableUpdate) {
+            IconButton(
+                onClick = onOpenUpdateDialog,
+                modifier = Modifier.size(btnSize),
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    contentColor = Color(0xFF9AF5C6)
+                )
+            ) {
+                Icon(
+                    Icons.Rounded.SystemUpdate,
+                    contentDescription = "Обновление",
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.size(btnSize),
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White
+            )
+        ) {
+            Icon(
+                Icons.Rounded.Settings,
+                contentDescription = "Настройки и 152-ФЗ",
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        IconButton(
+            onClick = onRefresh,
+            modifier = Modifier.size(btnSize),
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White
+            )
+        ) {
+            Icon(
+                Icons.Rounded.Refresh,
+                contentDescription = "Обновить",
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        IconButton(
+            onClick = onLogout,
+            modifier = Modifier.size(btnSize),
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White
+            )
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Logout,
+                contentDescription = "Выйти",
+                modifier = Modifier.size(iconSize)
+            )
         }
     }
 }

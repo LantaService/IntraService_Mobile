@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -56,6 +55,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
@@ -126,24 +126,33 @@ import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
 import com.lantaservice.intra.data.model.managerPortalViewModelKey
 import com.lantaservice.intra.data.repository.IntraRepository
+import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
+import com.lantaservice.intra.ui.components.HyperionBadgeChip
+import com.lantaservice.intra.ui.components.HyperionFilterChip
+import com.lantaservice.intra.ui.components.HyperionHeaderPill
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
+import com.lantaservice.intra.util.DateAndTextFormatter
+import com.lantaservice.intra.util.IntraJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-
-private val mapBridgeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 @Composable
 fun ManagerPortalScreen(
     session: UserSession,
     repository: IntraRepository,
+    themeMode: String = StormThemeRegistry.DEFAULT_THEME_ID,
+    onThemeModeChange: (String) -> Unit = {},
+    accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
+    onAccentHexChange: (String) -> Unit = {},
+    hasAvailableUpdate: Boolean = false,
+    onOpenUpdateDialog: () -> Unit = {},
+    onCheckUpdate: () -> Unit = {},
     onSwitchToEngineerMode: (onComplete: () -> Unit) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -199,6 +208,7 @@ fun ManagerPortalScreen(
     val expandedLogId = uiState.expandedLogId
 
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var isSwitchingToEngineer by remember { mutableStateOf(false) }
 
     fun handleUnauthorized(err: Throwable) {
@@ -304,6 +314,20 @@ fun ManagerPortalScreen(
         }
     }
 
+    if (showSettingsDialog) {
+        AboutAndPrivacyDialog(
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            accentHex = accentHex,
+            onAccentHexChange = onAccentHexChange,
+            hasAvailableUpdate = hasAvailableUpdate,
+            onCheckUpdate = {
+                if (hasAvailableUpdate) onOpenUpdateDialog() else onCheckUpdate()
+            },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
@@ -342,7 +366,7 @@ fun ManagerPortalScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.horizontalGradient(
-                            listOf(IntraColors.BrandPrimary, Color(0xFF1584C8))
+                            listOf(IntraColors.BrandBlueDeep, IntraColors.BrandBlueMid)
                         )
                     )
                     .statusBarsPadding()
@@ -371,12 +395,12 @@ fun ManagerPortalScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HeaderMiniPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
+                        HyperionHeaderPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
                         if (overdueTotal > 0) {
-                            HeaderMiniPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
+                            HyperionHeaderPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
                         }
                         if (lastUpdatedText.isNotEmpty()) {
-                            HeaderMiniPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
+                            HyperionHeaderPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
                         }
                     }
                     Row(
@@ -385,12 +409,11 @@ fun ManagerPortalScreen(
                     ) {
                         if (session.isManagerRole) {
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = Color.White.copy(alpha = 0.22f),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .minimumInteractiveComponentSize()
+                                    .height(48.dp)
                                     .clickable(enabled = !isSwitchingToEngineer) {
                                         isSwitchingToEngineer = true
                                         onSwitchToEngineerMode {
@@ -429,11 +452,26 @@ fun ManagerPortalScreen(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = Color.White.copy(alpha = 0.18f),
                             modifier = Modifier
                                 .size(48.dp)
-                                .minimumInteractiveComponentSize()
+                                .clickable { showSettingsDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Settings,
+                                    contentDescription = "Настройки и 152-ФЗ",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(48.dp)
                                 .clickable {
                                     when (selectedTab) {
                                         ManagerPortalTab.LIVE -> loadLive(silent = false)
@@ -452,11 +490,10 @@ fun ManagerPortalScreen(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = Color.White.copy(alpha = 0.18f),
                             modifier = Modifier
                                 .size(48.dp)
-                                .minimumInteractiveComponentSize()
                                 .clickable { showLogoutDialog = true }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -473,46 +510,11 @@ fun ManagerPortalScreen(
             }
         },
         bottomBar = {
-            Surface(
-                color = Color.White,
-                shadowElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CompactBottomNavItem(
-                            label = "Карта",
-                            icon = Icons.Rounded.Map,
-                            selected = selectedTab == ManagerPortalTab.LIVE,
-                            onClick = { portalViewModel.selectTab(ManagerPortalTab.LIVE) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        CompactBottomNavItem(
-                            label = "История GPS",
-                            icon = Icons.Rounded.History,
-                            selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
-                            onClick = { portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isAdmin) {
-                            CompactBottomNavItem(
-                                label = "Логи",
-                                icon = Icons.Rounded.Terminal,
-                                selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
-                                onClick = { portalViewModel.selectTab(ManagerPortalTab.ADMIN_LOGS) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
+            ManagerPortalBottomBar(
+                selectedTab = selectedTab,
+                isAdmin = isAdmin,
+                onSelectTab = portalViewModel::selectTab
+            )
         }
     ) { innerPadding ->
         Column(
@@ -576,38 +578,20 @@ fun ManagerPortalScreen(
                         }
                     }
                     val filtered = remember(scopedBase, liveSearch, liveChip, isSelectMode, activeScope) {
-                        val q = liveSearch.trim().lowercase()
-                        val ignoreStatus = isSelectMode || activeScope == ManagerTeamScope.HIDDEN
-                        scopedBase.filter { e ->
-                            val chipOk = ignoreStatus || when (liveChip) {
-                                LiveFilterChip.ALL -> true
-                                LiveFilterChip.ONLINE -> e.online
-                                LiveFilterChip.OVERDUE -> e.overdueCount > 0
-                                LiveFilterChip.OFFLINE -> !e.online
-                            }
-                            if (!chipOk) return@filter false
-                            if (q.isEmpty()) return@filter true
-                            val hay = buildString {
-                                append(e.fio).append(' ').append(e.login).append(' ')
-                                append(e.department).append(' ').append(e.position).append(' ').append(e.lastAddress)
-                                e.tickets.forEach { t -> append(" #").append(t.id).append(' ').append(t.name) }
-                            }.lowercase()
-                            hay.contains(q)
-                        }
+                        filterManagerEngineers(
+                            engineers = scopedBase,
+                            query = liveSearch,
+                            chip = liveChip,
+                            ignoreStatusFilter = isSelectMode || activeScope == ManagerTeamScope.HIDDEN
+                        )
                     }
                     val mapEngineers = remember(mapBase, liveSearch, liveChip, selectedEngineerLogin, engineers) {
-                        val q = liveSearch.trim().lowercase()
-                        val res = mapBase.filter { e ->
-                            val chipOk = when (liveChip) {
-                                LiveFilterChip.ALL -> true
-                                LiveFilterChip.ONLINE -> e.online
-                                LiveFilterChip.OVERDUE -> e.overdueCount > 0
-                                LiveFilterChip.OFFLINE -> !e.online
-                            }
-                            if (!chipOk) return@filter false
-                            if (q.isEmpty()) return@filter true
-                            "${e.fio} ${e.login} ${e.department} ${e.lastAddress}".lowercase().contains(q)
-                        }.toMutableList()
+                        val res = filterManagerEngineers(
+                            engineers = mapBase,
+                            query = liveSearch,
+                            chip = liveChip,
+                            ignoreStatusFilter = false
+                        ).toMutableList()
                         val selObj = engineers.firstOrNull { it.login == selectedEngineerLogin }
                         if (selObj != null && res.none { it.login == selObj.login }) {
                             res.add(selObj)
@@ -629,7 +613,7 @@ fun ManagerPortalScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color.White)
+                                .background(IntraColors.SurfaceWhite)
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -658,7 +642,7 @@ fun ManagerPortalScreen(
                                         LiveFilterChip.OVERDUE -> mapBase.count { it.overdueCount > 0 }
                                         LiveFilterChip.OFFLINE -> mapBase.count { !it.online }
                                     }
-                                    FilterChipPill(
+                                    HyperionFilterChip(
                                         label = "${chip.label} ($count)",
                                         selected = liveChip == chip,
                                         onClick = { portalViewModel.setLiveChip(chip) }
@@ -670,7 +654,7 @@ fun ManagerPortalScreen(
                         // Map Pane (hidden to a sleek bar in LIST_FULL mode so engineer list gets full height)
                         if (effectivePane == MobileMapPaneMode.LIST_FULL) {
                             Surface(
-                                color = Color(0xFFEFF6FF),
+                                color = IntraColors.SkyTint,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -743,8 +727,8 @@ fun ManagerPortalScreen(
                                 ) {
                                     Surface(
                                         onClick = { portalViewModel.triggerFitMap() },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color.White.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.96f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
                                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -776,8 +760,8 @@ fun ManagerPortalScreen(
                                                 if (paneMode == MobileMapPaneMode.MAP_FULL) MobileMapPaneMode.SPLIT else MobileMapPaneMode.MAP_FULL
                                             )
                                         },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color.White.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.96f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 3.dp,
                                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -810,8 +794,8 @@ fun ManagerPortalScreen(
                         // Bottom Sheet Panel (collapses to a sleek strip in MAP_FULL mode)
                         if (effectivePane == MobileMapPaneMode.MAP_FULL) {
                             Surface(
-                                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                                color = Color.White,
+                                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                                color = IntraColors.SurfaceWhite,
                                 shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -844,8 +828,8 @@ fun ManagerPortalScreen(
                             }
                         } else {
                             Surface(
-                                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                                color = Color.White,
+                                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                                color = IntraColors.SurfaceWhite,
                                 shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -874,7 +858,7 @@ fun ManagerPortalScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(RoundedCornerShape(6.dp))
                                                     .clickable {
                                                         if (!isSelectMode) {
                                                             portalViewModel.setDraftSelectedLogins(selectedSet)
@@ -886,15 +870,18 @@ fun ManagerPortalScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = if (isSelectMode) IntraColors.BrandPrimary else Color(0xFFEFF6FF),
-                                                    border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.5f))
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isSelectMode) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                                    border = BorderStroke(
+                                                        if (isSelectMode) 1.5.dp else 1.dp,
+                                                        if (isSelectMode) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                    )
                                                 ) {
                                                     Text(
                                                         text = if (isSelectMode) "Отмена" else "Отметить своих",
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (isSelectMode) Color.White else IntraColors.BrandPrimary,
+                                                        color = if (isSelectMode) IntraColors.TextPrimary else IntraColors.SkyText,
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -905,13 +892,13 @@ fun ManagerPortalScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .minimumInteractiveComponentSize()
-                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clip(RoundedCornerShape(6.dp))
                                                         .clickable(enabled = !isSyncingDir) { syncDirectoryNow() },
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Surface(
-                                                        shape = RoundedCornerShape(8.dp),
-                                                        color = Color(0xFFF1F5F9),
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = IntraColors.SurfaceMuted,
                                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                                         modifier = Modifier.size(26.dp)
                                                     ) {
@@ -942,8 +929,9 @@ fun ManagerPortalScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = Color(0xFFF1F5F9)
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = IntraColors.SurfaceMuted,
+                                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                                                 ) {
                                                     Text(
                                                         text = if (effectivePane == MobileMapPaneMode.LIST_FULL) "Карта" else "Развернуть",
@@ -964,8 +952,8 @@ fun ManagerPortalScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Color(0xFFF1F5F9))
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(IntraColors.SurfaceMuted)
                                                 .padding(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
@@ -977,8 +965,9 @@ fun ManagerPortalScreen(
                                                 val isSel = activeScope == sc
                                                 Surface(
                                                     onClick = { portalViewModel.setTeamScope(sc) },
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = if (isSel) IntraColors.BrandPrimary else Color.Transparent,
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isSel) IntraColors.ActiveSelectionBg else Color.Transparent,
+                                                    border = if (isSel) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .minimumInteractiveComponentSize()
@@ -987,7 +976,7 @@ fun ManagerPortalScreen(
                                                         text = title,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (isSel) Color.White else IntraColors.TextSecondary,
+                                                        color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
                                                         textAlign = TextAlign.Center,
                                                         maxLines = 1,
                                                         softWrap = false,
@@ -1044,8 +1033,8 @@ fun ManagerPortalScreen(
                                             if (isSelectMode) {
                                                 val checked = draftSelectedLogins.contains(canon)
                                                 Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = if (checked) Color(0xFFEFF6FF) else Color.White,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (checked) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
                                                     border = BorderStroke(1.dp, if (checked) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1102,7 +1091,7 @@ fun ManagerPortalScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(Color.White)
+                                                .background(IntraColors.SurfaceWhite)
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -1119,7 +1108,7 @@ fun ManagerPortalScreen(
                                                 },
                                                 enabled = !isSavingPrefs && draftSelectedLogins.isNotEmpty(),
                                                 modifier = Modifier.weight(1f),
-                                                shape = RoundedCornerShape(12.dp)
+                                                shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Text("Сохранить (${draftSelectedLogins.size}) и скрыть остальных", fontSize = 12.sp)
                                             }
@@ -1135,7 +1124,7 @@ fun ManagerPortalScreen(
                                                         )
                                                     },
                                                     enabled = !isSavingPrefs,
-                                                    shape = RoundedCornerShape(12.dp)
+                                                    shape = RoundedCornerShape(6.dp)
                                                 ) {
                                                     Text("Всех", fontSize = 12.sp)
                                                 }
@@ -1168,10 +1157,7 @@ fun ManagerPortalScreen(
                     val chronological = remember(visibleGeoPoints) { visibleGeoPoints.reversed() }
                     val safeIdx = if (chronological.isNotEmpty()) geoPlayIndex.coerceIn(0, chronological.lastIndex) else 0
                     val activePoint = chronological.getOrNull(safeIdx)
-                    val todayStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date()) }
-                    val yesterdayStr = remember {
-                        SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(System.currentTimeMillis() - 86_400_000L))
-                    }
+                    val (todayStr, yesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
                     var engMenuOpen by remember { mutableStateOf(false) }
                     var geoFiltersOpen by remember { mutableStateOf(false) }
 
@@ -1191,11 +1177,10 @@ fun ManagerPortalScreen(
                             val defaultEngLabel = if (isMineScope) "Мои инженеры ($myCount)" else "Все инженеры"
                             val selLabel = scopedGeoEngineers.firstOrNull { it.login == geoFilterLogin }
                                 ?.let { it.fio.ifBlank { it.login } } ?: defaultEngLabel
-                            val dateLabel = geoFilterDate.ifBlank { "Все даты" }
                             val hasActiveFilter = geoFilterLogin.isNotBlank() || geoFilterDate.isNotBlank()
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                color = IntraColors.SurfaceWhite,
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                             ) {
                                 Column(
@@ -1208,7 +1193,7 @@ fun ManagerPortalScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(9.dp),
+                                            shape = RoundedCornerShape(6.dp),
                                             color = IntraColors.BackgroundIce,
                                             border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                                         ) {
@@ -1239,8 +1224,8 @@ fun ManagerPortalScreen(
                                         }
                                         Spacer(modifier = Modifier.weight(1f))
                                         Surface(
-                                            shape = RoundedCornerShape(9.dp),
-                                            color = if (geoFiltersOpen || hasActiveFilter) Color(0xFFEFF6FF) else IntraColors.BackgroundIce,
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (geoFiltersOpen || hasActiveFilter) IntraColors.ActiveSelectionBg else IntraColors.BackgroundIce,
                                             border = BorderStroke(
                                                 1.dp,
                                                 if (geoFiltersOpen || hasActiveFilter) IntraColors.BrandPrimary else IntraColors.SubtleBorder
@@ -1277,9 +1262,9 @@ fun ManagerPortalScreen(
                                             Box(modifier = Modifier.weight(1f)) {
                                                 OutlinedButton(
                                                     onClick = { engMenuOpen = true },
-                                                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                                                    modifier = Modifier.fillMaxWidth().height(48.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                    shape = RoundedCornerShape(9.dp)
+                                                    shape = RoundedCornerShape(6.dp)
                                                 ) {
                                                     Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp)
                                                 }
@@ -1319,7 +1304,8 @@ fun ManagerPortalScreen(
                                             )
                                             Button(
                                                 onClick = { loadGeoHistory() },
-                                                shape = RoundedCornerShape(9.dp),
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.height(48.dp),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                             ) {
                                                 Text("Найти", fontSize = 11.5.sp)
@@ -1330,25 +1316,18 @@ fun ManagerPortalScreen(
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            FilterChipPill("Сегодня", geoFilterDate == todayStr) {
+                                            HyperionFilterChip("Сегодня", geoFilterDate == todayStr, {
                                                 portalViewModel.setGeoFilterDate(todayStr)
                                                 loadGeoHistory()
-                                            }
-                                            FilterChipPill("Вчера", geoFilterDate == yesterdayStr) {
+                                            })
+                                            HyperionFilterChip("Вчера", geoFilterDate == yesterdayStr, {
                                                 portalViewModel.setGeoFilterDate(yesterdayStr)
                                                 loadGeoHistory()
-                                            }
-                                            FilterChipPill("Все даты", geoFilterDate.isBlank()) {
+                                            })
+                                            HyperionFilterChip("Все даты", geoFilterDate.isBlank(), {
                                                 portalViewModel.setGeoFilterDate("")
                                                 loadGeoHistory()
-                                            }
-                                            if (hasActiveFilter) {
-                                                Text(
-                                                    text = "($dateLabel)",
-                                                    fontSize = 10.5.sp,
-                                                    color = IntraColors.TextTertiary
-                                                )
-                                            }
+                                            })
                                         }
                                     }
                                 }
@@ -1357,7 +1336,7 @@ fun ManagerPortalScreen(
 
                         item {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1373,8 +1352,8 @@ fun ManagerPortalScreen(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = Color.White.copy(alpha = 0.94f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.94f),
                                         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                         shadowElevation = 2.dp,
                                         modifier = Modifier
@@ -1410,8 +1389,8 @@ fun ManagerPortalScreen(
                         if (chronological.isNotEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = IntraColors.SurfaceWhite,
                                     border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                                 ) {
                                     Column(
@@ -1479,7 +1458,7 @@ fun ManagerPortalScreen(
                                             )
                                             Surface(
                                                 shape = RoundedCornerShape(5.dp),
-                                                color = Color(0xFFF1F5F9)
+                                                color = IntraColors.SurfaceMuted
                                             ) {
                                                 Text(
                                                     text = activePoint?.eventType.orEmpty().ifBlank { "GPS" },
@@ -1500,8 +1479,8 @@ fun ManagerPortalScreen(
                         if (isMineScope && teamPrefs.selectedLogins.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = IntraColors.SurfaceWhite,
                                     border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -1527,8 +1506,8 @@ fun ManagerPortalScreen(
                                             OutlinedButton(
                                                 onClick = { portalViewModel.selectTab(ManagerPortalTab.LIVE) },
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(9.dp),
-                                                modifier = Modifier.height(34.dp)
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier.height(48.dp)
                                             ) {
                                                 Text("К карте", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -1538,9 +1517,9 @@ fun ManagerPortalScreen(
                                                     loadGeoHistory(ManagerTeamScope.ALL)
                                                 },
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(9.dp),
+                                                shape = RoundedCornerShape(6.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
-                                                modifier = Modifier.height(34.dp)
+                                                modifier = Modifier.height(48.dp)
                                             ) {
                                                 Text("Показать всех (${engineers.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -1557,8 +1536,8 @@ fun ManagerPortalScreen(
                         } else if (visibleGeoPoints.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = IntraColors.SurfaceWhite,
                                     border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -1576,9 +1555,9 @@ fun ManagerPortalScreen(
                                 val chronoIdx = chronological.size - 1 - idx
                                 val isActive = chronoIdx == safeIdx
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isActive) Color(0xFFEFF6FF) else Color.White,
-                                    border = BorderStroke(1.dp, if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isActive) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
+                                    border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { portalViewModel.setGeoPlayIndex(chronoIdx) }
@@ -1596,7 +1575,7 @@ fun ManagerPortalScreen(
                                                 modifier = Modifier
                                                     .size(18.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (isActive) IntraColors.BrandPrimary else Color(0xFFE2E8F0)),
+                                                    .background(if (isActive) IntraColors.BrandPrimary else IntraColors.SurfaceMuted),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
@@ -1649,7 +1628,7 @@ fun ManagerPortalScreen(
                                             }
                                             Surface(
                                                 shape = RoundedCornerShape(4.dp),
-                                                color = Color(0xFFF1F5F9)
+                                                color = IntraColors.SurfaceMuted
                                             ) {
                                                 Text(
                                                     text = pt.eventType.ifBlank { "GPS" },
@@ -1685,8 +1664,8 @@ fun ManagerPortalScreen(
                     ) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                color = IntraColors.SurfaceWhite,
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                             ) {
                                 Column(
@@ -1698,7 +1677,7 @@ fun ManagerPortalScreen(
                                             OutlinedButton(
                                                 onClick = { userMenuOpen = true },
                                                 modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(10.dp)
+                                                shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 val uLabel = engineers.firstOrNull { it.login == logFilterLogin }
                                                     ?.let { it.fio.ifBlank { it.login } } ?: "Все пользователи"
@@ -1727,7 +1706,7 @@ fun ManagerPortalScreen(
                                         }
                                         Button(
                                             onClick = { shareAdminCsv() },
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(6.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
                                         ) {
                                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1740,35 +1719,32 @@ fun ManagerPortalScreen(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        listOf("" to "Все", "error" to "ERROR", "warn" to "WARN", "info" to "INFO").forEach { (lvl, lbl) ->
-                                            FilterChipPill(lbl, logFilterLevel == lvl) {
+                                        listOf("" to "Все", "error" to "Ошибки", "warn" to "Предупреждения", "info" to "Информация").forEach { (lvl, lbl) ->
+                                            HyperionFilterChip(lbl, logFilterLevel == lvl, {
                                                 portalViewModel.setLogFilterLevel(lvl)
                                                 loadAdminLogs()
-                                            }
+                                            })
                                         }
                                     }
 
-                                    val logTodayStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date()) }
-                                    val logYesterdayStr = remember {
-                                        SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date(System.currentTimeMillis() - 86_400_000L))
-                                    }
+                                    val (logTodayStr, logYesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
                                     Row(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        FilterChipPill("Сегодня", logFilterDate == logTodayStr) {
+                                        HyperionFilterChip("Сегодня", logFilterDate == logTodayStr, {
                                             portalViewModel.setLogFilterDate(logTodayStr)
                                             loadAdminLogs()
-                                        }
-                                        FilterChipPill("Вчера", logFilterDate == logYesterdayStr) {
+                                        })
+                                        HyperionFilterChip("Вчера", logFilterDate == logYesterdayStr, {
                                             portalViewModel.setLogFilterDate(logYesterdayStr)
                                             loadAdminLogs()
-                                        }
-                                        FilterChipPill("Все даты", logFilterDate.isBlank()) {
+                                        })
+                                        HyperionFilterChip("Все даты", logFilterDate.isBlank(), {
                                             portalViewModel.setLogFilterDate("")
                                             loadAdminLogs()
-                                        }
+                                        })
                                     }
 
                                     Row(
@@ -1779,11 +1755,11 @@ fun ManagerPortalScreen(
                                             value = logFilterSearch,
                                             onValueChange = portalViewModel::setLogFilterSearch,
                                             singleLine = true,
-                                            placeholder = { Text("Поиск (TIMEOUT, HTTP 400...)", fontSize = 12.sp) },
+                                            placeholder = { Text("Поиск (ошибка сети, HTTP 400...)", fontSize = 12.sp) },
                                             modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(10.dp)
+                                            shape = RoundedCornerShape(6.dp)
                                         )
-                                        Button(onClick = { loadAdminLogs() }, shape = RoundedCornerShape(10.dp)) {
+                                        Button(onClick = { loadAdminLogs() }, shape = RoundedCornerShape(6.dp)) {
                                             Text("Найти", fontSize = 12.sp)
                                         }
                                     }
@@ -1811,8 +1787,8 @@ fun ManagerPortalScreen(
                                 }
                                 val expanded = expandedLogId == row.id
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = IntraColors.SurfaceWhite,
                                     border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1828,7 +1804,13 @@ fun ManagerPortalScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                HeaderMiniPill(lvl.uppercase(), accent)
+                                                val lvlTitle = when (lvl) {
+                                                    "error" -> "ОШИБКА"
+                                                    "warn" -> "ПРЕДУПРЕЖДЕНИЕ"
+                                                    "info" -> "ИНФОРМАЦИЯ"
+                                                    else -> lvl.uppercase()
+                                                }
+                                                HyperionHeaderPill(lvlTitle, accent)
                                                 Text(row.eventType, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                             }
                                             Text(row.createdText, fontSize = 11.sp, color = IntraColors.TextTertiary)
@@ -1842,12 +1824,13 @@ fun ManagerPortalScreen(
                                         if (expanded) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFF0F172A),
+                                                color = IntraColors.SurfaceMuted,
+                                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
                                                     text = row.detailsJson,
-                                                    color = Color(0xFFE2E8F0),
+                                                    color = IntraColors.TextPrimary,
                                                     fontSize = 11.sp,
                                                     fontFamily = FontFamily.Monospace,
                                                     modifier = Modifier.padding(8.dp)
@@ -1866,6 +1849,79 @@ fun ManagerPortalScreen(
     }
 }
 
+internal fun filterManagerEngineers(
+    engineers: List<ManagerLiveEngineer>,
+    query: String,
+    chip: LiveFilterChip,
+    ignoreStatusFilter: Boolean = false
+): List<ManagerLiveEngineer> {
+    val q = query.trim().lowercase()
+    return engineers.filter { e ->
+        val chipOk = ignoreStatusFilter || when (chip) {
+            LiveFilterChip.ALL -> true
+            LiveFilterChip.ONLINE -> e.online
+            LiveFilterChip.OVERDUE -> e.overdueCount > 0
+            LiveFilterChip.OFFLINE -> !e.online
+        }
+        if (!chipOk) return@filter false
+        if (q.isEmpty()) return@filter true
+        val hay = buildString {
+            append(e.fio).append(' ').append(e.login).append(' ')
+            append(e.department).append(' ').append(e.position).append(' ').append(e.lastAddress)
+            e.tickets.forEach { t -> append(" #").append(t.id).append(' ').append(t.name) }
+        }.lowercase()
+        hay.contains(q)
+    }
+}
+
+@Composable
+internal fun ManagerPortalBottomBar(
+    selectedTab: ManagerPortalTab,
+    isAdmin: Boolean,
+    onSelectTab: (ManagerPortalTab) -> Unit
+) {
+    Surface(
+        color = IntraColors.SurfaceWhite,
+        shadowElevation = 6.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CompactBottomNavItem(
+                    label = "Карта",
+                    icon = Icons.Rounded.Map,
+                    selected = selectedTab == ManagerPortalTab.LIVE,
+                    onClick = { onSelectTab(ManagerPortalTab.LIVE) },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactBottomNavItem(
+                    label = "История GPS",
+                    icon = Icons.Rounded.History,
+                    selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
+                    onClick = { onSelectTab(ManagerPortalTab.GEO_HISTORY) },
+                    modifier = Modifier.weight(1f)
+                )
+                if (isAdmin) {
+                    CompactBottomNavItem(
+                        label = "Логи",
+                        icon = Icons.Rounded.Terminal,
+                        selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
+                        onClick = { onSelectTab(ManagerPortalTab.ADMIN_LOGS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CompactBottomNavItem(
     label: String,
@@ -1875,16 +1931,16 @@ private fun CompactBottomNavItem(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) Color(0xFFE7F3FD) else Color.Transparent,
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) IntraColors.ActiveSelectionBg else Color.Transparent,
+        border = if (selected) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .minimumInteractiveComponentSize()
+            .height(48.dp)
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
@@ -1892,14 +1948,14 @@ private fun CompactBottomNavItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) IntraColors.BrandPrimary else IntraColors.TextSecondary,
+                tint = if (selected) IntraColors.SkyText else IntraColors.TextSecondary,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) IntraColors.BrandPrimary else IntraColors.TextSecondary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
                 maxLines = 1,
                 softWrap = false
             )
@@ -1915,8 +1971,8 @@ private fun CompactSearchInput(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFFF1F5F9),
+        shape = RoundedCornerShape(6.dp),
+        color = IntraColors.SurfaceMuted,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
         modifier = modifier.height(48.dp)
     ) {
@@ -1979,72 +2035,36 @@ private fun CompactSearchInput(
 }
 
 @Composable
-private fun HeaderMiniPill(text: String, bg: Color) {
-    Surface(shape = RoundedCornerShape(50), color = bg) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) IntraColors.BrandPrimary else Color(0xFFF1F5F9),
-        border = BorderStroke(1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
-        modifier = Modifier.minimumInteractiveComponentSize()
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.White else IntraColors.TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-        )
-    }
-}
-
-@Composable
 private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFFF1F5F9),
+        shape = RoundedCornerShape(6.dp),
+        color = IntraColors.SurfaceMuted,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        modifier = Modifier.height(36.dp)
+        modifier = Modifier.height(48.dp)
     ) {
         Row(
-            modifier = Modifier.padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             listOf("yandex" to "Яндекс", "osm" to "OSM").forEach { (key, label) ->
                 val active = mapStyle == key
                 Surface(
                     onClick = { onStyleChange(key) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (active) IntraColors.BrandPrimary else Color.Transparent,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .heightIn(min = 32.dp)
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (active) IntraColors.ActiveSelectionBg else Color.Transparent,
+                    border = if (active) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
+                    modifier = Modifier.height(40.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp)
                     ) {
                         Text(
                             text = label,
-                            color = if (active) Color.White else IntraColors.TextSecondary,
+                            color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -2066,9 +2086,9 @@ private fun EngineerListCard(
     onHideEng: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(13.dp),
-        color = if (selected) Color(0xFFF0F7FF) else Color.White,
-        border = BorderStroke(1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -2092,7 +2112,7 @@ private fun EngineerListCard(
                             .padding(top = 5.dp)
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(if (engineer.online) Color(0xFF16A34A) else Color(0xFF94A3B8))
+                            .background(if (engineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
@@ -2116,37 +2136,37 @@ private fun EngineerListCard(
                     if (!isMine) {
                         Surface(
                             onClick = onAddMine,
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFFDCFCE7),
-                            border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.EmeraldTint,
+                            border = BorderStroke(1.dp, IntraColors.EmeraldSuccess),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
                                 text = "+ Добавить",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF15803D),
+                                color = IntraColors.EmeraldDeep,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     } else if (filterConfigured) {
                         Surface(
                             onClick = onHideEng,
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFFF1F5F9),
-                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.SurfaceMuted,
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
                                 text = "Скрыть",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF475569),
+                                color = IntraColors.TextSecondary,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -2178,11 +2198,11 @@ private fun EngineerListCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                BadgeChip("В работе: ${engineer.inWorkCount}", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                HyperionBadgeChip("В работе: ${engineer.inWorkCount}", IntraColors.SkyTint, IntraColors.SkyText)
                 if (engineer.overdueCount > 0) {
-                    BadgeChip("Просрочено: ${engineer.overdueCount}", Color(0xFFFEE2E2), Color(0xFFB91C1C))
+                    HyperionBadgeChip("Просрочено: ${engineer.overdueCount}", IntraColors.ErrorTint, IntraColors.ErrorRed)
                 }
-                BadgeChip("Выполнено: ${engineer.completedCount}", Color(0xFFDCFCE7), Color(0xFF15803D))
+                HyperionBadgeChip("Выполнено: ${engineer.completedCount}", IntraColors.EmeraldTint, IntraColors.EmeraldDeep)
             }
         }
     }
@@ -2206,7 +2226,7 @@ private fun SelectedEngineerSheetBody(
             ) {
                 OutlinedButton(
                     onClick = onBack,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -2215,7 +2235,7 @@ private fun SelectedEngineerSheetBody(
                 }
                 Button(
                     onClick = onOpenRoute,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(6.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
                 ) {
@@ -2227,7 +2247,7 @@ private fun SelectedEngineerSheetBody(
         }
         item {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = IntraColors.BackgroundIce,
                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -2246,7 +2266,7 @@ private fun SelectedEngineerSheetBody(
                                 modifier = Modifier
                                     .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(if (engineer.online) Color(0xFF16A34A) else Color(0xFF94A3B8))
+                                    .background(if (engineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
                             )
                             Text(
                                 if (engineer.online) "Онлайн на линии" else "Офлайн",
@@ -2304,8 +2324,8 @@ private fun SelectedEngineerSheetBody(
         } else {
             items(engineer.tickets, key = { it.id }) { t ->
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (t.isOverdue) Color(0xFFFEF2F2) else Color.White,
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (t.isOverdue) IntraColors.ErrorTint else IntraColors.SurfaceWhite,
                     border = BorderStroke(1.dp, if (t.isOverdue) IntraColors.ErrorRed.copy(alpha = 0.45f) else IntraColors.SubtleBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2318,8 +2338,8 @@ private fun SelectedEngineerSheetBody(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.BrandPrimary, maxLines = 1, softWrap = false)
-                            BadgeChip(t.statusName.ifBlank { t.bucket }, Color(0xFFEFF6FF), Color(0xFF1D4ED8))
+                            Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.SkyText, maxLines = 1, softWrap = false)
+                            HyperionBadgeChip(t.statusName.ifBlank { t.bucket }, IntraColors.SkyTint, IntraColors.SkyText)
                         }
                         Text(t.name.ifBlank { "Без названия" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         if (t.deadlineText.isNotBlank()) {
@@ -2337,21 +2357,6 @@ private fun SelectedEngineerSheetBody(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BadgeChip(text: String, bg: Color, fg: Color) {
-    Surface(shape = RoundedCornerShape(50), color = bg) {
-        Text(
-            text = text,
-            color = fg,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        )
     }
 }
 
@@ -2473,9 +2478,9 @@ private fun LeafletLiveMapWebView(
         val wv = webViewRef.value ?: return@LaunchedEffect
         if (!pageReady.value) return@LaunchedEffect
         val js = withContext(Dispatchers.Default) {
-            val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(markers))
-            val selJson = escapeForJsEval(mapBridgeJson.encodeToString(selectedLogin.orEmpty()))
-            val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+            val payloadJson = escapeForJsEval(IntraJson.lenient.encodeToString(markers))
+            val selJson = escapeForJsEval(IntraJson.lenient.encodeToString(selectedLogin.orEmpty()))
+            val styleJson = escapeForJsEval(IntraJson.lenient.encodeToString(mapStyle))
             "window.renderLiveMap && window.renderLiveMap($payloadJson, $selJson, $styleJson);"
         }
         wv.evaluateJavascript(js, null)
@@ -2550,13 +2555,14 @@ private fun GeoScopeMiniPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(7.dp),
-        color = if (active) IntraColors.BrandPrimary else Color.Transparent,
+        shape = RoundedCornerShape(6.dp),
+        color = if (active) IntraColors.ActiveSelectionBg else Color.Transparent,
+        border = if (active) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
         modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
-            color = if (active) Color.White else IntraColors.TextSecondary,
+            color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -2593,7 +2599,7 @@ private fun CompactRouteScrubber(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (safeIdx > 0) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+                color = if (safeIdx > 0) IntraColors.SkyTint else IntraColors.SurfaceMuted,
                 modifier = Modifier.size(24.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -2631,7 +2637,7 @@ private fun CompactRouteScrubber(
                     .fillMaxWidth()
                     .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0xFFDDE7F3))
+                    .background(IntraColors.SubtleBorder)
             )
             Box(
                 modifier = Modifier
@@ -2649,7 +2655,7 @@ private fun CompactRouteScrubber(
                     .background(IntraColors.BrandPrimary)
                     .padding(2.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(IntraColors.SurfaceWhite)
             )
         }
         Box(
@@ -2661,7 +2667,7 @@ private fun CompactRouteScrubber(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (safeIdx < maxIdx) Color(0xFFEFF6FF) else Color(0xFFF1F5F9),
+                color = if (safeIdx < maxIdx) IntraColors.SkyTint else IntraColors.SurfaceMuted,
                 modifier = Modifier.size(24.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -2694,8 +2700,8 @@ private fun LeafletHistoryMapWebView(
         val wv = webViewRef.value ?: return@LaunchedEffect
         if (!pageReady.value) return@LaunchedEffect
         val js = withContext(Dispatchers.Default) {
-            val payloadJson = escapeForJsEval(mapBridgeJson.encodeToString(points))
-            val styleJson = escapeForJsEval(mapBridgeJson.encodeToString(mapStyle))
+            val payloadJson = escapeForJsEval(IntraJson.lenient.encodeToString(points))
+            val styleJson = escapeForJsEval(IntraJson.lenient.encodeToString(mapStyle))
             "window.renderHistoryMap && window.renderHistoryMap($payloadJson, $activeIndex, $styleJson);"
         }
         wv.evaluateJavascript(js, null)

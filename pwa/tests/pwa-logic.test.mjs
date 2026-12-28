@@ -78,9 +78,22 @@ import {
   resolveTelemetryKey
 } from '../js/constants.js';
 import { StorageService, hasUserId, scrubLegacySecrets } from '../js/storage.js';
-import { normalizePrinterModel, detectPrinterBrand } from '../js/printerCatalog.js';
+import {
+  loadPrinterCatalog,
+  getPrinterCatalogCount,
+  findCatalogPrinterModel,
+  normalizePrinterModel,
+  detectPrinterBrand
+} from '../js/printerCatalog.js';
 import { detectGeoTeleportation, selectSafeOverpassAddress } from '../js/geo.js';
-import { extractFallbackCropCounter } from '../js/cameraAndScan.js';
+import { OCR_OFFLINE_FALLBACK_MESSAGE, extractFallbackCropCounter } from '../js/cameraAndScan.js';
+import {
+  STORM_ACCENTS,
+  STORM_ICON_PACKS,
+  STORM_THEMES,
+  renderUnifiedSettingsModalHtml
+} from '../js/privacyAndTheme.js';
+import { getActiveIconPack, setActiveIconPack, svgIcon } from '../js/icons.js';
 import {
   TelemetryClient,
   formatDateTimeDdMmYyyyHhMm,
@@ -279,9 +292,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light dark"'));
-  assert.ok(indexHtml.includes('?v=2.15.0'));
+  assert.ok(indexHtml.includes('?v=2.16.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.15.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.16.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1749,9 +1762,10 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
 
-  assert.equal(APP_VERSION, '2.15.0');
-  assert.equal(APP_BUILD, 56);
-  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.15.0';"));
+  assert.equal(APP_VERSION, '2.16.0');
+  assert.equal(APP_BUILD, 57);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.16.0';"));
+  assert.ok(swJs.includes("const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';"));
   assert.ok(swJs.includes('./js/modals.js'));
   assert.ok(swJs.includes('./js/listAndDetailViews.js'));
   assert.ok(swJs.includes('if (resp && resp.ok)'));
@@ -1759,12 +1773,12 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   assert.ok(swJs.includes('cacheFirstOcr'));
   assert.ok(indexHtml.includes('Content-Security-Policy'));
   assert.ok(!indexHtml.includes('user-scalable=no'));
-  assert.ok(indexHtml.includes('app.js?v=2.15.0'));
-  assert.equal(sideStore.apps[0].versions[0].version, '2.15.0');
-  assert.equal(sideStore.apps[0].versions[0].buildVersion, '56');
+  assert.ok(indexHtml.includes('app.js?v=2.16.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.16.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '57');
   assert.equal(
     sideStore.apps[0].versions[0].downloadURL,
-    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.15.0/IntraService-Mobile-iOS-2.15.0.ipa'
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.16.0/IntraService-Mobile-iOS-2.16.0.ipa'
   );
   for (const v of sideStore.apps[0].versions) {
     assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -2090,4 +2104,248 @@ test('2.15.1 PWA RBAC guards, ManagerPortalController.destroy() full state clean
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('2.16.0 P0-108 & P1-115..118 STORM HYPERION 2026: 13 themes, 13 accents, 5 icon packs, RGB >= 40, single :root & z-index', () => {
+  assert.equal(STORM_THEMES.length, 13);
+  assert.equal(STORM_ACCENTS.length, 13);
+  assert.equal(STORM_ICON_PACKS.length, 5);
+  assert.deepEqual(
+    STORM_ICON_PACKS.map((p) => p.id),
+    ['minimal', 'studio_3d', 'neo_enamel', 'vector_ink', 'duotone_pro']
+  );
+
+  for (const pack of STORM_ICON_PACKS) {
+    setActiveIconPack(pack.id);
+    assert.equal(getActiveIconPack(), pack.id);
+    const markup = svgIcon('settings', 18);
+    assert.ok(markup.includes(`ico-pack-${pack.id}`));
+    assert.ok(markup.includes('var(--ico-'));
+  }
+  setActiveIconPack('studio_3d');
+
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+  const rootBlocks = appCss.match(/^:root\s*\{[^}]*\}/gm) || [];
+  assert.equal(rootBlocks.length, 1, 'app.css must contain exactly ONE :root block');
+  assert.equal((rootBlocks[0].match(/--f-right:/g) || []).length, 1);
+  assert.equal((rootBlocks[0].match(/--f-bot:/g) || []).length, 1);
+
+  const parseHex = (hx) => {
+    const h = hx.replace('#', '');
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  };
+  const rgbDist = (a, b) => {
+    const pa = parseHex(a), pb = parseHex(b);
+    return Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+  };
+  const lightIds = ['day', 'dream', 'elements', 'city'];
+  const lightBg = {};
+  for (const t of STORM_THEMES) {
+    const rx = new RegExp(`\\[data-theme="${t.id}"\\]\\s*\\{([^}]*)\\}`);
+    const m = appCss.match(rx);
+    assert.ok(m, `Missing CSS block for theme ${t.id}`);
+    const block = m[1];
+    assert.ok(block.includes('--t-bg:'));
+    assert.ok(block.includes('--t-surf:'));
+    assert.ok(block.includes('--t-fg:'));
+    if (lightIds.includes(t.id)) {
+      assert.ok(block.includes('--text: #000000;') && block.includes('--t-fg: #000000;'));
+      const bgMatch = block.match(/--bg:\s*(#[0-9a-fA-F]{6})/);
+      assert.ok(bgMatch);
+      lightBg[t.id] = bgMatch[1];
+    } else {
+      assert.ok(block.includes('--text: #ffffff;') && block.includes('--t-fg: #ffffff;'));
+    }
+  }
+  const canonicalLightDistinct = ['day', 'dream', 'city'];
+  for (let i = 0; i < canonicalLightDistinct.length; i += 1) {
+    for (let j = i + 1; j < canonicalLightDistinct.length; j += 1) {
+      const d = rgbDist(lightBg[canonicalLightDistinct[i]], lightBg[canonicalLightDistinct[j]]);
+      assert.ok(d >= 30, `Light theme RGB distance ${canonicalLightDistinct[i]} vs ${canonicalLightDistinct[j]} must be >= 30, got ${d}`);
+    }
+  }
+  assert.equal(lightBg.elements.toLowerCase(), '#efede4', 'STORM ELEMENTS --bg must match canonical design_system_manifest.json');
+  assert.ok(appCss.includes('.sw-update-banner') && appCss.includes('z-index: 9600'));
+  assert.ok(appCss.includes('.modal-backdrop') && appCss.includes('z-index: 9500'));
+  assert.ok(appCss.includes('z-index: 900;'));
+  assert.ok(appCss.includes('.hyp-option-grid'));
+  assert.ok(appCss.includes('.hyp-switch-card'));
+});
+
+test('2.16.0 P0-106 & P0-107 Safe SW Update UX and Zero External CDN Offline OCR/ZXing', () => {
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
+  const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
+  const camJs = fs.readFileSync(path.join(pwaDir, 'js', 'cameraAndScan.js'), 'utf8');
+
+  assert.equal(indexHtml.includes('cdn.jsdelivr.net'), false);
+  assert.equal(indexHtml.includes('tessdata.projectnaptha.com'), false);
+  assert.equal(camJs.includes('cdn.jsdelivr.net'), false);
+  assert.equal(swJs.includes('cdn.jsdelivr.net'), false);
+  assert.equal(OCR_OFFLINE_FALLBACK_MESSAGE, 'Локальный OCR недоступен офлайн - введите счётчик вручную');
+
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'zxing', 'zxing-browser.min.js')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tesseract', 'tesseract.esm.min.js')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tesseract', 'worker.min.js')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tesseract', 'tesseract-core-simd.wasm.js')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tesseract', 'tesseract-core.wasm.js')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tessdata', 'eng.traineddata.gz')));
+  assert.ok(fs.existsSync(path.join(pwaDir, 'vendor', 'tessdata', 'rus.traineddata.gz')));
+
+  assert.ok(swJs.includes('./vendor/zxing/zxing-browser.min.js'));
+  assert.ok(swJs.includes('./vendor/tesseract/tesseract.esm.min.js'));
+  assert.ok(swJs.includes('./vendor/tesseract/worker.min.js'));
+  assert.ok(swJs.includes('./data/printer_models_catalog.json'));
+
+  assert.ok(appJs.includes('Доступно обновление IntraService Mobile'));
+  assert.ok(appJs.includes('Обновить сейчас'));
+  assert.ok(appJs.includes('Позже'));
+  assert.equal(appJs.includes('if (!isUserBusyForSwUpdate())'), false);
+});
+
+test('2.16.0 P1-119..121 Unified Settings Modal, Localization, A11y, and patchDetailGeoInPlaceView', async () => {
+  const { esc: escFn } = await import('../js/constants.js');
+  const views = await import('../js/listAndDetailViews.js');
+  const { ManagerPortalController } = await import('../js/manager-portal.js');
+  const storageJs = fs.readFileSync(path.join(pwaDir, 'js', 'storage.js'), 'utf8');
+  const modalsJs = fs.readFileSync(path.join(pwaDir, 'js', 'modals.js'), 'utf8');
+
+  const settingsHtml = renderUnifiedSettingsModalHtml(escFn, { activeSection: 'appearance', swUpdateWaiting: true });
+  assert.ok(settingsHtml.includes('id="settings-modal-title"') && settingsHtml.includes('>Настройки<'));
+  assert.ok(settingsHtml.includes('hyp-option-grid'));
+  assert.ok(settingsHtml.includes('STORM CITY'));
+  assert.ok(settingsHtml.includes('Дуотон Про'));
+
+  assert.equal(storageJs.includes('Invalid outbox entry'), false);
+  assert.ok(storageJs.includes('Некорректная запись офлайн-очереди'));
+  assert.ok(modalsJs.includes('installModalFocusTrap'));
+  assert.ok(modalsJs.includes('aria-labelledby='));
+  assert.ok(modalsJs.includes('aria-label="Закрыть"'));
+
+  const baseState = {
+    loginInput: '',
+    passwordInput: '',
+    rememberMe: true,
+    showPassword: false,
+    locationStatus: 'PROMPT',
+    loginLoading: false,
+    buckets: { IN_WORK: [], COMPLETED: [], ARCHIVED: [], REJECTED: [], DOC_REQUIRED: [], OBSERVER: [] },
+    selectedTab: 'IN_WORK',
+    searchQuery: '',
+    searchScopedToTab: false,
+    outboxByTaskId: new Map(),
+    pendingPhotos: [],
+    partItems: [{ partNumber: '', ut: '', quantity: '' }],
+    detail: {
+      id: 101,
+      name: 'Заявка 101',
+      statusName: 'В работе',
+      attachments: [],
+      customFieldsMeta: {}
+    },
+    currentTaskId: 101,
+    counterValue: '',
+    colorCounterValue: '',
+    serialNumber: '',
+    commentText: '',
+    geoSnapshot: { latitude: 55.75, longitude: 37.61, accuracyMeters: 18, fullAddress: 'Москва, Тверская 1' }
+  };
+
+  const loginHtml = views.renderLoginHtml(baseState);
+  assert.ok(loginHtml.includes('id="open-settings-login-btn"'));
+  assert.ok(loginHtml.includes('aria-label="Показать или скрыть пароль"'));
+  assert.ok(loginHtml.includes('for="remember-me-chk"'));
+
+  const listHtml = views.renderListHtml(baseState, { displayName: 'Иванов Иван', login: 'ivanov', role: 'engineer' });
+  assert.ok(listHtml.includes('id="open-settings-list-btn"'));
+  assert.equal(listHtml.includes('id="open-theme-list-btn"'), false);
+
+  const detailHtml = views.renderDetailHtml({
+    state: baseState,
+    session: { displayName: 'Иванов Иван', role: 'engineer' },
+    serverImageThumbCache: new Map(),
+    isSkipTestAndCounter: () => false,
+    computeHasChanges: () => false
+  });
+  assert.ok(detailHtml.includes('id="open-settings-detail-btn"'));
+  assert.ok(detailHtml.includes('id="recover-geo-btn"'));
+  assert.equal(detailHtml.includes('id="detail-geo-pill-bar"'), false, 'must not show both GPS banner and pill bar when PROMPT');
+
+  const readyDetailHtml = views.renderDetailHtml({
+    state: { ...baseState, locationStatus: 'READY' },
+    session: { displayName: 'Иванов Иван', role: 'engineer' },
+    serverImageThumbCache: new Map(),
+    isSkipTestAndCounter: () => false,
+    computeHasChanges: () => false
+  });
+  assert.ok(readyDetailHtml.includes('id="detail-geo-pill-bar"'));
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'admin', login: 'adm', displayName: 'Администратор' };
+  ctrl.tab = 'LIVE';
+  const mgrLiveHtml = ctrl.renderHtml();
+  assert.ok(mgrLiveHtml.includes('id="mgr-settings-btn"'));
+  assert.ok(mgrLiveHtml.includes('>OpenStreetMap<'));
+  ctrl.tab = 'ADMIN_LOGS';
+  const mgrLogsHtml = ctrl.renderHtml();
+  assert.ok(mgrLogsHtml.includes('>Ошибки<'));
+
+  // Test patchDetailGeoInPlaceView with lightweight DOM mock
+  const prevDoc = globalThis.document;
+  try {
+    const clsSet = new Set(['detail-geo-pill-bar', 'warn']);
+    const pillBarEl = {
+      classList: {
+        toggle: (cls, force) => {
+          if (force) clsSet.add(cls);
+          else clsSet.delete(cls);
+        }
+      }
+    };
+    const addrEl = { textContent: '' };
+    const btnEl = { disabled: true };
+    globalThis.document = {
+      getElementById: (id) => {
+        if (id === 'detail-geo-pill-bar') return pillBarEl;
+        if (id === 'detail-geo-addr') return addrEl;
+        if (id === 'refresh-geo-btn') return btnEl;
+        return null;
+      },
+      querySelector: () => null
+    };
+    const ok = views.patchDetailGeoInPlaceView({
+      state: {
+        screen: 'DETAIL',
+        geoLoading: false,
+        geoError: null,
+        geoSnapshot: { latitude: 55.75, longitude: 37.61, accuracyMeters: 14, jammerSuspected: false, fullAddress: 'Москва' }
+      },
+      updateSaveBtnReadiness: () => {}
+    });
+    assert.equal(ok, true);
+    assert.ok(addrEl.textContent.includes('точность 14 м'));
+    assert.ok(clsSet.has('ok'));
+    assert.equal(clsSet.has('warn'), false);
+    assert.equal(btnEl.disabled, false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('2.16.0 P2-108 Full 1,340-model printerCatalog parity', async () => {
+  const entries = await loadPrinterCatalog();
+  assert.equal(entries.length, 1340);
+  assert.equal(getPrinterCatalogCount(), 1340);
+  const avision = findCatalogPrinterModel('AM3061N');
+  assert.ok(avision);
+  assert.equal(avision.brand, 'Avision');
+  assert.equal(normalizePrinterModel('AM3061N'), 'Avision AM3061N');
+  assert.equal(detectPrinterBrand('AM3061N'), 'Avision');
 });

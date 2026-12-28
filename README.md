@@ -1,29 +1,29 @@
-# IntraService Mobile (`2.15.0`)
+# IntraService Mobile (`2.16.0`)
 
 Кроссплатформенная система для выездных сервисных инженеров и руководителей **LantaService**, работающая поверх **IntraService** (`https://intra.lantaservice.com`) и корпоративного шлюза/портала (`https://intraservice-mobile.lantaservice.ru`).
 
 Проект объединяет **4 синхронизированные платформы** в едином монорепозитории:
 - **Android (`app/`)** - Kotlin `2.3.21`, Jetpack Compose `1.11.1`, Material 3, CameraX, ML Kit OCR/Barcode, WorkManager, OkHttp/Retrofit, AndroidKeyStore AES-256-GCM.
 - **iOS (`ios/`)** - Swift `5.9`, SwiftUI, Apple Vision / VisionKit, CoreLocation, Keychain (`ThisDeviceOnly`), `BGAppRefreshTask`, XcodeGen (`ios/project.yml`), 0 внешних SPM-зависимостей.
-- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.15.0`), IndexedDB v3, Leaflet `1.9.4`, Tesseract.js `5.1.1` / `@zxing/browser 0.1.5`, 13 тем и 13 акцентов `STORM HYPER VELVET / HYPERION`.
-- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL), Nginx `1.27`, Docker Compose, `deploy.py`, корпоративный веб-портал руководителя.
+- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.16.0`), IndexedDB v3, Leaflet `1.9.4`, локальный Tesseract.js / `@zxing/browser` без внешних CDN, 13 тем, 13 акцентов и 5 наборов иконок `STORM HYPERION 2026 (3.0.0)`.
+- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL), Nginx `1.27` (`nginx.common.inc` с общими правилами и `Content-Security-Policy`), Docker Compose, `deploy.py`, корпоративный веб-портал руководителя (`STORM HYPERION 2026`).
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.15.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.16.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
 - **Основной корпоративный сайт (PWA + шлюз `/intra-api/`)**: [https://intraservice-mobile.lantaservice.ru/](https://intraservice-mobile.lantaservice.ru/)
 - **Зеркало PWA на GitHub Pages**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 - **Правовые и лицензионные документы**: [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PRIVACY_POLICY.md](PRIVACY_POLICY.md)
-- **Инструкции пользователей (`2.15.0`)**: [Android PDF](docs/IntraService_Mobile_2.15.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.15.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.15.0_PWA_Инструкция.pdf)
+- **Инструкции пользователей (`2.16.0`)**: [Android PDF](docs/IntraService_Mobile_2.16.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.16.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.16.0_PWA_Инструкция.pdf)
 
 ---
 
 ## Быстрая установка
 
 ### Android (APK)
-1. Скачайте `IntraService-Mobile-2.15.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
-2. Приложение поддерживает автообновление из GitHub Releases с обязательной проверкой подписи сертификата и SHA-256 дайджеста APK.
+1. Скачайте `IntraService-Mobile-2.16.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+2. Приложение поддерживает автообновление из GitHub Releases с обязательной проверкой подписи сертификата, SHA-256 дайджеста APK и русскоязычным отображением списка изменений.
 
 ### iOS (`.ipa` через SideStore / AltStore / Ad Hoc / TestFlight)
-1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.15.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.16.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
 2. Облачная сборка выполняется через [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) (`signing_mode = unsigned / adhoc / appstore` при настроенных секретах `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID`).
 
 ### PWA (iPhone / Android / Desktop)
@@ -32,7 +32,7 @@
 
 ---
 
-## Основные возможности (`2.15.0`)
+## Основные возможности (`2.16.0`)
 
 ### 1. Авторизация, безопасность и приватность (152-ФЗ)
 - Вход по логину или корпоративному e-mail с поддержкой переключения ролей **Инженер / Руководитель**.
@@ -57,13 +57,21 @@
 - Фоновые уведомления о новых заявках и дедлайнах (`< 1 ч`) + фоновая досылка Outbox (`WorkManager` на Android, `BGAppRefreshTask` на iOS).
 - Отказоустойчивая работа через VPN/IIS 8.5: компактный профиль `TLS 1.2` с приоритетом AEAD PFS GCM-шифров, многоступенчатый DNS (`System -> UDP:53 -> DoH -> резервный кэш`), встроенные корневые сертификаты `GlobalSign Root R46 / E46`, проверка TLS апстрима (`proxy_ssl_verify on`) в Nginx.
 
-### 5. Портал руководителя и темы оформления
+### 5. Портал руководителя и единый дизайн STORM HYPERION 2026 (`3.0.0`)
 - Живая карта инженеров и история маршрутов (Яндекс Карты в корректной проекции `EPSG:3395`, OpenStreetMap `EPSG:3857`, автофолбэк на CARTO Voyager) с обязательной атрибуцией карт, фильтром команды (`Мои / Скрытые / Все`), серверным поиском по истории GPS (`?search=`) и вкладкой диагностических логов с фильтром по дате.
-- Поддержка светлой и тёмной темы на Android, iOS и веб-портале, а в PWA - 13 тем и 13 акцентов `STORM HYPER VELVET / HYPERION` с соблюдением WCAG AA и `prefers-reduced-motion`.
+- На всех платформах внедрен стандарт **STORM HYPERION 2026 (`3.0.0`)**: 13 тем (`STORM DAY` .. `STORM CITY`), 13 цветовых акцентов, 5 наборов многоцветных векторных иконок (`--ico-*`), чистый контраст `#000000` / `#ffffff`, шрифт `Century Gothic`, скругления `<= 6 px` для контролов и `<= 8 px` для панелей, мягкое полупрозрачное активное выделение и единое окно настроек.
+- В веб-портале руководителя добавлена верхняя сводка KPI (`Всего`, `Онлайн`, `В работе`, `Просрочено`), изменяемая по ширине и сворачиваемая в режим «Только иконки» боковая панель (`.sidebar-resizer`, `224..420 px`), карточный режим таблиц на мобильных экранах `390x844` без горизонтальной прокрутки и единая дедуплицированная модель карточки инженера, панели деталей и всплывающего окна карты.
 
 ---
 
-## История изменений (`2.15.0`)
+## История изменений (`2.16.0`)
+
+- **STORM HYPERION 2026 (`3.0.0`) и дедупликация интерфейса**:
+  - **Веб-портал (`server/public/`)**: 13 тем, 13 акцентов, 5 наборов `--ico-*` SVG-иконок, верхняя панель KPI, ресайз и сворачивание сайдбара, единое модальное окно «Настройки» со стеком `Escape` и правильными `z-index` поверх Leaflet, стековые мобильные таблицы, локализация уровней логов и ошибок на русский язык.
+  - **Сервер, БД, RBAC и Nginx (`server/`)**: единый `server/nginx/nginx.common.inc` с общими правилами прокси и `Content-Security-Policy` для обоих конфигов Nginx (с деплоем и откатом через `deploy.py`), rate-лимиты для `/api/auth/me` и `/api/privacy/*`, корректная передача `502` при недоступности IntraService в `/api/auth/login`, очистка устаревших заявок при `tickets: []` в `upsertDirectoryEngineers` и миграция `engineer_tickets` при дедупликации логинов в `_deduplicateEngineerLogins`.
+  - **CI/CD, паритет и документация**: переход `build-ios.yml` на `macos-15` с русскоязычными примечаниями к релизу, расширение `scripts/check_version_sync.py` (проверка `server/public/index.html`, паритет каталогов принтеров iOS/PWA и DLP-гигиена PDF), обновленные инструкции пользователей `2.16.0` без утечек локальных путей.
+
+### Предыдущий релиз (`2.15.0`)
 
 - **Безопасность и DLP (`2.15.0`)**:
   - Из публичного репозитория и тестов удалены реальные учётные данные сотрудников, внутренние LAN-адреса и прямой IPv4-адрес сервера (перенесён в опциональный `BuildConfig.INTRA_FALLBACK_IPV4`).

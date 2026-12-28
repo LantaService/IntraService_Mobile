@@ -31,6 +31,7 @@ services:
       - ../pwa:/usr/share/nginx/html/pwa:ro
       - ./public:/usr/share/nginx/html/portal:ro
       - ${NGINX_CONF_PATH:-./nginx/nginx.conf}:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/nginx.common.inc:/etc/nginx/nginx.common.inc:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
 
