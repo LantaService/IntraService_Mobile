@@ -25,7 +25,7 @@
           "date": "2026-12-28T19:30:00+03:00",
           "localizedDescription": "IntraService Mobile 2.16.0: полный переход на дизайн-систему STORM HYPERION 2026 (3.0.0) - 13 тем оформления, 13 акцентных цветов и 5 наборов многоцветных иконок, единое окно «Настройки», безопасное обновление без принудительной перезагрузки, локальный офлайн OCR и сканер штрихкодов без внешних CDN, полный каталог из 1340 моделей принтеров и улучшенная доступность.",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/2.16.0/IntraService-Mobile-iOS-2.16.0.ipa",
-          "size": 4412303,
+          "size": 4536088,
           "minOSVersion": "16.0",
           "buildVersion": "57"
         },
