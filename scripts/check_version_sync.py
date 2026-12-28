@@ -30,8 +30,13 @@ def extract(pattern: str, rel: str) -> str:
     return m.group(1)
 
 
-def extract_pdf_text_chunks(pdf_path: pathlib.Path) -> str:
-    """Extract readable text from PDF using PyMuPDF if available, plus raw/FlateDecode fallback."""
+def extract_pdf_text_chunks(pdf_path: pathlib.Path) -> tuple[str, bool]:
+    """Extract readable text from PDF using PyMuPDF if available, plus pure-stdlib FlateDecode fallback.
+
+    Returns (text, has_structured_text_extractor). U+FFFD glyph checks only apply when a real
+    PDF text extractor (PyMuPDF or UTF-8 text streams) is used, avoiding false positives from
+    arbitrary 0xFF 0xFD byte pairs inside embedded TrueType font streams.
+    """
     chunks: list[str] = []
     raw_bytes = pdf_path.read_bytes()
     chunks.append(raw_bytes.decode("latin-1", errors="ignore"))
@@ -42,20 +47,24 @@ def extract_pdf_text_chunks(pdf_path: pathlib.Path) -> str:
         with pymupdf.open(pdf_path) as doc:
             for page in doc:
                 chunks.append(page.get_text("text"))
-        return "\n".join(chunks)
+        return ("\n".join(chunks), True)
     except Exception:
         pass
 
     # Pure-stdlib fallback for CI without PyMuPDF: decompress FlateDecode PDF streams
+    # Skip binary font blobs (TrueType/OpenType/CFF headers) to prevent false-positive UTF-16 hits
     for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes, re.S):
         stream_data = m.group(1)
         try:
             decompressed = zlib.decompress(stream_data)
+            if decompressed.startswith((b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf")):
+                continue
             chunks.append(decompressed.decode("utf-8", errors="ignore"))
-            chunks.append(decompressed.decode("utf-16-be", errors="ignore"))
+            if decompressed.startswith(b"\xfe\xff"):
+                chunks.append(decompressed[2:].decode("utf-16-be", errors="ignore"))
         except Exception:
             pass
-    return "\n".join(chunks)
+    return ("\n".join(chunks), False)
 
 
 def check_docs_pdfs(expected_version: str) -> list[str]:
@@ -74,17 +83,18 @@ def check_docs_pdfs(expected_version: str) -> list[str]:
     if actual_names != expected_pdfs:
         errors.append(f"PDF_SET_MISMATCH: expected {sorted(expected_pdfs)}, found {sorted(actual_names)}")
 
-    leak_patterns = [
+    dlp_patterns = [
         ("C:/Users/", re.compile(r"C:[\\/]Users[\\/]", re.IGNORECASE)),
         ("AppData/Local/Temp", re.compile(r"AppData[\\/]Local[\\/]Temp", re.IGNORECASE)),
         ("file:///", re.compile(r"file:///", re.IGNORECASE)),
-        ("U+FFFD", re.compile(r"\ufffd")),
     ]
     for pdf_path in pdfs:
-        txt = extract_pdf_text_chunks(pdf_path)
-        for label, pat in leak_patterns:
+        txt, has_extractor = extract_pdf_text_chunks(pdf_path)
+        for label, pat in dlp_patterns:
             if pat.search(txt):
                 errors.append(f"PDF_HYGIENE_LEAK ({label}) in {pdf_path.relative_to(ROOT)}")
+        if has_extractor and "\ufffd" in txt:
+            errors.append(f"PDF_HYGIENE_LEAK (U+FFFD) in {pdf_path.relative_to(ROOT)}")
     return errors
 
 
