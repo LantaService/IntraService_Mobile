@@ -25,7 +25,7 @@
           "date": "2026-12-28T12:00:00+03:00",
           "localizedDescription": "IntraService Mobile 2.15.0: комплексное обновление безопасности и надёжности (удаление паролей из localStorage, строгий CSP и проверка доверенного домена VPS, защита от повторной загрузки фото и бесконечных повторов в офлайн-очереди, сохранение СПВ и запчастей в очереди, офлайн OCR и каталог моделей принтеров, неразрушающее восстановление GPS, дизайн-система STORM HYPER VELVET 2.0.0 и доступность WCAG AA).",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/2.15.0/IntraService-Mobile-iOS-2.15.0.ipa",
-          "size": 4046165,
+          "size": 4412303,
           "minOSVersion": "16.0",
           "buildVersion": "56"
         },
