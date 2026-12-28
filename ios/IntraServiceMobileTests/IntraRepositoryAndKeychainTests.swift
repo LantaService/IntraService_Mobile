@@ -121,11 +121,11 @@ final class IntraRepositoryAndKeychainTests: XCTestCase {
 
     @MainActor
     func testOutboxExponentialBackoffAndPermanent4xxClassification() {
-        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 0), 30_000)
-        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 1), 30_000)
-        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 2), 60_000)
-        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 3), 120_000)
-        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 10), 900_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 0), 20_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 1), 20_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 2), 40_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 3), 80_000)
+        XCTAssertEqual(IntraDomainLogic.computeOutboxBackoffMs(attemptCount: 10), 300_000)
 
         XCTAssertTrue(IntraRepository.isPermanentHttp4xxMessage("Ошибка сохранения (HTTP 400)"))
         XCTAssertTrue(IntraRepository.isPermanentHttp4xxMessage("HTTP 403 Forbidden"))
