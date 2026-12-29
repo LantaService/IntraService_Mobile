@@ -1,8 +1,10 @@
 import base64
+import hashlib
 import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -71,28 +73,113 @@ def build_bundle(bundle_path: Path):
         tf.add(ROOT / "pwa", arcname="pwa", filter=exclude_filter)
 
 
-def make_askpass(temp_dir: Path, env_path: Path) -> Path:
+def _to_msys_path(p: Path) -> str:
+    raw = str(p).replace("\\", "/")
+    if raw.startswith("/"):
+        return raw
+    try:
+        raw = str(p.resolve()).replace("\\", "/")
+    except OSError:
+        raw = os.path.abspath(str(p)).replace("\\", "/")
+    if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha():
+        rest = raw[2:]
+        if rest and not rest.startswith("/"):
+            rest = "/" + rest
+        return f"/{raw[0].lower()}{rest or '/'}"
+    return raw
+
+
+def _resolve_ssh_binary() -> tuple[str, bool]:
+    if os.name != "nt":
+        return ("ssh", False)
+    candidates: list[Path] = []
+    git_bin = shutil.which("git")
+    if git_bin:
+        git_path = Path(git_bin).resolve()
+        for ancestor in (git_path.parent.parent, git_path.parent.parent.parent):
+            candidates.append(ancestor / "usr" / "bin" / "ssh.exe")
+    candidates.append(Path(r"C:\Program Files\Git\usr\bin\ssh.exe"))
+    local_app_data = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    candidates.append(Path(local_app_data) / "Programs" / "MinGit" / "usr" / "bin" / "ssh.exe")
+    for ssh_path in candidates:
+        if ssh_path.is_file():
+            return (str(ssh_path), True)
+    return ("ssh", False)
+
+
+def _msys_has_sh(ssh_bin: str) -> bool:
+    if not ssh_bin:
+        return False
+    ssh_path = Path(ssh_bin)
+    if not ssh_path.is_absolute() and len(ssh_path.parts) == 1:
+        resolved = shutil.which(ssh_bin)
+        if not resolved:
+            return False
+        ssh_path = Path(resolved)
+    return (ssh_path.parent / "sh.exe").is_file()
+
+
+def make_askpass(
+    temp_dir: Path,
+    env_path: Path,
+    is_msys: bool = False,
+    ssh_bin: str = "ssh",
+) -> str:
+    py_exec = Path(sys.executable).resolve()
+    env_resolved = env_path.resolve()
     py_script = temp_dir / "askpass.py"
-    py_script.write_text(
-        f"""from pathlib import Path
-for line in Path(r'''{env_path}''').read_text(encoding='utf-8').splitlines():
-    if line.strip().startswith('SERVER_SSH_PASSWORD='):
-        print(line.split('=', 1)[1].strip())
-        break
-""",
-        encoding="utf-8",
+    py_core = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"for line in Path({str(env_resolved)!r}).read_text(encoding='utf-8').splitlines():\n"
+        "    key, sep, val = line.partition('=')\n"
+        "    if sep and key.strip() == 'SERVER_SSH_PASSWORD':\n"
+        "        sys.stdout.buffer.write((val.strip() + '\\n').encode('utf-8'))\n"
+        "        break\n"
     )
+    if is_msys:
+        msys_py = _to_msys_path(py_exec)
+        if _msys_has_sh(ssh_bin):
+            py_script.write_text(py_core, encoding="utf-8", newline="\n")
+            os.chmod(py_script, 0o600)
+            sh_script = temp_dir / "askpass.sh"
+            sh_script.write_text(
+                f"#!/bin/sh\nexec {shlex.quote(msys_py)} {shlex.quote(_to_msys_path(py_script))}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            os.chmod(sh_script, 0o700)
+            return _to_msys_path(sh_script)
+        if any(ch.isspace() for ch in msys_py):
+            raise RuntimeError(
+                f"MSYS ssh ({ssh_bin}) does not provide /bin/sh (MinGit) and Python path "
+                f"contains whitespace ({msys_py!r}), which cannot be used in a #! shebang. "
+                "Install Full Git for Windows (with usr/bin/sh.exe) or use a space-free Python path."
+            )
+        py_script.write_text(f"#!{msys_py}\n" + py_core, encoding="utf-8", newline="\n")
+        os.chmod(py_script, 0o700)
+        return _to_msys_path(py_script)
+
+    py_script.write_text(py_core, encoding="utf-8", newline="\n")
     if os.name == "nt":
         cmd_script = temp_dir / "askpass.cmd"
-        cmd_script.write_text(f'@echo off\n"{sys.executable}" "{py_script}"\n', encoding="utf-8")
-        return cmd_script
+        cmd_py = str(py_exec).replace("%", "%%")
+        cmd_arg = str(py_script).replace("%", "%%")
+        cmd_script.write_text(f'@echo off\n"{cmd_py}" "{cmd_arg}"\n', encoding="utf-8")
+        return str(cmd_script)
+
+    os.chmod(py_script, 0o600)
     sh_script = temp_dir / "askpass.sh"
-    sh_script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py_script}"\n', encoding="utf-8")
+    sh_script.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(str(py_exec))} {shlex.quote(str(py_script))}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     os.chmod(sh_script, 0o700)
-    return sh_script
+    return str(sh_script)
 
 
-def ssh_env(askpass_path: Path) -> dict:
+def ssh_env(askpass_path: str) -> dict:
     env = os.environ.copy()
     env["SSH_ASKPASS"] = str(askpass_path)
     env["SSH_ASKPASS_REQUIRE"] = "force"
@@ -100,29 +187,146 @@ def ssh_env(askpass_path: Path) -> dict:
     return env
 
 
-def common_ssh_opts() -> list:
+def validate_ssh_port(raw) -> str:
+    raw_str = "22" if raw is None else str(raw)
+    if "\n" in raw_str or "\r" in raw_str:
+        raise ValueError(f"Invalid SERVER_SSH_PORT value: {raw!r}")
+    val = raw_str.strip()
+    if not re.fullmatch(r"[0-9]{1,5}", val):
+        raise ValueError(f"Invalid SERVER_SSH_PORT value: {raw!r}")
+    port_num = int(val)
+    if port_num < 1 or port_num > 65535:
+        raise ValueError(f"SERVER_SSH_PORT out of range (1..65535): {raw!r}")
+    return str(port_num)
+
+
+def validate_ssh_user(raw) -> str:
+    raw_str = "" if raw is None else str(raw)
+    if "\n" in raw_str or "\r" in raw_str:
+        raise ValueError(f"Invalid SERVER_SSH_USER value: {raw!r}")
+    val = raw_str.strip()
+    if not val or val.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", val):
+        raise ValueError(f"Invalid SERVER_SSH_USER value: {raw!r}")
+    return val
+
+
+def validate_ssh_host(raw) -> str:
+    raw_str = "" if raw is None else str(raw)
+    if "\n" in raw_str or "\r" in raw_str:
+        raise ValueError(f"Invalid SERVER_HOST value: {raw!r}")
+    val = raw_str.strip()
+    if not val or val.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._:-]{1,253}", val):
+        raise ValueError(f"Invalid SERVER_HOST value: {raw!r}")
+    return val
+
+
+def validate_ssh_config(cfg: dict) -> tuple[str, str, str]:
+    user = validate_ssh_user(cfg.get("SERVER_SSH_USER"))
+    host = validate_ssh_host(cfg.get("SERVER_HOST"))
+    port = validate_ssh_port(cfg.get("SERVER_SSH_PORT", "22"))
+    return (user, host, port)
+
+
+def common_ssh_opts(is_msys: bool = False) -> list:
+    KNOWN_HOSTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    known_hosts = _to_msys_path(KNOWN_HOSTS_PATH) if is_msys else str(KNOWN_HOSTS_PATH)
     return [
         "-o", "StrictHostKeyChecking=accept-new",
-        "-o", f"UserKnownHostsFile={KNOWN_HOSTS_PATH}",
+        "-o", f'UserKnownHostsFile="{known_hosts}"',
         "-o", "PreferredAuthentications=publickey,password,keyboard-interactive",
         "-o", "ConnectTimeout=15",
     ]
 
 
-def scp_file(cfg: dict, askpass: Path, local_path: Path, remote_path: str):
-    target = f"{cfg['SERVER_SSH_USER']}@{cfg['SERVER_HOST']}:{remote_path}"
-    cmd = ["scp", "-P", cfg.get("SERVER_SSH_PORT", "22")] + common_ssh_opts() + [str(local_path), target]
-    proc = subprocess.run(cmd, env=ssh_env(askpass), capture_output=True)
+def upload_bytes_via_ssh(
+    cfg: dict,
+    askpass: str,
+    payload: bytes,
+    remote_path: str,
+    ssh_bin: str = "ssh",
+    is_msys: bool = False,
+) -> str:
+    user, host, port = validate_ssh_config(cfg)
+    local_sha256 = hashlib.sha256(payload).hexdigest()
+    target = f"{user}@{host}"
+    quoted_remote = shlex.quote(remote_path)
+    remote_cmd = (
+        f"umask 077 && rm -f -- {quoted_remote} && "
+        f"{{ cat > {quoted_remote} && sha256sum -- {quoted_remote} "
+        f"|| {{ rc=$?; rm -f -- {quoted_remote}; exit \"$rc\"; }}; }}"
+    )
+    cmd = (
+        [ssh_bin, "-T", "-p", port]
+        + common_ssh_opts(is_msys=is_msys)
+        + ["--", target, remote_cmd]
+    )
+    proc = subprocess.run(cmd, input=payload, env=ssh_env(askpass), capture_output=True)
     if proc.returncode != 0:
         sys.stderr.buffer.write(proc.stderr)
-        raise RuntimeError(f"scp failed for {remote_path} with code {proc.returncode}")
+        raise RuntimeError(f"ssh upload failed for {remote_path} with code {proc.returncode}")
+    remote_out = proc.stdout.decode("utf-8", errors="replace").strip()
+    remote_digest = remote_out.split()[0].lower() if remote_out else ""
+    if not remote_out.lower().startswith(local_sha256) or remote_digest != local_sha256:
+        sys.stderr.buffer.write(proc.stderr)
+        raise RuntimeError(
+            f"ssh upload SHA-256 mismatch for {remote_path}: "
+            f"expected {local_sha256}, got {remote_out!r}"
+        )
+    return local_sha256
 
 
-def ssh_sudo_script(cfg: dict, askpass: Path, script_text: str):
-    b64 = base64.b64encode(script_text.encode("utf-8")).decode("ascii")
-    target = f"{cfg['SERVER_SSH_USER']}@{cfg['SERVER_HOST']}"
-    remote_cmd = f"sudo -S -p '' bash -c {shlex.quote(f'echo {b64} | base64 -d | bash -euo pipefail')}"
-    cmd = ["ssh", "-p", cfg.get("SERVER_SSH_PORT", "22")] + common_ssh_opts() + [target, remote_cmd]
+def scp_file(
+    cfg: dict,
+    askpass: str,
+    local_path: Path,
+    remote_path: str,
+    ssh_bin: str = "ssh",
+    is_msys: bool = False,
+) -> str:
+    payload = local_path.read_bytes()
+    return upload_bytes_via_ssh(
+        cfg,
+        askpass,
+        payload,
+        remote_path,
+        ssh_bin=ssh_bin,
+        is_msys=is_msys,
+    )
+
+
+def ssh_sudo_script(
+    cfg: dict,
+    askpass: str,
+    script_text: str,
+    ssh_bin: str = "ssh",
+    is_msys: bool = False,
+):
+    user, host, port = validate_ssh_config(cfg)
+    remote_script_path = f"/tmp/intraservice-setup-{secrets.token_hex(12)}.sh"
+    script_bytes = script_text.encode("utf-8")
+    script_sha256 = upload_bytes_via_ssh(
+        cfg,
+        askpass,
+        script_bytes,
+        remote_script_path,
+        ssh_bin=ssh_bin,
+        is_msys=is_msys,
+    )
+    target = f"{user}@{host}"
+    quoted_script = shlex.quote(remote_script_path)
+    quoted_sha = shlex.quote(script_sha256)
+    remote_cmd = (
+        "sudo -S -p '' bash -c "
+        "'rc=0; echo \"$2  $1\" | sha256sum -c - >/dev/null && bash -euo pipefail \"$1\" || rc=$?; "
+        "rm -f -- \"$1\"; exit \"$rc\"' "
+        f"_ {quoted_script} {quoted_sha}; "
+        f"rc=$?; rm -f -- {quoted_script}; exit \"$rc\""
+    )
+    cmd = (
+        [ssh_bin, "-T", "-p", port]
+        + common_ssh_opts(is_msys=is_msys)
+        + ["--", target, remote_cmd]
+    )
     stdin_data = (cfg["SERVER_SSH_PASSWORD"] + "\n").encode("utf-8")
     proc = subprocess.run(cmd, input=stdin_data, env=ssh_env(askpass), capture_output=True)
     sys.stdout.buffer.write(proc.stdout)
@@ -140,39 +344,21 @@ def sanitize_lan_host(raw: str) -> str:
     return val
 
 
-def main():
-    sync_env = "--sync-env" in sys.argv
-    skip_backup = "--skip-backup" in sys.argv
-    env_path = Path(os.environ.get("INTRASERVICE_SERVER_ENV") or DEFAULT_ENV_PATH)
-    cfg = load_kv_file(env_path)
-    cfg = ensure_portal_secrets(env_path, cfg)
-
-    domain = cfg.get("SERVER_PUBLIC_DOMAIN", "intraservice-mobile.lantaservice.ru")
-    lan_host = sanitize_lan_host(cfg.get("SERVER_LAN_HOST", ""))
-
-    runtime_lines = [
-        f"DOMAIN={domain}",
-        "HOST=127.0.0.1",
-        "PORT=8080",
-        "DB_PATH=/var/lib/intraservice-mobile/intraservice-portal.db",
-        "TZ_OFFSET_MINUTES=180",
-        f"SESSION_SECRET={cfg['PORTAL_SESSION_SECRET']}",
-        f"ADMIN_USERNAME={cfg['PORTAL_ADMIN_USERNAME']}",
-        f"ADMIN_PASSWORD={cfg['PORTAL_ADMIN_PASSWORD']}",
-        "ADMIN_DISPLAY_NAME=Администратор",
-        f"ADMIN_INTRA_LOGINS={cfg.get('PORTAL_ADMIN_INTRA_LOGINS', '')}",
-        "INTRA_UPSTREAM_URL=https://intra.lantaservice.com",
-        f"MANAGERS_JSON={cfg.get('PORTAL_MANAGERS_JSON', '[]')}",
-        f"TELEMETRY_KEY={cfg.get('PORTAL_TELEMETRY_KEY', '')}",
-        f"GEO_RETENTION_DAYS={cfg.get('PORTAL_GEO_RETENTION_DAYS', '180')}",
-        f"LOG_RETENTION_DAYS={cfg.get('PORTAL_LOG_RETENTION_DAYS', '90')}",
-        f"EXTRA_SYSTEM_LOGINS={cfg.get('PORTAL_EXTRA_SYSTEM_LOGINS', '')}",
-    ]
-    if cfg.get("PORTAL_INTRA_SYNC_USERNAME") and cfg.get("PORTAL_INTRA_SYNC_PASSWORD"):
-        runtime_lines.append(f"INTRA_SYNC_USERNAME={cfg['PORTAL_INTRA_SYNC_USERNAME']}")
-        runtime_lines.append(f"INTRA_SYNC_PASSWORD={cfg['PORTAL_INTRA_SYNC_PASSWORD']}")
-    runtime_env_content = "\n".join(runtime_lines) + "\n"
-    runtime_env_b64 = base64.b64encode(runtime_env_content.encode("utf-8")).decode("ascii")
+def render_remote_setup_script(
+    *,
+    skip_backup: bool,
+    sync_env: bool,
+    lan_host: str,
+    runtime_env_b64: str,
+    bundle_path: str,
+    bundle_sha256: str,
+) -> str:
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]{1,200}", bundle_path):
+        raise ValueError(f"Invalid remote bundle_path: {bundle_path!r}")
+    if not re.fullmatch(r"[0-9a-f]{64}", bundle_sha256):
+        raise ValueError(f"Invalid bundle_sha256: {bundle_sha256!r}")
+    if not re.fullmatch(r"[A-Za-z0-9+/=]+", runtime_env_b64):
+        raise ValueError("Invalid runtime_env_b64 payload")
 
     remote_setup_template = """
 set -euo pipefail
@@ -182,6 +368,19 @@ SKIP_BACKUP="__SKIP_BACKUP__"
 SYNC_ENV="__SYNC_ENV__"
 LAN_HOST="__LAN_HOST__"
 RUNTIME_ENV_B64="__RUNTIME_ENV_B64__"
+BUNDLE_PATH="__BUNDLE_PATH__"
+BUNDLE_SHA256="__BUNDLE_SHA256__"
+
+RUNTIME_ENV_TMP=""
+PREV_NGINX_BAK=""
+PREV_NGINX_INC_BAK=""
+
+cleanup_tmp() {
+  for f in "${BUNDLE_PATH:-}" "${RUNTIME_ENV_TMP:-}" "${PREV_NGINX_BAK:-}" "${PREV_NGINX_INC_BAK:-}"; do
+    [ -n "$f" ] && rm -f -- "$f" || true
+  done
+}
+trap cleanup_tmp EXIT
 
 NODE_BIN=""
 for cand in "$(command -v node 2>/dev/null || true)" /usr/local/bin/node /usr/bin/node; do
@@ -226,14 +425,21 @@ if [ -f "$DB_FILE" ] && [ "$SKIP_BACKUP" != "1" ]; then
   ls -1t "${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
 fi
 
-install -m 600 /dev/null /tmp/intraservice-runtime.env
-printf '%s' "$RUNTIME_ENV_B64" | base64 -d > /tmp/intraservice-runtime.env
+RUNTIME_ENV_TMP=$(mktemp /tmp/intraservice-runtime.env.XXXXXXXXXX)
+chmod 600 "$RUNTIME_ENV_TMP"
+printf '%s' "$RUNTIME_ENV_B64" | base64 -d > "$RUNTIME_ENV_TMP"
+
+if [ ! -f "$BUNDLE_PATH" ] || [ -L "$BUNDLE_PATH" ]; then
+  echo "ERROR: Invalid bundle file: $BUNDLE_PATH" >&2
+  exit 1
+fi
+echo "${BUNDLE_SHA256}  ${BUNDLE_PATH}" | sha256sum -c -
 
 REL_DIR="/opt/intraservice-mobile/releases/${TS}"
 rm -rf "$REL_DIR"
 mkdir -p "$REL_DIR"
-tar -xzf /tmp/intraservice-bundle.tar.gz -C "$REL_DIR"
-rm -f /tmp/intraservice-bundle.tar.gz
+tar -xzf "$BUNDLE_PATH" -C "$REL_DIR"
+rm -f -- "$BUNDLE_PATH"
 
 chown root:intraservice /opt/intraservice-mobile /opt/intraservice-mobile/releases
 chown -R root:intraservice "$REL_DIR"
@@ -282,7 +488,7 @@ rollback_release() {
     systemctl restart intraservice-api >/dev/null 2>&1 || true
     systemctl restart nginx >/dev/null 2>&1 || true
   fi
-  rm -f "$PREV_NGINX_BAK" "$PREV_NGINX_INC_BAK" /tmp/intraservice-runtime.env || true
+  cleanup_tmp
   exit "$rc"
 }
 trap rollback_release ERR
@@ -305,10 +511,10 @@ atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa"
 chown -h root:intraservice /opt/intraservice-mobile/app /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa
 
 if [ ! -f /etc/intraservice-mobile/server.env ] || [ "$SYNC_ENV" = "1" ]; then
-  mv /tmp/intraservice-runtime.env /etc/intraservice-mobile/server.env
+  mv "$RUNTIME_ENV_TMP" /etc/intraservice-mobile/server.env
 else
-  NEW_TK=$(grep '^TELEMETRY_KEY=' /tmp/intraservice-runtime.env | head -n 1 | cut -d= -f2- || true)
-  rm -f /tmp/intraservice-runtime.env
+  NEW_TK=$(grep '^TELEMETRY_KEY=' "$RUNTIME_ENV_TMP" | head -n 1 | cut -d= -f2- || true)
+  rm -f -- "$RUNTIME_ENV_TMP"
   CUR_TK=$(grep '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env | head -n 1 | cut -d= -f2- || true)
   if [ -n "$NEW_TK" ] && [ -z "$CUR_TK" ]; then
     if grep -q '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env; then
@@ -444,7 +650,7 @@ curl -sS -f http://127.0.0.1/api/health
 echo ""
 
 trap - ERR
-rm -f "$PREV_NGINX_BAK" "$PREV_NGINX_INC_BAK"
+cleanup_tmp
 ls -1dt /opt/intraservice-mobile/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
 ls -1dt /opt/intraservice-mobile/*.prev-* 2>/dev/null | tail -n +2 | xargs -r rm -rf
 
@@ -464,25 +670,84 @@ echo "=== LOCAL INTRA-API HEAD ==="
 curl -sS -i --max-time 8 http://127.0.0.1/intra-api/api/user?getcurrentuserinfo=true | head -n 10
 """
 
-    remote_setup_script = (
+    return (
         remote_setup_template
         .replace("__SKIP_BACKUP__", "1" if skip_backup else "0")
         .replace("__SYNC_ENV__", "1" if sync_env else "0")
         .replace("__LAN_HOST__", lan_host)
         .replace("__RUNTIME_ENV_B64__", runtime_env_b64)
+        .replace("__BUNDLE_PATH__", bundle_path)
+        .replace("__BUNDLE_SHA256__", bundle_sha256)
     )
+
+
+def main():
+    sync_env = "--sync-env" in sys.argv
+    skip_backup = "--skip-backup" in sys.argv
+    env_path = Path(os.environ.get("INTRASERVICE_SERVER_ENV") or DEFAULT_ENV_PATH)
+    cfg = load_kv_file(env_path)
+    validate_ssh_config(cfg)
+    cfg = ensure_portal_secrets(env_path, cfg)
+
+    domain = cfg.get("SERVER_PUBLIC_DOMAIN", "intraservice-mobile.lantaservice.ru")
+    lan_host = sanitize_lan_host(cfg.get("SERVER_LAN_HOST", ""))
+
+    runtime_lines = [
+        f"DOMAIN={domain}",
+        "HOST=127.0.0.1",
+        "PORT=8080",
+        "DB_PATH=/var/lib/intraservice-mobile/intraservice-portal.db",
+        "TZ_OFFSET_MINUTES=180",
+        f"SESSION_SECRET={cfg['PORTAL_SESSION_SECRET']}",
+        f"ADMIN_USERNAME={cfg['PORTAL_ADMIN_USERNAME']}",
+        f"ADMIN_PASSWORD={cfg['PORTAL_ADMIN_PASSWORD']}",
+        "ADMIN_DISPLAY_NAME=Администратор",
+        f"ADMIN_INTRA_LOGINS={cfg.get('PORTAL_ADMIN_INTRA_LOGINS', '')}",
+        "INTRA_UPSTREAM_URL=https://intra.lantaservice.com",
+        f"MANAGERS_JSON={cfg.get('PORTAL_MANAGERS_JSON', '[]')}",
+        f"TELEMETRY_KEY={cfg.get('PORTAL_TELEMETRY_KEY', '')}",
+        f"GEO_RETENTION_DAYS={cfg.get('PORTAL_GEO_RETENTION_DAYS', '180')}",
+        f"LOG_RETENTION_DAYS={cfg.get('PORTAL_LOG_RETENTION_DAYS', '90')}",
+        f"EXTRA_SYSTEM_LOGINS={cfg.get('PORTAL_EXTRA_SYSTEM_LOGINS', '')}",
+    ]
+    if cfg.get("PORTAL_INTRA_SYNC_USERNAME") and cfg.get("PORTAL_INTRA_SYNC_PASSWORD"):
+        runtime_lines.append(f"INTRA_SYNC_USERNAME={cfg['PORTAL_INTRA_SYNC_USERNAME']}")
+        runtime_lines.append(f"INTRA_SYNC_PASSWORD={cfg['PORTAL_INTRA_SYNC_PASSWORD']}")
+    runtime_env_content = "\n".join(runtime_lines) + "\n"
+    runtime_env_b64 = base64.b64encode(runtime_env_content.encode("utf-8")).decode("ascii")
+
+    ssh_bin, is_msys = _resolve_ssh_binary()
+    remote_bundle_path = f"/tmp/intraservice-bundle-{secrets.token_hex(12)}.tar.gz"
 
     with tempfile.TemporaryDirectory(prefix="intra-deploy-") as tmp:
         tmp_dir = Path(tmp)
         bundle_path = tmp_dir / "intraservice-bundle.tar.gz"
-        askpass = make_askpass(tmp_dir, env_path)
+        askpass = make_askpass(tmp_dir, env_path, is_msys=is_msys, ssh_bin=ssh_bin)
 
         build_bundle(bundle_path)
 
         print(f"Bundle built ({bundle_path.stat().st_size} bytes). Uploading to target host...")
-        scp_file(cfg, askpass, bundle_path, "/tmp/intraservice-bundle.tar.gz")
+        bundle_sha256 = scp_file(
+            cfg,
+            askpass,
+            bundle_path,
+            remote_bundle_path,
+            ssh_bin=ssh_bin,
+            is_msys=is_msys,
+        )
+        print(f"Bundle uploaded and verified (SHA-256: {bundle_sha256}).")
+
+        remote_setup_script = render_remote_setup_script(
+            skip_backup=skip_backup,
+            sync_env=sync_env,
+            lan_host=lan_host,
+            runtime_env_b64=runtime_env_b64,
+            bundle_path=remote_bundle_path,
+            bundle_sha256=bundle_sha256,
+        )
+
         print("Running remote installation and verification...")
-        ssh_sudo_script(cfg, askpass, remote_setup_script)
+        ssh_sudo_script(cfg, askpass, remote_setup_script, ssh_bin=ssh_bin, is_msys=is_msys)
         print("DEPLOY_COMPLETE")
 
 

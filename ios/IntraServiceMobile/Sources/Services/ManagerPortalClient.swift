@@ -416,9 +416,9 @@ struct ManagerGeoPoint: Codable, Identifiable, Equatable {
         eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
         ticketId = try c.decodeIfPresent(Int.self, forKey: .ticketId)
         createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
-        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
-            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
-            ?? 0
+        let primaryCreatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+        let altCreatedAtMs = try legacy.decodeIfPresent(Int64.self, forKey: .createdMs)
+        createdAtMs = primaryCreatedAtMs ?? altCreatedAtMs ?? 0
     }
 }
 
@@ -443,9 +443,9 @@ struct AdminDiagnosticLog: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
         id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
-        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
-            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
-            ?? 0
+        let primaryCreatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+        let altCreatedAtMs = try legacy.decodeIfPresent(Int64.self, forKey: .createdMs)
+        createdAtMs = primaryCreatedAtMs ?? altCreatedAtMs ?? 0
         createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
         login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
         fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
@@ -546,12 +546,13 @@ struct ManagerStatsPeriod: Codable, Equatable, Sendable {
             label = Self.synthesizePeriodLabel(fromDate: resolvedFrom, toDate: resolvedTo)
         }
 
-        fromMs = (try c.decodeIfPresent(Int64.self, forKey: .fromMs))
-            ?? (try fallback.decodeIfPresent(Int64.self, forKey: .startMs))
-            ?? 0
-        toMs = (try c.decodeIfPresent(Int64.self, forKey: .toMs))
-            ?? (try fallback.decodeIfPresent(Int64.self, forKey: .endMs))
-            ?? 0
+        let primaryFromMs = try c.decodeIfPresent(Int64.self, forKey: .fromMs)
+        let altFromMs = try fallback.decodeIfPresent(Int64.self, forKey: .startMs)
+        fromMs = primaryFromMs ?? altFromMs ?? 0
+
+        let primaryToMs = try c.decodeIfPresent(Int64.self, forKey: .toMs)
+        let altToMs = try fallback.decodeIfPresent(Int64.self, forKey: .endMs)
+        toMs = primaryToMs ?? altToMs ?? 0
     }
 
     private static func formatIsoToRuDate(_ raw: String) -> String {
@@ -854,9 +855,9 @@ struct ManagerRoutesExportPoint: Codable, Equatable, Sendable {
         eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
         ticketId = try c.decodeIfPresent(Int.self, forKey: .ticketId)
         createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
-        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
-            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
-            ?? 0
+        let primaryCreatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+        let altCreatedAtMs = try legacy.decodeIfPresent(Int64.self, forKey: .createdMs)
+        createdAtMs = primaryCreatedAtMs ?? altCreatedAtMs ?? 0
     }
 }
 
@@ -916,19 +917,21 @@ struct ManagerRoutesExportEngineer: Codable, Identifiable, Equatable, Sendable {
         colorHex = hex ?? altColor ?? ""
         let pts = try c.decodeIfPresent([ManagerRoutesExportPoint].self, forKey: .points) ?? []
         points = pts
-        let pCount = try c.decodeIfPresent(Int.self, forKey: .pointCount)
-            ?? (try c.decodeIfPresent(Int.self, forKey: .pointsCount))
-        pointCount = pCount ?? pts.count
-        distanceKm = try c.decodeIfPresent(Double.self, forKey: .distanceKm)
-            ?? (try c.decodeIfPresent(Double.self, forKey: .distance))
-            ?? 0
-        inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
-            ?? (try c.decodeIfPresent(Int.self, forKey: .inProgressCount))
-            ?? 0
-        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        let primaryPointCount = try c.decodeIfPresent(Int.self, forKey: .pointCount)
+        let altPointCount = try c.decodeIfPresent(Int.self, forKey: .pointsCount)
+        pointCount = primaryPointCount ?? altPointCount ?? pts.count
+        let primaryDistanceKm = try c.decodeIfPresent(Double.self, forKey: .distanceKm)
+        let altDistanceKm = try c.decodeIfPresent(Double.self, forKey: .distance)
+        distanceKm = primaryDistanceKm ?? altDistanceKm ?? 0
+        let primaryInWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
+        let altInWorkCount = try c.decodeIfPresent(Int.self, forKey: .inProgressCount)
+        let resolvedInWork = primaryInWorkCount ?? altInWorkCount ?? 0
+        inWorkCount = resolvedInWork
+        let resolvedCompleted = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        completedCount = resolvedCompleted
         overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
         let tot = try c.decodeIfPresent(Int.self, forKey: .totalCount)
-        totalCount = tot ?? (inWorkCount + completedCount)
+        totalCount = tot ?? (resolvedInWork + resolvedCompleted)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -984,12 +987,12 @@ struct ManagerRoutesExportSummary: Codable, Equatable, Sendable {
         engineerCount = try c.decodeIfPresent(Int.self, forKey: .engineerCount) ?? 0
         totalPoints = try c.decodeIfPresent(Int.self, forKey: .totalPoints) ?? 0
         totalDistanceKm = try c.decodeIfPresent(Double.self, forKey: .totalDistanceKm) ?? 0
-        totalTickets = (try c.decodeIfPresent(Int.self, forKey: .totalTickets))
-            ?? (try c.decodeIfPresent(Int.self, forKey: .totalCount))
-            ?? 0
-        inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
-            ?? (try c.decodeIfPresent(Int.self, forKey: .inProgressCount))
-            ?? 0
+        let primaryTotal = try c.decodeIfPresent(Int.self, forKey: .totalTickets)
+        let altTotal = try c.decodeIfPresent(Int.self, forKey: .totalCount)
+        totalTickets = primaryTotal ?? altTotal ?? 0
+        let primaryInWork = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
+        let altInWork = try c.decodeIfPresent(Int.self, forKey: .inProgressCount)
+        inWorkCount = primaryInWork ?? altInWork ?? 0
         completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
         overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
     }
