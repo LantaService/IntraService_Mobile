@@ -25,7 +25,7 @@
           "date": "2026-12-29T16:00:00+03:00",
           "localizedDescription": "IntraService Mobile 2.19.0: строгая фильтрация статистики и выгрузок по дате регистрации заявки, пресет «Вчера и Сегодня» в симметричной сетке 3x2, выбор подрядчиков и инженеров во всех режимах выгрузки включая «Отчёт XLSX», сворачиваемые фильтры и сводка KPI в статистике с удобным переключателем «Мои / Все».",
           "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/2.19.0/IntraService-Mobile-iOS-2.19.0.ipa",
-          "size": 5058981,
+          "size": 5086863,
           "minOSVersion": "16.0",
           "buildVersion": "60"
         },
