@@ -37,6 +37,12 @@ struct PrivacyAndAboutSheet: View {
     @State private var isCheckingLocalUpdate = false
     @State private var localUpdateError: String?
 
+    @State private var portalBaseUrlDraft: String = ""
+    @State private var telemetryKeyDraft: String = ""
+    @State private var vpsTestStatus: String?
+    @State private var vpsTestIsError: Bool = false
+    @State private var isTestingVps: Bool = false
+
     private var isAuthenticated: Bool {
         repository?.currentSession != nil
     }
@@ -58,6 +64,9 @@ struct PrivacyAndAboutSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     appearanceSection
+                    if repository != nil {
+                        vpsServerSection
+                    }
                     updatesSection
                     privacySection
                     licensesSection
@@ -89,6 +98,12 @@ struct PrivacyAndAboutSheet: View {
                     }
                 }
             }
+            .onAppear {
+                if let repository {
+                    portalBaseUrlDraft = repository.getPortalBaseUrl()
+                    telemetryKeyDraft = repository.getTelemetryKey()
+                }
+            }
             .task {
                 if displayedUpdate == nil && !isCheckingUpdates {
                     await triggerUpdateCheck(force: false)
@@ -105,10 +120,18 @@ struct PrivacyAndAboutSheet: View {
             GridItem(.flexible(), spacing: 8)
         ]
 
+        let iconPackCols = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
+
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Оформление")
-                .font(.headline.bold())
-                .foregroundColor(IntraColors.textPrimary)
+            HStack(spacing: 8) {
+                HyperionIconWell(icon: .settings, size: 28, glyphSize: 16, accentColor: IntraColors.brandPrimary)
+                Text("Оформление")
+                    .font(.headline.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+            }
 
             Text("Тема интерфейса")
                 .font(.caption.bold())
@@ -138,7 +161,7 @@ struct PrivacyAndAboutSheet: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(selected ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                        .background(selected ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -174,7 +197,46 @@ struct PrivacyAndAboutSheet: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(selected ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                        .background(selected ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(selected ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: selected ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("Стиль иконок (STORM HYPERION 2026)")
+                .font(.caption.bold())
+                .foregroundColor(IntraColors.textSecondary)
+                .padding(.top, 4)
+
+            LazyVGrid(columns: iconPackCols, spacing: 8) {
+                ForEach(StormIconPack.allCases) { pack in
+                    let selected = themeManager.activeIconPack == pack
+                    Button {
+                        themeManager.setIconPack(pack)
+                    } label: {
+                        HStack(spacing: 8) {
+                            HyperionIconWell(
+                                icon: .chart,
+                                pack: pack,
+                                isDark: themeManager.activeTheme.isDark,
+                                size: 26,
+                                glyphSize: 15
+                            )
+                            Text(pack.displayName)
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(selected ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -186,6 +248,136 @@ struct PrivacyAndAboutSheet: View {
             }
         }
         .intraCard(cornerRadius: 8)
+    }
+
+    private var vpsServerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HyperionIconWell(icon: .logs, size: 28, glyphSize: 16, accentColor: IntraColors.brandPrimary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Сервер портала и диагностика")
+                        .font(.headline.bold())
+                        .foregroundColor(IntraColors.textPrimary)
+                    Text("Текущий хост: \(IntraConfig.serverDisplayHost)")
+                        .font(.caption2)
+                        .foregroundColor(IntraColors.textSecondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Адрес сервера Отдела менеджера (VPS)")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textSecondary)
+                TextField("https://intraservice-mobile.lantaservice.ru", text: $portalBaseUrlDraft)
+                    .font(.caption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 42)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Ключ телеметрии (необязательно)")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textSecondary)
+                TextField("X-Telemetry-Key", text: $telemetryKeyDraft)
+                    .font(.caption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 42)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    saveAndCheckVpsConfig()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isTestingVps {
+                            ProgressView().controlSize(.small).tint(.white)
+                        } else {
+                            HyperionIcon(icon: .refresh, size: 15, onHeader: true)
+                        }
+                        Text(isTestingVps ? "Проверка..." : "Проверить и сохранить")
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(IntraColors.buttonGradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isTestingVps)
+
+                Button {
+                    telemetryKeyDraft = ""
+                    repository?.savePortalConfig(baseUrl: "", telemetryKey: "")
+                    portalBaseUrlDraft = repository?.getPortalBaseUrl() ?? IntraConfig.defaultPortalBaseURL
+                    vpsTestIsError = false
+                    vpsTestStatus = "Восстановлен адрес по умолчанию: \(portalBaseUrlDraft)"
+                } label: {
+                    Text("Сбросить")
+                        .font(.caption.bold())
+                        .foregroundColor(IntraColors.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                }
+                .buttonStyle(.plain)
+                .disabled(isTestingVps)
+            }
+
+            if let vpsTestStatus, !vpsTestStatus.isEmpty {
+                Text(vpsTestStatus)
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(vpsTestIsError ? IntraColors.errorRed : IntraColors.emeraldDeep)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(vpsTestIsError ? IntraColors.errorTint : IntraColors.emeraldTint)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private func saveAndCheckVpsConfig() {
+        guard let repository else { return }
+        isTestingVps = true
+        vpsTestIsError = false
+        vpsTestStatus = "Проверка подключения к серверу..."
+        repository.savePortalConfig(baseUrl: portalBaseUrlDraft, telemetryKey: telemetryKeyDraft)
+        portalBaseUrlDraft = repository.getPortalBaseUrl()
+        telemetryKeyDraft = repository.getTelemetryKey()
+        guard !portalBaseUrlDraft.isEmpty else {
+            isTestingVps = false
+            vpsTestStatus = "Адрес очищен"
+            return
+        }
+        Task {
+            do {
+                let ver = try await repository.checkPortalConfig(baseUrl: portalBaseUrlDraft)
+                await MainActor.run {
+                    isTestingVps = false
+                    vpsTestIsError = false
+                    vpsTestStatus = "Сервер подключён (ответ: \(ver))"
+                }
+            } catch {
+                await MainActor.run {
+                    isTestingVps = false
+                    vpsTestIsError = true
+                    vpsTestStatus = "Адрес сохранён, но сервер недоступен: \(IntraDomainLogic.localizeNetworkError(error))"
+                }
+            }
+        }
     }
 
     private var updatesSection: some View {
@@ -381,7 +573,7 @@ struct PrivacyAndAboutSheet: View {
     }
 
     private var versionFooterSection: some View {
-        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "57"
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "58"
         return HStack {
             Text("IntraService Mobile")
                 .font(.subheadline.bold())

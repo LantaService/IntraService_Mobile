@@ -685,9 +685,6 @@ fun TaskDetailScreen(
                                 onToggleNoAccess = { viewModel.setNoAccess(!state.noAccess) },
                                 isProcessingPhoto = state.isProcessingPhoto,
                                 isSaving = state.isSaving,
-                                onTakePhoto = {
-                                    photoTypePickerMode = PhotoTypePickerMode.ForCamera
-                                },
                                 onPickFromGallery = {
                                     photoTypePickerMode = PhotoTypePickerMode.ForGallery
                                 },
@@ -813,7 +810,6 @@ private fun AttachmentsCard(
     onToggleNoAccess: () -> Unit = {},
     isProcessingPhoto: Boolean,
     isSaving: Boolean,
-    onTakePhoto: () -> Unit,
     onPickFromGallery: () -> Unit,
     onAddForCategory: (PhotoDocumentType) -> Unit,
     onChangePhotoType: (PendingPhoto) -> Unit,
@@ -921,51 +917,24 @@ private fun AttachmentsCard(
             }
 
             if (detail.canAttachFiles) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = onPickFromGallery,
+                    enabled = !isSaving && !isProcessingPhoto,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, IntraColors.BrandPrimary)
                 ) {
-                    Button(
-                        onClick = onTakePhoto,
-                        enabled = !isSaving && !isProcessingPhoto,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = IntraColors.BrandPrimary,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Сделать фото", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    OutlinedButton(
-                        onClick = onPickFromGallery,
-                        enabled = !isSaving && !isProcessingPhoto,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, IntraColors.BrandPrimary)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = null,
-                            tint = IntraColors.BrandPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Галерея", color = IntraColors.BrandPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = IntraColors.BrandPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Из галереи", color = IntraColors.BrandPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
                 Text(

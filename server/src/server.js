@@ -18,11 +18,11 @@ import {
   verifyIntraServiceCredentials,
   verifySessionToken
 } from './auth.js';
-import { PortalDb, formatLogsCsv, formatRuDateTime } from './db.js';
-import { parseExtraSystemLogins, syncIntraServiceDirectory } from './intraSync.js';
+import { PortalDb, computeDayBoundsUtcMs, formatLogsCsv, formatRuDateTime, resolveStatsPeriod } from './db.js';
+import { isTestOrDummyAccount, parseExtraSystemLogins, syncIntraServiceDirectory } from './intraSync.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
-const SERVER_VERSION = '2.16.0';
+const SERVER_VERSION = '2.17.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const BASE_TEST_DUMMY_LOGINS = ['testsc'];
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -457,18 +457,17 @@ export function createPortalServer(options = {}) {
     return null;
   }
 
-  function checkTelemetryKey(req) {
+  function getTelemetryAuthContext(req) {
     const provided = String(req.headers['x-telemetry-key'] || '').trim();
-    if (telemetryKey && provided && timingSafeStrEqual(provided, telemetryKey)) {
-      return true;
-    }
-    if (authenticateRequest(req)) {
-      return true;
-    }
-    if (!telemetryKey && allowAnonymousTelemetry) {
-      return true;
-    }
-    return false;
+    const hasValidKey = Boolean(telemetryKey && provided && timingSafeStrEqual(provided, telemetryKey));
+    const authUser = authenticateRequest(req);
+    const trusted = hasValidKey || Boolean(authUser);
+    const allowed = trusted || (!telemetryKey && allowAnonymousTelemetry);
+    return { allowed, trusted, hasValidKey, authUser };
+  }
+
+  function checkTelemetryKey(req) {
+    return getTelemetryAuthContext(req).allowed;
   }
 
   function isManagerTelemetryRequest(req, body) {
@@ -773,16 +772,49 @@ export function createPortalServer(options = {}) {
 
       if (method === 'POST' && pathname === '/api/telemetry/tickets') {
         if (!enforceRateLimit(telemetryLimiter, req, res)) return;
-        if (!checkTelemetryKey(req)) {
+        const telAuth = getTelemetryAuthContext(req);
+        if (!telAuth.allowed) {
           replyJson(req, res, 401, { error: 'Неверный ключ телеметрии' });
           return;
         }
         const body = await readJsonBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          replyJson(req, res, 400, { error: 'Некорректное тело запроса заявок' });
+          return;
+        }
         if (isManagerTelemetryRequest(req, body)) {
           replyJson(req, res, 200, { ok: true, count: 0, skippedManager: true });
           return;
         }
-        const count = db.replaceEngineerTickets(body || {});
+        const targetLogin = canonicalizeLogin(body.login);
+        if (!targetLogin) {
+          replyJson(req, res, 400, { error: 'Укажите логин инженера' });
+          return;
+        }
+        if (telAuth.authUser && telAuth.authUser.role === 'engineer' && !telAuth.hasValidKey) {
+          if (targetLogin !== canonicalizeLogin(telAuth.authUser.username)) {
+            replyJson(req, res, 403, { error: 'Нельзя изменять заявки другого инженера' });
+            return;
+          }
+        }
+        if (!Array.isArray(body.tickets) || body.tickets.length > 2000) {
+          replyJson(req, res, 400, { error: 'Поле tickets должно быть массивом (не более 2000 записей)' });
+          return;
+        }
+        if (!telAuth.trusted) {
+          if (isTestOrDummyAccount(targetLogin, body.fio || '', { extraSystemLogins: extraSystemLoginSet })) {
+            replyJson(req, res, 403, { error: 'Системный или тестовый логин отклонен' });
+            return;
+          }
+          if (body.tickets.length === 0) {
+            replyJson(req, res, 401, { error: 'Для очистки списка заявок требуется авторизация или ключ телеметрии' });
+            return;
+          }
+        }
+        const count = db.replaceEngineerTickets({
+          ...body,
+          isPartialBatch: !telAuth.trusted
+        });
         replyJson(req, res, 200, { ok: true, count });
         return;
       }
@@ -848,9 +880,18 @@ export function createPortalServer(options = {}) {
         const managerPrefs = db.getManagerPrefs(user.username);
         const selectedCount = engineers.filter((e) => e.isSelected).length;
         const hiddenCount = engineers.filter((e) => e.isHidden).length;
+        const summary = {
+          engineerCount: engineers.length,
+          onlineCount: engineers.filter((e) => Boolean(e.online ?? e.isOnline)).length,
+          inWorkCount: engineers.reduce((acc, e) => acc + Number(e.inWorkCount || 0), 0),
+          completedCount: engineers.reduce((acc, e) => acc + Number(e.completedCount || 0), 0),
+          overdueCount: engineers.reduce((acc, e) => acc + Number(e.overdueCount || 0), 0),
+          totalCount: engineers.reduce((acc, e) => acc + Number(e.totalCount ?? (Number(e.inWorkCount || 0) + Number(e.completedCount || 0))), 0)
+        };
         replyJson(req, res, 200, {
           engineers,
           managerPrefs,
+          summary,
           directoryMeta: {
             totalCount: engineers.length,
             selectedCount,
@@ -866,6 +907,77 @@ export function createPortalServer(options = {}) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/manager/stats') {
+        const user = requireManagerOrAdmin(req, res);
+        if (!user) return;
+        const excluded = getExcludedManagerLogins(authCfg, user);
+
+        const rawTz = parsedUrl.searchParams.get('tzOffsetMinutes');
+        let reqTz = tzOffsetMinutes;
+        if (rawTz !== null && rawTz !== '') {
+          const nTz = Number(rawTz);
+          if (!Number.isInteger(nTz) || nTz < -720 || nTz > 840) {
+            replyJson(req, res, 400, { error: 'Некорректное смещение часового пояса' });
+            return;
+          }
+          reqTz = nTz;
+        }
+
+        const rawEngId = parsedUrl.searchParams.get('engineerId');
+        let engineerId = 0;
+        if (rawEngId !== null && rawEngId !== '') {
+          const nId = Number(rawEngId);
+          if (!Number.isInteger(nId) || nId <= 0) {
+            replyJson(req, res, 400, { error: 'Некорректный идентификатор инженера' });
+            return;
+          }
+          engineerId = nId;
+        }
+
+        const day = parsedUrl.searchParams.get('day') || '';
+        const fromDate = parsedUrl.searchParams.get('from') || '';
+        const toDate = parsedUrl.searchParams.get('to') || '';
+        const preset = parsedUrl.searchParams.get('preset') || 'today';
+        const periodCheck = resolveStatsPeriod({
+          preset,
+          day,
+          fromDate,
+          toDate,
+          tzOffsetMinutes: reqTz
+        });
+        if (!periodCheck.ok) {
+          replyJson(req, res, 400, { error: periodCheck.error });
+          return;
+        }
+
+        const scopeParam = String(parsedUrl.searchParams.get('scope') || '').trim().toLowerCase();
+        const prefs = db.getManagerPrefs(user.username);
+        const effScope = scopeParam || (prefs.filterConfigured ? 'mine' : 'all');
+        if (!['mine', 'hidden', 'all'].includes(effScope)) {
+          replyJson(req, res, 400, { error: 'Некорректный фильтр области инженеров' });
+          return;
+        }
+
+        const rawInc = String(parsedUrl.searchParams.get('includeTickets') || '').trim().toLowerCase();
+        const includeTickets = rawInc === '1' || rawInc === 'true';
+
+        const stats = db.queryManagerStats({
+          excludedLogins: excluded,
+          managerLogin: user.username,
+          scope: effScope,
+          day,
+          fromDate,
+          toDate,
+          preset,
+          tzOffsetMinutes: reqTz,
+          login: parsedUrl.searchParams.get('login') || '',
+          engineerId,
+          includeTickets
+        });
+        replyJson(req, res, 200, stats);
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/manager/preferences') {
         const user = requireManagerOrAdmin(req, res);
         if (!user) return;
@@ -877,7 +989,23 @@ export function createPortalServer(options = {}) {
         const user = requireManagerOrAdmin(req, res);
         if (!user) return;
         const body = await readJsonBody(req);
-        const managerPrefs = db.saveManagerPrefs(user.username, body || {});
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          replyJson(req, res, 400, { error: 'Некорректное тело настроек' });
+          return;
+        }
+        if (body.filterConfigured !== undefined && typeof body.filterConfigured !== 'boolean') {
+          replyJson(req, res, 400, { error: 'Поле filterConfigured должно быть логическим значением' });
+          return;
+        }
+        for (const key of ['selectedLogins', 'addLogins', 'removeLogins']) {
+          const val = body[key];
+          if (val === undefined) continue;
+          if (!Array.isArray(val) || val.length > 2000 || val.some((x) => typeof x !== 'string' || x.length > 120)) {
+            replyJson(req, res, 400, { error: `Поле ${key} должно быть массивом строк (не более 2000)` });
+            return;
+          }
+        }
+        const managerPrefs = db.saveManagerPrefs(user.username, body);
         replyJson(req, res, 200, { ok: true, managerPrefs });
         return;
       }
@@ -915,6 +1043,11 @@ export function createPortalServer(options = {}) {
         const user = requireManagerOrAdmin(req, res);
         if (!user) return;
         const excluded = getExcludedManagerLogins(authCfg, user);
+        const dateParam = String(parsedUrl.searchParams.get('date') || '').trim();
+        if (dateParam && !computeDayBoundsUtcMs(dateParam, tzOffsetMinutes)) {
+          replyJson(req, res, 400, { error: 'Некорректная дата фильтра (ожидается ГГГГ-ММ-ДД)' });
+          return;
+        }
         const scope = String(parsedUrl.searchParams.get('scope') || '').trim().toLowerCase();
         let allowedLogins = null;
         if (scope === 'mine') {
@@ -928,7 +1061,7 @@ export function createPortalServer(options = {}) {
         const rows = db.queryGeoHistory({
           login: parsedUrl.searchParams.get('login') || '',
           search: parsedUrl.searchParams.get('search') || '',
-          date: parsedUrl.searchParams.get('date') || '',
+          date: dateParam,
           limit: parsedUrl.searchParams.get('limit') || '500',
           excludedLogins: excluded,
           allowedLogins
@@ -949,12 +1082,17 @@ export function createPortalServer(options = {}) {
           replyJson(req, res, 403, { error: 'Доступ к скрытым логам разрешён только администратору' });
           return;
         }
+        const dateParam = String(parsedUrl.searchParams.get('date') || '').trim();
+        if (dateParam && !computeDayBoundsUtcMs(dateParam, tzOffsetMinutes)) {
+          replyJson(req, res, 400, { error: 'Некорректная дата фильтра (ожидается ГГГГ-ММ-ДД)' });
+          return;
+        }
         const rows = db.queryLogs({
           login: parsedUrl.searchParams.get('login') || '',
           search: parsedUrl.searchParams.get('search') || '',
           level: parsedUrl.searchParams.get('level') || '',
           eventType: parsedUrl.searchParams.get('eventType') || '',
-          date: parsedUrl.searchParams.get('date') || '',
+          date: dateParam,
           limit: parsedUrl.searchParams.get('limit') || '500'
         });
         if (pathname === '/api/admin/logs.csv') {

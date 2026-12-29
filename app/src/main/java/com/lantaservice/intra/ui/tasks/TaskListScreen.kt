@@ -23,54 +23,38 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AssignmentLate
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.TaskAlt
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,7 +68,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -108,6 +91,9 @@ import com.lantaservice.intra.ui.components.intraHeaderInsetsPadding
 import com.lantaservice.intra.ui.components.PriorityDotAndLabel
 import com.lantaservice.intra.ui.components.ShimmerTicketCard
 import com.lantaservice.intra.ui.components.StatusPill
+import com.lantaservice.intra.ui.theme.HyperionIcon
+import com.lantaservice.intra.ui.theme.HyperionIconType
+import com.lantaservice.intra.ui.theme.HyperionIconWell
 import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.DateAndTextFormatter
@@ -125,6 +111,8 @@ fun TaskListScreen(
     onThemeModeChange: (String) -> Unit = {},
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
     onAccentHexChange: (String) -> Unit = {},
+    iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
+    onIconPackChange: (String) -> Unit = {},
     onEnableNotifications: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -147,6 +135,8 @@ fun TaskListScreen(
             onThemeModeChange = onThemeModeChange,
             accentHex = accentHex,
             onAccentHexChange = onAccentHexChange,
+            iconPack = iconPack,
+            onIconPackChange = onIconPackChange,
             hasAvailableUpdate = hasAvailableUpdate,
             onCheckUpdate = {
                 if (hasAvailableUpdate) onOpenUpdateDialog() else onCheckUpdate()
@@ -195,79 +185,111 @@ fun TaskListScreen(
             .navigationBarsPadding()
     ) {
         IntraHeaderBanner(modifier = Modifier.fillMaxWidth()) {
+            val roleLabel = when {
+                session.isAdminRole -> "Администратор"
+                session.isManagerRole -> "Менеджер"
+                else -> session.position?.takeIf { it.isNotBlank() } ?: "Инженер"
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .intraHeaderInsetsPadding()
                     .padding(
                         horizontal = if (isLandscape) 14.dp else 12.dp,
-                        vertical = if (isLandscape) 5.dp else 8.dp
-                    )
+                        vertical = if (isLandscape) 4.dp else 6.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val avatarSize = if (isLandscape) 32.dp else 36.dp
-                        Box(contentAlignment = Alignment.BottomEnd) {
-                            Box(
-                                modifier = Modifier
-                                    .size(avatarSize)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.24f)),
-                                contentAlignment = Alignment.Center
-                            ) {
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        Surface(
+                            modifier = Modifier.size(28.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.White.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f))
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = DateAndTextFormatter.initialsOf(session.displayName),
                                     color = Color.White,
-                                    style = if (isLandscape) {
-                                        MaterialTheme.typography.labelLarge
-                                    } else {
-                                        MaterialTheme.typography.titleSmall
-                                    },
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isLandscape) 9.dp else 10.dp)
-                                    .clip(CircleShape)
-                                    .background(IntraColors.EmeraldSuccess)
-                                    .padding(2.dp)
-                            )
                         }
-                        Spacer(modifier = Modifier.width(if (isLandscape) 10.dp else 8.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Text(
-                                text = session.displayName,
-                                color = Color.White,
-                                fontSize = if (isLandscape) 14.sp else 14.sp,
-                                lineHeight = if (isLandscape) 17.sp else 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = if (isLandscape) 1 else 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = session.position?.takeIf { it.isNotBlank() } ?: session.login,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(IntraColors.EmeraldSuccess)
+                        )
+                    }
+                    Text(
+                        text = session.displayName.ifBlank { session.login },
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        lineHeight = 16.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = if (isLandscape) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = roleLabel,
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (shouldShowEngineerGpsBadge(canSwitchToManager)) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(IntraColors.EmeraldSuccess)
+                                    )
+                                    Text(
+                                        text = "Геолокация",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
 
                     TaskListHeaderBadges(
-                        isLandscape = isLandscape,
                         canSwitchToManager = canSwitchToManager,
                         hasAvailableUpdate = hasAvailableUpdate,
                         onSwitchToManager = onSwitchToManager,
@@ -288,117 +310,33 @@ fun TaskListScreen(
                 .fillMaxWidth()
                 .background(IntraColors.SurfaceWhite)
                 .padding(
-                    horizontal = if (isLandscape) 14.dp else 12.dp,
-                    vertical = if (isLandscape) 5.dp else 7.dp
+                    horizontal = if (isLandscape) 14.dp else 10.dp,
+                    vertical = if (isLandscape) 4.dp else 6.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 6.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 5.dp)
         ) {
-            CompactSearchField(
-                query = state.searchQuery,
-                onQueryChange = viewModel::onSearchQueryChange,
-                compact = isLandscape,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             val updatedStatusText = when {
                 state.isAutoRefreshing -> "Синхронизация..."
                 state.lastUpdatedTime.isNotBlank() -> "Обновлено: ${state.lastUpdatedTime}"
                 else -> ""
             }
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(IntraColors.EmeraldSuccess)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = state.selectedTab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = IntraColors.TextPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    TicketTabSwitcher(
-                        selectedTab = state.selectedTab,
-                        countOf = state::countOf,
-                        showAllManagerTabs = canSwitchToManager,
-                        compact = true,
-                        onSelectTab = viewModel::selectTab,
-                        modifier = Modifier.widthIn(max = 268.dp)
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        Text(
-                            text = updatedStatusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (state.isAutoRefreshing) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    TicketTabSwitcher(
-                        selectedTab = state.selectedTab,
-                        countOf = state::countOf,
-                        showAllManagerTabs = canSwitchToManager,
-                        compact = true,
-                        onSelectTab = viewModel::selectTab,
-                        modifier = Modifier
-                            .widthIn(max = 268.dp)
-                            .fillMaxWidth()
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(IntraColors.EmeraldSuccess)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = state.selectedTab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = IntraColors.TextPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Text(
-                        text = updatedStatusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.isAutoRefreshing) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+            CompactSearchField(
+                query = state.searchQuery,
+                onQueryChange = viewModel::onSearchQueryChange,
+                statusBadgeText = updatedStatusText,
+                isSyncing = state.isAutoRefreshing,
+                compact = isLandscape,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            TicketTabSwitcher(
+                selectedTab = state.selectedTab,
+                countOf = state::countOf,
+                showAllManagerTabs = canSwitchToManager,
+                compact = isLandscape,
+                onSelectTab = viewModel::selectTab,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             if (state.searchQuery.isNotBlank()) {
                 Surface(
@@ -657,8 +595,8 @@ fun TaskListScreen(
                             LazyColumn(
                                 state = tabListState,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(
                                     items = itemsForTab,
@@ -789,11 +727,13 @@ private fun UpdateAvailableBanner(
 private fun CompactSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
+    statusBadgeText: String = "",
+    isSyncing: Boolean = false,
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val height = 48.dp
+    val height = if (compact) 36.dp else 40.dp
 
     Surface(
         modifier = modifier.height(height),
@@ -807,16 +747,16 @@ private fun CompactSearchField(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (compact) 10.dp else 12.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
                 tint = IntraColors.BrandPrimary,
-                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(7.dp))
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart
@@ -824,7 +764,7 @@ private fun CompactSearchField(
                 if (query.isEmpty()) {
                     Text(
                         text = "Поиск по номеру, названию, сервису...",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = IntraColors.TextTertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -845,22 +785,61 @@ private fun CompactSearchField(
             }
             if (query.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(6.dp))
-                IconButton(
-                    onClick = { onQueryChange("") },
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = IntraColors.SurfaceWhite,
+                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                     modifier = Modifier
-                        .size(48.dp)
-                        .minimumInteractiveComponentSize()
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onQueryChange("") }
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Очистить",
-                        tint = IntraColors.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Очистить",
+                            tint = IntraColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
+            } else if (statusBadgeText.isNotBlank()) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = statusBadgeText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isSyncing) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
+}
+
+internal fun shouldShowEngineerGpsBadge(canSwitchToManager: Boolean): Boolean = !canSwitchToManager
+
+private val UUID_NOISE_REGEX = Regex(
+    "(?im)^\\s*(?:UUID\\s+заявки\\s+заказчика|UUID\\s+заявки|Customer\\s+UUID)\\s*[:=-]?\\s*[0-9a-fA-F\\-]{8,}.*$"
+)
+
+internal fun cleanTicketDescriptionPreview(raw: String): String {
+    if (raw.isBlank()) return ""
+    return raw.lineSequence()
+        .map { it.trim() }
+        .filter { line -> line.isNotEmpty() && !UUID_NOISE_REGEX.matches(line) }
+        .joinToString("\n")
+        .trim()
+}
+
+internal fun fullTabLabelForGrid(tab: TicketTab): String = when (tab) {
+    TicketTab.IN_WORK -> "В работе"
+    TicketTab.COMPLETED -> "Выполнено"
+    TicketTab.REQUIRES_DOCUMENT -> "Документы"
+    TicketTab.OBSERVER -> "Наблюдатель"
+    TicketTab.CLOSED -> "Закрытые"
+    TicketTab.REJECTED -> "Отклонена"
 }
 
 private val VISIBLE_ENGINEER_TABS = listOf(
@@ -901,9 +880,9 @@ private fun TicketTabSwitcher(
 ) {
     val visibleTabs = if (showAllManagerTabs) ALL_MANAGER_TABS else VISIBLE_ENGINEER_TABS
     val activeTab = if (selectedTab in visibleTabs) selectedTab else TicketTab.IN_WORK
-    val gap = if (compact) 4.dp else 6.dp
+    val gap = if (compact) 4.dp else 5.dp
     Surface(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
         color = IntraColors.BackgroundIce,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder)
@@ -911,7 +890,7 @@ private fun TicketTabSwitcher(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (compact) 3.dp else 4.dp),
+                .padding(4.dp),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             visibleTabs.chunked(3).forEach { rowTabs ->
@@ -920,21 +899,20 @@ private fun TicketTabSwitcher(
                     horizontalArrangement = Arrangement.spacedBy(gap)
                 ) {
                     rowTabs.forEach { tab ->
-                        val (icon, activeColor, inactiveIconTint) = when (tab) {
-                            TicketTab.IN_WORK -> Triple(Icons.Rounded.Build, IntraColors.BrandPrimary, IntraColors.BrandPrimary)
-                            TicketTab.COMPLETED -> Triple(Icons.Rounded.CheckCircle, Color(0xFF15803D), Color(0xFF16A34A))
-                            TicketTab.REQUIRES_DOCUMENT -> Triple(Icons.Rounded.AssignmentLate, Color(0xFFB45309), Color(0xFFD97706))
-                            TicketTab.OBSERVER -> Triple(Icons.Rounded.Visibility, Color(0xFF4F46E5), Color(0xFF6366F1))
-                            TicketTab.CLOSED -> Triple(Icons.Rounded.Inventory2, Color(0xFF475569), Color(0xFF64748B))
-                            TicketTab.REJECTED -> Triple(Icons.Rounded.ErrorOutline, IntraColors.ErrorRed, Color(0xFFEF4444))
+                        val (iconType, activeColor) = when (tab) {
+                            TicketTab.IN_WORK -> HyperionIconType.WORK to IntraColors.BrandPrimary
+                            TicketTab.COMPLETED -> HyperionIconType.COMPLETED to Color(0xFF059669)
+                            TicketTab.REQUIRES_DOCUMENT -> HyperionIconType.PENDING to Color(0xFFB45309)
+                            TicketTab.OBSERVER -> HyperionIconType.OBSERVER to Color(0xFF4F46E5)
+                            TicketTab.CLOSED -> HyperionIconType.ARCHIVE to Color(0xFF475569)
+                            TicketTab.REJECTED -> HyperionIconType.OVERDUE to IntraColors.ErrorRed
                         }
                         TabSegmentItem(
-                            label = tab.label,
-                            icon = icon,
+                            label = fullTabLabelForGrid(tab),
+                            iconType = iconType,
                             count = countOf(tab),
                             selected = activeTab == tab,
                             activeColor = activeColor,
-                            inactiveIconTint = inactiveIconTint,
                             compact = compact,
                             onClick = { onSelectTab(tab) },
                             modifier = Modifier.weight(1f)
@@ -949,17 +927,16 @@ private fun TicketTabSwitcher(
 @Composable
 private fun TabSegmentItem(
     label: String,
-    icon: ImageVector,
+    iconType: HyperionIconType,
     count: Int,
     selected: Boolean,
     activeColor: Color,
-    inactiveIconTint: Color,
     compact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (selected) activeColor.copy(alpha = 0.14f) else IntraColors.SurfaceWhite,
+        targetValue = if (selected) activeColor.copy(alpha = 0.12f) else IntraColors.SurfaceWhite,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_bg"
     )
@@ -968,21 +945,10 @@ private fun TabSegmentItem(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_border"
     )
-    val contentColor by animateColorAsState(
-        targetValue = IntraColors.TextPrimary,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tab_fg"
-    )
-    val iconColor by animateColorAsState(
-        targetValue = if (selected) activeColor else inactiveIconTint,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tab_ico"
-    )
 
     Surface(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .minimumInteractiveComponentSize()
+            .height(if (compact) 38.dp else 42.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = "$label: $count"
             }
@@ -992,27 +958,42 @@ private fun TabSegmentItem(
         color = bgColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .padding(horizontal = 3.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.size(if (compact) 16.dp else 18.dp)
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HyperionIcon(
+                    icon = iconType,
+                    size = 13.dp
+                )
+                Text(
+                    text = formatCountSpaced(count),
+                    color = IntraColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
+                )
+            }
             Text(
-                text = formatCountSpaced(count),
-                color = contentColor,
-                fontSize = if (compact) 13.5.sp else 14.5.sp,
-                fontWeight = FontWeight.ExtraBold,
+                text = label,
+                color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                fontSize = if (compact) 9.5.sp else 10.sp,
+                lineHeight = 12.sp,
+                letterSpacing = (-0.2).sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1026,6 +1007,9 @@ private fun TicketCard(
     modifier: Modifier = Modifier
 ) {
     val isCurrentlyRepaired = ticket.statusName.contains("починил", ignoreCase = true)
+    val preview = remember(ticket.descriptionPreview) {
+        cleanTicketDescriptionPreview(ticket.descriptionPreview)
+    }
 
     Surface(
         modifier = modifier
@@ -1041,8 +1025,8 @@ private fun TicketCard(
         shadowElevation = 2.dp
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1078,9 +1062,9 @@ private fun TicketCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (ticket.descriptionPreview.isNotBlank()) {
+            if (preview.isNotBlank()) {
                 Text(
-                    text = ticket.descriptionPreview,
+                    text = preview,
                     style = MaterialTheme.typography.bodySmall,
                     color = IntraColors.TextSecondary,
                     maxLines = 2,
@@ -1249,15 +1233,13 @@ private fun EmptyTicketsState(
             Box(
                 modifier = Modifier
                     .size(72.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(IntraColors.SkyTint),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.TaskAlt,
-                    contentDescription = null,
-                    tint = IntraColors.BrandPrimary,
-                    modifier = Modifier.size(34.dp)
+                HyperionIcon(
+                    icon = HyperionIconType.COMPLETED,
+                    size = 34.dp
                 )
             }
             Text(
@@ -1298,7 +1280,6 @@ private fun EmptyTicketsState(
 
 @Composable
 private fun TaskListHeaderBadges(
-    isLandscape: Boolean,
     canSwitchToManager: Boolean,
     hasAvailableUpdate: Boolean,
     onSwitchToManager: () -> Unit,
@@ -1307,156 +1288,84 @@ private fun TaskListHeaderBadges(
     onRefresh: () -> Unit,
     onLogout: () -> Unit
 ) {
-    val btnSize = 48.dp
-    val iconSize = 19.dp
-    val gpsBadge: @Composable (Boolean) -> Unit = { compact ->
-        Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = Color.White.copy(alpha = 0.2f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
-        ) {
-            Row(
-                modifier = Modifier.padding(
-                    horizontal = if (compact) 8.dp else 7.dp,
-                    vertical = if (compact) 2.dp else 4.dp
-                ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.LocationOn,
-                    contentDescription = null,
-                    tint = Color(0xFF9AF5C6),
-                    modifier = Modifier.size(if (compact) 11.dp else 12.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "GPS",
-                    color = Color.White,
-                    fontSize = if (compact) 10.sp else 11.sp,
-                    lineHeight = if (compact) 12.sp else 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    }
-    val managerSwitchBtn: @Composable (Boolean) -> Unit = { compact ->
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onSwitchToManager),
-            contentAlignment = Alignment.Center
-        ) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (canSwitchToManager) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
                 color = Color.White.copy(alpha = 0.22f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onSwitchToManager)
             ) {
                 Row(
-                    modifier = Modifier.padding(
-                        horizontal = 8.dp,
-                        vertical = if (compact) 4.dp else 6.dp
-                    ),
+                    modifier = Modifier.padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Map,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(if (compact) 13.dp else 15.dp)
+                    HyperionIcon(
+                        icon = HyperionIconType.ROLE_SWITCH,
+                        size = 15.dp,
+                        onDarkHeader = true
                     )
                     Text(
                         text = "Менеджер",
                         color = Color.White,
-                        fontSize = if (compact) 10.5.sp else 11.sp,
-                        lineHeight = if (compact) 12.sp else 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
         }
-    }
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (canSwitchToManager && !isLandscape) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                gpsBadge(true)
-                managerSwitchBtn(true)
-            }
-        } else {
-            gpsBadge(false)
-            if (canSwitchToManager) {
-                managerSwitchBtn(false)
-            }
-        }
         if (hasAvailableUpdate) {
-            IconButton(
-                onClick = onOpenUpdateDialog,
-                modifier = Modifier.size(btnSize),
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = Color.White.copy(alpha = 0.16f),
-                    contentColor = Color(0xFF9AF5C6)
-                )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.White.copy(alpha = 0.20f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenUpdateDialog)
             ) {
-                Icon(
-                    Icons.Rounded.SystemUpdate,
-                    contentDescription = "Обновление",
-                    modifier = Modifier.size(iconSize)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.SystemUpdate,
+                        contentDescription = "Обновление",
+                        tint = Color(0xFF9AF5C6),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
-        IconButton(
+        HyperionIconWell(
+            icon = HyperionIconType.SETTINGS,
+            size = 32.dp,
+            glyphSize = 16.dp,
+            onDarkHeader = true,
             onClick = onOpenSettings,
-            modifier = Modifier.size(btnSize),
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.White.copy(alpha = 0.16f),
-                contentColor = Color.White
-            )
-        ) {
-            Icon(
-                Icons.Rounded.Settings,
-                contentDescription = "Настройки и 152-ФЗ",
-                modifier = Modifier.size(iconSize)
-            )
-        }
-        IconButton(
+            contentDescription = "Настройки"
+        )
+        HyperionIconWell(
+            icon = HyperionIconType.REFRESH,
+            size = 32.dp,
+            glyphSize = 16.dp,
+            onDarkHeader = true,
             onClick = onRefresh,
-            modifier = Modifier.size(btnSize),
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.White.copy(alpha = 0.16f),
-                contentColor = Color.White
-            )
-        ) {
-            Icon(
-                Icons.Rounded.Refresh,
-                contentDescription = "Обновить",
-                modifier = Modifier.size(iconSize)
-            )
-        }
-        IconButton(
+            contentDescription = "Обновить"
+        )
+        HyperionIconWell(
+            icon = HyperionIconType.LOGOUT,
+            size = 32.dp,
+            glyphSize = 16.dp,
+            onDarkHeader = true,
             onClick = onLogout,
-            modifier = Modifier.size(btnSize),
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.White.copy(alpha = 0.16f),
-                contentColor = Color.White
-            )
-        ) {
-            Icon(
-                Icons.AutoMirrored.Rounded.Logout,
-                contentDescription = "Выйти",
-                modifier = Modifier.size(iconSize)
-            )
-        }
+            contentDescription = "Выйти"
+        )
     }
 }

@@ -8,7 +8,7 @@ import {
 } from './constants.js';
 
 export { esc };
-import { isManagerRole } from './manager-portal.js';
+import { isAdminRole, isManagerRole } from './manager-portal.js';
 import {
   PhotoDocumentTypeLock,
   TaskSaveValidator,
@@ -225,8 +225,8 @@ export function renderListCardsHtml(state, visible) {
   if (visible.length === 0) {
     return `
       <div class="card" style="text-align:center;padding:34px 20px;display:flex;flex-direction:column;align-items:center;gap:10px;">
-        <div style="width:58px;height:58px;border-radius:50%;background:var(--sky-tint);color:var(--brand-primary);display:flex;align-items:center;justify-content:center;">
-          ${svgIcon('taskAlt', 30)}
+        <div style="width:58px;height:58px;border-radius:6px;border:1px solid var(--subtle-border);background:var(--sky-tint);color:var(--brand-primary);display:flex;align-items:center;justify-content:center;">
+          ${svgIcon('completed', 30)}
         </div>
         <div style="font-size:17px;font-weight:700;color:var(--text-primary);">Заявок не найдено</div>
         <div style="font-size:13px;color:var(--text-secondary);">В выбранной вкладке нет активных заявок</div>
@@ -300,9 +300,28 @@ export function renderGeoRecoveryBannerHtml(state) {
   `;
 }
 
-export function renderListBannersHtml(state) {
+export const LIST_TAB_DISPLAY_META = {
+  IN_WORK: { label: 'В работе', icon: 'work' },
+  COMPLETED: { label: 'Выполнено', icon: 'completed' },
+  REQUIRES_DOCUMENT: { label: 'Документы', icon: 'pending' },
+  OBSERVER: { label: 'Наблюдатель', icon: 'observer' },
+  CLOSED: { label: 'Закрытые', icon: 'archive' },
+  REJECTED: { label: 'Отклонена', icon: 'overdue' }
+};
+
+function resolveListTabMeta(t) {
+  const mapped = LIST_TAB_DISPLAY_META[t?.key];
+  return {
+    key: t?.key || 'IN_WORK',
+    tone: t?.tone || 'blue',
+    label: mapped?.label || t?.label || '',
+    icon: mapped?.icon || t?.icon || 'work'
+  };
+}
+
+export function renderListBannersHtml(state, isManager = false) {
   return `
-    ${renderGeoRecoveryBannerHtml(state)}
+    ${isManager ? '' : renderGeoRecoveryBannerHtml(state)}
     ${state.notificationPermission !== 'granted' && state.notificationPermission !== 'unsupported' && !state.inAppAlertsEnabled ? `
       <div class="notif-perm-bar">
         <span style="display:inline-flex;align-items:center;gap:7px;">
@@ -370,23 +389,21 @@ export function patchListUiInPlaceView({
   if (!visibleTabs.some((t) => t.key === state.selectedTab)) {
     state.selectedTab = 'IN_WORK';
   }
-  const activeTabMeta = visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0];
+  const activeTabRaw = visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0];
+  const activeTabMeta = resolveListTabMeta(activeTabRaw);
 
   document.querySelectorAll('[data-tab]').forEach((btn) => {
     const tKey = btn.dataset.tab;
-    const tMeta = visibleTabs.find((t) => t.key === tKey);
+    const tRaw = visibleTabs.find((t) => t.key === tKey);
+    const tMeta = resolveListTabMeta(tRaw || { key: tKey, tone: 'blue' });
     const active = state.selectedTab === tKey;
     const formattedCnt = formatCountSpaced(tabCounts[tKey] ?? 0);
-    btn.className = `tab-btn tab-icon-btn tone-${tMeta ? tMeta.tone : 'blue'} ${active && tMeta ? `active-${tMeta.tone}` : ''}`;
+    btn.className = `tab-btn tab-icon-btn tone-${tMeta.tone} ${active ? `active-${tMeta.tone}` : ''}`;
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
-    if (tMeta) {
-      btn.setAttribute('aria-label', `${tMeta.label}: ${formattedCnt}`);
-    }
+    btn.setAttribute('aria-label', `${tMeta.label}: ${formattedCnt}`);
     const cntEl = btn.querySelector('[data-tab-count]');
     if (cntEl) cntEl.textContent = formattedCnt;
   });
-  const activeTabLabelSlot = document.getElementById('active-tab-name-slot');
-  if (activeTabLabelSlot) activeTabLabelSlot.textContent = activeTabMeta.label;
 
   const clearSlot = document.getElementById('clear-search-slot');
   if (clearSlot) {
@@ -419,7 +436,7 @@ export function patchListUiInPlaceView({
 
   const bannersSlot = document.getElementById('list-banners-slot');
   if (bannersSlot) {
-    bannersSlot.innerHTML = renderListBannersHtml(state);
+    bannersSlot.innerHTML = renderListBannersHtml(state, isManagerRole(session));
   }
 
   cardsSlot.innerHTML = renderListCardsHtml(state, visible);
@@ -430,79 +447,84 @@ export function patchListUiInPlaceView({
 export function renderListHtml(state, user) {
   const { tabCounts, totalSearchMatches, selectedTabMatchCount, visibleTickets: visible } = getFilteredTicketsForState(state, user);
   const activeBusy = state.listLoading || state.listRefreshing || state.isSyncingOutbox;
-  const visibleTabs = visibleTabsForUser(isManagerRole(user));
+  const isMgr = isManagerRole(user);
+  const isAdm = isAdminRole(user);
+  const roleDisplay = isAdm ? 'Администратор' : (isMgr ? 'Менеджер' : (user.position || 'Инженер'));
+  const visibleTabs = visibleTabsForUser(isMgr);
   if (!visibleTabs.some((t) => t.key === state.selectedTab)) state.selectedTab = 'IN_WORK';
-  const activeTabMeta = visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0];
+  const activeTabMeta = resolveListTabMeta(visibleTabs.find((t) => t.key === state.selectedTab) || visibleTabs[0]);
 
   return `
-    <header class="intra-header">
+    <header class="intra-header list-compact-header">
       ${headerWaveRibbonSvg()}
-      <div class="header-row list-header-row">
-        <div class="header-left">
-          <div class="avatar-circle">
+      <div class="header-row list-header-col">
+        <div class="list-header-top">
+          <div class="avatar-circle list-avatar-compact">
             ${esc(initialsOf(user.displayName))}
             <span class="avatar-dot"></span>
           </div>
-          <div class="header-title-wrap">
-            <div class="header-title">${esc(user.displayName)}</div>
-            <div class="header-subtitle">${esc(user.position || user.login)}</div>
-          </div>
+          <div class="header-title list-fio-full">${esc(user.displayName || user.login)}</div>
         </div>
-        <div class="header-actions list-header-actions">
-          <div class="header-mode-stack ${isManagerRole(user) ? 'has-mgr-btn' : ''}">
-            <span class="gps-header-pill header-gps-inline ${state.locationStatus === 'READY' ? '' : 'warn'}" title="Статус геолокации">
-              ${svgIcon('location', 12)} GPS
-            </span>
-            ${isManagerRole(user) ? `
-              <button type="button" class="mgr-switch-eng-btn" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
-                ${svgIcon('map', 14)} <span class="mgr-switch-label-full">Отдел менеджера</span><span class="mgr-switch-label-short">Менеджер</span>
-              </button>
+        <div class="list-header-bottom">
+          <div class="list-role-group">
+            <span class="list-role-badge">${esc(roleDisplay)}</span>
+            ${!isMgr ? `
+              <span class="gps-header-pill header-gps-inline ${state.locationStatus === 'READY' ? '' : 'warn'}" title="Статус геолокации">
+                ${svgIcon('location', 12)} Геолокация
+              </span>
             ` : ''}
           </div>
-          <button type="button" class="icon-btn-header" id="open-settings-list-btn" title="Настройки" aria-label="Настройки">
-            ${svgIcon('settings', 20)}
-          </button>
-          <button type="button" class="icon-btn-header" id="list-refresh-btn" title="Обновить" aria-label="Обновить">
-            ${svgIcon('refresh', 20)}
-          </button>
-          <button type="button" class="icon-btn-header" id="logout-btn" title="Выйти" aria-label="Выйти">
-            ${svgIcon('logout', 20)}
-          </button>
+          <div class="header-actions list-header-actions">
+            ${isMgr ? `
+              <button type="button" class="hyp-hdr-btn hyp-hdr-switch" id="switch-to-mgr-btn" title="Вернуться в Отдел менеджера">
+                ${svgIcon('roleSwitch', 15)} <span>Менеджер</span>
+              </button>
+            ` : ''}
+            <button type="button" class="hyp-hdr-btn icon-only" id="open-settings-list-btn" title="Настройки" aria-label="Настройки">
+              ${svgIcon('settings', 16)}
+            </button>
+            <button type="button" class="hyp-hdr-btn icon-only" id="list-refresh-btn" title="Обновить" aria-label="Обновить">
+              ${svgIcon('refresh', 16, state.listRefreshing ? 'spin-ico' : '')}
+            </button>
+            <button type="button" class="hyp-hdr-btn icon-only" id="logout-btn" title="Выйти" aria-label="Выйти">
+              ${svgIcon('logout', 16)}
+            </button>
+          </div>
         </div>
       </div>
     </header>
 
-    <section class="controls-panel">
+    <section class="controls-panel list-controls-compact">
       <div class="controls-inner">
-        <div class="input-box">
-          <span class="input-ico">${svgIcon('search', 18)}</span>
-          <input id="search-input" type="text" placeholder="Поиск по всем разделам..." value="${esc(state.searchQuery)}">
-          <span id="clear-search-slot">${state.searchQuery ? `
-            <button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить" aria-label="Очистить поиск">
-              ${svgIcon('close', 16)}
-            </button>
-          ` : ''}</span>
+        <div class="list-search-row">
+          <div class="input-box" style="flex:1;min-width:0;">
+            <span class="input-ico">${svgIcon('search', 16)}</span>
+            <input id="search-input" type="text" placeholder="Поиск по заявкам..." value="${esc(state.searchQuery)}">
+            <span id="clear-search-slot">${state.searchQuery ? `
+              <button type="button" id="clear-search-btn" style="color:var(--text-secondary);padding:4px;" title="Очистить" aria-label="Очистить поиск">
+                ${svgIcon('close', 15)}
+              </button>
+            ` : ''}</span>
+          </div>
+          <span class="filters-bar-right" id="refresh-meta-status">${state.listRefreshing ? 'Синхронизация...' : (state.lastUpdatedTime ? `${esc(state.lastUpdatedTime)}` : 'Загрузка...')}</span>
         </div>
 
-        <div class="filters-bar-row">
-          <div class="filters-bar-left">
-            <span class="live-dot"></span>
-            <strong id="active-tab-name-slot" class="active-tab-name">${esc(activeTabMeta.label)}</strong>
-          </div>
-          <div class="tabs-grid-3" role="tablist" aria-label="Разделы заявок">
-            ${visibleTabs.map((t) => {
-              const active = state.selectedTab === t.key;
-              const activeCls = active ? `active-${t.tone}` : '';
-              const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
-              return `
-                <button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="tab-btn tab-icon-btn tone-${t.tone} ${activeCls}" data-tab="${t.key}" title="${esc(t.label)}" aria-label="${esc(t.label)}: ${countText}">
-                  <span class="tab-btn-ico">${svgIcon(t.icon, 20)}</span>
+        <div class="tabs-grid-3 tabs-grid-full" role="tablist" aria-label="Разделы заявок">
+          ${visibleTabs.map((tRaw) => {
+            const t = resolveListTabMeta(tRaw);
+            const active = state.selectedTab === t.key;
+            const activeCls = active ? `active-${t.tone}` : '';
+            const countText = formatCountSpaced(tabCounts[t.key] ?? 0);
+            return `
+              <button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="tab-btn tab-icon-btn tone-${t.tone} ${activeCls}" data-tab="${t.key}" title="${esc(t.label)}" aria-label="${esc(t.label)}: ${countText}">
+                <span class="tab-btn-top">
+                  <span class="tab-btn-ico">${svgIcon(t.icon, 15)}</span>
                   <span class="tab-count-val" data-tab-count="${t.key}">${countText}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-          <div class="filters-bar-right" id="refresh-meta-status">${state.listRefreshing ? 'Синхронизация...' : (state.lastUpdatedTime ? `Обновлено: ${esc(state.lastUpdatedTime)}` : 'Загрузка...')}</div>
+                </span>
+                <span class="tab-btn-label">${esc(t.label)}</span>
+              </button>
+            `;
+          }).join('')}
         </div>
 
         <div id="search-scope-slot">${renderSearchScopeHtml(state, activeTabMeta, selectedTabMatchCount, totalSearchMatches)}</div>
@@ -512,7 +534,7 @@ export function renderListHtml(state, user) {
     <div id="list-progress-slot">${activeBusy ? '<div class="progress-line"><div class="progress-line-bar"></div></div>' : ''}</div>
 
     <main class="page-list">
-      <div id="list-banners-slot" style="display:flex;flex-direction:column;gap:10px;">${renderListBannersHtml(state)}</div>
+      <div id="list-banners-slot" style="display:flex;flex-direction:column;gap:8px;">${renderListBannersHtml(state, isMgr)}</div>
       <div id="list-cards-slot" style="display:flex;flex-direction:column;gap:10px;">${renderListCardsHtml(state, visible)}</div>
     </main>
   `;

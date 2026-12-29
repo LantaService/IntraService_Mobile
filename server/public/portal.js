@@ -93,10 +93,19 @@ function loadSavedIconPack() {
 }
 
 function applyTheme(themeId) {
-  const valid = THEMES.find((t) => t.id === themeId) ? themeId : 't01';
+  const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
+  const valid = theme.id;
   document.documentElement.setAttribute('data-theme', valid);
   if (document.body) {
     document.body.className = `theme-${valid}`;
+  }
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+  if (colorSchemeMeta) {
+    colorSchemeMeta.setAttribute('content', theme.mode === 'dark' ? 'only dark' : 'only light');
+  }
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute('content', theme.swatch);
   }
   writeLs(THEME_STORAGE_KEY, valid);
 }
@@ -118,9 +127,33 @@ function applySidebarWidth(widthPx) {
   return clamped;
 }
 
+function getTodayIsoLocal() {
+  const d = new Date();
+  const pad2 = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function shiftIsoDate(isoStr, deltaDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoStr || '').trim());
+  const base = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    : new Date();
+  base.setUTCDate(base.getUTCDate() + Number(deltaDays || 0));
+  const pad2 = (v) => String(v).padStart(2, '0');
+  return `${base.getUTCFullYear()}-${pad2(base.getUTCMonth() + 1)}-${pad2(base.getUTCDate())}`;
+}
+
+function formatIsoToRu(isoStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoStr || '').trim());
+  if (!m) return String(isoStr || '');
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+const todayInitIso = getTodayIsoLocal();
+
 const state = {
   user: null,
-  tab: 'LIVE', // LIVE | GEO_HISTORY | ADMIN_LOGS
+  tab: 'LIVE', // LIVE | MAP | STATS | GEO_HISTORY | ADMIN_LOGS
   mapStyle: readLs(MAP_STYLE_KEY, 'osm') === 'yandex' ? 'yandex' : 'osm',
   theme: loadSavedTheme(),
   accent: loadSavedAccent(),
@@ -135,11 +168,25 @@ const state = {
   teamScope: 'AUTO',
   liveSearch: '',
   selectedEngineerLogin: '',
+  statsPreset: 'today',
+  statsDay: todayInitIso,
+  statsFrom: todayInitIso,
+  statsTo: todayInitIso,
+  statsSearch: '',
+  statsSortKey: 'totalCount',
+  statsSortDir: 'desc',
+  statsData: null,
+  statsLoading: false,
+  statsDetailLogin: '',
+  statsDetailTickets: [],
+  statsDetailLoading: false,
+  statsMobileFiltersOpen: false,
   geoHistory: [],
   geoFilterLogin: '',
   geoFilterSearch: '',
   geoFilterDate: '',
   geoPlayIndex: 0,
+  historyMapExpandedMobile: false,
   logs: [],
   logFilterLogin: '',
   logFilterSearch: '',
@@ -150,6 +197,9 @@ const state = {
   bannerType: 'error',
   syncingDirectory: false,
   showSettingsModal: false,
+  showHotkeyModal: false,
+  isFullscreen: Boolean(document.fullscreenElement),
+  preFullscreenScroll: null,
   privacyStatus: ''
 };
 
@@ -190,22 +240,28 @@ function esc(str) {
 }
 
 /* =========================================================================
-   5 Multicolor Icon Packs using CSS --ico-* Semantic Color Tokens (Law 61/74)
-   Zero inline SVG gradient IDs, unique SVG path geometry per icon key.
+   16 Unified STORM HYPERION 2026 Multicolor Icon Paths + Helpers (Law 61/74)
    ========================================================================= */
 const ICON_PATHS = {
-  brand: `<path fill="var(--ico-sky)" d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path fill="var(--ico-cyan)" d="M12 4.5L5.5 8.1v7.8L12 19.5l6.5-3.6V8.1L12 4.5z"/><circle cx="12" cy="12" r="3" fill="var(--ico-amber)"/>`,
-  map: `<path fill="var(--ico-teal)" d="M20.5 3l-5.4 2.1L9 3 3.5 5v15.5l5.5-2 6 2.1 5.5-1.9V3z"/><path fill="var(--ico-emerald)" d="M15 19.1l-6-2.1V5l6 2.1v12z"/><circle cx="12" cy="10" r="2.2" fill="var(--ico-amber)"/>`,
-  history: `<path fill="var(--ico-sky)" d="M12 3a9 9 0 1 0 9 9h-2.2A6.8 6.8 0 1 1 12 5.2V8l4.2-3.6L12 .8V3z"/><path fill="var(--ico-violet)" d="M11.2 7.5v5.1l4.1 2.4.9-1.5-3.2-1.9V7.5h-1.8z"/>`,
-  logs: `<rect x="4" y="3" width="16" height="18" rx="2.5" fill="var(--ico-indigo)"/><path fill="var(--ico-cyan)" d="M7.5 7.5h9v2h-9zm0 4h9v2h-9z"/><path fill="var(--ico-amber)" d="M7.5 15.5h5.5v2H7.5z"/>`,
-  settings: `<path fill="var(--ico-indigo)" d="M19.4 13a7.8 7.8 0 0 0 .1-1 7.8 7.8 0 0 0-.1-1l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.3 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0-.1 1c0 .3 0 .7.1 1l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.3 2.6h4l.3-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13z"/><circle cx="13" cy="12" r="3.2" fill="var(--ico-amber)"/>`,
-  refresh: `<path fill="var(--ico-cyan)" d="M17.6 6.4A7.9 7.9 0 0 0 12 4a8 8 0 1 0 7.7 10h-2.1A5.9 5.9 0 1 1 12 6c1.6 0 3.1.7 4.2 1.8L13 11h7V4l-2.4 2.4z"/><circle cx="12" cy="12" r="2" fill="var(--ico-sky)"/>`,
-  sync: `<path fill="var(--ico-emerald)" d="M6.8 17.5H5.5a4.2 4.2 0 0 1-.4-8.4 5.7 5.7 0 0 1 11.2-1.1 3.9 3.9 0 0 1 1.6 7.5H16"/><path fill="var(--ico-sky)" d="M12 11.5v7.2l-2.6-2.5-1.3 1.3L12 21.4l3.9-3.9-1.3-1.3-2.6 2.5v-7.2z"/>`,
-  logout: `<path fill="var(--ico-rose)" d="M4 4h8v2.2H6.2v11.6H12V20H4V4z"/><path fill="var(--ico-orange)" d="M16.5 7.5l-1.4 1.4 2.3 2.2H9.5v2h7.9l-2.3 2.2 1.4 1.4L21 12l-4.5-4.5z"/>`,
+  brand: `<path fill="var(--ico-sky)" d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path fill="var(--ico-cyan)" d="M12 4.5L5.5 8.1v7.8L12 19.5l6.5-3.6V8.1L12 4.5z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.5" fill="var(--ico-amber)"/>`,
   users: `<circle cx="9.2" cy="8.2" r="3.4" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M3.5 18.5c0-2.6 2.5-4.2 5.7-4.2s5.7 1.6 5.7 4.2V20H3.5v-1.5z"/><circle cx="16.8" cy="9.4" r="2.6" fill="var(--ico-teal)"/><path fill="var(--ico-cyan)" d="M15.8 14.8c2.6.3 4.7 1.6 4.7 3.7V20h-4.7v-5.2z"/>`,
-  online: `<circle cx="12" cy="12" r="8.5" fill="var(--ico-emerald)"/><path fill="var(--ico-teal)" d="M8.5 12.2l2.3 2.3 4.8-5 1.4 1.4-6.2 6.4-3.7-3.7z"/>`,
-  work: `<rect x="3.5" y="6.5" width="17" height="13.5" rx="2.5" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M8.5 6.5V4.8A1.8 1.8 0 0 1 10.3 3h3.4a1.8 1.8 0 0 1 1.8 1.8v1.7h-2V4.9h-3v1.6h-2z"/><rect x="8.5" y="11" width="7" height="2.4" rx="1" fill="var(--ico-amber)"/>`,
+  map: `<path fill="var(--ico-teal)" d="M20.5 3l-5.4 2.1L9 3 3.5 5v15.5l5.5-2 6 2.1 5.5-1.9V3z"/><path fill="var(--ico-emerald)" d="M15 19.1l-6-2.1V5l6 2.1v12z"/><circle cx="12" cy="10" r="2.2" fill="var(--ico-amber)"/>`,
+  chart: `<rect x="3.5" y="12" width="4" height="8" rx="1.2" fill="var(--ico-sky)"/><rect x="10" y="7" width="4" height="13" rx="1.2" fill="var(--ico-indigo)"/><rect x="16.5" y="4" width="4" height="16" rx="1.2" fill="var(--ico-emerald)"/><path fill="var(--ico-amber)" d="M4 8.5l6-3.5 4.2 2.2 5.5-4 1.1 1.6-6.4 4.6-4.3-2.2-5 2.9z"/>`,
+  history: `<path fill="var(--ico-sky)" d="M12 3a9 9 0 1 0 9 9h-2.2A6.8 6.8 0 1 1 12 5.2V8l4.2-3.6L12 .8V3z"/><path fill="var(--ico-violet)" d="M11.2 7.5v5.1l4.1 2.4.9-1.5-3.2-1.9V7.5h-1.8z"/>`,
+  logs: `<path fill="var(--ico-violet)" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/><rect x="5" y="7" width="14" height="12" rx="1.2" fill="var(--ico-indigo)" opacity="0.35"/><path fill="var(--ico-lime)" d="M7.2 15.8l3.2-3.2-3.2-3.2 1.4-1.4 4.6 4.6-4.6 4.6z"/><rect x="12.5" y="15" width="5" height="2" rx="0.8" fill="var(--ico-cyan)"/>`,
+  work: `<path fill="var(--ico-sky)" d="M22.2 18.6l-8.6-8.6c.8-2.2.3-4.8-1.5-6.6-1.9-1.9-4.7-2.3-7-1.2l4 4-3 3-4-4c-1.1 2.3-.7 5.1 1.2 7 1.8 1.8 4.4 2.3 6.6 1.5l8.6 8.6c.5.5 1.3.5 1.8 0l1.9-1.9c.5-.5.5-1.3 0-1.8z"/><circle cx="18.6" cy="18.6" r="1.8" fill="var(--ico-indigo)"/>`,
+  completed: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="var(--ico-emerald)"/><path fill="var(--ico-lime)" d="M10.2 16.2l-4-4 1.6-1.6 2.4 2.4 6-6 1.6 1.6z"/>`,
+  pending: `<path fill="var(--ico-amber)" d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/><rect x="11" y="11" width="2" height="4.5" rx="0.8" fill="var(--ico-orange)"/><circle cx="12" cy="17.5" r="1.2" fill="var(--ico-orange)"/>`,
+  observer: `<path fill="var(--ico-violet)" d="M12 5C7.2 5 3.1 7.9 1.5 12c1.6 4.1 5.7 7 10.5 7s8.9-2.9 10.5-7C20.9 7.9 16.8 5 12 5z"/><circle cx="12" cy="12" r="3.4" fill="var(--ico-cyan)"/><circle cx="12" cy="12" r="1.4" fill="var(--ico-indigo)"/>`,
+  archive: `<path fill="var(--ico-violet)" d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM5.12 5l.81-1h12l.94 1H5.12z"/><path fill="var(--ico-teal)" d="M12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5z"/>`,
   overdue: `<path fill="var(--ico-rose)" d="M12 2.5L2.2 20h19.6L12 2.5z"/><rect x="11" y="9" width="2" height="5.5" rx="0.8" fill="var(--ico-amber)"/><circle cx="12" cy="17.2" r="1.2" fill="var(--ico-amber)"/>`,
+  settings: `<path fill="var(--ico-indigo)" d="M19.4 13a7.8 7.8 0 0 0 .1-1 7.8 7.8 0 0 0-.1-1l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.3 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0-.1 1c0 .3 0 .7.1 1l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.3 2.6h4l.3-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13z"/><circle cx="12" cy="12" r="3.2" fill="var(--ico-amber)"/>`,
+  refresh: `<path fill="var(--ico-cyan)" d="M17.6 6.4A7.9 7.9 0 0 0 12 4a8 8 0 1 0 7.7 10h-2.1A5.9 5.9 0 1 1 12 6c1.6 0 3.1.7 4.2 1.8L13 11h7V4l-2.4 2.4z"/><circle cx="12" cy="12" r="2" fill="var(--ico-sky)"/>`,
+  logout: `<path fill="var(--ico-rose)" d="M4 4h8v2.2H6.2v11.6H12V20H4V4z"/><path fill="var(--ico-orange)" d="M16.5 7.5l-1.4 1.4 2.3 2.2H9.5v2h7.9l-2.3 2.2 1.4 1.4L21 12l-4.5-4.5z"/>`,
+  roleSwitch: `<path fill="var(--ico-teal)" d="M4 8.5h11.5V5.8L20 9.8l-4.5 4v-2.7H4V8.5z"/><path fill="var(--ico-violet)" d="M20 15.5H8.5v2.7L4 14.2l4.5-4v2.7H20v2.6z"/>`,
+  calendar: `<rect x="3.5" y="4.5" width="17" height="16" rx="2.5" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M3.5 7a2.5 2.5 0 0 1 2.5-2.5h12A2.5 2.5 0 0 1 20.5 7v2.5h-17V7z"/><rect x="7" y="12" width="3.5" height="3.5" rx="0.8" fill="var(--ico-amber)"/><rect x="13.5" y="12" width="3.5" height="3.5" rx="0.8" fill="var(--ico-emerald)"/>`,
+  sync: `<path fill="var(--ico-emerald)" d="M6.8 17.5H5.5a4.2 4.2 0 0 1-.4-8.4 5.7 5.7 0 0 1 11.2-1.1 3.9 3.9 0 0 1 1.6 7.5H16"/><path fill="var(--ico-sky)" d="M12 11.5v7.2l-2.6-2.5-1.3 1.3L12 21.4l3.9-3.9-1.3-1.3-2.6 2.5v-7.2z"/>`,
+  online: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="var(--ico-emerald)"/><path fill="var(--ico-teal)" d="M8.5 12.2l2.3 2.3 4.8-5 1.4 1.4-6.2 6.4-3.7-3.7z"/>`,
   gps: `<path fill="var(--ico-emerald)" d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5c0 4.9 6.5 12.2 6.5 12.2s6.5-7.3 6.5-12.2A6.5 6.5 0 0 0 12 2.5z"/><circle cx="12" cy="9" r="2.6" fill="var(--ico-sky)"/>`,
   plus: `<rect x="4" y="4" width="16" height="16" rx="3" fill="var(--ico-emerald)"/><path fill="var(--ico-lime)" d="M11 7.5h2v9h-2z"/><path fill="var(--ico-teal)" d="M7.5 11h9v2h-9z"/>`,
   hide: `<path fill="var(--ico-amber)" d="M12 5C7.2 5 3.1 7.9 1.5 12c1.6 4.1 5.7 7 10.5 7s8.9-2.9 10.5-7C20.9 7.9 16.8 5 12 5z"/><circle cx="12" cy="12" r="3.2" fill="var(--ico-violet)"/><path fill="var(--ico-rose)" d="M4.2 3.2L20.8 19.8l-1.4 1.4L2.8 4.6z"/>`,
@@ -215,26 +271,28 @@ const ICON_PATHS = {
   filter: `<path fill="var(--ico-sky)" d="M3.5 5h17l-6.4 7.4v6.1l-4.2 2v-8.1L3.5 5z"/><circle cx="17.5" cy="17.5" r="3" fill="var(--ico-amber)"/>`,
   collapse: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-indigo)"/><path fill="var(--ico-sky)" d="M15.8 7.2L11 12l4.8 4.8 1.5-1.5L14 12l3.3-3.3z"/>`,
   expand: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-teal)"/><path fill="var(--ico-sky)" d="M13.2 7.2L18 12l-4.8 4.8-1.5-1.5L15 12l-3.3-3.3z"/>`,
-  shield: `<path fill="var(--ico-teal)" d="M12 2.5L4.5 5.6v5.7c0 4.9 3.2 9.1 7.5 10.4 4.3-1.3 7.5-5.5 7.5-10.4V5.6L12 2.5z"/><path fill="var(--ico-emerald)" d="M10.4 15.2l-3-3 1.4-1.4 1.6 1.6 4.4-4.5 1.4 1.4z"/>`
+  shield: `<path fill="var(--ico-teal)" d="M12 2.5L4.5 5.6v5.7c0 4.9 3.2 9.1 7.5 10.4 4.3-1.3 7.5-5.5 7.5-10.4V5.6L12 2.5z"/><path fill="var(--ico-emerald)" d="M10.4 15.2l-3-3 1.4-1.4 1.6 1.6 4.4-4.5 1.4 1.4z"/>`,
+  keyboard: `<rect x="2.5" y="5.5" width="19" height="13" rx="2.5" fill="var(--ico-indigo)"/><path fill="var(--ico-cyan)" d="M5.5 8.5h2.5v2H5.5zm4 0H12v2H9.5zm4 0H16v2h-2.5zm4 0h2v2h-2zM5.5 12h3v2h-3zm4.5 0h4v2h-4zm5.5 0h3v2h-3z"/><rect x="7" y="15.2" width="10" height="1.8" rx="0.8" fill="var(--ico-amber)"/>`,
+  fullscreen: `<path fill="var(--ico-sky)" d="M4 9V4h5v2.2H6.2V9H4zm11-5h5v5h-2.2V6.2H15V4zM6.2 15H4v5h5v-2.2H6.2V15zm11.6 0H20v5h-5v-2.2h2.8V15z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="var(--ico-amber)"/>`
 };
 
 function portalIcon(key, size = 16) {
   const pack = state.iconPack || 'studio_3d';
   const raw = ICON_PATHS[key] || ICON_PATHS.brand;
   if (pack === 'neo_enamel') {
-    return `<svg class="svg-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="var(--ico-indigo)" fill-opacity="0.16" stroke="var(--ico-sky)" stroke-width="1.2"/>${raw}</svg>`;
+    return `<svg class="svg-ico ico-pack-neo_enamel" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--ico-sky)" stroke-width="0.45" stroke-linejoin="round">${raw}</svg>`;
   }
   if (pack === 'vector_ink') {
-    return `<svg class="svg-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--ico-indigo)" stroke-width="0.65">${raw}</svg>`;
+    return `<svg class="svg-ico ico-pack-vector_ink" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--text-primary, currentColor)" stroke-width="0.65" stroke-linejoin="round">${raw}</svg>`;
   }
   if (pack === 'duotone_pro') {
-    return `<svg class="svg-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" opacity="0.92">${raw}</svg>`;
+    return `<svg class="svg-ico ico-pack-duotone_pro" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--ico-indigo)" stroke-width="0.4" opacity="0.90">${raw}</svg>`;
   }
   if (pack === 'minimal') {
-    return `<svg class="svg-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${raw}</svg>`;
+    return `<svg class="svg-ico ico-pack-minimal" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${raw}</svg>`;
   }
-  // Default: studio_3d
-  return `<svg class="svg-ico" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--ico-sky)" fill-opacity="0.10"/>${raw}</svg>`;
+  // Default: studio_3d (layered depth via shadow, zero nested outer box)
+  return `<svg class="svg-ico ico-pack-studio_3d" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${raw}</svg>`;
 }
 
 function showBanner(message, type = 'error') {
@@ -338,7 +396,7 @@ function startLivePolling() {
   stopLivePolling();
   if (!state.autoRefresh) return;
   liveTimer = setInterval(async () => {
-    if (!state.user || state.tab !== 'LIVE' || !state.autoRefresh) return;
+    if (!state.user || (state.tab !== 'LIVE' && state.tab !== 'MAP') || !state.autoRefresh) return;
     try {
       await loadLiveSnapshot();
       updateLiveDomIncremental();
@@ -392,6 +450,64 @@ function getPortalFilteredEngineers() {
   });
 }
 
+async function loadManagerStats() {
+  state.statsLoading = true;
+  const qs = new URLSearchParams();
+  const scope = getPortalScope().toLowerCase();
+  qs.set('scope', scope);
+  qs.set('tzOffsetMinutes', String(-new Date().getTimezoneOffset()));
+  if (state.statsPreset === 'day') {
+    qs.set('day', state.statsDay || getTodayIsoLocal());
+  } else if (state.statsPreset === 'custom') {
+    qs.set('from', state.statsFrom || getTodayIsoLocal());
+    qs.set('to', state.statsTo || state.statsFrom || getTodayIsoLocal());
+  } else {
+    qs.set('preset', state.statsPreset || 'today');
+  }
+  try {
+    state.statsData = await apiJson(`/manager/stats?${qs.toString()}`);
+    if (state.statsData?.period?.from) state.statsFrom = state.statsData.period.from;
+    if (state.statsData?.period?.to) state.statsTo = state.statsData.period.to;
+    if (state.statsPreset === 'day' && state.statsData?.period?.from) {
+      state.statsDay = state.statsData.period.from;
+    }
+  } finally {
+    state.statsLoading = false;
+  }
+}
+
+async function loadEngineerStatsDetail(login) {
+  if (!login) return;
+  state.statsDetailLogin = login;
+  state.statsDetailLoading = true;
+  state.statsDetailTickets = [];
+  renderStatsDrawerSlot();
+  const qs = new URLSearchParams();
+  qs.set('scope', getPortalScope().toLowerCase());
+  qs.set('login', login);
+  qs.set('includeTickets', '1');
+  qs.set('tzOffsetMinutes', String(-new Date().getTimezoneOffset()));
+  if (state.statsPreset === 'day') {
+    qs.set('day', state.statsDay || getTodayIsoLocal());
+  } else if (state.statsPreset === 'custom') {
+    qs.set('from', state.statsFrom || getTodayIsoLocal());
+    qs.set('to', state.statsTo || state.statsFrom || getTodayIsoLocal());
+  } else {
+    qs.set('preset', state.statsPreset || 'today');
+  }
+  try {
+    const res = await apiJson(`/manager/stats?${qs.toString()}`);
+    if (state.statsDetailLogin === login) {
+      state.statsDetailTickets = res.tickets || [];
+    }
+  } catch (err) {
+    showBanner(`Не удалось загрузить заявки инженера: ${err?.message || 'ошибка'}`, 'error');
+  } finally {
+    state.statsDetailLoading = false;
+    renderStatsDrawerSlot();
+  }
+}
+
 async function loadGeoHistory() {
   const isMineOnly = isMineScopeConfiguredAndActive();
   const selSet = getPortalSelectedSet();
@@ -440,24 +556,17 @@ function getInitials(fio, login) {
 
 function computeKpiSummary() {
   const list = getPortalFilteredEngineers();
-  const total = list.length;
   const online = list.filter((e) => Boolean(e.online ?? e.isOnline)).length;
   const inWork = list.reduce((sum, e) => sum + Number(e.inWorkCount || 0), 0);
+  const completed = list.reduce((sum, e) => sum + Number(e.completedCount || 0), 0);
   const overdue = list.reduce((sum, e) => sum + Number(e.overdueCount || 0), 0);
-  return { total, online, inWork, overdue };
+  return { online, inWork, completed, overdue };
 }
 
 function renderKpiBarHtml() {
   const kpi = computeKpiSummary();
   return `
     <section class="kpi-bar" aria-label="Сводные показатели">
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Всего</span>
-          <span class="kpi-value tabular" id="kpi-total-val">${kpi.total}</span>
-        </div>
-        <span class="kpi-ico-box">${portalIcon('users', 18)}</span>
-      </div>
       <div class="kpi-card">
         <div class="kpi-meta">
           <span class="kpi-label">Онлайн</span>
@@ -471,6 +580,13 @@ function renderKpiBarHtml() {
           <span class="kpi-value tabular" id="kpi-inwork-val">${kpi.inWork}</span>
         </div>
         <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-meta">
+          <span class="kpi-label">Выполнено</span>
+          <span class="kpi-value tabular" id="kpi-completed-val">${kpi.completed}</span>
+        </div>
+        <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
       </div>
       <div class="kpi-card">
         <div class="kpi-meta">
@@ -491,6 +607,15 @@ function renderScopeButtonsHtml(mode = 'live') {
       <div class="scope-btn-row scope-btn-row-2">
         <button type="button" class="scope-btn ${scope !== 'ALL' ? 'is-active' : ''}" data-geo-portal-scope="MINE">Мои (${counts.mineCount})</button>
         <button type="button" class="scope-btn ${scope === 'ALL' ? 'is-active' : ''}" data-geo-portal-scope="ALL">Все (${counts.allCount})</button>
+      </div>
+    `;
+  }
+  if (mode === 'stats') {
+    return `
+      <div class="scope-btn-row">
+        <button type="button" class="scope-btn ${scope === 'MINE' ? 'is-active' : ''}" data-stats-scope="MINE">Мои (${counts.mineCount})</button>
+        <button type="button" class="scope-btn ${scope === 'HIDDEN' ? 'is-active' : ''}" data-stats-scope="HIDDEN">Скрытые (${counts.hiddenCount})</button>
+        <button type="button" class="scope-btn ${scope === 'ALL' ? 'is-active' : ''}" data-stats-scope="ALL">Все (${counts.allCount})</button>
       </div>
     `;
   }
@@ -645,18 +770,16 @@ function updateLiveDomIncremental() {
   if (detailSlot) detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
 
   const kpi = computeKpiSummary();
-  const elTotal = document.getElementById('kpi-total-val');
   const elOnline = document.getElementById('kpi-online-val');
   const elWork = document.getElementById('kpi-inwork-val');
+  const elComp = document.getElementById('kpi-completed-val');
   const elOver = document.getElementById('kpi-overdue-val');
-  if (elTotal) elTotal.textContent = String(kpi.total);
   if (elOnline) elOnline.textContent = String(kpi.online);
   if (elWork) elWork.textContent = String(kpi.inWork);
+  if (elComp) elComp.textContent = String(kpi.completed);
   if (elOver) elOver.textContent = String(kpi.overdue);
 
   const counts = getLiveScopeCounts();
-  const headerCount = document.getElementById('live-total-count');
-  if (headerCount) headerCount.textContent = `Инженеры (${counts.filteredCount})`;
 
   const scope = getPortalScope();
   document.querySelectorAll('[data-portal-scope]').forEach((btn) => {
@@ -745,6 +868,19 @@ function renderSettingsModalHtml() {
             <label class="hv-switch" aria-label="Автообновление карты">
               <input type="checkbox" class="hv-switch-input" id="auto-refresh-switch" ${state.autoRefresh ? 'checked' : ''}>
             </label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="toolbar-actions">
+            <button type="button" class="btn btn-outline" id="settings-open-hotkeys-btn">
+              ${portalIcon('keyboard', 15)}
+              <span>Горячие клавиши (F1 / ?)</span>
+            </button>
+            <button type="button" class="btn btn-outline" id="settings-toggle-fs-btn">
+              ${portalIcon('fullscreen', 15)}
+              <span>Полный экран (F11)</span>
+            </button>
           </div>
         </div>
 
@@ -837,8 +973,336 @@ function renderAdminLogsRowsHtml() {
   }).join('');
 }
 
+const HOTKEY_MAP_ITEMS = [
+  { kbd: 'F11', desc: 'Полный экран / возврат к обычному размеру' },
+  { kbd: 'Esc', desc: 'Закрыть окно / панель или выйти из полного экрана' },
+  { kbd: 'F1 / ?', desc: 'Открыть или закрыть карту горячих клавиш' },
+  { kbd: 'Ctrl + K / Ctrl + F', desc: 'Перейти к поиску на активной вкладке' },
+  { kbd: 'Ctrl + ,', desc: 'Открыть настройки портала' },
+  { kbd: 'Ctrl + B', desc: 'Свернуть или развернуть список инженеров' },
+  { kbd: 'F5 / Ctrl + R', desc: 'Обновить данные активной вкладки' },
+  { kbd: 'Ctrl + 1..4', desc: 'Переключение вкладок (Карта, Статистика, Маршруты, Журнал)' }
+];
+
+function renderHotkeyModalHtml() {
+  if (!state.showHotkeyModal) return '';
+  return `
+    <div class="modal-backdrop" id="hotkey-modal-backdrop" role="dialog" aria-modal="true" aria-label="Горячие клавиши">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            ${portalIcon('keyboard', 18)}
+            <h2 class="modal-title">Горячие клавиши</h2>
+          </div>
+          <button type="button" class="btn btn-outline btn-compact" id="close-hotkey-btn">
+            ${portalIcon('close', 14)}
+            <span>Закрыть</span>
+          </button>
+        </div>
+        <div class="hotkey-grid">
+          ${HOTKEY_MAP_ITEMS.map((item) => `
+            <div class="hotkey-item">
+              <span class="hotkey-desc">${esc(item.desc)}</span>
+              <kbd class="hotkey-kbd">${esc(item.kbd)}</kbd>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindHotkeyModalEvents() {
+  const slot = document.getElementById('hotkey-modal-slot');
+  if (!slot) return;
+  slot.innerHTML = renderHotkeyModalHtml();
+  if (!state.showHotkeyModal) return;
+  const closeHotkeys = () => {
+    state.showHotkeyModal = false;
+    bindHotkeyModalEvents();
+  };
+  document.getElementById('close-hotkey-btn')?.addEventListener('click', closeHotkeys);
+  document.getElementById('hotkey-modal-backdrop')?.addEventListener('click', (ev) => {
+    if (ev.target.id === 'hotkey-modal-backdrop') closeHotkeys();
+  });
+}
+
+function getFilteredSortedStatsEngineers() {
+  const rawList = state.statsData?.engineers || [];
+  const q = String(state.statsSearch || '').trim().toLowerCase();
+  const filtered = q
+    ? rawList.filter((e) => `${e.fio || ''} ${e.login || ''} ${e.department || ''}`.toLowerCase().includes(q))
+    : [...rawList];
+  const key = state.statsSortKey || 'totalCount';
+  const dir = state.statsSortDir === 'asc' ? 1 : -1;
+  filtered.sort((a, b) => {
+    if (key === 'fio') {
+      return dir * String(a.fio || a.login).localeCompare(String(b.fio || b.login), 'ru');
+    }
+    if (key === 'online') {
+      const av = a.online ? 1 : 0;
+      const bv = b.online ? 1 : 0;
+      return dir * (av - bv) || String(a.fio || a.login).localeCompare(String(b.fio || b.login), 'ru');
+    }
+    const av = Number(a[key] || 0);
+    const bv = Number(b[key] || 0);
+    if (av !== bv) return dir * (av - bv);
+    return String(a.fio || a.login).localeCompare(String(b.fio || b.login), 'ru');
+  });
+  return filtered;
+}
+
+function renderStatsSummaryHtml() {
+  const sum = state.statsData?.summary || {
+    engineerCount: 0,
+    totalCount: 0,
+    inProgressCount: 0,
+    completedCount: 0,
+    overdueCount: 0
+  };
+  return `
+    <section class="kpi-bar" aria-label="Сводка статистики за период">
+      <div class="kpi-card">
+        <div class="kpi-meta">
+          <span class="kpi-label">Всего заявок</span>
+          <span class="kpi-value tabular">${sum.totalCount}</span>
+        </div>
+        <span class="kpi-ico-box">${portalIcon('archive', 18)}</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-meta">
+          <span class="kpi-label">В работе</span>
+          <span class="kpi-value tabular">${sum.inProgressCount}</span>
+        </div>
+        <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-meta">
+          <span class="kpi-label">Выполнено</span>
+          <span class="kpi-value tabular">${sum.completedCount}</span>
+        </div>
+        <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-meta">
+          <span class="kpi-label">Просрочено</span>
+          <span class="kpi-value tabular">${sum.overdueCount}</span>
+        </div>
+        <span class="kpi-ico-box">${portalIcon('overdue', 18)}</span>
+      </div>
+    </section>
+  `;
+}
+
+function renderStatsTableRowsHtml() {
+  if (state.statsLoading && !state.statsData) {
+    return '<tr><td colspan="6" data-label="Состояние">Загрузка статистики...</td></tr>';
+  }
+  const rows = getFilteredSortedStatsEngineers();
+  if (rows.length === 0) {
+    return '<tr><td colspan="6" data-label="Состояние">Нет данных по выбранному периоду или фильтру.</td></tr>';
+  }
+  return rows.map((e) => {
+    const isSel = state.statsDetailLogin === e.login;
+    return `
+      <tr class="stats-row-clickable ${isSel ? 'selected' : ''}" data-stats-eng="${esc(e.login)}" tabindex="0" role="button" aria-label="Детализация заявок: ${esc(e.fio || e.login)}">
+        <td data-label="Инженер">
+          <div class="eng-name">${esc(e.fio || e.login)}</div>
+          <div class="eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+        </td>
+        <td data-label="Статус">
+          <span class="pill ${e.online ? 'pill-online' : 'pill-offline'}">${e.online ? 'Онлайн' : 'Офлайн'}</span>
+        </td>
+        <td data-label="Всего" class="tabular stats-num-cell">${e.totalCount}</td>
+        <td data-label="В работе" class="tabular stats-num-cell">${e.inProgressCount}</td>
+        <td data-label="Выполнено" class="tabular stats-num-cell">${e.completedCount}</td>
+        <td data-label="Просрочено" class="tabular stats-num-cell">
+          ${e.overdueCount > 0 ? `<span class="pill pill-danger">${e.overdueCount}</span>` : '0'}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderStatsDrawerHtml() {
+  if (!state.statsDetailLogin) return '';
+  const eng = (state.statsData?.engineers || []).find((e) => e.login === state.statsDetailLogin);
+  const title = eng ? `${eng.fio || eng.login} (${eng.login})` : state.statsDetailLogin;
+  const periodLabel = state.statsData?.period
+    ? `${formatIsoToRu(state.statsData.period.from)} - ${formatIsoToRu(state.statsData.period.to)}`
+    : '';
+  let bodyHtml = '';
+  if (state.statsDetailLoading) {
+    bodyHtml = '<div class="empty-state">Загрузка заявок инженера...</div>';
+  } else if (state.statsDetailTickets.length === 0) {
+    bodyHtml = '<div class="empty-state">За выбранный период заявок не найдено.</div>';
+  } else {
+    bodyHtml = `
+      <div class="ticket-mini-list">
+        ${state.statsDetailTickets.map((t) => {
+          const statusCls = t.isOverdue
+            ? 'pill-danger'
+            : (t.isCompleted || t.isClosed ? 'pill-online' : 'pill-offline');
+          const dateMeta = t.closedText
+            ? `Закрыта: ${t.closedText}`
+            : (t.changedText ? `Изменена: ${t.changedText}` : (t.createdText ? `Создана: ${t.createdText}` : ''));
+          return `
+            <div class="ticket-mini">
+              <div class="ticket-mini-top">
+                <strong>#${t.id}</strong>
+                <span class="pill ${statusCls}">${esc(t.statusName || t.bucket)}</span>
+              </div>
+              <div class="ticket-mini-title">${esc(t.name)}</div>
+              <div class="ticket-mini-meta">${esc(dateMeta || t.deadlineText || 'Без даты')}${t.serviceName ? ` - ${esc(t.serviceName)}` : ''}</div>
+              ${t.customerName ? `<div class="ticket-mini-meta">${esc(t.customerName)}</div>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+  return `
+    <div class="stats-drawer" id="stats-detail-drawer" role="region" aria-label="Заявки инженера за период">
+      <div class="stats-drawer-header">
+        <div>
+          <strong class="detail-title">${esc(title)}</strong>
+          ${periodLabel ? `<span class="detail-login">(${esc(periodLabel)})</span>` : ''}
+        </div>
+        <button type="button" class="btn btn-outline btn-compact" id="close-stats-drawer-btn">
+          ${portalIcon('close', 14)}
+          <span>Закрыть</span>
+        </button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderStatsDrawerSlot() {
+  const slot = document.getElementById('stats-drawer-slot');
+  if (!slot) return;
+  slot.innerHTML = renderStatsDrawerHtml();
+  document.getElementById('close-stats-drawer-btn')?.addEventListener('click', () => {
+    state.statsDetailLogin = '';
+    state.statsDetailTickets = [];
+    renderStatsDrawerSlot();
+    document.querySelectorAll('[data-stats-eng]').forEach((r) => r.classList.remove('selected'));
+  });
+}
+
+function sortArrow(colKey) {
+  if (state.statsSortKey !== colKey) return '';
+  const dir = state.statsSortDir === 'asc' ? 'M12 7l5 7H7l5-7z' : 'M12 17l-5-7h10l-5 7z';
+  return `<svg class="sort-glyph" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${dir}"/></svg>`;
+}
+
+function getStatsActivePeriodLabel() {
+  const p = state.statsPreset || 'today';
+  const fromIso = state.statsData?.period?.from || state.statsFrom || getTodayIsoLocal();
+  const toIso = state.statsData?.period?.to || state.statsTo || fromIso;
+  if (p === 'today') return `Сегодня (${formatIsoToRu(fromIso)})`;
+  if (p === 'yesterday') return `Вчера (${formatIsoToRu(state.statsData?.period?.from || shiftIsoDate(getTodayIsoLocal(), -1))})`;
+  if (p === '7d') return `7 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
+  if (p === '30d') return `30 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
+  if (p === 'day') return `День (${formatIsoToRu(state.statsDay || fromIso)})`;
+  return `${formatIsoToRu(state.statsFrom || fromIso)} - ${formatIsoToRu(state.statsTo || toIso)}`;
+}
+
+function renderStatsViewHtml() {
+  const p = state.statsPreset || 'today';
+  const activeDayDisplay = formatIsoToRu(state.statsDay || state.statsData?.period?.from || getTodayIsoLocal());
+  const mobileOpen = Boolean(state.statsMobileFiltersOpen);
+  return `
+    ${renderStatsSummaryHtml()}
+
+    <section class="panel stats-controls-card ${mobileOpen ? 'is-mobile-open' : ''}">
+      <div class="stats-mobile-bar">
+        <div class="stats-mobile-period">
+          ${portalIcon('calendar', 15)}
+          <span class="stats-mobile-period-text">${esc(getStatsActivePeriodLabel())}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-compact" id="stats-mobile-filters-btn" aria-expanded="${mobileOpen ? 'true' : 'false'}">
+          ${portalIcon('filter', 14)}
+          <span>${mobileOpen ? 'Скрыть фильтры' : 'Фильтры периода'}</span>
+        </button>
+      </div>
+
+      <div class="stats-controls-body">
+        <div class="toolbar-title-wrap">
+          ${portalIcon('calendar', 18)}
+          <span>Период и фильтры статистики</span>
+        </div>
+
+        <div class="stats-preset-grid" role="group" aria-label="Быстрый выбор периода">
+          <button type="button" class="scope-btn ${p === 'today' ? 'is-active' : ''}" data-stats-preset="today">Сегодня</button>
+          <button type="button" class="scope-btn ${p === 'yesterday' ? 'is-active' : ''}" data-stats-preset="yesterday">Вчера</button>
+          <button type="button" class="scope-btn ${p === '7d' ? 'is-active' : ''}" data-stats-preset="7d">7 дней</button>
+          <button type="button" class="scope-btn ${p === '30d' ? 'is-active' : ''}" data-stats-preset="30d">30 дней</button>
+          <button type="button" class="scope-btn ${p === 'custom' ? 'is-active' : ''}" data-stats-preset="custom">Свой период</button>
+        </div>
+
+        <div class="stats-filter-row">
+          <div>
+            <span class="hv-field-label">Быстрый выбор дня</span>
+            <div class="stats-day-stepper">
+              <button type="button" class="btn btn-outline btn-compact" id="stats-day-prev" title="Предыдущий день" aria-label="Предыдущий день">&lt;</button>
+              <span class="stats-day-label tabular" id="stats-day-label">${esc(activeDayDisplay)}</span>
+              <button type="button" class="btn btn-outline btn-compact" id="stats-day-next" title="Следующий день" aria-label="Следующий день">&gt;</button>
+            </div>
+          </div>
+
+          <div class="stats-date-pair">
+            <div class="stats-date-field">
+              <label class="hv-field-label" for="stats-from-date">С</label>
+              <input class="input" id="stats-from-date" type="date" value="${esc(state.statsFrom)}">
+            </div>
+            <div class="stats-date-field">
+              <label class="hv-field-label" for="stats-to-date">По</label>
+              <input class="input" id="stats-to-date" type="date" value="${esc(state.statsTo)}">
+            </div>
+            <button type="button" class="btn btn-primary" id="stats-apply-range-btn">
+              ${portalIcon('filter', 15)}
+              <span>Показать</span>
+            </button>
+          </div>
+
+          <div class="stats-scope-wrap">
+            <span class="hv-field-label">Группа инженеров</span>
+            ${renderScopeButtonsHtml('stats')}
+          </div>
+
+          <div class="stats-search-field">
+            <label class="hv-field-label" for="stats-search-input">Поиск инженера</label>
+            <input class="input" id="stats-search-input" placeholder="ФИО, логин или подразделение..." value="${esc(state.statsSearch)}">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="data-table-wrap">
+        <table class="data-table hyp-table">
+          <thead>
+            <tr>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="fio">Инженер${sortArrow('fio')}</button></th>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="online">Статус${sortArrow('online')}</button></th>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="totalCount">Всего${sortArrow('totalCount')}</button></th>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="inProgressCount">В работе${sortArrow('inProgressCount')}</button></th>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="completedCount">Выполнено${sortArrow('completedCount')}</button></th>
+              <th><button type="button" class="sortable-th-btn" data-stats-sort="overdueCount">Просрочено${sortArrow('overdueCount')}</button></th>
+            </tr>
+          </thead>
+          <tbody id="stats-tbody">${renderStatsTableRowsHtml()}</tbody>
+        </table>
+      </div>
+      <div id="stats-drawer-slot">${renderStatsDrawerHtml()}</div>
+    </section>
+  `;
+}
+
 function render() {
-  if (state.tab !== 'LIVE') destroyMapState(liveMapState);
+  const isLiveOrMap = state.tab === 'LIVE' || state.tab === 'MAP';
+  if (!isLiveOrMap) destroyMapState(liveMapState);
   if (state.tab !== 'GEO_HISTORY') destroyMapState(historyMapState);
 
   const root = document.getElementById('portal-app');
@@ -864,7 +1328,7 @@ function render() {
             <span class="brand-well">${portalIcon('shield', 20)}</span>
             <div>
               <h1 class="login-title">Вход в отдел менеджера</h1>
-              <p class="login-sub">Авторизация руководителей и администратора (версия 2.16.0)</p>
+              <p class="login-sub">Авторизация руководителей и администратора (версия 2.17.0)</p>
             </div>
           </div>
 
@@ -882,9 +1346,11 @@ function render() {
         </form>
       </div>
       <div id="settings-modal-slot">${renderSettingsModalHtml()}</div>
+      <div id="hotkey-modal-slot">${renderHotkeyModalHtml()}</div>
     `;
     paintModalSwatches();
     bindSettingsModalEvents();
+    bindHotkeyModalEvents();
     document.getElementById('open-settings-btn')?.addEventListener('click', () => {
       state.showSettingsModal = true;
       state.privacyStatus = '';
@@ -916,7 +1382,7 @@ function render() {
   destroyMaps();
 
   const isAdmin = state.user.role === 'admin';
-  const counts = getLiveScopeCounts();
+  const mobileMapView = state.tab === 'MAP' ? 'MAP' : 'LIVE';
 
   root.innerHTML = `
     <header class="topbar">
@@ -924,66 +1390,84 @@ function render() {
         <span class="brand-well">${portalIcon('brand', 20)}</span>
         <div>
           <div class="topbar-title">IntraService - Отдел менеджера</div>
-          <div class="topbar-sub">Мониторинг выездных инженеров, маршруты и телеметрия</div>
+          <div class="topbar-sub">Мониторинг выездных инженеров, маршруты и статистика</div>
         </div>
       </div>
 
       <nav class="nav-tabs" aria-label="Разделы портала">
-        <button type="button" class="nav-tab ${state.tab === 'LIVE' ? 'active is-active' : ''}" data-ptab="LIVE" data-tab="LIVE">
+        <button type="button" class="nav-tab ${isLiveOrMap ? 'active is-active' : ''}" data-ptab="LIVE" data-tab="LIVE">
           ${portalIcon('map', 16)}
-          <span>Карта онлайн</span>
+          <span>Инженеры и карта</span>
+        </button>
+        <button type="button" class="nav-tab ${state.tab === 'STATS' ? 'active is-active' : ''}" data-ptab="STATS" data-tab="STATS">
+          ${portalIcon('chart', 16)}
+          <span>Статистика</span>
         </button>
         <button type="button" class="nav-tab ${state.tab === 'GEO_HISTORY' ? 'active is-active' : ''}" data-ptab="GEO_HISTORY" data-tab="GEO_HISTORY">
           ${portalIcon('history', 16)}
-          <span>История геолокации</span>
+          <span>Маршруты</span>
         </button>
         ${isAdmin ? `
           <button type="button" class="nav-tab ${state.tab === 'ADMIN_LOGS' ? 'active is-active' : ''}" data-ptab="ADMIN_LOGS" data-tab="ADMIN_LOGS">
             ${portalIcon('logs', 16)}
-            <span>Скрытые логи</span>
+            <span>Журнал</span>
           </button>
         ` : ''}
       </nav>
 
       <div class="topbar-user">
         <span class="user-badge">${esc(state.user.displayName)} (${isAdmin ? 'Администратор' : 'Менеджер'})</span>
-        <button type="button" class="btn btn-outline" id="open-settings-btn">
-          ${portalIcon('settings', 16)}
-          <span>Настройки</span>
-        </button>
-        <button type="button" class="btn btn-outline" id="portal-logout-btn">
-          ${portalIcon('logout', 16)}
-          <span>Выйти</span>
-        </button>
+        <div class="topbar-actions">
+          ${isAdmin ? `
+            <button type="button" class="btn btn-outline btn-compact topbar-admin-logs-btn ${state.tab === 'ADMIN_LOGS' ? 'is-active' : ''}" data-ptab="ADMIN_LOGS" title="Журнал диагностики">
+              ${portalIcon('logs', 15)}
+              <span>Журнал</span>
+            </button>
+          ` : ''}
+          <button type="button" class="btn btn-outline btn-compact" id="open-hotkeys-btn" title="Горячие клавиши (F1 / ?)" aria-label="Горячие клавиши">
+            ${portalIcon('keyboard', 15)}
+            <span>?</span>
+          </button>
+          <button type="button" class="btn btn-outline" id="open-settings-btn">
+            ${portalIcon('settings', 16)}
+            <span>Настройки</span>
+          </button>
+          <button type="button" class="btn btn-outline" id="portal-logout-btn">
+            ${portalIcon('logout', 16)}
+            <span>Выйти</span>
+          </button>
+        </div>
       </div>
     </header>
 
     <main class="main-wrap">
       <div id="portal-banner-slot"></div>
-      ${renderKpiBarHtml()}
+      ${isLiveOrMap ? renderKpiBarHtml() : ''}
 
-      ${state.tab === 'LIVE' ? `
-        <div class="live-grid">
+      ${isLiveOrMap ? `
+        <div class="live-grid" data-mobile-view="${mobileMapView}">
           <aside class="panel sidebar ${state.sidebarCollapsed ? 'collapsed' : ''}" id="portal-sidebar">
-            <div class="sidebar-header-row">
-              <strong class="sb-title" id="live-total-count">Инженеры (${counts.filteredCount})</strong>
-              <button type="button" class="sidebar-toggle" id="btnToggleSidebar" title="Свернуть или развернуть панель" aria-label="Свернуть или развернуть панель">
-                ${portalIcon(state.sidebarCollapsed ? 'expand' : 'collapse', 15)}
-                <span class="sb-btn-lbl">${state.sidebarCollapsed ? 'Развернуть' : 'Свернуть'}</span>
-              </button>
-            </div>
-
-            <div class="sb-action-row">
-              ${state.directoryMeta?.canSyncDirectory ? `
-                <button type="button" class="btn btn-outline btn-compact" id="sync-dir-btn" ${state.syncingDirectory ? 'disabled' : ''}>
-                  ${portalIcon('sync', 14)}
-                  <span>${state.syncingDirectory ? 'Синхронизация...' : 'Из IntraService'}</span>
+            <div class="sb-top-row">
+              <div class="sidebar-header-row">
+                <strong class="sb-title" id="live-total-count">Инженеры</strong>
+                <button type="button" class="sidebar-toggle" id="btnToggleSidebar" title="Свернуть или развернуть панель (Ctrl+B)" aria-label="Свернуть или развернуть панель">
+                  ${portalIcon(state.sidebarCollapsed ? 'expand' : 'collapse', 15)}
+                  <span class="sb-btn-lbl">${state.sidebarCollapsed ? 'Развернуть' : 'Свернуть'}</span>
                 </button>
-              ` : ''}
-              <button type="button" class="btn btn-outline btn-compact" id="refresh-live-btn">
-                ${portalIcon('refresh', 14)}
-                <span>Обновить</span>
-              </button>
+              </div>
+
+              <div class="sb-action-row">
+                ${state.directoryMeta?.canSyncDirectory ? `
+                  <button type="button" class="btn btn-outline btn-compact" id="sync-dir-btn" ${state.syncingDirectory ? 'disabled' : ''}>
+                    ${portalIcon('sync', 14)}
+                    <span>${state.syncingDirectory ? 'Синхронизация...' : 'Из IntraService'}</span>
+                  </button>
+                ` : ''}
+                <button type="button" class="btn btn-outline btn-compact" id="refresh-live-btn">
+                  ${portalIcon('refresh', 14)}
+                  <span>Обновить</span>
+                </button>
+              </div>
             </div>
 
             ${renderScopeButtonsHtml('live')}
@@ -1004,7 +1488,10 @@ function render() {
                 <span>Карта выездных инженеров</span>
               </div>
               <div class="toolbar-actions">
-                <span class="pill pill-offline">${state.mapStyle === 'yandex' ? 'Яндекс Карты' : 'OpenStreetMap'}</span>
+                <button type="button" class="btn btn-outline btn-compact mobile-map-toggle-wrap" data-ptab="LIVE">
+                  ${portalIcon('users', 14)}
+                  <span>К списку</span>
+                </button>
               </div>
             </div>
             <div id="live-map" class="map-box"></div>
@@ -1012,6 +1499,8 @@ function render() {
           </section>
         </div>
       ` : ''}
+
+      ${state.tab === 'STATS' ? renderStatsViewHtml() : ''}
 
       ${state.tab === 'GEO_HISTORY' ? `
         <section class="panel">
@@ -1040,7 +1529,15 @@ function render() {
             </div>
           </div>
 
-          <div id="history-map" class="map-box map-box-history"></div>
+          <div class="mobile-map-toggle-wrap">
+            <span class="hv-field-label">Маршрут на карте</span>
+            <button type="button" class="btn btn-outline btn-compact" id="toggle-history-map-mobile-btn">
+              ${portalIcon('map', 14)}
+              <span>${state.historyMapExpandedMobile ? 'Скрыть карту' : 'Показать карту'}</span>
+            </button>
+          </div>
+
+          <div id="history-map" class="map-box map-box-history ${state.historyMapExpandedMobile ? '' : 'is-collapsed-mobile'}"></div>
 
           <div id="geo-playback-slot">${renderGeoPlaybackSlotHtml()}</div>
 
@@ -1123,14 +1620,40 @@ function render() {
       ` : ''}
     </main>
 
+    <nav class="mobile-bottom-nav" aria-label="Мобильная навигация">
+      <button type="button" class="mobile-nav-btn ${state.tab === 'LIVE' ? 'is-active' : ''}" data-ptab="LIVE">
+        ${portalIcon('users', 18)}
+        <span>Инженеры</span>
+      </button>
+      <button type="button" class="mobile-nav-btn ${state.tab === 'MAP' ? 'is-active' : ''}" data-ptab="MAP">
+        ${portalIcon('map', 18)}
+        <span>Карта</span>
+      </button>
+      <button type="button" class="mobile-nav-btn ${state.tab === 'STATS' ? 'is-active' : ''}" data-ptab="STATS">
+        ${portalIcon('chart', 18)}
+        <span>Статистика</span>
+      </button>
+      <button type="button" class="mobile-nav-btn ${state.tab === 'GEO_HISTORY' ? 'is-active' : ''}" data-ptab="GEO_HISTORY">
+        ${portalIcon('history', 18)}
+        <span>Маршруты</span>
+      </button>
+    </nav>
+
     <div id="settings-modal-slot">${renderSettingsModalHtml()}</div>
+    <div id="hotkey-modal-slot">${renderHotkeyModalHtml()}</div>
   `;
 
   paintModalSwatches();
   renderBannerSlot();
   bindPortalEvents();
-  if (state.tab === 'LIVE') initLiveMap();
-  if (state.tab === 'GEO_HISTORY') initHistoryMap();
+  if (isLiveOrMap) {
+    initLiveMap();
+    setTimeout(() => liveMapState.map?.invalidateSize?.(), 60);
+  }
+  if (state.tab === 'GEO_HISTORY') {
+    initHistoryMap();
+    setTimeout(() => historyMapState.map?.invalidateSize?.(), 60);
+  }
 }
 
 function selectEngineerInLive(login, panToMap = true) {
@@ -1335,6 +1858,17 @@ function bindSettingsModalEvents() {
     else stopLivePolling();
   });
 
+  document.getElementById('settings-open-hotkeys-btn')?.addEventListener('click', () => {
+    state.showSettingsModal = false;
+    state.showHotkeyModal = true;
+    bindSettingsModalEvents();
+    bindHotkeyModalEvents();
+  });
+
+  document.getElementById('settings-toggle-fs-btn')?.addEventListener('click', () => {
+    toggleFullscreen();
+  });
+
   document.getElementById('privacy-export-btn')?.addEventListener('click', async () => {
     try {
       const data = await apiJson('/privacy/export');
@@ -1366,6 +1900,48 @@ function bindSettingsModalEvents() {
   });
 }
 
+async function switchPortalTab(nextTab) {
+  if (!state.user) return;
+  if (nextTab === 'ADMIN_LOGS' && state.user.role !== 'admin') return;
+  state.tab = nextTab;
+  clearBanner();
+  try {
+    if (nextTab === 'LIVE' || nextTab === 'MAP') await loadLiveSnapshot();
+    if (nextTab === 'STATS') await loadManagerStats();
+    if (nextTab === 'GEO_HISTORY') await loadGeoHistory();
+    if (nextTab === 'ADMIN_LOGS') await loadAdminLogs();
+  } catch (err) {
+    showBanner(`Ошибка загрузки вкладки: ${err?.message || 'ошибка сети'}`, 'error');
+  }
+  render();
+}
+
+async function refreshActiveTab() {
+  if (!state.user) return;
+  clearBanner();
+  try {
+    if (state.tab === 'LIVE' || state.tab === 'MAP') {
+      await loadLiveSnapshot();
+      updateLiveDomIncremental();
+      renderLiveMarkers();
+    } else if (state.tab === 'STATS') {
+      await loadManagerStats();
+      render();
+      if (state.statsDetailLogin) {
+        loadEngineerStatsDetail(state.statsDetailLogin);
+      }
+    } else if (state.tab === 'GEO_HISTORY') {
+      await loadGeoHistory();
+      updateHistoryDomAndMap();
+    } else if (state.tab === 'ADMIN_LOGS' && state.user.role === 'admin') {
+      await loadAdminLogs();
+      render();
+    }
+  } catch (err) {
+    showBanner(`Не удалось обновить данные: ${err?.message || 'ошибка сети'}`, 'error');
+  }
+}
+
 function bindPortalEvents() {
   document.getElementById('open-settings-btn')?.addEventListener('click', () => {
     state.showSettingsModal = true;
@@ -1373,7 +1949,13 @@ function bindPortalEvents() {
     bindSettingsModalEvents();
   });
 
+  document.getElementById('open-hotkeys-btn')?.addEventListener('click', () => {
+    state.showHotkeyModal = !state.showHotkeyModal;
+    bindHotkeyModalEvents();
+  });
+
   bindSettingsModalEvents();
+  bindHotkeyModalEvents();
 
   document.getElementById('portal-logout-btn')?.addEventListener('click', async () => {
     try {
@@ -1387,30 +1969,10 @@ function bindPortalEvents() {
   });
 
   document.querySelectorAll('[data-ptab]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      state.tab = btn.dataset.ptab;
-      clearBanner();
-      try {
-        if (state.tab === 'LIVE') await loadLiveSnapshot();
-        if (state.tab === 'GEO_HISTORY') await loadGeoHistory();
-        if (state.tab === 'ADMIN_LOGS') await loadAdminLogs();
-      } catch (err) {
-        showBanner(`Ошибка загрузки вкладки: ${err?.message || 'ошибка сети'}`, 'error');
-      }
-      render();
-    });
+    btn.addEventListener('click', () => switchPortalTab(btn.dataset.ptab));
   });
 
-  document.getElementById('refresh-live-btn')?.addEventListener('click', async () => {
-    try {
-      await loadLiveSnapshot();
-      updateLiveDomIncremental();
-      renderLiveMarkers();
-      clearBanner();
-    } catch (err) {
-      showBanner(`Не удалось обновить список: ${err?.message || 'ошибка сети'}`, 'error');
-    }
-  });
+  document.getElementById('refresh-live-btn')?.addEventListener('click', () => refreshActiveTab());
 
   document.getElementById('sync-dir-btn')?.addEventListener('click', async () => {
     const btn = document.getElementById('sync-dir-btn');
@@ -1499,6 +2061,136 @@ function bindPortalEvents() {
     }
   });
 
+  document.getElementById('toggle-history-map-mobile-btn')?.addEventListener('click', () => {
+    state.historyMapExpandedMobile = !state.historyMapExpandedMobile;
+    const mapEl = document.getElementById('history-map');
+    const btn = document.getElementById('toggle-history-map-mobile-btn');
+    if (mapEl) mapEl.classList.toggle('is-collapsed-mobile', !state.historyMapExpandedMobile);
+    if (btn) {
+      btn.innerHTML = `${portalIcon('map', 14)}<span>${state.historyMapExpandedMobile ? 'Скрыть карту' : 'Показать карту'}</span>`;
+    }
+    if (state.historyMapExpandedMobile) {
+      setTimeout(() => historyMapState.map?.invalidateSize?.(), 60);
+    }
+  });
+
+  document.getElementById('stats-mobile-filters-btn')?.addEventListener('click', () => {
+    state.statsMobileFiltersOpen = !state.statsMobileFiltersOpen;
+    const card = document.querySelector('.stats-controls-card');
+    const btn = document.getElementById('stats-mobile-filters-btn');
+    if (card) card.classList.toggle('is-mobile-open', state.statsMobileFiltersOpen);
+    if (btn) {
+      btn.setAttribute('aria-expanded', state.statsMobileFiltersOpen ? 'true' : 'false');
+      btn.innerHTML = `${portalIcon('filter', 14)}<span>${state.statsMobileFiltersOpen ? 'Скрыть фильтры' : 'Фильтры периода'}</span>`;
+    }
+  });
+
+  document.querySelectorAll('[data-stats-preset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const preset = btn.dataset.statsPreset;
+      state.statsPreset = preset;
+      state.statsDetailLogin = '';
+      state.statsDetailTickets = [];
+      if (preset !== 'custom') {
+        try {
+          await loadManagerStats();
+          clearBanner();
+        } catch (err) {
+          showBanner(`Ошибка загрузки статистики: ${err?.message || 'ошибка'}`, 'error');
+        }
+      }
+      render();
+    });
+  });
+
+  const stepStatsDay = async (delta) => {
+    const baseIso = state.statsDay || state.statsData?.period?.from || getTodayIsoLocal();
+    state.statsDay = shiftIsoDate(baseIso, delta);
+    state.statsPreset = 'day';
+    state.statsDetailLogin = '';
+    state.statsDetailTickets = [];
+    try {
+      await loadManagerStats();
+      clearBanner();
+    } catch (err) {
+      showBanner(`Ошибка загрузки статистики: ${err?.message || 'ошибка'}`, 'error');
+    }
+    render();
+  };
+
+  document.getElementById('stats-day-prev')?.addEventListener('click', () => stepStatsDay(-1));
+  document.getElementById('stats-day-next')?.addEventListener('click', () => stepStatsDay(1));
+
+  document.getElementById('stats-apply-range-btn')?.addEventListener('click', async () => {
+    state.statsFrom = document.getElementById('stats-from-date')?.value || state.statsFrom;
+    state.statsTo = document.getElementById('stats-to-date')?.value || state.statsTo || state.statsFrom;
+    state.statsPreset = 'custom';
+    state.statsDetailLogin = '';
+    state.statsDetailTickets = [];
+    try {
+      await loadManagerStats();
+      clearBanner();
+      render();
+    } catch (err) {
+      showBanner(`Ошибка загрузки статистики: ${err?.message || 'ошибка'}`, 'error');
+    }
+  });
+
+  document.querySelectorAll('[data-stats-scope]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.teamScope = btn.dataset.statsScope;
+      state.statsDetailLogin = '';
+      state.statsDetailTickets = [];
+      try {
+        await loadManagerStats();
+        clearBanner();
+        render();
+      } catch (err) {
+        showBanner(`Ошибка загрузки статистики: ${err?.message || 'ошибка'}`, 'error');
+      }
+    });
+  });
+
+  document.getElementById('stats-search-input')?.addEventListener('input', (ev) => {
+    state.statsSearch = ev.target.value;
+    const tbody = document.getElementById('stats-tbody');
+    if (tbody) tbody.innerHTML = renderStatsTableRowsHtml();
+  });
+
+  document.querySelectorAll('[data-stats-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = btn.dataset.statsSort;
+      if (state.statsSortKey === col) {
+        state.statsSortDir = state.statsSortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        state.statsSortKey = col;
+        state.statsSortDir = col === 'fio' ? 'asc' : 'desc';
+      }
+      render();
+    });
+  });
+
+  const statsTbody = document.getElementById('stats-tbody');
+  if (statsTbody && statsTbody.dataset.delegatedBound !== '1') {
+    statsTbody.dataset.delegatedBound = '1';
+    statsTbody.addEventListener('click', (ev) => {
+      const row = ev.target.closest('[data-stats-eng]');
+      if (!row || !statsTbody.contains(row)) return;
+      const login = row.dataset.statsEng;
+      statsTbody.querySelectorAll('[data-stats-eng]').forEach((r) => {
+        r.classList.toggle('selected', r.dataset.statsEng === login);
+      });
+      loadEngineerStatsDetail(login);
+    });
+    statsTbody.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const row = ev.target.closest('[data-stats-eng]');
+      if (!row || !statsTbody.contains(row)) return;
+      ev.preventDefault();
+      loadEngineerStatsDetail(row.dataset.statsEng);
+    });
+  }
+
   document.getElementById('log-csv-btn')?.addEventListener('click', () => {
     const qs = new URLSearchParams();
     if (state.logFilterLogin) qs.set('login', state.logFilterLogin);
@@ -1509,13 +2201,146 @@ function bindPortalEvents() {
   });
 }
 
-/* Global Escape LIFO stack for closing active modals/popovers */
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = String(el.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return Boolean(el.isContentEditable);
+}
+
+async function toggleFullscreen() {
+  try {
+    if (!document.fullscreenElement) {
+      state.preFullscreenScroll = { x: window.scrollX || 0, y: window.scrollY || 0 };
+      if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      state.isFullscreen = Boolean(document.fullscreenElement);
+    } else if (document.exitFullscreen) {
+      await document.exitFullscreen();
+      state.isFullscreen = false;
+      if (state.preFullscreenScroll) {
+        window.scrollTo(state.preFullscreenScroll.x, state.preFullscreenScroll.y);
+      }
+    }
+  } catch {
+    // Fullscreen may be blocked in headless or restricted iframes
+  }
+}
+
+document.addEventListener('fullscreenchange', () => {
+  state.isFullscreen = Boolean(document.fullscreenElement);
+  if (!state.isFullscreen && state.preFullscreenScroll) {
+    window.scrollTo(state.preFullscreenScroll.x, state.preFullscreenScroll.y);
+    state.preFullscreenScroll = null;
+  }
+  setTimeout(() => {
+    liveMapState.map?.invalidateSize?.();
+    historyMapState.map?.invalidateSize?.();
+  }, 80);
+});
+
+/* Law 77 (DEF-021): Full Keyboard Hotkey Matrix + F11 Fullscreen + Esc LIFO */
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape') return;
-  if (state.showSettingsModal) {
-    state.showSettingsModal = false;
+  const code = ev.code || '';
+  const key = ev.key || '';
+  const ctrlOrMeta = ev.ctrlKey || ev.metaKey;
+  const typing = isTypingTarget(ev.target);
+
+  if (code === 'F11' || key === 'F11') {
+    ev.preventDefault();
+    toggleFullscreen();
+    return;
+  }
+
+  if (code === 'Escape' || key === 'Escape') {
+    if (state.showHotkeyModal) {
+      state.showHotkeyModal = false;
+      bindHotkeyModalEvents();
+      return;
+    }
+    if (state.showSettingsModal) {
+      state.showSettingsModal = false;
+      state.privacyStatus = '';
+      bindSettingsModalEvents();
+      return;
+    }
+    if (state.statsDetailLogin) {
+      state.statsDetailLogin = '';
+      state.statsDetailTickets = [];
+      renderStatsDrawerSlot();
+      document.querySelectorAll('[data-stats-eng]').forEach((r) => r.classList.remove('selected'));
+      return;
+    }
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    return;
+  }
+
+  if (code === 'F1' || key === 'F1' || (!typing && !ctrlOrMeta && ev.shiftKey && (code === 'Slash' || key === '?'))) {
+    ev.preventDefault();
+    state.showHotkeyModal = !state.showHotkeyModal;
+    bindHotkeyModalEvents();
+    return;
+  }
+
+  if (ctrlOrMeta && (code === 'Comma' || key === ',')) {
+    ev.preventDefault();
+    state.showSettingsModal = !state.showSettingsModal;
     state.privacyStatus = '';
     bindSettingsModalEvents();
+    return;
+  }
+
+  if (!state.user) return;
+
+  if (ctrlOrMeta && (code === 'KeyK' || code === 'KeyF')) {
+    ev.preventDefault();
+    const searchEl =
+      document.getElementById('portal-live-search') ||
+      document.getElementById('stats-search-input') ||
+      document.getElementById('geo-search-input') ||
+      document.getElementById('log-search-input');
+    if (searchEl) {
+      searchEl.focus();
+      searchEl.select?.();
+    }
+    return;
+  }
+
+  if (ctrlOrMeta && code === 'KeyB' && !typing) {
+    ev.preventDefault();
+    document.getElementById('btnToggleSidebar')?.click();
+    return;
+  }
+
+  if ((code === 'F5' || (ctrlOrMeta && code === 'KeyR')) && !ev.shiftKey) {
+    ev.preventDefault();
+    refreshActiveTab();
+    return;
+  }
+
+  if (ctrlOrMeta && !ev.shiftKey && !ev.altKey) {
+    if (code === 'Digit1') {
+      ev.preventDefault();
+      switchPortalTab('LIVE');
+      return;
+    }
+    if (code === 'Digit2') {
+      ev.preventDefault();
+      switchPortalTab('STATS');
+      return;
+    }
+    if (code === 'Digit3') {
+      ev.preventDefault();
+      switchPortalTab('GEO_HISTORY');
+      return;
+    }
+    if (code === 'Digit4' && state.user.role === 'admin') {
+      ev.preventDefault();
+      switchPortalTab('ADMIN_LOGS');
+    }
   }
 });
 

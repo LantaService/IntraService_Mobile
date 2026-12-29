@@ -133,25 +133,37 @@ class TelemetryClientImpl {
     const baseUrl = resolveTelemetryBaseUrl();
     if (!baseUrl || !login || !buckets) return false;
     const compact = [];
+    const pickStr = (val, maxLen) => (val == null ? '' : String(val).trim().slice(0, maxLen));
     const collect = (arr, bucketKey) => {
       if (!Array.isArray(arr)) return;
-      for (const t of arr.slice(0, 50)) {
+      for (const t of arr.slice(0, 250)) {
         if (!t || !t.id) continue;
+        const statusIdNum = Number(t.statusId);
         compact.push({
           id: Number(t.id),
-          name: String(t.name || '').slice(0, 160),
-          statusName: String(t.statusName || '').slice(0, 80),
+          name: pickStr(t.name, 160),
+          statusName: pickStr(t.statusName, 80),
+          statusId: t.statusId != null && Number.isFinite(statusIdNum) ? statusIdNum : null,
           bucket: bucketKey,
-          deadlineText: String(t.deadlineText || '').slice(0, 40),
+          deadlineText: pickStr(t.deadlineText, 40),
+          deadlineAt: pickStr(t.deadlineAt || t.deadlineRaw || t.Deadline || t.deadlineText, 48),
+          createdAt: pickStr(t.createdAt || t.createdRaw || t.Created || t.createdText, 48),
+          changedAt: pickStr(t.changedAt || t.changedRaw || t.Changed || t.changedText, 48),
+          closedAt: pickStr(t.closedAt || t.closedRaw || t.Closed || t.closedText, 48),
           isOverdue: Boolean(t.isOverdue),
-          serviceName: String(t.serviceName || '').slice(0, 100),
-          address: String(t.address || '').slice(0, 200)
+          isCompleted: Boolean(t.isCompleted ?? (bucketKey === 'COMPLETED' || t.hasHadRepairedStatus)),
+          isClosed: Boolean(t.isClosed ?? (bucketKey === 'CLOSED')),
+          isRejected: Boolean(t.isRejected ?? (bucketKey === 'REJECTED')),
+          serviceName: pickStr(t.serviceName, 100),
+          customerName: pickStr(t.customerName || t.clientName || t.creatorName, 160),
+          address: pickStr(t.address, 200)
         });
       }
     };
     collect(buckets.IN_WORK, 'IN_WORK');
     collect(buckets.COMPLETED, 'COMPLETED');
     collect(buckets.REQUIRES_DOCUMENT, 'REQUIRES_DOCUMENT');
+    collect(buckets.CLOSED, 'CLOSED');
     collect(buckets.REJECTED, 'REJECTED');
     return this._postJson('/api/telemetry/tickets', {
       login: String(login || '').trim().slice(0, 120),

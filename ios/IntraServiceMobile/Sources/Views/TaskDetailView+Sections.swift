@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+enum IntraPartsFormatter {
+    static func formatPartsCount(_ count: Int) -> String {
+        let n = max(0, count)
+        if n == 0 {
+            return "Нет позиций"
+        }
+        let mod100 = n % 100
+        let mod10 = n % 10
+        if mod10 == 1 && mod100 != 11 {
+            return "\(n) позиция"
+        }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) {
+            return "\(n) позиции"
+        }
+        return "\(n) позиций"
+    }
+}
+
 extension TaskDetailView {
     func postponeDeadlineCard() -> some View {
         Button {
@@ -38,7 +56,6 @@ extension TaskDetailView {
     func ticketInfoCard(_ d: TicketDetail) -> some View {
         let cf = d.customFieldsMeta
         let resolvedAddress = cf.fullAddress.isEmpty ? d.addressText : cf.fullAddress
-        let displayModel = effectivePrinterModel(for: d)
         return VStack(alignment: .leading, spacing: 10) {
             Button {
                 isInfoExpanded.toggle()
@@ -157,7 +174,7 @@ extension TaskDetailView {
                         Image(systemName: "printer.fill")
                             .font(.caption)
                             .foregroundColor(IntraColors.brandPrimary)
-                        Text(currentModel.isEmpty ? "Выбрать модель для OCR" : currentModel)
+                        Text(currentModel.isEmpty ? "Выбрать модель для распознавания" : currentModel)
                             .font(.caption.bold())
                             .foregroundColor(IntraColors.textPrimary)
                             .lineLimit(2)
@@ -484,8 +501,8 @@ extension TaskDetailView {
                     Text("Товары заявки").font(.headline).foregroundColor(IntraColors.textPrimary)
                     Spacer()
                     IntraPill(
-                        text: filledCount > 0 ? "\(filledCount) штук" : "1 страница",
-                        fg: filledCount > 0 ? IntraColors.brandPrimary : IntraColors.textSecondary,
+                        text: IntraPartsFormatter.formatPartsCount(filledCount),
+                        fg: filledCount > 0 ? IntraColors.brandText : IntraColors.textSecondary,
                         bg: filledCount > 0 ? IntraColors.skyTint : IntraColors.backgroundIce
                     )
                     Image(systemName: isPartsExpanded ? "chevron.up" : "chevron.down")
@@ -839,7 +856,7 @@ extension TaskDetailView {
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .foregroundColor(IntraColors.errorRed)
-                                            .background(IntraColors.surfaceWhite.clipShape(Circle()))
+                                            .background(IntraColors.surfaceWhite.clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)))
                                             .frame(minWidth: 44, minHeight: 44)
                                             .contentShape(Rectangle())
                                     }
@@ -903,7 +920,7 @@ extension TaskDetailView {
         let neutralBg = valid ? IntraColors.emeraldTint : (isOptional ? IntraColors.surfaceWhite : IntraColors.warningTint)
         let subtitle: String = {
             if isServerOcrRunning && !valid {
-                return "Распознаём счётчик и S/N по документам..."
+                return "Распознаём счётчик и серийный номер по документам..."
             }
             if valid {
                 switch counterSourceLabel {
@@ -1007,7 +1024,7 @@ extension TaskDetailView {
         let isMatch = hasSn && hasExpected && IntraDomainLogic.serialMatchesTicket(scanned: serialNumber, expected: expectedTrimmed)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Серийный номер (S/N)").font(.caption.bold()).foregroundColor(IntraColors.textSecondary)
+                Text("Серийный номер").font(.caption.bold()).foregroundColor(IntraColors.textSecondary)
                 Spacer()
                 Button("Сканировать") { showSerialScanner = true }.font(.caption.bold()).buttonStyle(.bordered)
                 Button(hasSn ? "Изменить" : "Ввести") {
@@ -1028,7 +1045,7 @@ extension TaskDetailView {
                     bg: isMatch ? IntraColors.emeraldTint : IntraColors.errorTint
                 )
             }
-            Text(hasSn ? "Считан с АВР / шильдика (O -> 0)" : "При необходимости отсканируйте шильдик или S/N")
+            Text(hasSn ? "Считан с АВР / шильдика (O -> 0)" : "При необходимости отсканируйте шильдик или серийный номер")
                 .font(.caption)
                 .foregroundColor(IntraColors.textSecondary)
         }
@@ -1268,7 +1285,7 @@ extension TaskDetailView {
                     HStack(spacing: 8) {
                         Circle()
                             .fill(dotColor)
-                            .frame(width: 9, height: 9)
+                            .frame(width: 7, height: 7)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(tip.title)
                                 .font(.caption.bold())

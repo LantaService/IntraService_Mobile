@@ -96,7 +96,7 @@ class IntraUiSmokeTest {
 
     @Test
     fun managerPortalBottomBarKeepsCompactFixedHeight() {
-        var selected by mutableStateOf(ManagerPortalTab.LIVE)
+        var selected by mutableStateOf(ManagerPortalTab.ENGINEERS)
 
         composeRule.setContent {
             IntraTheme {
@@ -104,7 +104,6 @@ class IntraUiSmokeTest {
                     Box(modifier = Modifier.align(Alignment.BottomCenter)) {
                         ManagerPortalBottomBar(
                             selectedTab = selected,
-                            isAdmin = true,
                             onSelectTab = { selected = it }
                         )
                     }
@@ -112,17 +111,18 @@ class IntraUiSmokeTest {
             }
         }
 
-        val mapNode = composeRule.onNodeWithText("Карта").assertIsDisplayed()
-        val historyNode = composeRule.onNodeWithText("История GPS").assertIsDisplayed()
-        val logsNode = composeRule.onNodeWithText("Логи").assertIsDisplayed()
-        val bounds = mapNode.getUnclippedBoundsInRoot()
+        val engineersNode = composeRule.onNodeWithText("Инженеры").assertIsDisplayed()
+        composeRule.onNodeWithText("Карта").assertIsDisplayed()
+        val statsNode = composeRule.onNodeWithText("Статистика").assertIsDisplayed()
+        val routesNode = composeRule.onNodeWithText("Маршруты").assertIsDisplayed()
+        val bounds = engineersNode.getUnclippedBoundsInRoot()
         val heightDp = bounds.bottom - bounds.top
         assertTrue("Bottom nav item must stay compact (<= 56.dp), got $heightDp", heightDp <= 56.dp)
 
-        historyNode.performClick()
+        statsNode.performClick()
+        assertTrue(selected == ManagerPortalTab.STATS)
+        routesNode.performClick()
         assertTrue(selected == ManagerPortalTab.GEO_HISTORY)
-        logsNode.performClick()
-        assertTrue(selected == ManagerPortalTab.ADMIN_LOGS)
     }
 
     @Test

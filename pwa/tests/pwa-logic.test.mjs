@@ -292,9 +292,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light dark"'));
-  assert.ok(indexHtml.includes('?v=2.16.0'));
+  assert.ok(indexHtml.includes('?v=2.17.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.16.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.17.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1046,12 +1046,12 @@ test('all PWA JS modules and service worker pass node --check syntax validation'
   assert.ok(jsFiles.length >= 10);
 });
 
-test('2.12.4 mobile layout uses full FIO, single-line pills, full-bleed map.html and ProGuard JS bridge', () => {
+test('2.12.4 mobile layout uses full FIO, 4-tab manager layout, full-bleed map.html and ProGuard JS bridge', () => {
   const css = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   const mapHtml = fs.readFileSync(path.join(repoRoot, 'app', 'src', 'main', 'assets', 'manager_map', 'map.html'), 'utf8');
   const proguard = fs.readFileSync(path.join(repoRoot, 'app', 'proguard-rules.pro'), 'utf8');
   assert.ok(css.includes('.mgr-header-fio'));
-  assert.ok(css.includes('.mgr-live-layout.sheet-full .mgr-map-pane { flex: 0 0 0px; height: 0; min-height: 0; overflow: hidden; }'));
+  assert.ok(css.includes('.mgr-map-full-page'));
   assert.ok(mapHtml.includes('position: fixed;'));
   assert.ok(mapHtml.includes('ResizeObserver'));
   assert.ok(mapHtml.includes('tileerror'));
@@ -1122,12 +1122,12 @@ test('2.13.1 strict MINE(0) GPS history scoping, full mobile FIO header, and com
   assert.ok(mpJs.includes("scope: isMineOnly ? 'mine' : 'all'"));
   assert.ok(mpJs.includes('В списке «Мои» пока нет инженеров'));
 
-  // Mobile header stacks GPS above Manager button and prevents FIO truncation
-  assert.ok(viewsJs.includes('header-mode-stack'));
-  assert.ok(appCss.includes('.header-mode-stack.has-mgr-btn'));
+  // Full non-truncated FIO header & compact full-width filter grid
+  assert.ok(viewsJs.includes('list-fio-full'));
+  assert.ok(viewsJs.includes('tabs-grid-full'));
   assert.ok(appCss.includes('white-space: normal;'));
-  assert.ok(appCss.includes('max-width: 268px;'));
-  assert.ok(appCss.includes('min-height: 34px;'));
+  assert.ok(appCss.includes('.tabs-grid-3.tabs-grid-full'));
+  assert.ok(appCss.includes('min-height: 36px;'));
 });
 
 test('2.13.2 managers see all 6 tabs while engineers see 3, and Перенос срока sits between Ticket Info and Documents', () => {
@@ -1762,9 +1762,9 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
 
-  assert.equal(APP_VERSION, '2.16.0');
-  assert.equal(APP_BUILD, 57);
-  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.16.0';"));
+  assert.equal(APP_VERSION, '2.17.0');
+  assert.equal(APP_BUILD, 58);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.17.0';"));
   assert.ok(swJs.includes("const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';"));
   assert.ok(swJs.includes('./js/modals.js'));
   assert.ok(swJs.includes('./js/listAndDetailViews.js'));
@@ -1773,12 +1773,12 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   assert.ok(swJs.includes('cacheFirstOcr'));
   assert.ok(indexHtml.includes('Content-Security-Policy'));
   assert.ok(!indexHtml.includes('user-scalable=no'));
-  assert.ok(indexHtml.includes('app.js?v=2.16.0'));
-  assert.equal(sideStore.apps[0].versions[0].version, '2.16.0');
-  assert.equal(sideStore.apps[0].versions[0].buildVersion, '57');
+  assert.ok(indexHtml.includes('app.js?v=2.17.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.17.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '58');
   assert.equal(
     sideStore.apps[0].versions[0].downloadURL,
-    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.16.0/IntraService-Mobile-iOS-2.16.0.ipa'
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.17.0/IntraService-Mobile-iOS-2.17.0.ipa'
   );
   for (const v of sideStore.apps[0].versions) {
     assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -2074,7 +2074,7 @@ test('2.15.1 PWA RBAC guards, ManagerPortalController.destroy() full state clean
   assert.equal(ctrl.geoFilterDate, '');
   assert.equal(ctrl.geoFilterSearch, '');
   assert.equal(ctrl.error, null);
-  assert.equal(ctrl.tab, 'LIVE');
+  assert.equal(ctrl.tab, 'ENGINEERS');
   assert.equal(ctrl.savingPrefs, false);
   assert.equal(ctrl.syncingDirectory, false);
   assert.equal(ctrl.loading, false);
@@ -2289,10 +2289,10 @@ test('2.16.0 P1-119..121 Unified Settings Modal, Localization, A11y, and patchDe
     onToast: () => {}
   });
   ctrl.session = { role: 'admin', login: 'adm', displayName: 'Администратор' };
-  ctrl.tab = 'LIVE';
-  const mgrLiveHtml = ctrl.renderHtml();
-  assert.ok(mgrLiveHtml.includes('id="mgr-settings-btn"'));
-  assert.ok(mgrLiveHtml.includes('>OpenStreetMap<'));
+  ctrl.tab = 'MAP';
+  const mgrMapHtml = ctrl.renderHtml();
+  assert.ok(mgrMapHtml.includes('id="mgr-settings-btn"'));
+  assert.ok(mgrMapHtml.includes('>OpenStreetMap<'));
   ctrl.tab = 'ADMIN_LOGS';
   const mgrLogsHtml = ctrl.renderHtml();
   assert.ok(mgrLogsHtml.includes('>Ошибки<'));
@@ -2348,4 +2348,314 @@ test('2.16.0 P2-108 Full 1,340-model printerCatalog parity', async () => {
   assert.equal(avision.brand, 'Avision');
   assert.equal(normalizePrinterModel('AM3061N'), 'Avision AM3061N');
   assert.equal(detectPrinterBrand('AM3061N'), 'Avision');
+});
+
+test('2.17.0 P0-209, P1-211 & P2-208 Manager GPS pill hidden, full FIO 2-row header, 3x2 unabbreviated tabs, dead state removed', async () => {
+  const views = await import('../js/listAndDetailViews.js');
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+  assert.equal(appJs.includes('isStatusExpanded'), false, 'dead state.isStatusExpanded must be removed');
+
+  const baseState = {
+    locationStatus: 'PROMPT',
+    buckets: { IN_WORK: [], COMPLETED: [], REQUIRES_DOCUMENT: [], OBSERVER: [], CLOSED: [], REJECTED: [] },
+    selectedTab: 'IN_WORK',
+    searchQuery: '',
+    searchScopedToTab: false,
+    outboxByTaskId: new Map(),
+    listLoading: false,
+    listRefreshing: false,
+    isSyncingOutbox: false,
+    lastUpdatedTime: '12:00'
+  };
+
+  const mgrListHtml = views.renderListHtml(baseState, {
+    displayName: 'Воробьева Ксения Константиновна',
+    login: 'k.vorobeva',
+    role: 'manager'
+  });
+  assert.equal(mgrListHtml.includes('gps-header-pill'), false, 'Manager must NEVER see GPS pill');
+  assert.ok(mgrListHtml.includes('Воробьева Ксения Константиновна'));
+  assert.ok(mgrListHtml.includes('>Менеджер<'));
+  for (const label of ['В работе', 'Выполнено', 'Документы', 'Наблюдатель', 'Закрытые', 'Отклонена']) {
+    assert.ok(mgrListHtml.includes(`>${label}<`), `Missing full tab label ${label}`);
+  }
+
+  const admListHtml = views.renderListHtml(baseState, {
+    displayName: 'Администратор Системы',
+    login: 'admin',
+    role: 'admin'
+  });
+  assert.equal(admListHtml.includes('gps-header-pill'), false, 'Admin must NEVER see GPS pill');
+  assert.ok(admListHtml.includes('>Администратор<'));
+
+  const engListHtml = views.renderListHtml(baseState, {
+    displayName: 'Петров Иван Сергеевич',
+    login: 'i.petrov',
+    role: 'engineer',
+    position: 'Выездной инженер'
+  });
+  assert.ok(engListHtml.includes('gps-header-pill'), 'Engineer must see Geolocation pill');
+  assert.ok(engListHtml.includes('Геолокация'));
+});
+
+test('2.17.0 P0-208, P1-210 & P1-212 Manager 4-tab bottom nav, stats API query builder, presets, fallback, and admin RBAC', async () => {
+  const {
+    ManagerPortalController,
+    buildManagerStatsQueryParams,
+    computeFallbackStatsFromLive,
+    getStatsDateRangeForPreset
+  } = await import('../js/manager-portal.js');
+
+  const r7 = getStatsDateRangeForPreset('7d', new Date(2026, 11, 29, 12, 0, 0));
+  assert.equal(r7.from, '2026-12-23');
+  assert.equal(r7.to, '2026-12-29');
+
+  const qPreset = buildManagerStatsQueryParams({ preset: '30d', scope: 'mine', tzOffsetMinutes: 180 });
+  assert.equal(qPreset.get('preset'), '30d');
+  assert.equal(qPreset.get('scope'), 'mine');
+  assert.equal(qPreset.get('tzOffsetMinutes'), '180');
+
+  const qDay = buildManagerStatsQueryParams({ preset: 'day', day: '2026-12-28', scope: 'all', login: 'eng1', includeTickets: true, tzOffsetMinutes: 180 });
+  assert.equal(qDay.get('day'), '2026-12-28');
+  assert.equal(qDay.get('login'), 'eng1');
+  assert.equal(qDay.get('includeTickets'), '1');
+
+  const qCustom = buildManagerStatsQueryParams({ preset: 'custom', from: '2026-12-01', to: '2026-12-15', tzOffsetMinutes: 180 });
+  assert.equal(qCustom.get('from'), '2026-12-01');
+  assert.equal(qCustom.get('to'), '2026-12-15');
+
+  const fallback = computeFallbackStatsFromLive([
+    { login: 'e1', fio: 'Иванов И.И.', inWorkCount: 3, completedCount: 5, overdueCount: 1, online: true },
+    { login: 'e2', fio: 'Петров П.П.', inWorkCount: 1, completedCount: 2, overdueCount: 0, online: false }
+  ], { scope: 'mine', selectedSet: new Set(['e1']) });
+  assert.equal(fallback.summary.engineerCount, 1);
+  assert.equal(fallback.summary.inProgressCount, 3);
+  assert.equal(fallback.summary.completedCount, 5);
+  assert.equal(fallback.summary.overdueCount, 1);
+  assert.equal(fallback.summary.totalCount, 8);
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'manager', login: 'mgr', displayName: 'Менеджер Тест' };
+  const mgrHtml = ctrl.renderHtml();
+  assert.equal((mgrHtml.match(/class="mgr-nav-item/g) || []).length, 4);
+  for (const label of ['Инженеры', 'Карта', 'Статистика', 'Маршруты']) {
+    assert.ok(mgrHtml.includes(`<span>${label}</span>`));
+  }
+  assert.equal(mgrHtml.includes('id="mgr-admin-logs-btn"'), false, 'Manager must not see Admin logs button');
+  assert.ok(mgrHtml.includes('>Менеджер<'));
+  assert.equal(mgrHtml.includes('mgr-header-pills'), false);
+
+  ctrl.session = { role: 'admin', login: 'adm', displayName: 'Администратор Тест' };
+  const admHtml = ctrl.renderHtml();
+  assert.ok(admHtml.includes('id="mgr-admin-logs-btn"'));
+  assert.equal((admHtml.match(/class="mgr-nav-item/g) || []).length, 4, 'Bottom nav stays strictly 4 columns for admin');
+
+  ctrl.switchTab('STATS');
+  const statsHtml = ctrl.renderHtml();
+  for (const kpi of ['Всего заявок', 'В работе', 'Выполнено', 'Просрочено']) {
+    assert.ok(statsHtml.includes(kpi));
+  }
+  for (const presetLbl of ['Сегодня', 'Вчера', '7 дней', '30 дней', 'Свой период']) {
+    assert.ok(statsHtml.includes(presetLbl));
+  }
+});
+
+test('2.17.0 P1-216 TelemetryClient raises cap to 250 per bucket and includes timestamp & status metadata', async () => {
+  const prevFetch = globalThis.fetch;
+  let capturedBody = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/api/telemetry/tickets')) {
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+      }
+      return { ok: true };
+    };
+    const manyInWork = Array.from({ length: 120 }, (_, i) => ({
+      id: 1000 + i,
+      name: `Ticket ${i}`,
+      statusName: 'В работе',
+      statusId: 22,
+      createdRaw: '2026-12-20T09:00:00',
+      changedRaw: '2026-12-28T14:30:00',
+      deadlineRaw: '2026-12-30T18:00:00',
+      serviceName: 'Ремонт МФУ',
+      creatorName: 'ООО Ромашка',
+      isOverdue: false
+    }));
+    const ok = await TelemetryClient.syncTicketsSnapshot({
+      login: 'eng_250',
+      fio: 'Инженер Тест',
+      buckets: {
+        IN_WORK: manyInWork,
+        COMPLETED: [{ id: 2001, name: 'Done', statusName: 'Починил', statusId: 21, changedRaw: '2026-12-29T10:00:00' }],
+        REQUIRES_DOCUMENT: [],
+        CLOSED: [{ id: 3001, name: 'Arch', statusName: 'Закрыта', statusId: 40, closedRaw: '2026-12-28T16:00:00' }],
+        REJECTED: []
+      }
+    });
+    assert.equal(ok, true);
+    assert.equal(capturedBody.tickets.length, 122, 'Must not truncate at 50 tickets');
+    const first = capturedBody.tickets[0];
+    assert.equal(first.createdAt, '2026-12-20T09:00:00');
+    assert.equal(first.changedAt, '2026-12-28T14:30:00');
+    assert.equal(first.deadlineAt, '2026-12-30T18:00:00');
+    assert.equal(first.statusId, 22);
+    assert.equal(first.isCompleted, false);
+    assert.equal(first.serviceName, 'Ремонт МФУ');
+    assert.equal(first.customerName, 'ООО Ромашка');
+    const closedT = capturedBody.tickets.find((t) => t.id === 3001);
+    assert.equal(closedT.isClosed, true);
+    assert.equal(closedT.closedAt, '2026-12-28T16:00:00');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('2.17.0 P0-210 & P1-211 16 HYPERION --ico-* icons across 5 packs, color-scheme sync, WCAG buttons, platinum checkbox, <=6px radii', async () => {
+  const { HYPERION_16_ICONS, hyperionIconWell } = await import('../js/icons.js');
+  const { applyThemeToDocument } = await import('../js/privacyAndTheme.js');
+  assert.equal(HYPERION_16_ICONS.length, 16);
+  for (const pack of STORM_ICON_PACKS) {
+    setActiveIconPack(pack.id);
+    for (const ico of HYPERION_16_ICONS) {
+      const svg = svgIcon(ico, 16);
+      assert.ok(svg.includes(`ico-pack-${pack.id}`), `Missing pack ${pack.id} for ${ico}`);
+      assert.ok(svg.includes('var(--ico-'), `Missing --ico-* token for ${ico}`);
+    }
+    const well = hyperionIconWell('chart', 16);
+    assert.ok(well.includes('hyp-ico-well'));
+  }
+  setActiveIconPack('studio_3d');
+
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+  assert.ok(appCss.includes('linear-gradient(180deg, var(--s-btn-top), var(--s-btn-bot))'));
+  assert.ok(appCss.includes('background-color: var(--s-btn-bot);'));
+  assert.ok(appCss.includes('color-scheme: only light;'));
+  assert.ok(appCss.includes('color-scheme: only dark;'));
+  assert.ok(appCss.includes('--bg: #efede4;'));
+  assert.ok(appCss.includes('--bg-2: #e4e1d5;'));
+  assert.ok(appCss.includes('--surface-solid: #fcfbf7;'));
+  assert.ok(appCss.includes('--hover: #e3dfd2;'));
+  assert.equal(/\.avatar-circle\s*\{[^}]*999px/.test(appCss), false);
+  assert.equal(/\.thumb-del-btn\s*\{[^}]*999px/.test(appCss), false);
+  assert.equal(/\.mgr-route-pin\s*\{[^}]*999px/.test(appCss), false);
+  assert.equal(/\.status-icon-dot\s*\{[^}]*999px/.test(appCss), false);
+
+  const prevDoc = globalThis.document;
+  try {
+    const attrs = new Map();
+    const metaScheme = { content: '', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+    const metaTheme = { content: '', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+    const fakeEl = () => ({
+      classList: { remove() {}, add() {} },
+      setAttribute: (k, v) => attrs.set(k, v),
+      getAttribute: (k) => attrs.get(k),
+      style: { colorScheme: '', setProperty() {}, removeProperty() {} }
+    });
+    const bodyEl = fakeEl();
+    const rootEl = fakeEl();
+    globalThis.document = {
+      body: bodyEl,
+      documentElement: rootEl,
+      querySelector: (sel) => {
+        if (sel === 'meta[name="color-scheme"]') return metaScheme;
+        if (sel === 'meta[name="theme-color"]') return metaTheme;
+        return null;
+      }
+    };
+    applyThemeToDocument({ theme: 'night', accent: '#e2e8f0', iconPack: 'duotone_pro' });
+    assert.equal(rootEl.style.colorScheme, 'only dark');
+    assert.equal(metaScheme.content, 'only dark');
+    assert.equal(metaTheme.content, '#06070a');
+    applyThemeToDocument({ theme: 'elements', accent: '#3b82f6', iconPack: 'studio_3d' });
+    assert.equal(rootEl.style.colorScheme, 'only light');
+    assert.equal(metaScheme.content, 'only light');
+    assert.equal(metaTheme.content, '#efede4');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('2.17.0 P0-211 Law 77 hotkey dispatcher (F11, Esc LIFO, RU+EN e.code, isTypingTarget, Hotkey Map)', async () => {
+  const { isTypingTarget, resolveGlobalHotkeyAction, STORM_HOTKEYS } = await import('../js/modals.js');
+  assert.ok(STORM_HOTKEYS.length >= 7);
+  assert.equal(isTypingTarget({ tagName: 'INPUT', type: 'text' }), true);
+  assert.equal(isTypingTarget({ tagName: 'TEXTAREA' }), true);
+  assert.equal(isTypingTarget({ tagName: 'INPUT', type: 'checkbox' }), false);
+  assert.equal(isTypingTarget({ tagName: 'BUTTON' }), false);
+
+  assert.equal(resolveGlobalHotkeyAction({ code: 'F11' })?.type, 'TOGGLE_FULLSCREEN');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'Escape' })?.type, 'ESCAPE_LIFO');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'F1' })?.type, 'TOGGLE_HOTKEYS');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'Slash', shiftKey: true, target: { tagName: 'DIV' } })?.type, 'TOGGLE_HOTKEYS');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'Slash', shiftKey: true, target: { tagName: 'INPUT', type: 'text' } }), null);
+  assert.equal(resolveGlobalHotkeyAction({ code: 'KeyK', ctrlKey: true, key: 'л' })?.type, 'FOCUS_SEARCH');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'KeyF', ctrlKey: true, key: 'а' })?.type, 'FOCUS_SEARCH');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'Comma', ctrlKey: true, key: 'б' })?.type, 'OPEN_SETTINGS');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'F5' })?.type, 'REFRESH_VIEW');
+  assert.equal(resolveGlobalHotkeyAction({ code: 'KeyR', ctrlKey: true, key: 'к' })?.type, 'REFRESH_VIEW');
+  assert.deepEqual(resolveGlobalHotkeyAction({ code: 'Digit3', ctrlKey: true }, { hasModal: false }), { type: 'SWITCH_TAB_INDEX', index: 2 });
+  assert.equal(resolveGlobalHotkeyAction({ code: 'Digit3', ctrlKey: true }, { hasModal: true }), null);
+
+  const settingsHtml = renderUnifiedSettingsModalHtml((x) => String(x), { activeSection: 'about' });
+  assert.ok(settingsHtml.includes('id="open-hotkeys-from-settings-btn"'));
+});
+
+test('2.17.0 Team 125 & Team 106 remediation: toast bottom placement, 2-line micro-tile tabs, WCAG button icons, overdue triangle, stats 2-col span, createdRaw/closedRaw', async () => {
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+  const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
+
+  // P0-001: .toast-root positioned above bottom bar, never occluding top header
+  const toastBlock = appCss.match(/\.toast-root\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(toastBlock.includes('top: auto;'), '.toast-root must reset top to auto');
+  assert.ok(toastBlock.includes('bottom: calc(var(--safe-bottom) + 68px);'), '.toast-root must sit above bottom bar');
+
+  // P0-002: 2-line vertical micro-tiles with zero ellipsis truncation
+  assert.ok(viewsJs.includes('<span class="tab-btn-top">'));
+  assert.ok(viewsJs.includes('svgIcon(t.icon, 15)'));
+  const tabBtnBlock = appCss.match(/\.tabs-grid-full \.tab-btn\.tab-icon-btn\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(tabBtnBlock.includes('flex-direction: column;'));
+  assert.ok(tabBtnBlock.includes('min-height: 42px;') && tabBtnBlock.includes('height: 44px;'));
+  const tabLabelBlock = appCss.match(/\.tabs-grid-full \.tab-btn-label\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(tabLabelBlock.includes('font-size: 10.5px;'));
+  assert.ok(tabLabelBlock.includes('white-space: nowrap;'));
+  assert.ok(tabLabelBlock.includes('overflow: visible;') && tabLabelBlock.includes('text-overflow: clip;'));
+
+  // P1-001: high-contrast --ico-* overrides and filter: none inside filled buttons
+  assert.match(appCss, /\.btn-primary,\s*\.btn-emerald,\s*\.btn-amber,\s*\.btn-danger\s*\{[^}]*--ico-sky:\s*#ffffff;/);
+  assert.match(appCss, /\.btn-primary \.svg-ico[^}]*filter:\s*none;/);
+
+  // P1-002: overdue warning triangle + stats custom preset 2-col span
+  const overdueSvg = svgIcon('overdue', 16);
+  assert.ok(overdueSvg.includes('M1.5 20.5h21L12 2.5 1.5 20.5z'), 'overdue must be warning triangle');
+  assert.equal(overdueSvg.includes('cy="13" r="8.5"'), false, 'overdue must not be stopwatch');
+  assert.ok(appCss.includes('.mgr-stats-preset-btn[data-stats-preset="custom"]'));
+  assert.ok(appCss.includes('grid-column: span 2;'));
+
+  // Team 106 [Note-1]: _buildItemsFromTasks attaches createdRaw & closedRaw for TelemetryClient
+  const repo = new IntraRepository();
+  repo.session = { userId: 77, login: 'eng_ts' };
+  repo.statusesById = new Map([[22, { Id: 22, Name: 'В работе', IsFinal: false }]]);
+  const built = repo._buildItemsFromTasks([
+    {
+      Id: 901,
+      Name: 'Test TS',
+      StatusId: 22,
+      StatusName: 'В работе',
+      Created: '2026-12-20T08:15:30',
+      Changed: '2026-12-28T11:20:00',
+      Closed: '2026-12-29T00:10:00',
+      Deadline: '2026-12-30T18:00:00'
+    }
+  ], { applyAllowedStatusFilter: false, includeClosed: true, isClosedFlag: true });
+  assert.equal(built.length, 1);
+  assert.equal(built[0].createdRaw, '2026-12-20T08:15:30');
+  assert.equal(built[0].closedRaw, '2026-12-29T00:10:00');
 });

@@ -25,7 +25,8 @@ import {
   hasIncompletePartRows,
   isPartRowIncomplete,
   isPartRowQuantityPositive,
-  parsePartRowsFromFields
+  parsePartRowsFromFields,
+  visibleTabsForUser
 } from './formatters.js';
 import { loadPrinterCatalog, normalizePrinterModel } from './printerCatalog.js';
 import {
@@ -56,7 +57,11 @@ import {
   terminateOcrWorker
 } from './cameraAndScan.js';
 import { svgIcon } from './icons.js';
-import { closeActiveModalView, renderModalView } from './modals.js';
+import {
+  closeActiveModalView,
+  dispatchGlobalHotkey,
+  renderModalView
+} from './modals.js';
 import {
   captureFocusAndScrollView,
   esc,
@@ -141,7 +146,6 @@ const state = {
   geoLoading: false,
   geoError: null,
   isInfoExpanded: true,
-  isStatusExpanded: true,
   isDocsExpanded: true,
   isHistoryExpanded: false,
   historyShowAll: false,
@@ -1157,7 +1161,6 @@ async function openTicketDetail(taskId) {
   state.noAccess = false;
   state.postponeDeadline = false;
   state.isInfoExpanded = true;
-  state.isStatusExpanded = true;
   state.isDocsExpanded = true;
   state.isHistoryExpanded = false;
   state.historyShowAll = false;
@@ -2575,10 +2578,33 @@ async function bootstrap() {
   loadPrinterCatalog().catch(() => {});
   bootstrapPortalUrlFromQuery();
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.modal) {
-      ev.preventDefault();
-      closeActiveModal();
-    }
+    dispatchGlobalHotkey(ev, {
+      state,
+      managerPortal,
+      closeActiveModal,
+      render,
+      renderModal,
+      onRefreshView: () => {
+        if (state.screen === 'MANAGER_PORTAL') managerPortal.refreshCurrentTab();
+        else if (state.screen === 'LIST') loadTickets(true);
+        else if (state.screen === 'DETAIL') reloadDetailPreservingEdits({ forceRefresh: true });
+      },
+      onBackFromDetail: () => {
+        revokePendingUrls();
+        terminateOcrWorker();
+        state.screen = 'LIST';
+        state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
+        render();
+      },
+      onSwitchListTab: (idx) => {
+        const tabs = visibleTabsForUser(isManagerRole(repo.session));
+        if (tabs[idx]) {
+          state.selectedTab = tabs[idx].key;
+          state.tickets = state.buckets[state.selectedTab] || [];
+          if (!patchListUiInPlace()) render();
+        }
+      }
+    });
   });
   if ('serviceWorker' in navigator) {
     let reloadingForSw = false;

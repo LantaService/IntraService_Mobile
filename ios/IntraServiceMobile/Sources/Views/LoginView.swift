@@ -13,12 +13,6 @@ struct LoginView: View {
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
     @State private var showVpnHint: Bool = false
-    @State private var portalBaseUrl: String = ""
-    @State private var telemetryKey: String = ""
-    @State private var versionTapCount: Int = 0
-    @State private var lastVersionTapTime: Date = .distantPast
-    @State private var showVpsSheet: Bool = false
-    @State private var vpsStatusMsg: String?
     @State private var showPrivacySheet: Bool = false
 
     var body: some View {
@@ -193,19 +187,20 @@ struct LoginView: View {
                     Button {
                         submitLogin()
                     } label: {
-                        HStack {
+                        HStack(spacing: 8) {
                             if isLoading {
                                 ProgressView().tint(.white)
                             }
                             Text(isLoading ? "Подключение..." : "Войти")
                                 .font(.headline.bold())
+                                .foregroundColor(.white)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 50)
+                        .background(IntraColors.buttonGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(IntraColors.brandPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .buttonStyle(.plain)
                     .disabled(isLoading)
                     .accessibilityIdentifier("login_submit_button")
 
@@ -216,13 +211,16 @@ struct LoginView: View {
                         Button {
                             showPrivacySheet = true
                         } label: {
-                            Label("Настройки, тема и политика 152-ФЗ", systemImage: "gearshape.fill")
-                                .font(.caption.bold())
-                                .frame(minHeight: 44, alignment: .leading)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 8) {
+                                HyperionIconWell(icon: .settings, size: 26, glyphSize: 15, accentColor: IntraColors.brandPrimary)
+                                Text("Настройки, тема, сервер и политика 152-ФЗ")
+                                    .font(.caption.bold())
+                                    .foregroundColor(IntraColors.brandText)
+                            }
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .foregroundColor(IntraColors.brandPrimary)
                         .accessibilityIdentifier("login_privacy_button")
                     }
                 }
@@ -231,84 +229,12 @@ struct LoginView: View {
                 HStack(spacing: 8) {
                     IntraPill(text: IntraConfig.serverDisplayHost, fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
                     IntraPill(text: "Версия \(IntraConfig.appVersion)", fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
-                        .onTapGesture {
-                            let now = Date()
-                            if now.timeIntervalSince(lastVersionTapTime) <= 3 {
-                                versionTapCount += 1
-                            } else {
-                                versionTapCount = 1
-                            }
-                            lastVersionTapTime = now
-                            if versionTapCount >= 5 {
-                                versionTapCount = 0
-                                vpsStatusMsg = nil
-                                showVpsSheet = true
-                            }
-                        }
                 }
             }
             .padding(16)
         }
         .background(IntraColors.backgroundIce.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
-        .sheet(isPresented: $showVpsSheet) {
-            NavigationStack {
-                Form {
-                    Section("Сервер Отдела менеджера (VPS)") {
-                        TextField("https://intraservice-mobile.lantaservice.ru", text: $portalBaseUrl)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        TextField("Ключ X-Telemetry-Key (необязательно)", text: $telemetryKey)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if let vpsStatusMsg {
-                            Text(vpsStatusMsg)
-                                .font(.caption)
-                                .foregroundColor(IntraColors.brandPrimary)
-                        }
-                    }
-                    Section {
-                        Button("Проверить и сохранить") {
-                            vpsStatusMsg = "Проверка подключения..."
-                            repository.savePortalConfig(baseUrl: portalBaseUrl, telemetryKey: telemetryKey)
-                            portalBaseUrl = repository.getPortalBaseUrl()
-                            telemetryKey = repository.getTelemetryKey()
-                            if portalBaseUrl.isEmpty {
-                                showVpsSheet = false
-                                return
-                            }
-                            Task {
-                                do {
-                                    _ = try await repository.checkPortalConfig(baseUrl: portalBaseUrl)
-                                    await MainActor.run {
-                                        vpsStatusMsg = "Сервер VPS подключён и сохранён"
-                                        showVpsSheet = false
-                                    }
-                                } catch {
-                                    await MainActor.run {
-                                        vpsStatusMsg = "Адрес сохранён, но сервер пока недоступен: \(IntraDomainLogic.localizeNetworkError(error))"
-                                    }
-                                }
-                            }
-                        }
-                        Button("По умолчанию", role: .destructive) {
-                            telemetryKey = ""
-                            repository.savePortalConfig(baseUrl: "", telemetryKey: "")
-                            portalBaseUrl = repository.getPortalBaseUrl()
-                            showVpsSheet = false
-                        }
-                    }
-                }
-                .navigationTitle("Подключение к VPS")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Закрыть") { showVpsSheet = false }
-                    }
-                }
-            }
-        }
         .sheet(isPresented: $showPrivacySheet) {
             PrivacyAndAboutSheet(repository: repository)
         }
@@ -321,8 +247,6 @@ struct LoginView: View {
             await locationService.refreshAccessStatusAsync()
         }
         .onAppear {
-            portalBaseUrl = repository.getPortalBaseUrl()
-            telemetryKey = repository.getTelemetryKey()
             if let creds = KeychainStorage.loadRememberedCreds(), creds.rememberMe {
                 login = creds.login
                 password = creds.password

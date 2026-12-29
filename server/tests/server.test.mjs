@@ -6,8 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
-import { PortalDb, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
-import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, syncIntraServiceDirectory } from '../src/intraSync.js';
+import { PortalDb, classifyTicketStatus, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
+import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, parseIntraDateMs, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
 
 function startTestServer(extraOpts = {}) {
@@ -228,7 +228,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
-    assert.equal(cfg.version, '2.16.0');
+    assert.equal(cfg.version, '2.17.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
@@ -1565,5 +1565,352 @@ test('all server backend and portal JS files pass node --check syntax validation
   ];
   for (const f of files) {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
+  }
+});
+
+test('2.17.0 historical ticket upsert, non-destructive persistence, archive sync, and TICKET_RETENTION_DAYS pruning', async () => {
+  // 1. parseIntraDateMs & classifyTicketStatus
+  assert.ok(parseIntraDateMs('2026-12-20T10:15:00Z') === Date.UTC(2026, 11, 20, 10, 15, 0));
+  assert.ok(parseIntraDateMs('2026-12-20T13:15:00', 180) === Date.UTC(2026, 11, 20, 10, 15, 0));
+  assert.ok(parseIntraDateMs('20.12.2026 13:15', 180) === Date.UTC(2026, 11, 20, 10, 15, 0));
+
+  assert.equal(classifyTicketStatus({ statusName: 'Требуется документ', bucket: 'COMPLETED' }).isInProgress, true);
+  assert.equal(classifyTicketStatus({ statusName: 'Требуется документ', bucket: 'COMPLETED' }).isCompleted, false);
+  assert.equal(classifyTicketStatus({ statusName: 'Закрыта' }).isClosed, true);
+  assert.equal(classifyTicketStatus({ statusName: 'Выполнена' }).isCompleted, true);
+  assert.equal(classifyTicketStatus({ statusName: 'Отклонена' }).isRejected, true);
+  assert.equal(classifyTicketStatus({ statusName: 'Отклонена' }).isCompleted, false);
+
+  // 2. syncIntraServiceDirectory fetches BOTH active (archive=false) AND archived (archive=true) tasks
+  let sawActiveCall = false;
+  let sawArchiveCall = false;
+  const syncRes = await syncIntraServiceDirectory({
+    basicAuth: 'dGVzdDp0ZXN0',
+    requestFn: async (url) => {
+      if (url.includes('/api/usergroup?')) return { ok: true, status: 200, data: { UserGroups: [{ Id: 10, Name: 'Подрядчики' }] } };
+      if (url.includes('/api/company?')) return { ok: true, status: 200, data: { Companies: [] } };
+      if (url.includes('/api/department?')) return { ok: false, status: 404, data: null };
+      if (url.includes('/api/task?') && url.includes('archive=false')) {
+        sawActiveCall = true;
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Statuses: [{ Id: 1, Name: 'В работе', IsFinal: false }],
+            Tasks: [
+              {
+                Id: 8001,
+                Name: 'Активная заявка',
+                StatusId: 1,
+                StatusName: 'В работе',
+                ExecutorId: 101,
+                Created: '2026-12-28T09:00:00Z',
+                Changed: '2026-12-28T11:00:00Z',
+                Deadline: '2026-12-25T10:00:00Z',
+                ServiceName: 'Ремонт МФУ',
+                CompanyName: 'ООО Клиент'
+              }
+            ]
+          }
+        };
+      }
+      if (url.includes('/api/task?') && url.includes('archive=true')) {
+        sawArchiveCall = true;
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Statuses: [{ Id: 2, Name: 'Закрыта', IsFinal: true }],
+            Tasks: [
+              {
+                Id: 8002,
+                Name: 'Архивная закрытая заявка',
+                StatusId: 2,
+                StatusName: 'Закрыта',
+                StatusIsFinal: true,
+                ExecutorId: 101,
+                Created: '2026-12-20T08:00:00Z',
+                Changed: '2026-12-21T16:00:00Z',
+                Closed: '2026-12-21T16:00:00Z',
+                ResolutionOverdue: false,
+                ServiceName: 'ТО',
+                CompanyName: 'ООО Клиент 2'
+              }
+            ]
+          }
+        };
+      }
+      if (url.includes('/api/user?')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Users: [{ Id: 101, Login: 'eng_hist', Name: 'Исторический Инженер', UserGroupIds: '10' }]
+          }
+        };
+      }
+      return { ok: false, status: 404, data: null };
+    }
+  });
+  assert.equal(sawActiveCall, true);
+  assert.equal(sawArchiveCall, true);
+  assert.equal(syncRes.engineers.length, 1);
+  assert.equal(syncRes.engineers[0].tickets.length, 2);
+
+  // 3. Non-destructive persistence across subsequent active-only syncs + vanished open row cleanup + retention prune
+  const db = new PortalDb(':memory:', { tzOffsetMinutes: 180 });
+  try {
+    const tSync1 = Date.UTC(2026, 11, 28, 12, 0, 0);
+    db.upsertDirectoryEngineers(syncRes.engineers, tSync1, { pruneStale: false });
+
+    // Next active-only snapshot: 8001 vanished (reassigned), new 8003 active, 8002 NOT in incoming list
+    db.replaceEngineerTickets({
+      login: 'eng_hist',
+      fio: 'Исторический Инженер',
+      tickets: [
+        { id: 8003, name: 'Новая активная', statusName: 'В работе', bucket: 'IN_WORK', createdAt: '2026-12-28T12:00:00Z' }
+      ],
+      timestampMs: tSync1 + 60_000
+    });
+
+    const allRows = db.db.prepare('SELECT ticket_id, is_completed, is_closed, is_final FROM engineer_tickets WHERE login = ? ORDER BY ticket_id').all('eng_hist');
+    // 8001 vanished active row was reconciled, 8002 historical closed row was PRESERVED, 8003 added!
+    assert.deepEqual(allRows.map((r) => r.ticket_id), [8002, 8003]);
+    assert.equal(allRows[0].is_closed, 1);
+    assert.equal(allRows[0].is_final, 1);
+
+    // Retention pruning removes only historical final tickets older than TICKET_RETENTION_DAYS
+    db.replaceEngineerTickets({
+      login: 'eng_hist',
+      tickets: [
+        { id: 8003, name: 'Новая активная', statusName: 'В работе', bucket: 'IN_WORK', createdAt: '2026-12-28T12:00:00Z' },
+        { id: 7999, name: 'Очень старая закрытая', statusName: 'Закрыта', isClosed: true, isFinal: true, closedAt: '2026-01-01T10:00:00Z' }
+      ],
+      timestampMs: tSync1 + 120_000
+    });
+    const pruned = db.pruneOldRecords({ ticketRetentionDays: 180, nowMs: tSync1 + 120_000 });
+    assert.equal(pruned.ticketsDeleted, 1);
+    const remainingIds = db.db.prepare('SELECT ticket_id FROM engineer_tickets WHERE login = ? ORDER BY ticket_id').all('eng_hist').map((r) => r.ticket_id);
+    assert.deepEqual(remainingIds, [8002, 8003]);
+  } finally {
+    db.close();
+  }
+});
+
+test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 400 validation, RBAC, and telemetry spoofing hardening', async () => {
+  const secret = 'test-session-secret-0123456789abcdef';
+  const app = await startTestServer({
+    sessionSecret: secret,
+    managers: [
+      { username: 'mgr_demo', password: 'ManagerPassword!1', displayName: 'Менеджер Демо' }
+    ]
+  });
+
+  try {
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60_000;
+    const pad2 = (v) => String(v).padStart(2, '0');
+    const toMskIso = (ms) => {
+      const d = new Date(ms + 180 * 60_000);
+      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    };
+    const todayIso = toMskIso(nowMs);
+    const yesterdayIso = toMskIso(nowMs - dayMs);
+    const tenDaysAgoIso = toMskIso(nowMs - 10 * dayMs);
+
+    // Seed two engineers and one manager (manager must NEVER appear in stats!)
+    app.server.db.upsertDirectoryEngineers([
+      {
+        login: 'eng_alpha',
+        fio: 'Альфа Инженер',
+        intraUserId: 101,
+        department: 'СЦ Москва',
+        tickets: [
+          {
+            id: 1001,
+            name: 'В работе просроченная',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: true,
+            createdAt: `${tenDaysAgoIso}T09:00:00+03:00`,
+            changedAt: `${tenDaysAgoIso}T10:00:00+03:00`
+          },
+          {
+            id: 1002,
+            name: 'Закрыта сегодня',
+            statusName: 'Закрыта',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            createdAt: `${yesterdayIso}T09:00:00+03:00`,
+            changedAt: `${todayIso}T11:00:00+03:00`,
+            closedAt: `${todayIso}T11:00:00+03:00`
+          },
+          {
+            id: 1003,
+            name: 'Закрыта 10 дней назад',
+            statusName: 'Выполнена',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            createdAt: `${tenDaysAgoIso}T08:00:00+03:00`,
+            changedAt: `${tenDaysAgoIso}T15:00:00+03:00`,
+            closedAt: `${tenDaysAgoIso}T15:00:00+03:00`
+          }
+        ]
+      },
+      {
+        login: 'eng_beta',
+        fio: 'Бета Инженер',
+        intraUserId: 102,
+        department: 'Подрядчики',
+        tickets: [
+          {
+            id: 2001,
+            name: 'Закрыта вчера',
+            statusName: 'Закрыта',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            createdAt: `${yesterdayIso}T10:00:00+03:00`,
+            changedAt: `${yesterdayIso}T16:00:00+03:00`,
+            closedAt: `${yesterdayIso}T16:00:00+03:00`
+          }
+        ]
+      }
+    ], nowMs, { pruneStale: false });
+
+    // Anonymous -> 401
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/stats`)).status, 401);
+
+    // Engineer token -> 403
+    const engToken = signSessionCookie({ username: 'eng_alpha', displayName: 'Альфа', role: 'engineer' }, secret);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/stats`, {
+      headers: { Authorization: `Bearer ${engToken}` }
+    })).status, 403);
+
+    // Manager login
+    const mgrAuth = await (await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
+    })).json();
+    const mgrHeaders = { Authorization: `Bearer ${mgrAuth.token}`, 'Content-Type': 'application/json' };
+
+    // 1. preset=today: includes active non-final 1001 + closed today 1002 = 2 total (1 inProgress, 1 completed, 1 overdue)
+    const todayRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(todayRes.ok, true);
+    assert.equal(todayRes.summary.engineerCount, 2);
+    assert.equal(todayRes.summary.totalCount, 2);
+    assert.equal(todayRes.summary.inProgressCount, 1);
+    assert.equal(todayRes.summary.completedCount, 1);
+    assert.equal(todayRes.summary.overdueCount, 1);
+    assert.equal(todayRes.engineers.some((e) => e.login === 'mgr_demo' || e.login === 'admin_demo'), false);
+
+    // 2. preset=yesterday & day=yesterdayIso: 1002 created yesterday (still completed), 2001 created & closed yesterday
+    const yestRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=yesterday&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(yestRes.period.from, yesterdayIso);
+    assert.equal(yestRes.summary.completedCount, 2);
+    const dayRes = await (await fetch(`${app.baseUrl}/api/manager/stats?day=${yesterdayIso}&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(dayRes.period.preset, 'day');
+    assert.equal(dayRes.summary.completedCount, 2);
+
+    // 3. preset=30d & custom range: includes 1001, 1002, 1003, 2001
+    const res30d = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(res30d.summary.totalCount, 4);
+    assert.equal(res30d.summary.completedCount, 3);
+    assert.equal(res30d.summary.inProgressCount, 1);
+
+    const customRes = await (await fetch(`${app.baseUrl}/api/manager/stats?from=${tenDaysAgoIso}&to=${todayIso}&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(customRes.period.preset, 'custom');
+    assert.equal(customRes.summary.totalCount, 4);
+
+    // 4. scope=mine / scope=hidden
+    await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng_alpha'] })
+    });
+    const mineStats = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&scope=mine&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(mineStats.engineers.length, 1);
+    assert.equal(mineStats.engineers[0].login, 'eng_alpha');
+    assert.equal(mineStats.counts.mine, 1);
+    assert.equal(mineStats.counts.hidden, 1);
+
+    const hiddenStats = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&scope=hidden&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(hiddenStats.engineers.length, 1);
+    assert.equal(hiddenStats.engineers[0].login, 'eng_beta');
+
+    // 5. Single engineer drill-down via engineerId & login + includeTickets=1 (sorted overdue DESC, changed_ms DESC)
+    const drillRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&scope=all&engineerId=101&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(drillRes.engineers.length, 1);
+    assert.equal(drillRes.tickets.length, 3);
+    assert.equal(drillRes.tickets[0].id, 1001); // isOverdue=true comes first
+
+    // 6. Strict 400 validation
+    for (const badUrl of [
+      '/api/manager/stats?day=2026-02-31',
+      '/api/manager/stats?day=not-a-date',
+      '/api/manager/stats?from=2026-12-20&to=2026-12-10',
+      '/api/manager/stats?from=2025-01-01&to=2026-12-31',
+      '/api/manager/stats?from=2026-12-01',
+      '/api/manager/stats?preset=bad_preset',
+      '/api/manager/stats?scope=bad_scope',
+      '/api/manager/stats?engineerId=abc',
+      '/api/manager/geo-history?date=2026-02-31'
+    ]) {
+      const r = await fetch(`${app.baseUrl}${badUrl}`, { headers: mgrHeaders });
+      assert.equal(r.status, 400, `Expected 400 for ${badUrl}`);
+    }
+
+    const admToken = signSessionCookie({ username: 'admin_demo', displayName: 'Админ', role: 'admin' }, secret);
+    assert.equal((await fetch(`${app.baseUrl}/api/admin/logs?date=2026-13-01`, {
+      headers: { Authorization: `Bearer ${admToken}` }
+    })).status, 400);
+
+    // 7. POST /api/manager/preferences validation
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify(['not-an-object'])
+    })).status, 400);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({ filterConfigured: 'yes' })
+    })).status, 400);
+    assert.equal((await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: JSON.stringify({ selectedLogins: Array.from({ length: 2005 }, (_, i) => `e${i}`) })
+    })).status, 400);
+
+    // 8. POST /api/telemetry/tickets spoofing & wipe hardening
+    // Unauthenticated tickets:[] wipe MUST be rejected 401
+    assert.equal((await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'eng_alpha', tickets: [] })
+    })).status, 401);
+
+    // Authenticated engineer cannot overwrite another engineer's tickets -> 403
+    assert.equal((await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engToken}` },
+      body: JSON.stringify({ login: 'eng_beta', tickets: [{ id: 9999, name: 'Spoof', statusName: 'В работе', bucket: 'IN_WORK' }] })
+    })).status, 403);
+
+    // Unauthenticated partial upsert cannot erase eng_alpha's active ticket 1001
+    const anonUpsert = await fetch(`${app.baseUrl}/api/telemetry/tickets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        login: 'eng_alpha',
+        tickets: [{ id: 1004, name: 'Добавленная', statusName: 'В работе', bucket: 'IN_WORK' }]
+      })
+    });
+    assert.equal(anonUpsert.status, 200);
+    const afterAnon = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&login=eng_alpha&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.ok(afterAnon.tickets.some((t) => t.id === 1001));
+    assert.ok(afterAnon.tickets.some((t) => t.id === 1004));
+  } finally {
+    await app.close();
   }
 });

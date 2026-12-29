@@ -17,6 +17,28 @@ const LS_ACCENT_KEY = 'intra_pwa_hv_accent_v1';
 const LS_ICON_PACK_KEY = 'intra_pwa_hv_icon_pack_v1';
 const LS_PRIVACY_ACCEPTED = 'intra_pwa_privacy_accepted_v1';
 
+export const LIGHT_THEME_IDS = ['day', 'dream', 'elements', 'city'];
+
+export const THEME_META_COLORS = {
+  day: '#1A6FB5',
+  night: '#06070a',
+  midnight: '#0a091c',
+  dream: '#e4d2fc',
+  elements: '#efede4',
+  gothic: '#100b14',
+  energy: '#09121e',
+  blade: '#0f1216',
+  electro: '#061522',
+  fantasy: '#130e24',
+  cyberpunk_2077: '#08070c',
+  warhammer_40k: '#0b0908',
+  city: '#b9c3d1'
+};
+
+export function isLightTheme(themeId) {
+  return LIGHT_THEME_IDS.includes(String(themeId || '').toLowerCase());
+}
+
 export const STORM_THEMES = [
   { id: 'day', cssClass: 'theme-day', label: 'STORM DAY', desc: 'Светлая корпоративная тема' },
   { id: 'night', cssClass: 'theme-night', label: 'STORM NIGHT', desc: 'Глубокая ночная тема' },
@@ -90,6 +112,9 @@ export function applyThemeToDocument({ theme = 'day', accent = '#3b82f6', iconPa
   const safeTheme = STORM_THEMES.some((x) => x.id === theme) ? theme : 'day';
   const accentObj = STORM_ACCENTS.find((x) => x.hex === String(accent || '').toLowerCase()) || STORM_ACCENTS[2];
   const safePack = setActiveIconPack(iconPack);
+  const lightTheme = isLightTheme(safeTheme);
+  const colorSchemeValue = lightTheme ? 'only light' : 'only dark';
+  const themeColorHex = THEME_META_COLORS[safeTheme] || '#1A6FB5';
 
   if (typeof document === 'undefined') return;
   const body = document.body;
@@ -103,24 +128,38 @@ export function applyThemeToDocument({ theme = 'day', accent = '#3b82f6', iconPa
     body.setAttribute('data-theme', safeTheme);
     body.setAttribute('data-accent', accentObj.id);
     body.setAttribute('data-icon-pack', safePack);
+    if (body.style) {
+      body.style.colorScheme = colorSchemeValue;
+    }
   }
   if (root) {
     root.setAttribute('data-theme', safeTheme);
     root.setAttribute('data-accent', accentObj.id);
     root.setAttribute('data-icon-pack', safePack);
-    root.style.setProperty('--accent', accentObj.hex);
-    root.style.setProperty('--accent-rgb', accentObj.rgb);
-    root.style.setProperty('--s-btn-top', accentObj.top);
-    root.style.setProperty('--s-btn-bot', accentObj.bot);
-    if (!['day', 'dream', 'elements', 'city'].includes(safeTheme)) {
-      root.style.setProperty('--brand-primary', accentObj.hex);
-      root.style.setProperty('--brand-deep', accentObj.bot);
-      root.style.setProperty('--brand-mid', accentObj.top);
-    } else {
-      root.style.removeProperty('--brand-primary');
-      root.style.removeProperty('--brand-deep');
-      root.style.removeProperty('--brand-mid');
+    if (root.style) {
+      root.style.colorScheme = colorSchemeValue;
+      root.style.setProperty('--accent', accentObj.hex);
+      root.style.setProperty('--accent-rgb', accentObj.rgb);
+      root.style.setProperty('--s-btn-top', accentObj.top);
+      root.style.setProperty('--s-btn-bot', accentObj.bot);
+      if (!lightTheme) {
+        root.style.setProperty('--brand-primary', accentObj.hex);
+        root.style.setProperty('--brand-deep', accentObj.bot);
+        root.style.setProperty('--brand-mid', accentObj.top);
+      } else {
+        root.style.removeProperty('--brand-primary');
+        root.style.removeProperty('--brand-deep');
+        root.style.removeProperty('--brand-mid');
+      }
     }
+  }
+  const metaColorScheme = document.querySelector?.('meta[name="color-scheme"]');
+  if (metaColorScheme?.setAttribute) {
+    metaColorScheme.setAttribute('content', colorSchemeValue);
+  }
+  const metaThemeColor = document.querySelector?.('meta[name="theme-color"]');
+  if (metaThemeColor?.setAttribute) {
+    metaThemeColor.setAttribute('content', themeColorHex);
   }
 }
 
@@ -292,12 +331,18 @@ export function renderUnifiedSettingsModalHtml(esc, opts = {}) {
                 <button type="button" class="btn btn-outline btn-sm" id="check-sw-update-btn">
                   ${svgIcon('refresh', 15)} ${swUpdateWaiting ? 'Применить доступное обновление' : 'Проверить обновления'}
                 </button>
+                <button type="button" class="btn btn-outline-neutral btn-sm" id="open-hotkeys-about-btn">
+                  ${svgIcon('keyboard', 15)} Горячие клавиши (F1)
+                </button>
               </div>
             </div>
           ` : ''}
         </div>
 
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline-neutral btn-sm" id="open-hotkeys-from-settings-btn">
+            ${svgIcon('keyboard', 15)} Горячие клавиши (F1 / ?)
+          </button>
           <button type="button" class="btn btn-primary btn-sm" id="close-settings-done-btn">Готово</button>
         </div>
       </div>

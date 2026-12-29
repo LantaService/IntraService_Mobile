@@ -212,9 +212,7 @@ struct AppUpdateNoticeBanner: View {
     var body: some View {
         Button(action: onOpenSettings) {
             HStack(spacing: 8) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.subheadline)
-                    .foregroundColor(IntraColors.brandPrimary)
+                HyperionIconWell(icon: .refresh, size: 28, glyphSize: 16, accentColor: IntraColors.brandPrimary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Доступно обновление \(update.latestVersion)")
                         .font(.caption.bold())
@@ -230,7 +228,7 @@ struct AppUpdateNoticeBanner: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(IntraColors.brandPrimary.opacity(0.14))
+            .background(IntraColors.brandPrimary.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -238,5 +236,259 @@ struct AppUpdateNoticeBanner: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+enum ManagerStatsPreset: String, CaseIterable, Identifiable, Sendable {
+    case today = "today"
+    case yesterday = "yesterday"
+    case sevenDays = "7d"
+    case thirtyDays = "30d"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .today: return "Сегодня"
+        case .yesterday: return "Вчера"
+        case .sevenDays: return "7 дней"
+        case .thirtyDays: return "30 дней"
+        case .custom: return "Свой период"
+        }
+    }
+}
+
+struct ManagerPeriodFilterBar: View {
+    @Binding var preset: ManagerStatsPreset
+    @Binding var singleDay: Date
+    @Binding var useSingleDayStepper: Bool
+    @Binding var customFrom: Date
+    @Binding var customTo: Date
+    let onApply: () -> Void
+
+    private static let ruDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.dateFormat = "dd.MM.yyyy"
+        return f
+    }()
+
+    private static let isoDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func formatIsoDay(_ date: Date) -> String {
+        isoDayFormatter.string(from: date)
+    }
+
+    static func formatRuDay(_ date: Date) -> String {
+        ruDayFormatter.string(from: date)
+    }
+
+    var body: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 5),
+            GridItem(.flexible(), spacing: 5),
+            GridItem(.flexible(), spacing: 5)
+        ]
+        VStack(alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 5) {
+                ForEach(ManagerStatsPreset.allCases) { item in
+                    let active = (!useSingleDayStepper && preset == item)
+                    Button {
+                        useSingleDayStepper = false
+                        preset = item
+                        if item == .today {
+                            singleDay = Date()
+                        } else if item == .yesterday {
+                            singleDay = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+                        }
+                        if item != .custom {
+                            onApply()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if item == .custom {
+                                HyperionIcon(icon: .calendar, size: 13)
+                            }
+                            Text(item.label)
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                        .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if preset != .custom {
+                HStack(spacing: 6) {
+                    Button {
+                        singleDay = Calendar.current.date(byAdding: .day, value: -1, to: singleDay) ?? singleDay
+                        useSingleDayStepper = true
+                        onApply()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(IntraColors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Предыдущий день")
+
+                    HStack(spacing: 6) {
+                        HyperionIcon(icon: .calendar, size: 15)
+                        DatePicker(
+                            "День",
+                            selection: Binding(
+                                get: { singleDay },
+                                set: { newVal in
+                                    singleDay = newVal
+                                    useSingleDayStepper = true
+                                    onApply()
+                                }
+                            ),
+                            in: ...Date(),
+                            displayedComponents: .date
+                        )
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .environment(\.locale, Locale(identifier: "ru_RU"))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .padding(.horizontal, 8)
+                    .background(useSingleDayStepper ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(useSingleDayStepper ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: useSingleDayStepper ? 1.5 : 1)
+                    )
+
+                    Button {
+                        let next = Calendar.current.date(byAdding: .day, value: 1, to: singleDay) ?? singleDay
+                        if next <= Date() {
+                            singleDay = next
+                            useSingleDayStepper = true
+                            onApply()
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundColor(Calendar.current.isDateInToday(singleDay) ? IntraColors.textTertiary : IntraColors.textPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(IntraColors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(Calendar.current.isDateInToday(singleDay))
+                    .accessibilityLabel("Следующий день")
+                }
+            } else {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("С")
+                            .font(.caption2.bold())
+                            .foregroundColor(IntraColors.textSecondary)
+                        DatePicker("С", selection: $customFrom, in: ...customTo, displayedComponents: .date)
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .environment(\.locale, Locale(identifier: "ru_RU"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("По")
+                            .font(.caption2.bold())
+                            .foregroundColor(IntraColors.textSecondary)
+                        DatePicker("По", selection: $customTo, in: customFrom...Date(), displayedComponents: .date)
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .environment(\.locale, Locale(identifier: "ru_RU"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        useSingleDayStepper = false
+                        onApply()
+                    } label: {
+                        Text("Показать")
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 34)
+                            .background(IntraColors.buttonGradient)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+struct IntraFlowLayout: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var maxUsedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            maxUsedWidth = max(maxUsedWidth, currentX + size.width)
+            currentX += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(
+            width: maxWidth.isFinite ? maxWidth : maxUsedWidth,
+            height: currentY + lineHeight
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(size)
+            )
+            currentX += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }

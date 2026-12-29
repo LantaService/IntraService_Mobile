@@ -254,6 +254,14 @@ class SecureSessionStorage(context: Context) {
         prefs.edit().putString(KEY_ACCENT_HEX, hex).apply()
     }
 
+    fun loadIconPack(): String {
+        return prefs.getString(KEY_ICON_PACK, ICON_PACK_DEFAULT).orEmpty().ifBlank { ICON_PACK_DEFAULT }
+    }
+
+    fun saveIconPack(packId: String) {
+        prefs.edit().putString(KEY_ICON_PACK, packId).apply()
+    }
+
     fun encryptCachePayload(plainText: String): String {
         val encrypted = encryptWithKeyRecovery(plainText)
         return "$CACHE_ENC_PREFIX$encrypted"
@@ -334,8 +342,10 @@ class SecureSessionStorage(context: Context) {
         private const val KEY_PRIVACY_ACCEPTED = "privacy_policy_accepted_v1"
         private const val KEY_THEME_MODE = "ui_theme_mode"
         private const val KEY_ACCENT_HEX = "ui_accent_hex"
+        private const val KEY_ICON_PACK = "ui_icon_pack"
         const val THEME_ID_DEFAULT = "t01"
         const val ACCENT_HEX_DEFAULT = "#2563EB"
+        const val ICON_PACK_DEFAULT = "studio_3d"
         const val THEME_MODE_LIGHT = "LIGHT"
         const val THEME_MODE_DARK = "DARK"
         const val THEME_MODE_SYSTEM = "SYSTEM"

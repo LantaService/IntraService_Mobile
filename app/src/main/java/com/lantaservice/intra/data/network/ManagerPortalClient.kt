@@ -8,10 +8,18 @@ import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
 import com.lantaservice.intra.data.model.ManagerLiveResponse
 import com.lantaservice.intra.data.model.ManagerPortalHelper
+import com.lantaservice.intra.data.model.ManagerStatsCounts
+import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
+import com.lantaservice.intra.data.model.ManagerStatsPeriod
+import com.lantaservice.intra.data.model.ManagerStatsResponse
+import com.lantaservice.intra.data.model.ManagerStatsSummary
+import com.lantaservice.intra.data.model.ManagerStatsTicketRow
 import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAppAuthResult
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
+import com.lantaservice.intra.data.model.PortalEndpointNotFoundException
 import com.lantaservice.intra.data.model.TicketItem
+import java.util.TimeZone
 import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.OcrLayoutTemplate
 import com.lantaservice.intra.util.OcrLearningItem
@@ -460,6 +468,161 @@ class ManagerPortalClient(
         }
     }
 
+    suspend fun fetchStats(
+        baseUrl: String,
+        token: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "",
+        login: String = "",
+        engineerId: Int? = null,
+        includeTickets: Boolean = false,
+        tzOffsetMinutes: Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+    ): ManagerStatsResponse = withContext(Dispatchers.IO) {
+        val url = buildStatsUrl(
+            baseUrl = baseUrl,
+            preset = preset,
+            day = day,
+            from = from,
+            to = to,
+            scope = scope,
+            login = login,
+            engineerId = engineerId,
+            includeTickets = includeTickets,
+            tzOffsetMinutes = tzOffsetMinutes
+        )
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
+            if (resp.code == 404 || resp.code == 405) {
+                throw PortalEndpointNotFoundException(resp.code, "Статистика периода не поддерживается сервером")
+            }
+            if (!resp.isSuccessful) throw IllegalStateException(extractError(raw, resp.code))
+            parseStatsResponse(raw)
+        }
+    }
+
+    internal fun buildStatsUrl(
+        baseUrl: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "",
+        login: String = "",
+        engineerId: Int? = null,
+        includeTickets: Boolean = false,
+        tzOffsetMinutes: Int = 180
+    ): String {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        val urlBuilder = "$base/api/manager/stats".toHttpUrlOrNull()?.newBuilder()
+            ?: throw IllegalStateException("Некорректный адрес сервера VPS")
+        if (day.isNotBlank()) {
+            urlBuilder.addQueryParameter("day", day.trim())
+        } else if (from.isNotBlank() && to.isNotBlank()) {
+            urlBuilder.addQueryParameter("from", from.trim())
+            urlBuilder.addQueryParameter("to", to.trim())
+        } else if (preset.isNotBlank()) {
+            urlBuilder.addQueryParameter("preset", preset.trim().lowercase())
+        }
+        if (scope.isNotBlank()) urlBuilder.addQueryParameter("scope", scope.trim().lowercase())
+        if (login.isNotBlank()) urlBuilder.addQueryParameter("login", login.trim())
+        if (engineerId != null && engineerId > 0) urlBuilder.addQueryParameter("engineerId", engineerId.toString())
+        if (includeTickets) urlBuilder.addQueryParameter("includeTickets", "1")
+        urlBuilder.addQueryParameter("tzOffsetMinutes", tzOffsetMinutes.toString())
+        return urlBuilder.build().toString()
+    }
+
+    internal fun parseStatsResponse(raw: String): ManagerStatsResponse {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val periodObj = root["period"] as? JsonObject
+        val countsObj = root["counts"] as? JsonObject
+        val summaryObj = root["summary"] as? JsonObject
+        val selectedLogins = (root["selectedLogins"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val engineers = (root["engineers"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val inProg = o.intValOrNull("inProgressCount") ?: o.intVal("inWorkCount")
+            val comp = o.intVal("completedCount")
+            val over = o.intVal("overdueCount")
+            val total = o.intValOrNull("totalCount") ?: (inProg + comp)
+            ManagerStatsEngineerRow(
+                login = o.str("login"),
+                fio = o.str("fio"),
+                department = o.str("department"),
+                position = o.str("position"),
+                online = o.boolVal("online") || o.boolVal("isOnline"),
+                isSelected = o.boolVal("isSelected"),
+                isHidden = o.boolVal("isHidden"),
+                totalCount = total,
+                inProgressCount = inProg,
+                completedCount = comp,
+                overdueCount = over
+            )
+        }
+
+        val tickets = (root["tickets"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val t = el as? JsonObject ?: return@mapNotNull null
+            ManagerStatsTicketRow(
+                id = t.intVal("id"),
+                login = t.str("login"),
+                name = t.str("name"),
+                statusName = t.str("statusName"),
+                serviceName = t.str("serviceName"),
+                bucket = t.str("bucket"),
+                deadlineText = t.str("deadlineText"),
+                createdText = t.str("createdText"),
+                closedText = t.str("closedText"),
+                isOverdue = t.boolVal("isOverdue"),
+                isCompleted = t.boolVal("isCompleted"),
+                isClosed = t.boolVal("isClosed"),
+                address = t.str("address")
+            )
+        }
+
+        val period = ManagerStatsPeriod(
+            preset = periodObj?.str("preset").orEmpty(),
+            day = periodObj?.str("day").orEmpty(),
+            from = periodObj?.str("from").orEmpty(),
+            to = periodObj?.str("to").orEmpty(),
+            label = periodObj?.str("label").orEmpty()
+        )
+        val counts = ManagerStatsCounts(
+            mine = countsObj?.intVal("mine") ?: 0,
+            hidden = countsObj?.intVal("hidden") ?: 0,
+            all = countsObj?.intVal("all") ?: engineers.size
+        )
+        val summary = ManagerStatsSummary(
+            engineerCount = summaryObj?.intValOrNull("engineerCount") ?: engineers.size,
+            totalCount = summaryObj?.intValOrNull("totalCount") ?: engineers.sumOf { it.totalCount },
+            inProgressCount = summaryObj?.intValOrNull("inProgressCount") ?: engineers.sumOf { it.inProgressCount },
+            completedCount = summaryObj?.intValOrNull("completedCount") ?: engineers.sumOf { it.completedCount },
+            overdueCount = summaryObj?.intValOrNull("overdueCount") ?: engineers.sumOf { it.overdueCount }
+        )
+
+        return ManagerStatsResponse(
+            generatedAt = root.str("generatedAt"),
+            period = period,
+            scope = root.str("scope").ifBlank { "all" },
+            filterConfigured = root.boolVal("filterConfigured"),
+            selectedLogins = selectedLogins,
+            counts = counts,
+            summary = summary,
+            engineers = engineers,
+            tickets = tickets
+        )
+    }
+
     suspend fun sendTicketsSnapshot(
         baseUrl: String,
         telemetryKey: String,
@@ -470,32 +633,60 @@ class ManagerPortalClient(
         val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         if (base.isEmpty() || login.isBlank()) return@withContext
         runCatching {
-            val nowMs = System.currentTimeMillis()
-            val body = buildJsonObject {
-                put("login", login.trim().take(120))
-                put("fio", fio.trim().take(160))
-                put("platform", "android")
-                put("appVersion", BuildConfig.VERSION_NAME)
-                put("timestampMs", nowMs)
-                put("tickets", buildJsonArray {
-                    buckets.forEach { (key, list) ->
-                        list.take(50).forEach { t ->
-                            add(buildJsonObject {
-                                put("id", t.id)
-                                put("name", t.name.take(180))
-                                put("statusName", t.statusName.take(80))
-                                put("serviceName", t.serviceName.take(100))
-                                put("bucket", key)
-                                put("deadlineText", t.deadlineText.take(40))
-                                put("isOverdue", t.isOverdue)
-                                put("address", DateAndTextFormatter.extractTicketAddress(t.name, t.descriptionPreview).take(200))
-                            })
-                        }
-                    }
-                })
-            }.toString()
+            val body = buildTicketsTelemetryPayload(
+                login = login,
+                fio = fio,
+                buckets = buckets,
+                nowMs = System.currentTimeMillis()
+            )
             postTelemetry(base, telemetryKey, "/api/telemetry/tickets", body)
         }
+    }
+
+    internal fun buildTicketsTelemetryPayload(
+        login: String,
+        fio: String,
+        buckets: Map<String, List<TicketItem>>,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        return buildJsonObject {
+            put("login", login.trim().take(120))
+            put("fio", fio.trim().take(160))
+            put("platform", "android")
+            put("appVersion", BuildConfig.VERSION_NAME)
+            put("timestampMs", nowMs)
+            put("tickets", buildJsonArray {
+                buckets.forEach { (key, list) ->
+                    list.take(200).forEach { t ->
+                        add(buildJsonObject {
+                            put("id", t.id)
+                            put("name", t.name.take(180))
+                            put("statusName", t.statusName.take(80))
+                            put("serviceName", t.serviceName.take(100))
+                            put("bucket", key)
+                            put("deadlineText", t.deadlineText.take(40))
+                            put("isOverdue", t.isOverdue)
+                            put("address", DateAndTextFormatter.extractTicketAddress(t.name, t.descriptionPreview).take(200))
+                            t.createdRaw.ifBlank { t.createdText }.takeIf { it.isNotBlank() }?.let {
+                                put("createdAt", it.take(40))
+                            }
+                            t.changedRaw.ifBlank { t.changedText }.takeIf { it.isNotBlank() }?.let {
+                                put("changedAt", it.take(40))
+                            }
+                            t.closedRaw.takeIf { it.isNotBlank() }?.let {
+                                put("closedAt", it.take(40))
+                            }
+                            t.deadlineRaw.orEmpty().ifBlank { t.deadlineText }.takeIf { it.isNotBlank() && it != "Без срока" }?.let {
+                                put("deadlineAt", it.take(40))
+                            }
+                            t.statusId?.let { put("statusId", it) }
+                            put("isCompleted", key == "COMPLETED" || t.hasHadRepairedStatus)
+                            put("isClosed", key == "CLOSED" || t.isClosed)
+                        })
+                    }
+                }
+            })
+        }.toString()
     }
 
     suspend fun fetchOcrTemplates(

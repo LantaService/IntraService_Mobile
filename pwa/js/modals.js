@@ -260,6 +260,13 @@ export function renderModalView(ctx) {
       }
     });
 
+    const openHotkeysFromSettings = () => {
+      state.modal = { kind: 'HOTKEY_MAP', returnToSettingsSection: activeSection };
+      renderModal();
+    };
+    modalRoot.querySelector('#open-hotkeys-from-settings-btn')?.addEventListener('click', openHotkeysFromSettings);
+    modalRoot.querySelector('#open-hotkeys-about-btn')?.addEventListener('click', openHotkeysFromSettings);
+
     installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
@@ -784,6 +791,48 @@ export function renderModalView(ctx) {
     return;
   }
 
+  if (m.kind === 'HOTKEY_MAP') {
+    const isFs = Boolean(typeof document !== 'undefined' && (document.fullscreenElement || document.webkitFullscreenElement));
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal-sheet modal-sheet-wide" role="dialog" aria-modal="true" aria-labelledby="hotkey-modal-title">
+          <div class="modal-head-row">
+            <strong id="hotkey-modal-title" style="font-size:17px;display:inline-flex;align-items:center;gap:8px;">
+              ${svgIcon('keyboard', 19)} Горячие клавиши
+            </strong>
+            <button type="button" class="icon-btn-close" id="close-hotkey-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--text-secondary);">
+            Работают на русской и английской раскладке (по физическим клавишам).
+          </div>
+          <div class="hotkey-map-list">
+            ${STORM_HOTKEYS.map((hk) => `
+              <div class="hotkey-map-row">
+                <kbd class="hotkey-kbd">${esc(hk.keys)}</kbd>
+                <span class="hotkey-desc">${esc(hk.desc)}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-sm" id="hotkey-toggle-fs-btn">
+              ${isFs ? 'Выйти из полного экрана (F11)' : 'На весь экран (F11)'}
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" id="close-hotkey-done-btn">Готово</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-hotkey-modal').onclick =
+      modalRoot.querySelector('#close-hotkey-done-btn').onclick = closeActiveModal;
+    modalRoot.querySelector('#hotkey-toggle-fs-btn')?.addEventListener('click', () => {
+      toggleDocumentFullscreen().finally(() => {
+        if (state.modal?.kind === 'HOTKEY_MAP') renderModal();
+      });
+    });
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
+    return;
+  }
+
   if (m.kind === 'IMAGE_PREVIEW') {
     modalRoot.innerHTML = `
       <div class="modal-backdrop" id="preview-backdrop">
@@ -799,4 +848,163 @@ export function renderModalView(ctx) {
     modalRoot.querySelector('#close-preview-modal').onclick = closeActiveModal;
     installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
   }
+}
+
+export const STORM_HOTKEYS = [
+  { keys: 'F11', desc: 'Полноэкранный режим (включить / вернуть исходный размер)' },
+  { keys: 'Esc', desc: 'Закрыть окно / подсказку / выйти из полного экрана / назад' },
+  { keys: 'F1 или ?', desc: 'Открыть или закрыть карту горячих клавиш' },
+  { keys: 'Ctrl + K / Ctrl + F', desc: 'Перейти к строке поиска' },
+  { keys: 'Ctrl + ,', desc: 'Открыть настройки оформления и сервера' },
+  { keys: 'F5 или Ctrl + R', desc: 'Обновить данные текущего экрана' },
+  { keys: 'Ctrl + 1..4', desc: 'Вкладки менеджера: Инженеры / Карта / Статистика / Маршруты' }
+];
+
+export function isTypingTarget(target) {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = String(target.type || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file'].includes(type);
+  }
+  return false;
+}
+
+export function resolveGlobalHotkeyAction(ev, { hasModal = false } = {}) {
+  if (!ev) return null;
+  const code = String(ev.code || '');
+  const key = String(ev.key || '');
+  const ctrl = Boolean(ev.ctrlKey || ev.metaKey);
+  const alt = Boolean(ev.altKey);
+  const shift = Boolean(ev.shiftKey);
+  const typing = isTypingTarget(ev.target);
+
+  if (code === 'F11' || key === 'F11') {
+    return { type: 'TOGGLE_FULLSCREEN' };
+  }
+  if (code === 'Escape' || key === 'Escape') {
+    return { type: 'ESCAPE_LIFO' };
+  }
+  if ((code === 'F1' || key === 'F1') && !ctrl && !alt) {
+    return { type: 'TOGGLE_HOTKEYS' };
+  }
+  if (!typing && !ctrl && !alt && ((shift && code === 'Slash') || key === '?')) {
+    return { type: 'TOGGLE_HOTKEYS' };
+  }
+  if (ctrl && !alt && (code === 'KeyK' || code === 'KeyF')) {
+    return { type: 'FOCUS_SEARCH' };
+  }
+  if (ctrl && !alt && code === 'Comma') {
+    return { type: 'OPEN_SETTINGS' };
+  }
+  if ((code === 'F5' && !ctrl && !alt) || (ctrl && !alt && code === 'KeyR')) {
+    return { type: 'REFRESH_VIEW' };
+  }
+  if (!hasModal && ctrl && !alt && /^Digit[1-6]$/.test(code)) {
+    const idx = Number(code.slice(5)) - 1;
+    return { type: 'SWITCH_TAB_INDEX', index: idx };
+  }
+  return null;
+}
+
+export async function toggleDocumentFullscreen() {
+  if (typeof document === 'undefined') return false;
+  const docEl = document.documentElement;
+  const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  try {
+    if (isFs) {
+      if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+      return false;
+    }
+    if (docEl?.requestFullscreen) {
+      await docEl.requestFullscreen();
+      return true;
+    }
+    if (docEl?.webkitRequestFullscreen) {
+      docEl.webkitRequestFullscreen();
+      return true;
+    }
+  } catch {
+    // Ignore browser fullscreen policy restrictions
+  }
+  return isFs;
+}
+
+export function dispatchGlobalHotkey(ev, ctx) {
+  const {
+    state,
+    managerPortal,
+    closeActiveModal,
+    render,
+    renderModal,
+    onRefreshView,
+    onBackFromDetail,
+    onSwitchListTab
+  } = ctx;
+  const action = resolveGlobalHotkeyAction(ev, { hasModal: Boolean(state.modal) });
+  if (!action) return false;
+  if (action.type === 'TOGGLE_FULLSCREEN') {
+    ev.preventDefault();
+    toggleDocumentFullscreen();
+    return true;
+  }
+  if (action.type === 'ESCAPE_LIFO') {
+    if (state.modal) {
+      ev.preventDefault();
+      closeActiveModal();
+    } else if (state.activeStatusTooltip) {
+      ev.preventDefault();
+      state.activeStatusTooltip = null;
+      render();
+    } else if (typeof document !== 'undefined' && (document.fullscreenElement || document.webkitFullscreenElement)) {
+      ev.preventDefault();
+      toggleDocumentFullscreen();
+    } else if (state.screen === 'DETAIL') {
+      ev.preventDefault();
+      onBackFromDetail?.();
+    } else if (state.screen === 'MANAGER_PORTAL') {
+      if (managerPortal.selectedStatsEngineerLogin) {
+        ev.preventDefault();
+        managerPortal.selectedStatsEngineerLogin = '';
+        managerPortal.statsEngineerDetail = null;
+        render();
+      } else if (managerPortal.selectedEngineerLogin) {
+        ev.preventDefault();
+        managerPortal.selectedEngineerLogin = '';
+        render();
+      } else if (managerPortal.mapSelectedLogin) {
+        ev.preventDefault();
+        managerPortal.mapSelectedLogin = '';
+        managerPortal._notifyUiUpdate();
+      }
+    }
+    return true;
+  }
+  ev.preventDefault();
+  if (action.type === 'TOGGLE_HOTKEYS') {
+    state.modal = state.modal?.kind === 'HOTKEY_MAP' ? null : { kind: 'HOTKEY_MAP' };
+    renderModal();
+  } else if (action.type === 'OPEN_SETTINGS') {
+    state.modal = { kind: 'SETTINGS', section: 'appearance' };
+    renderModal();
+  } else if (action.type === 'FOCUS_SEARCH') {
+    if (state.screen === 'LIST') document.getElementById('search-input')?.focus();
+    else if (state.screen === 'MANAGER_PORTAL') managerPortal.focusActiveSearch();
+  } else if (action.type === 'REFRESH_VIEW') {
+    onRefreshView?.();
+  } else if (action.type === 'SWITCH_TAB_INDEX') {
+    if (state.screen === 'MANAGER_PORTAL') {
+      const mgrTabs = ['ENGINEERS', 'MAP', 'STATS', 'GEO_HISTORY'];
+      if (mgrTabs[action.index]) managerPortal.switchTab(mgrTabs[action.index]);
+    } else if (state.screen === 'LIST') {
+      onSwitchListTab?.(action.index);
+    }
+  }
+  return true;
 }

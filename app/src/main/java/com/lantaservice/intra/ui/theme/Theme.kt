@@ -1,5 +1,6 @@
 package com.lantaservice.intra.ui.theme
 
+import android.graphics.Typeface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +16,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +59,8 @@ data class StormAccentSpec(
 object StormThemeRegistry {
     const val DEFAULT_THEME_ID = "t01"
     const val DEFAULT_ACCENT_HEX = "#2563EB"
+    const val DEFAULT_ICON_PACK = "studio_3d"
+    const val PRIMARY_FONT_NAME = "Century Gothic"
 
     val themes: List<StormThemeSpec> = listOf(
         StormThemeSpec(
@@ -354,55 +358,72 @@ private fun buildColorScheme(theme: StormThemeSpec, accent: StormAccentSpec) = i
     )
 }
 
+private val StormGeometricFontFamily: FontFamily by lazy {
+    runCatching {
+        val tf = Typeface.create(StormThemeRegistry.PRIMARY_FONT_NAME, Typeface.NORMAL)
+        if (tf != null) FontFamily(tf) else FontFamily.SansSerif
+    }.getOrDefault(FontFamily.SansSerif)
+}
+
 private val IntraTypography = Typography(
     headlineMedium = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 26.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.4).sp
     ),
     titleLarge = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.Bold
     ),
     titleSmall = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Bold
     ),
     bodyLarge = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.Normal
     ),
     bodyMedium = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.Normal
     ),
     bodySmall = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Normal
     ),
     labelLarge = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 14.sp,
         lineHeight = 18.sp,
         fontWeight = FontWeight.Bold
     ),
     labelMedium = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.SemiBold
     ),
     labelSmall = TextStyle(
+        fontFamily = StormGeometricFontFamily,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         fontWeight = FontWeight.Bold
@@ -425,6 +446,7 @@ fun IntraTheme(
     darkTheme: Boolean? = null,
     themeId: String = StormThemeRegistry.DEFAULT_THEME_ID,
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
+    iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -435,6 +457,7 @@ fun IntraTheme(
     }
     val resolvedTheme = StormThemeRegistry.resolveTheme(effectivePref, systemDark)
     val resolvedAccent = StormThemeRegistry.resolveAccent(accentHex)
+    val resolvedPack = StormIconPack.fromId(iconPack)
 
     if (activeThemeState.value != resolvedTheme) {
         activeThemeState.value = resolvedTheme
@@ -446,7 +469,8 @@ fun IntraTheme(
     CompositionLocalProvider(
         LocalIntraDarkTheme provides resolvedTheme.isDark,
         LocalStormTheme provides resolvedTheme,
-        LocalStormAccent provides resolvedAccent
+        LocalStormAccent provides resolvedAccent,
+        LocalStormIconPack provides resolvedPack
     ) {
         MaterialTheme(
             colorScheme = buildColorScheme(resolvedTheme, resolvedAccent),

@@ -16,14 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PrivacyTip
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -47,8 +45,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lantaservice.intra.BuildConfig
+import com.lantaservice.intra.ui.theme.HyperionIconType
+import com.lantaservice.intra.ui.theme.HyperionIconWell
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.LocalStormIconPack
 import com.lantaservice.intra.ui.theme.StormAccentSpec
+import com.lantaservice.intra.ui.theme.StormIconPack
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.ui.theme.StormThemeSpec
 
@@ -107,17 +109,88 @@ fun PrivacyConsentRow(
 }
 
 @Composable
+fun PrivacySummaryDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        containerColor = IntraColors.SurfaceWhite,
+        titleContentColor = IntraColors.TextPrimary,
+        textContentColor = IntraColors.TextPrimary,
+        icon = {
+            HyperionIconWell(
+                icon = HyperionIconType.SETTINGS,
+                size = 32.dp,
+                glyphSize = 18.dp
+            )
+        },
+        title = {
+            Text(
+                text = "Политика 152-ФЗ и условия",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = IntraColors.TextPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "1. Обрабатываемые данные: служебный логин и ФИО, модель устройства, геолокация (координаты и адрес выезда при работе с заявками), фотографии АВР, тест-листов, шильдиков и технические журналы ошибок.\n" +
+                        "2. Цели обработки: учёт выполнения выездных заявок, подтверждение факта прибытия и фиксация счётчиков оборудования в IntraService (${BuildConfig.FIXED_BASE_URL}) и корпоративном портале (${BuildConfig.DEFAULT_PORTAL_BASE_URL}).\n" +
+                        "3. Защита данных: учётные данные и локальные кэши шифруются аппаратным ключом AndroidKeyStore (AES-256-GCM), передача выполняется строго по HTTPS/TLS.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IntraColors.TextSecondary
+                )
+                HorizontalDivider(color = IntraColors.SubtleBorder)
+                Text(
+                    text = "Открытые лицензии",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = IntraColors.TextPrimary
+                )
+                Text(
+                    text = "- AndroidX Core, Lifecycle, Navigation, WorkManager, CameraX (Apache License 2.0)\n" +
+                        "- Jetpack Compose, Material 3, Kotlinx, OkHttp, Retrofit, Coil (Apache License 2.0)\n" +
+                        "- Google ML Kit (Google APIs Terms of Service), Leaflet JS (BSD 2-Clause)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IntraColors.TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = "Понятно",
+                    fontWeight = FontWeight.Bold,
+                    color = IntraColors.SkyText
+                )
+            }
+        }
+    )
+}
+
+@Composable
 fun AboutAndPrivacyDialog(
     themeMode: String = StormThemeRegistry.DEFAULT_THEME_ID,
     onThemeModeChange: ((String) -> Unit)? = null,
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
     onAccentHexChange: ((String) -> Unit)? = null,
+    iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
+    onIconPackChange: ((String) -> Unit)? = null,
     hasAvailableUpdate: Boolean = false,
     onCheckUpdate: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val activeTheme = StormThemeRegistry.resolveTheme(themeMode)
     val activeAccent = StormThemeRegistry.resolveAccent(accentHex)
+    val activePack = StormIconPack.fromId(iconPack.ifBlank { LocalStormIconPack.current.id })
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -126,10 +199,11 @@ fun AboutAndPrivacyDialog(
         titleContentColor = IntraColors.TextPrimary,
         textContentColor = IntraColors.TextPrimary,
         icon = {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
-                tint = IntraColors.BrandPrimary
+            HyperionIconWell(
+                icon = HyperionIconType.SETTINGS,
+                pack = activePack,
+                size = 32.dp,
+                glyphSize = 18.dp
             )
         },
         title = {
@@ -278,6 +352,39 @@ fun AboutAndPrivacyDialog(
                     HorizontalDivider(color = IntraColors.SubtleBorder)
                 }
 
+                if (onIconPackChange != null) {
+                    Text(
+                        text = "Набор иконок: ${activePack.label}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = IntraColors.TextPrimary
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StormIconPack.entries.chunked(2).forEach { rowPacks ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowPacks.forEach { pack ->
+                                    IconPackOptionCard(
+                                        pack = pack,
+                                        selected = activePack == pack,
+                                        onClick = { onIconPackChange(pack.id) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (rowPacks.size < 2) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = IntraColors.SubtleBorder)
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.PrivacyTip,
@@ -363,9 +470,9 @@ private fun ThemeGridOptionCard(
             Box(
                 modifier = Modifier
                     .size(14.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(4.dp))
                     .background(spec.background)
-                    .border(1.dp, IntraColors.TextPrimary.copy(alpha = 0.45f), CircleShape)
+                    .border(1.dp, IntraColors.TextPrimary.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
             )
             Text(
                 text = spec.displayName,
@@ -410,6 +517,53 @@ private fun AccentSwatchCell(
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun IconPackOptionCard(
+    pack: StormIconPack,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(6.dp),
+        color = if (selected) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HyperionIconWell(
+                icon = HyperionIconType.WORK,
+                pack = pack,
+                size = 24.dp,
+                glyphSize = 14.dp
+            )
+            Text(
+                text = pack.label,
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                color = IntraColors.TextPrimary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

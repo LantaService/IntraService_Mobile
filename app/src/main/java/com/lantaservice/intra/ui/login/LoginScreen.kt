@@ -94,6 +94,9 @@ import com.lantaservice.intra.data.storage.SecureSessionStorage
 import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraWaveBackground
 import com.lantaservice.intra.ui.components.PrivacyConsentRow
+import com.lantaservice.intra.ui.components.PrivacySummaryDialog
+import com.lantaservice.intra.ui.theme.HyperionIcon
+import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationAccessStatus
@@ -106,6 +109,8 @@ fun LoginScreen(
     onThemeModeChange: (String) -> Unit = {},
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
     onAccentHexChange: (String) -> Unit = {},
+    iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
+    onIconPackChange: (String) -> Unit = {},
     locationStatus: LocationAccessStatus,
     forcedLogoutNotice: String? = null,
     onDismissForcedLogoutNotice: () -> Unit = {},
@@ -120,15 +125,24 @@ fun LoginScreen(
     var privacyAccepted by remember {
         mutableStateOf(sessionStorage?.isPrivacyPolicyAccepted() ?: false)
     }
-    var showPrivacyAndAboutDialog by remember { mutableStateOf(false) }
+    var showPrivacySummaryDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
-    if (showPrivacyAndAboutDialog) {
+    if (showPrivacySummaryDialog) {
+        PrivacySummaryDialog(
+            onDismiss = { showPrivacySummaryDialog = false }
+        )
+    }
+
+    if (showSettingsDialog) {
         AboutAndPrivacyDialog(
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
             accentHex = accentHex,
             onAccentHexChange = onAccentHexChange,
-            onDismiss = { showPrivacyAndAboutDialog = false }
+            iconPack = iconPack,
+            onIconPackChange = onIconPackChange,
+            onDismiss = { showSettingsDialog = false }
         )
     }
 
@@ -306,7 +320,7 @@ fun LoginScreen(
                             privacyAccepted = accepted
                             sessionStorage?.setPrivacyPolicyAccepted(accepted)
                         },
-                        onOpenPolicyDialog = { showPrivacyAndAboutDialog = true }
+                        onOpenPolicyDialog = { showPrivacySummaryDialog = true }
                     )
 
                     Surface(
@@ -340,50 +354,22 @@ fun LoginScreen(
                         }
                     }
 
+                    val hasLocationBlock = locationStatus != LocationAccessStatus.READY
+                    val hasForcedNotice = !forcedLogoutNotice.isNullOrBlank()
                     AnimatedVisibility(
-                        visible = !forcedLogoutNotice.isNullOrBlank(),
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = IntraColors.ErrorTint,
-                            border = BorderStroke(1.dp, IntraColors.ErrorRed.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = IntraColors.ErrorRed,
-                                    modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = forcedLogoutNotice.orEmpty(),
-                                    color = IntraColors.ErrorRed,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = locationStatus != LocationAccessStatus.READY,
+                        visible = hasLocationBlock || hasForcedNotice,
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         val isServiceDisabled = locationStatus == LocationAccessStatus.SERVICE_DISABLED
+                        val isErrorBanner = hasForcedNotice && !hasLocationBlock
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = IntraColors.WarningTint,
-                            border = BorderStroke(1.dp, IntraColors.WarningAmber.copy(alpha = 0.55f)),
+                            color = if (isErrorBanner) IntraColors.ErrorTint else IntraColors.WarningTint,
+                            border = BorderStroke(
+                                1.dp,
+                                (if (isErrorBanner) IntraColors.ErrorRed else IntraColors.WarningAmber).copy(alpha = 0.55f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -392,53 +378,57 @@ fun LoginScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Rounded.LocationOff,
+                                        imageVector = if (hasLocationBlock) Icons.Rounded.LocationOff else Icons.Rounded.ErrorOutline,
                                         contentDescription = null,
-                                        tint = IntraColors.WarningAmber,
+                                        tint = if (isErrorBanner) IntraColors.ErrorRed else IntraColors.WarningAmber,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isServiceDisabled) {
-                                            "Геолокация на телефоне отключена"
-                                        } else {
-                                            "Требуется доступ к геолокации"
+                                        text = when {
+                                            isServiceDisabled -> "Геолокация на телефоне отключена"
+                                            hasLocationBlock -> "Требуется доступ к геолокации"
+                                            else -> "Сеанс завершён"
                                         },
-                                        color = IntraColors.TextPrimary,
+                                        color = if (isErrorBanner) IntraColors.ErrorRed else IntraColors.TextPrimary,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Text(
-                                    text = if (state.portalBaseUrl.isNotBlank()) {
-                                        "Для выездных инженеров требуется включённая геолокация. Менеджеры могут войти без GPS."
-                                    } else if (isServiceDisabled) {
-                                        "Авторизация заблокирована до включения геолокации на устройстве. Включите местоположение в настройках телефона или в шторке быстрых настроек."
-                                    } else {
-                                        "Авторизация заблокирована до подтверждения геолокации. Предоставьте доступ к местоположению, чтобы войти в приложение."
+                                    text = when {
+                                        hasForcedNotice -> forcedLogoutNotice.orEmpty()
+                                        state.portalBaseUrl.isNotBlank() ->
+                                            "Для выездных инженеров требуется включённая геолокация. Менеджеры могут войти без GPS."
+                                        isServiceDisabled ->
+                                            "Авторизация заблокирована до включения геолокации на устройстве. Включите местоположение в настройках телефона."
+                                        else ->
+                                            "Авторизация заблокирована до подтверждения геолокации. Предоставьте доступ к местоположению."
                                     },
-                                    color = IntraColors.TextSecondary,
+                                    color = if (isErrorBanner) IntraColors.ErrorRed else IntraColors.TextSecondary,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                OutlinedButton(
-                                    onClick = if (isServiceDisabled) onOpenLocationSettings else onRequestLocationAgain,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, IntraColors.WarningAmber)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MyLocation,
-                                        contentDescription = null,
-                                        tint = IntraColors.WarningAmber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isServiceDisabled) "Включить геолокацию" else "Разрешить геолокацию",
-                                        color = IntraColors.WarningAmber,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                if (hasLocationBlock) {
+                                    OutlinedButton(
+                                        onClick = if (isServiceDisabled) onOpenLocationSettings else onRequestLocationAgain,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, IntraColors.WarningAmber)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MyLocation,
+                                            contentDescription = null,
+                                            tint = IntraColors.WarningAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isServiceDisabled) "Включить геолокацию" else "Разрешить геолокацию",
+                                            color = IntraColors.WarningAmber,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -665,22 +655,21 @@ fun LoginScreen(
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = Color.White.copy(alpha = 0.16f),
-                    modifier = Modifier.clickable { showPrivacyAndAboutDialog = true }
+                    modifier = Modifier.clickable { showSettingsDialog = true }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Настройки и 152-ФЗ",
-                            tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.size(14.dp)
+                        HyperionIcon(
+                            icon = HyperionIconType.SETTINGS,
+                            size = 14.dp,
+                            onDarkHeader = true
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Настройки и 152-ФЗ",
-                            color = Color.White.copy(alpha = 0.92f),
+                            text = "Настройки",
+                            color = Color.White.copy(alpha = 0.96f),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )

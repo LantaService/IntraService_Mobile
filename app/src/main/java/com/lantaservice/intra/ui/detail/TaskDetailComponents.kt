@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -680,7 +679,10 @@ fun GeoCaptureStatusPill(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = !isLoadingGeo, onClick = onRefreshGeo),
         shape = RoundedCornerShape(6.dp),
         color = bgColor,
         border = BorderStroke(1.dp, tintColor.copy(alpha = 0.35f))
@@ -688,7 +690,7 @@ fun GeoCaptureStatusPill(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -712,25 +714,21 @@ fun GeoCaptureStatusPill(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(
-                onClick = onRefreshGeo,
-                enabled = !isLoadingGeo,
-                modifier = Modifier.size(48.dp)
-            ) {
-                if (isLoadingGeo) {
-                    CircularProgressIndicator(
-                        color = tintColor,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Обновить геопозицию",
-                        tint = tintColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            if (isLoadingGeo) {
+                CircularProgressIndicator(
+                    color = tintColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Text(
+                    text = "Обновить",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tintColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

@@ -306,7 +306,9 @@ data class TicketItem(
     val hasAvrAttached: Boolean = false,
     val isObserverTicket: Boolean = false,
     val typeId: Int? = null,
-    val serviceId: Int? = null
+    val serviceId: Int? = null,
+    val createdRaw: String = "",
+    val closedRaw: String = ""
 )
 
 @Immutable

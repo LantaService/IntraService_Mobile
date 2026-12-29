@@ -1,5 +1,41 @@
 import SwiftUI
 
+enum TaskListHeaderPolicy {
+    static func shouldShowGpsBadge(for session: UserSession?) -> Bool {
+        session?.isManagerRole != true
+    }
+
+    static func resolvedRoleLabel(for session: UserSession?) -> String {
+        guard let session else { return "Инженер" }
+        if session.isAdminRole { return "Администратор" }
+        if session.isManagerRole { return "Менеджер" }
+        let pos = (session.position ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return pos.isEmpty ? "Инженер" : pos
+    }
+
+    static func tabDisplayLabel(for tab: TicketTab) -> String {
+        switch tab {
+        case .inWork: return "В работе"
+        case .completed: return "Выполнено"
+        case .requiresDocument: return "Документы"
+        case .observer: return "Наблюдатель"
+        case .closed: return "Закрытые"
+        case .rejected: return "Отклонена"
+        }
+    }
+
+    static func tabHyperionIcon(for tab: TicketTab) -> HyperionIconKind {
+        switch tab {
+        case .inWork: return .work
+        case .completed: return .completed
+        case .requiresDocument: return .pending
+        case .observer: return .observer
+        case .closed: return .archive
+        case .rejected: return .overdue
+        }
+    }
+}
+
 struct TaskListView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
@@ -91,125 +127,145 @@ struct TaskListView: View {
     }
 
     private var gpsStatusBadge: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "location.fill").font(.caption2)
-            Text("GPS").font(.caption2.bold())
+        let isReady = locationService.accessStatus == .ready
+        return HStack(spacing: 4) {
+            HyperionIcon(icon: .map, size: 13, onHeader: true)
+            Text("Геолокация")
+                .font(.caption2.bold())
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .foregroundColor(.white)
         .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(locationService.accessStatus == .ready ? Color.green.opacity(0.35) : IntraColors.warningAmber.opacity(0.65))
+        .frame(height: 28)
+        .background(isReady ? Color(hex: 0x065F46).opacity(0.85) : Color(hex: 0x92400E).opacity(0.9))
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.white.opacity(0.32), lineWidth: 1)
+        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Статус геолокации")
-        .accessibilityValue(locationService.accessStatus == .ready ? "Включена" : "Отключена")
+        .accessibilityValue(isReady ? "Включена" : "Отключена")
     }
 
     private var headerBanner: some View {
         let user = repository.currentSession
-        return HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(Color.white.opacity(0.22))
-                .frame(width: 36, height: 36)
-                .overlay(Text(initials(user?.displayName)).font(.caption.bold()).foregroundColor(.white))
-                .overlay(
+        let showGps = TaskListHeaderPolicy.shouldShowGpsBadge(for: user)
+        let roleLabel = TaskListHeaderPolicy.resolvedRoleLabel(for: user)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                ZStack(alignment: .bottomTrailing) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.20))
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            Text(initials(user?.displayName))
+                                .font(.caption2.bold())
+                                .foregroundColor(.white)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                        )
                     Circle()
-                        .fill(Color.green)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(IntraColors.brandBlueDeep, lineWidth: 1.5)),
-                    alignment: .bottomTrailing
-                )
+                        .fill(Color(hex: 0x34D399))
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(IntraColors.brandBlueDeep, lineWidth: 1))
+                        .offset(x: 2, y: 2)
+                }
 
-            VStack(alignment: .leading, spacing: 1) {
                 Text(user?.displayName ?? "Инженер")
                     .font(.subheadline.bold())
                     .foregroundColor(.white)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(user?.position ?? user?.login ?? "")
-                    .font(.caption2)
-                    .foregroundColor(.white.opacity(0.92))
-                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if user?.isManagerRole == true {
-                VStack(spacing: 3) {
+            HStack(spacing: 6) {
+                Text(roleLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                if showGps {
                     gpsStatusBadge
+                }
+
+                Spacer(minLength: 4)
+
+                if user?.isManagerRole == true {
                     Button {
                         Task {
                             try? await repository.switchAdminWorkspaceMode(toEngineer: false)
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "map.fill").font(.caption2)
-                            Text("Менеджер").font(.caption2.bold())
+                        HStack(spacing: 4) {
+                            HyperionIcon(icon: .roleSwitch, size: 14, onHeader: true)
+                            Text("Менеджер")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .foregroundColor(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.22))
+                        .padding(.horizontal, 8)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(0.20))
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .frame(minHeight: 44)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Перейти в Отдел менеджера")
                 }
-            } else {
-                gpsStatusBadge
-            }
 
-            Button {
-                showPrivacySheet = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .contentShape(Rectangle())
+                headerActionButton(icon: .settings, label: "Настройки, тема, сервер и политика 152-ФЗ") {
+                    showPrivacySheet = true
+                }
+                headerActionButton(icon: .refresh, label: "Обновить список заявок") {
+                    refresh()
+                }
+                headerActionButton(icon: .logout, label: "Выйти из аккаунта") {
+                    showLogoutConfirm = true
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Настройки, тема, обновления и политика 152-ФЗ")
-
-            Button {
-                refresh()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Обновить список заявок")
-
-            Button {
-                showLogoutConfirm = true
-            } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(Color.white.opacity(0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Выйти из аккаунта")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
+    }
+
+    private func headerActionButton(icon: HyperionIconKind, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HyperionIcon(icon: icon, size: 16, onHeader: true)
+                .frame(width: 34, height: 32)
+                .background(Color.white.opacity(0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.white.opacity(0.32), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func controlsSection(stats: (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem])) -> some View {
         let hasSearch = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let showAllManagerTabs = repository.currentSession?.isManagerRole == true
+        let displayedTabs = showAllManagerTabs ? (Self.visibleEngineerTabs + Self.managerExtraTabs) : Self.visibleEngineerTabs
+        let gridColumns = [
+            GridItem(.flexible(), spacing: 5),
+            GridItem(.flexible(), spacing: 5),
+            GridItem(.flexible(), spacing: 5)
+        ]
+
         return VStack(spacing: 7) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundColor(IntraColors.textTertiary)
@@ -235,7 +291,7 @@ struct TaskListView: View {
             }
             .padding(.leading, 10)
             .padding(.trailing, searchQuery.isEmpty ? 10 : 2)
-            .frame(minHeight: 44)
+            .frame(minHeight: 42)
             .background(IntraColors.surfaceMuted)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
@@ -243,29 +299,19 @@ struct TaskListView: View {
                     .stroke(IntraColors.subtleBorder, lineWidth: 1)
             )
 
-            VStack(spacing: 4) {
-                HStack(spacing: 4) {
-                    ForEach(Self.visibleEngineerTabs) { tab in
-                        tabButton(tab: tab, count: stats.counts[tab] ?? 0)
-                    }
-                }
-                if showAllManagerTabs {
-                    HStack(spacing: 4) {
-                        ForEach(Self.managerExtraTabs) { tab in
-                            tabButton(tab: tab, count: stats.counts[tab] ?? 0)
-                        }
-                    }
+            LazyVGrid(columns: gridColumns, spacing: 5) {
+                ForEach(displayedTabs) { tab in
+                    tabButton(tab: tab, count: stats.counts[tab] ?? 0)
                 }
             }
-            .padding(3)
+            .padding(4)
             .background(IntraColors.backgroundIce)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(IntraColors.subtleBorder, lineWidth: 1)
             )
-            .frame(maxWidth: 420)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity)
 
             if hasSearch {
                 HStack(spacing: 8) {
@@ -319,51 +365,38 @@ struct TaskListView: View {
         return out
     }
 
-    private func tabInactiveIconColor(_ tab: TicketTab) -> Color {
-        switch tab {
-        case .inWork: return IntraColors.brandPrimary
-        case .completed: return IntraColors.emeraldSuccess
-        case .requiresDocument: return IntraColors.warningAmber
-        case .observer: return Color(hex: 0x6366F1)
-        case .closed: return IntraColors.textSecondary
-        case .rejected: return IntraColors.errorRed
-        }
-    }
-
-    private func tabIconName(_ tab: TicketTab) -> String {
-        switch tab {
-        case .inWork: return "wrench.and.screwdriver.fill"
-        case .completed: return "checkmark.circle.fill"
-        case .requiresDocument: return "doc.badge.ellipsis"
-        case .observer: return "eye.fill"
-        case .closed: return "archivebox.fill"
-        case .rejected: return "xmark.circle.fill"
-        }
-    }
-
     private func tabButton(tab: TicketTab, count: Int) -> some View {
         let active = selectedTab == tab
         let formatted = Self.formatCountSpaced(count)
+        let title = TaskListHeaderPolicy.tabDisplayLabel(for: tab)
+        let iconKind = TaskListHeaderPolicy.tabHyperionIcon(for: tab)
         return Button {
             selectedTab = tab
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchScopedToTab = true
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: tabIconName(tab))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(tabInactiveIconColor(tab))
-                Text(formatted)
-                    .font(.footnote.bold().monospacedDigit())
-                    .foregroundColor(IntraColors.textPrimary)
+            VStack(spacing: 3) {
+                HStack(spacing: 5) {
+                    HyperionIcon(icon: iconKind, size: 15)
+                    Text(formatted)
+                        .font(.footnote.bold().monospacedDigit())
+                        .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: active ? .bold : .semibold))
+                    .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(active ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 43)
+            .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceWhite)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -372,7 +405,7 @@ struct TaskListView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(tab.label): \(formatted)")
+        .accessibilityLabel("\(title): \(formatted)")
     }
 
     private func listBody(stats: (counts: [TicketTab: Int], selectedTabMatchCount: Int, totalSearchMatches: Int, visible: [TicketItem])) -> some View {
@@ -487,7 +520,7 @@ struct TaskListView: View {
             HStack {
                 Text("#\(t.id)")
                     .font(.subheadline.bold())
-                    .foregroundColor(IntraColors.brandPrimary)
+                    .foregroundColor(IntraColors.brandText)
                 if !t.priorityName.isEmpty {
                     IntraPill(text: t.priorityName, fg: IntraColors.textSecondary, bg: IntraColors.backgroundIce)
                 }

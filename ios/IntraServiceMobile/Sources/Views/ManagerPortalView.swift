@@ -2,10 +2,31 @@ import SwiftUI
 import UIKit
 import WebKit
 
-private enum IosManagerTab: Int {
-    case live = 0
-    case geoHistory = 1
-    case adminLogs = 2
+private enum IosManagerTab: Int, CaseIterable, Identifiable {
+    case engineers = 0
+    case map = 1
+    case stats = 2
+    case routes = 3
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .engineers: return "Инженеры"
+        case .map: return "Карта"
+        case .stats: return "Статистика"
+        case .routes: return "Маршруты"
+        }
+    }
+
+    var icon: HyperionIconKind {
+        switch self {
+        case .engineers: return .users
+        case .map: return .map
+        case .stats: return .chart
+        case .routes: return .history
+        }
+    }
 }
 
 private enum IosLiveChip: String, CaseIterable {
@@ -21,21 +42,14 @@ private enum IosTeamScope: String, CaseIterable {
     case all = "Все"
 }
 
-private enum IosMapPaneMode: String {
-    case split
-    case mapFull
-    case listFull
-}
-
 struct ManagerPortalView: View {
     @ObservedObject var repository: IntraRepository
     @ObservedObject var locationService: LocationService
     @ObservedObject private var themeManager = IntraThemeManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var selectedTab: IosManagerTab = .live
+    @State private var selectedTab: IosManagerTab = .engineers
     @State private var mapStyle: String = "yandex"
-    @State private var paneMode: IosMapPaneMode = .split
     @State private var fitMapTrigger: Int = 0
 
     @State private var engineers: [ManagerLiveEngineer] = []
@@ -50,9 +64,26 @@ struct ManagerPortalView: View {
     @State private var errorMessage: String?
     @State private var liveSearch: String = ""
     @State private var liveChip: IosLiveChip = .all
-    @State private var selectedEngineerLogin: String?
+    @State private var showLiveStatusFilters: Bool = false
+    @State private var selectedEngineerForSheet: ManagerLiveEngineer?
+    @State private var mapSelectedEngineerLogin: String?
     @State private var lastUpdatedText: String = ""
 
+    // Period Statistics tab state
+    @State private var statsPreset: ManagerStatsPreset = .today
+    @State private var statsSingleDay: Date = Date()
+    @State private var statsUseSingleDay: Bool = false
+    @State private var statsCustomFrom: Date = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+    @State private var statsCustomTo: Date = Date()
+    @State private var showStatsFilters: Bool = true
+    @State private var statsResponse: ManagerStatsResponse?
+    @State private var isStatsLoading: Bool = false
+    @State private var statsFallbackNotice: String?
+    @State private var drilldownEngineer: ManagerStatsEngineer?
+    @State private var drilldownTickets: [ManagerStatsTicket] = []
+    @State private var isDrilldownLoading: Bool = false
+
+    // Routes (GPS History) tab state
     @State private var geoPoints: [ManagerGeoPoint] = []
     @State private var geoFilterLogin: String = ""
     @State private var geoFilterDate: String = ""
@@ -63,6 +94,8 @@ struct ManagerPortalView: View {
     @State private var isGeoMapExpanded: Bool = false
     @State private var isGeoLoading: Bool = false
 
+    // Admin Logs Sheet state
+    @State private var showAdminLogsSheet: Bool = false
     @State private var adminLogs: [AdminDiagnosticLog] = []
     @State private var logFilterLogin: String = ""
     @State private var logFilterLevel: String = ""
@@ -152,7 +185,7 @@ struct ManagerPortalView: View {
             if q.isEmpty { return true }
             return "\(e.fio) \(e.login) \(e.department) \(e.lastAddress)".lowercased().contains(q)
         }
-        if let sel = selectedEngineerLogin, !res.contains(where: { $0.login == sel }),
+        if let sel = mapSelectedEngineerLogin, !res.contains(where: { $0.login == sel }),
            let found = engineers.first(where: { $0.login == sel }) {
             res.append(found)
         }
@@ -176,22 +209,20 @@ struct ManagerPortalView: View {
                     .font(.caption.bold())
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
                 .background(IntraColors.errorTint)
             }
 
             Group {
                 switch selectedTab {
-                case .live:
-                    liveTabBody
-                case .geoHistory:
-                    geoHistoryTabBody
-                case .adminLogs:
-                    if isAdmin {
-                        adminLogsTabBody
-                    } else {
-                        liveTabBody
-                    }
+                case .engineers:
+                    engineersTabBody
+                case .map:
+                    mapTabBody
+                case .stats:
+                    statsTabBody
+                case .routes:
+                    routesTabBody
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,11 +233,11 @@ struct ManagerPortalView: View {
         .task {
             await loadLive(silent: false)
         }
-        .task(id: "\(scenePhase == .active)|\(selectedTab == .live)") {
-            guard scenePhase == .active, selectedTab == .live else { return }
+        .task(id: "\(scenePhase == .active)|\(selectedTab == .engineers || selectedTab == .map)") {
+            guard scenePhase == .active, (selectedTab == .engineers || selectedTab == .map) else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
-                guard !Task.isCancelled, scenePhase == .active, selectedTab == .live else { break }
+                guard !Task.isCancelled, scenePhase == .active, (selectedTab == .engineers || selectedTab == .map) else { break }
                 await loadLive(silent: true)
             }
         }
@@ -220,6 +251,15 @@ struct ManagerPortalView: View {
         .sheet(isPresented: $showPrivacySheet) {
             PrivacyAndAboutSheet(repository: repository)
         }
+        .sheet(item: $selectedEngineerForSheet) { eng in
+            engineerLiveDetailSheet(eng)
+        }
+        .sheet(item: $drilldownEngineer) { eng in
+            statsEngineerDrilldownSheet(eng)
+        }
+        .sheet(isPresented: $showAdminLogsSheet) {
+            adminLogsModalSheet
+        }
         .sheet(isPresented: $showCsvShareSheet) {
             if let url = csvShareURL {
                 ManagerActivityShareSheet(fileURL: url) {
@@ -229,99 +269,98 @@ struct ManagerPortalView: View {
         }
     }
 
-    private var headerTeamEngineers: [ManagerLiveEngineer] {
-        if activeScope == .all {
-            return engineers
-        }
-        return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
-    }
+    // MARK: - Compact 2-Row Manager Header
 
     private var headerBar: some View {
-        let team = headerTeamEngineers
-        let onlineCount = team.filter(\.online).count
-        let overdueTotal = team.reduce(0) { $0 + $1.overdueCount }
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(session?.displayName ?? session?.login ?? "")
-                .font(.subheadline.weight(.bold))
-                .foregroundColor(.white)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        miniHeaderPill("Онлайн: \(onlineCount) / \(team.count)", bg: Color.white.opacity(0.22))
-                        if overdueTotal > 0 {
-                            miniHeaderPill("Просрочено: \(overdueTotal)", bg: IntraColors.errorRed.opacity(0.92))
-                        }
+        let roleLabel = isAdmin ? "Администратор" : "Менеджер"
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session?.displayName ?? session?.login ?? "")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        Text(roleLabel)
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.white.opacity(0.95))
                         if !lastUpdatedText.isEmpty {
-                            miniHeaderPill(lastUpdatedText, bg: Color.white.opacity(0.18))
+                            Text("Обновлено \(lastUpdatedText)")
+                                .font(.caption2)
+                                .foregroundColor(.white.opacity(0.84))
+                                .lineLimit(1)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
+            }
 
+            HStack(spacing: 6) {
                 if repository.currentSession?.isManagerRole == true {
                     Button {
                         Task { await handleSwitchToEngineer() }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "wrench.and.screwdriver.fill").font(.caption2)
+                            HyperionIcon(icon: .roleSwitch, size: 14, onHeader: true)
                             Text("Инженер")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption2.weight(.bold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                         .foregroundColor(.white)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .background(Color.white.opacity(0.22))
+                        .padding(.horizontal, 9)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(0.20))
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white.opacity(0.3), lineWidth: 1))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Переключиться в режим инженера")
                 }
-                Button {
+
+                if isAdmin {
+                    Button {
+                        showAdminLogsSheet = true
+                        Task { await loadAdminLogs() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            HyperionIcon(icon: .logs, size: 14, onHeader: true)
+                            Text("Журнал")
+                                .font(.caption2.weight(.bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(0.20))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Открыть журнал диагностики администратора")
+                }
+
+                Spacer(minLength: 4)
+
+                headerIconButton(icon: .settings, label: "Настройки, тема, сервер и политика 152-ФЗ") {
                     showPrivacySheet = true
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Настройки, тема, обновления и политика 152-ФЗ")
-                Button {
+                headerIconButton(icon: .refresh, label: "Обновить данные") {
                     Task { await refreshActiveTab() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Обновить данные")
-                Button {
+                headerIconButton(icon: .logout, label: "Выйти из аккаунта") {
                     showLogoutConfirm = true
-                } label: {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(Color.white.opacity(0.18))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Выйти из аккаунта")
             }
 
             if let update = repository.availableUpdate, update.hasUpdate {
@@ -333,320 +372,236 @@ struct ManagerPortalView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
 
+    private func headerIconButton(icon: HyperionIconKind, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HyperionIcon(icon: icon, size: 16, onHeader: true)
+                .frame(width: 34, height: 32)
+                .background(Color.white.opacity(0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.white.opacity(0.32), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Fixed 4-Tab Non-Scrolling Bottom Bar (<= 50pt)
+
     private var bottomTabBar: some View {
-        HStack(spacing: 6) {
-            navTabButton(tab: .live, icon: "map.fill", label: "Карта")
-            navTabButton(tab: .geoHistory, icon: "clock.arrow.circlepath", label: "История GPS")
-            if isAdmin {
-                navTabButton(tab: .adminLogs, icon: "terminal.fill", label: "Логи")
+        HStack(spacing: 4) {
+            ForEach(IosManagerTab.allCases) { tab in
+                navTabButton(tab: tab)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .frame(height: 50)
         .background(IntraColors.surfaceWhite)
         .overlay(Divider(), alignment: .top)
     }
 
-    private func navTabButton(tab: IosManagerTab, icon: String, label: String) -> some View {
+    private func navTabButton(tab: IosManagerTab) -> some View {
         let active = selectedTab == tab
         return Button {
             selectedTab = tab
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(active ? IntraColors.brandPrimary : IntraColors.textSecondary)
-                Text(label)
-                    .font(.caption.bold())
+            VStack(spacing: 2) {
+                HyperionIcon(icon: tab.icon, size: 18)
+                Text(tab.title)
+                    .font(.system(size: 10.5, weight: active ? .bold : .semibold))
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .minimumScaleFactor(0.85)
                     .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(active ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+            .background(active ? IntraColors.activeSelectionFill : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .stroke(active ? IntraColors.brandPrimary : Color.clear, lineWidth: active ? 1.5 : 0)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
     }
 
-    private var liveTabBody: some View {
+    // MARK: - Tab 1: Engineers (>65% scrollable list)
+
+    private var engineersTabBody: some View {
         let list = filteredEngineers
-        let selectedEng: ManagerLiveEngineer? = isSelectMode ? nil : selectedEngineerLogin.flatMap { sel in engineers.first(where: { $0.login == sel }) }
         let statusBase = mapBaseEngineers
-        let effectivePane: IosMapPaneMode = isSelectMode ? .listFull : paneMode
-        return GeometryReader { geo in
-            VStack(spacing: 0) {
-                VStack(spacing: 5) {
+
+        return VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
                     HStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.footnote)
-                                .foregroundColor(IntraColors.textTertiary)
-                            TextField("ФИО, логин, сервисный центр, адрес...", text: $liveSearch)
-                                .textInputAutocapitalization(.never)
-                                .font(.footnote)
-                            if !liveSearch.isEmpty {
-                                Button { liveSearch = "" } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.footnote)
-                                        .foregroundColor(IntraColors.textTertiary)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Очистить поиск")
+                        Image(systemName: "magnifyingglass")
+                            .font(.footnote)
+                            .foregroundColor(IntraColors.textTertiary)
+                        TextField("ФИО, логин, сервисный центр, адрес...", text: $liveSearch)
+                            .textInputAutocapitalization(.never)
+                            .font(.footnote)
+                        if !liveSearch.isEmpty {
+                            Button { liveSearch = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.footnote)
+                                    .foregroundColor(IntraColors.textTertiary)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Rectangle())
                             }
-                        }
-                        .padding(.leading, 9)
-                        .padding(.trailing, liveSearch.isEmpty ? 9 : 2)
-                        .frame(minHeight: 44)
-                        .background(IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
-
-                        mapStyleToggle
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(IosLiveChip.allCases, id: \.self) { chip in
-                                let cnt: Int = {
-                                    switch chip {
-                                    case .all: return statusBase.count
-                                    case .online: return statusBase.filter(\.online).count
-                                    case .overdue: return statusBase.filter { $0.overdueCount > 0 }.count
-                                    case .offline: return statusBase.filter { !$0.online }.count
-                                    }
-                                }()
-                                chipPill("\(chip.rawValue) (\(cnt))", active: liveChip == chip) {
-                                    liveChip = chip
-                                }
-                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Очистить поиск")
                         }
                     }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(IntraColors.surfaceWhite)
+                    .padding(.leading, 9)
+                    .padding(.trailing, liveSearch.isEmpty ? 9 : 4)
+                    .frame(height: 38)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
-                if effectivePane == .listFull {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isSelectMode = false
-                            paneMode = .split
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showLiveStatusFilters.toggle()
                         }
                     } label: {
-                        HStack {
-                            Label("Показать карту", systemImage: "map.fill")
+                        HStack(spacing: 4) {
+                            Image(systemName: "line.3.horizontal.decrease.circle")
                                 .font(.caption.bold())
-                                .foregroundColor(IntraColors.brandPrimary)
-                            Spacer()
-                            Text("Нажмите, чтобы вернуть карту")
-                                .font(.caption2)
-                                .foregroundColor(IntraColors.textSecondary)
+                            Text(liveChip == .all ? "Статус" : liveChip.rawValue)
+                                .font(.caption2.bold())
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(IntraColors.skyTint)
+                        .foregroundColor((showLiveStatusFilters || liveChip != .all) ? IntraColors.textPrimary : IntraColors.textSecondary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 38)
+                        .background((showLiveStatusFilters || liveChip != .all) ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke((showLiveStatusFilters || liveChip != .all) ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: (showLiveStatusFilters || liveChip != .all) ? 1.5 : 1)
+                        )
                     }
                     .buttonStyle(.plain)
-                } else {
-                    ZStack(alignment: .bottomTrailing) {
-                        IosLeafletLiveMapView(
-                            engineers: mapEngineers,
-                            selectedLogin: selectedEngineerLogin ?? "",
-                            mapStyle: mapStyle,
-                            fitTrigger: fitMapTrigger,
-                            layoutKey: effectivePane.rawValue,
-                            onSelectEngineer: { login in
-                                isSelectMode = false
-                                selectedEngineerLogin = login
-                                if paneMode == .mapFull { paneMode = .split }
-                            }
-                        )
-                        HStack(spacing: 6) {
-                            Button {
-                                fitMapTrigger += 1
-                            } label: {
-                                Label("Все", systemImage: "location.fill")
-                                    .font(.caption2.bold())
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .foregroundColor(IntraColors.brandPrimary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(IntraColors.surfaceWhite.opacity(0.96))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
-                                    .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    paneMode = (paneMode == .mapFull) ? .split : .mapFull
-                                }
-                            } label: {
-                                Label(paneMode == .mapFull ? "Список" : "Вся карта", systemImage: paneMode == .mapFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                    .font(.caption2.bold())
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .foregroundColor(IntraColors.brandPrimary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(IntraColors.surfaceWhite.opacity(0.96))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
-                                    .shadow(color: Color.black.opacity(0.14), radius: 4, y: 2)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(8)
-                    }
-                    .frame(height: effectivePane == .mapFull ? max(260, geo.size.height - 122) : max(150, geo.size.height * 0.38))
                 }
 
-                if effectivePane == .mapFull {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { paneMode = .split }
-                    } label: {
-                        HStack {
-                            Text("Инженеры (\(list.count)) - Мои: \(myEngineersCount)")
-                                .font(.footnote.weight(.bold))
-                                .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(1)
-                            Spacer()
-                            Text("Открыть список")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(IntraColors.brandPrimary)
+                if showLiveStatusFilters {
+                    let chipCols = [
+                        GridItem(.flexible(), spacing: 5),
+                        GridItem(.flexible(), spacing: 5),
+                        GridItem(.flexible(), spacing: 5),
+                        GridItem(.flexible(), spacing: 5)
+                    ]
+                    LazyVGrid(columns: chipCols, spacing: 5) {
+                        ForEach(IosLiveChip.allCases, id: \.self) { chip in
+                            let cnt: Int = {
+                                switch chip {
+                                case .all: return statusBase.count
+                                case .online: return statusBase.filter(\.online).count
+                                case .overdue: return statusBase.filter { $0.overdueCount > 0 }.count
+                                case .offline: return statusBase.filter { !$0.online }.count
+                                }
+                            }()
+                            chipGridButton("\(chip.rawValue) (\(cnt))", active: liveChip == chip) {
+                                liveChip = chip
+                            }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(IntraColors.surfaceWhite)
-                        .overlay(Divider(), alignment: .top)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    if !isSelectMode {
+                        teamFilterToolbar
+                    } else {
+                        Text("Выбрано своих: \(draftSelectedLogins.count)")
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                        Spacer()
+                    }
+
+                    Button {
+                        if !isSelectMode {
+                            draftSelectedLogins = teamPrefs.selectedLogins
+                            isSelectMode = true
+                        } else {
+                            isSelectMode = false
+                        }
+                    } label: {
+                        Text(isSelectMode ? "Отмена" : "Свои")
+                            .font(.caption2.bold())
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                            .background(isSelectMode ? IntraColors.activeSelectionFill : IntraColors.skyTint)
+                            .foregroundColor(IntraColors.textPrimary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(isSelectMode ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isSelectMode ? 1.5 : 1)
+                            )
                     }
                     .buttonStyle(.plain)
-                } else {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 6) {
-                            Text(selectedEng.map { $0.fio.isEmpty ? $0.login : $0.fio } ?? (isSelectMode ? "Выбор своих (\(draftSelectedLogins.count))" : "Инженеры (\(list.count))"))
-                                .font(.footnote.weight(.bold))
-                                .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if selectedEng == nil {
-                                Button {
-                                    if !isSelectMode {
-                                        draftSelectedLogins = teamPrefs.selectedLogins
-                                        isSelectMode = true
-                                    } else {
-                                        isSelectMode = false
-                                    }
-                                } label: {
-                                    Text(isSelectMode ? "Отмена" : "Отметить своих")
-                                        .font(.caption2.bold())
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(isSelectMode ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.skyTint)
-                                        .foregroundColor(isSelectMode ? IntraColors.textPrimary : IntraColors.brandPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .stroke(isSelectMode ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isSelectMode ? 1.5 : 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
 
-                                if canSyncDirectory && !isSelectMode {
-                                    Button {
-                                        Task { await syncDirectoryNow() }
-                                    } label: {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundColor(IntraColors.textSecondary)
-                                            .frame(minWidth: 44, minHeight: 44)
-                                            .background(IntraColors.surfaceMuted)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(isSyncingDir)
-                                    .accessibilityLabel("Синхронизировать справочник инженеров")
-                                }
-                            }
-                            if !isSelectMode {
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        paneMode = (effectivePane == .listFull) ? .split : .listFull
-                                    }
-                                } label: {
-                                    Text(effectivePane == .listFull ? "Карта" : "Развернуть")
-                                        .font(.caption2.weight(.semibold))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(IntraColors.surfaceMuted)
-                                        .foregroundColor(IntraColors.brandPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
+                    if canSyncDirectory && !isSelectMode {
+                        Button {
+                            Task { await syncDirectoryNow() }
+                        } label: {
+                            HyperionIcon(icon: .refresh, size: 15)
+                                .frame(width: 32, height: 32)
+                                .background(IntraColors.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .buttonStyle(.plain)
+                        .disabled(isSyncingDir)
+                        .accessibilityLabel("Синхронизировать справочник инженеров")
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(IntraColors.surfaceWhite)
+            .overlay(Divider(), alignment: .bottom)
 
-                        if selectedEng == nil && !isSelectMode {
-                            teamFilterToolbar
-                        }
-                        Divider()
-
-                        if let eng = selectedEng {
-                            selectedEngineerView(eng)
-                        } else if isLiveLoading && engineers.isEmpty {
-                            ProgressView("Загрузка списка инженеров...")
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else if list.isEmpty {
-                            Text(activeScope == .mine && !engineers.isEmpty
-                                 ? "Нажмите «Отметить своих» или перейдите во вкладку «Скрытые», чтобы добавить инженеров."
-                                 : "Инженеры по выбранному фильтру не найдены.")
-                                .font(.caption)
-                                .foregroundColor(IntraColors.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .padding(16)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else {
-                            ScrollView {
-                                LazyVStack(spacing: 7) {
-                                    ForEach(list) { eng in
-                                        if isSelectMode {
-                                            engineerSelectRow(eng)
-                                        } else {
-                                            engineerCard(eng)
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                            }
+            if isLiveLoading && engineers.isEmpty {
+                ProgressView("Загрузка списка инженеров...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if list.isEmpty {
+                Text(activeScope == .mine && !engineers.isEmpty
+                     ? "Нажмите «Свои» или перейдите во вкладку «Скрытые», чтобы добавить инженеров."
+                     : "Инженеры по выбранному фильтру не найдены.")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(list) { eng in
                             if isSelectMode {
-                                teamSelectFooter
+                                engineerSelectRow(eng)
+                            } else {
+                                engineerCard(eng)
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(IntraColors.surfaceWhite)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .refreshable {
+                    await loadLive(silent: false)
+                }
+                if isSelectMode {
+                    teamSelectFooter
                 }
             }
         }
@@ -660,9 +615,8 @@ struct ManagerPortalView: View {
         }
         .padding(3)
         .background(IntraColors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .frame(maxWidth: .infinity)
     }
 
     private func scopeTabButton(_ scope: IosTeamScope, title: String) -> some View {
@@ -674,13 +628,13 @@ struct ManagerPortalView: View {
             Text(title)
                 .font(.caption2.bold())
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(active ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(active ? IntraColors.activeSelectionFill : Color.clear)
                 .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(active ? IntraColors.brandPrimary : Color.clear, lineWidth: active ? 1.5 : 0)
                 )
                 .contentShape(Rectangle())
@@ -696,7 +650,7 @@ struct ManagerPortalView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .foregroundColor(checked ? IntraColors.brandPrimary : IntraColors.textTertiary)
+                    .foregroundColor(checked ? IntraColors.brandText : IntraColors.textTertiary)
                     .font(.body)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(eng.fio.isEmpty ? eng.login : eng.fio)
@@ -712,7 +666,7 @@ struct ManagerPortalView: View {
                 Spacer()
             }
             .padding(9)
-            .background(checked ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+            .background(checked ? IntraColors.activeSelectionFill : IntraColors.surfaceWhite)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(checked ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: checked ? 1.5 : 1))
         }
@@ -725,7 +679,6 @@ struct ManagerPortalView: View {
                 let chosen = Array(draftSelectedLogins)
                 isSelectMode = false
                 teamScope = .mine
-                paneMode = .split
                 Task { await saveTeamPrefs(filterConfigured: true, selectedLogins: chosen) }
             } label: {
                 Text("Сохранить (\(draftSelectedLogins.count)) и скрыть остальных")
@@ -745,7 +698,6 @@ struct ManagerPortalView: View {
                     let chosen = Array(draftSelectedLogins)
                     isSelectMode = false
                     teamScope = .all
-                    paneMode = .split
                     Task { await saveTeamPrefs(filterConfigured: false, selectedLogins: chosen) }
                 }
                 .font(.caption.bold())
@@ -770,14 +722,30 @@ struct ManagerPortalView: View {
         let displayName = eng.fio.isEmpty ? eng.login : eng.fio
         return HStack(alignment: .top, spacing: 8) {
             Button {
-                selectedEngineerLogin = eng.login
+                selectedEngineerForSheet = eng
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .top, spacing: 8) {
-                        Circle()
-                            .fill(eng.online ? Color.green : Color.gray.opacity(0.6))
-                            .frame(width: 9, height: 9)
-                            .padding(.top, 5)
+                        ZStack(alignment: .bottomTrailing) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(IntraColors.skyTint)
+                                .frame(width: 30, height: 30)
+                                .overlay(
+                                    Text(engineerInitials(displayName))
+                                        .font(.caption2.bold())
+                                        .foregroundColor(IntraColors.textPrimary)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(IntraColors.subtleBorder, lineWidth: 1)
+                                )
+                            Circle()
+                                .fill(eng.online ? Color(hex: 0x10B981) : Color.gray.opacity(0.65))
+                                .frame(width: 7, height: 7)
+                                .overlay(Circle().stroke(IntraColors.surfaceWhite, lineWidth: 1))
+                                .offset(x: 2, y: 2)
+                        }
+
                         VStack(alignment: .leading, spacing: 1) {
                             Text(displayName)
                                 .font(.footnote.weight(.bold))
@@ -791,17 +759,17 @@ struct ManagerPortalView: View {
                         }
                         Spacer(minLength: 4)
                     }
-                    Text(eng.lastAddress.isEmpty ? "GPS ещё не передавался" : eng.lastAddress)
+
+                    Text(eng.lastAddress.isEmpty ? "Геолокация ещё не передавалась" : eng.lastAddress)
                         .font(.caption)
                         .foregroundColor(IntraColors.textSecondary)
                         .lineLimit(2)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
-                            if eng.overdueCount > 0 {
-                                IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
-                            }
-                            IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+
+                    IntraFlowLayout(spacing: 5, lineSpacing: 5) {
+                        IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                        IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+                        if eng.overdueCount > 0 {
+                            IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
                         }
                     }
                 }
@@ -821,11 +789,11 @@ struct ManagerPortalView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                             .background(IntraColors.emeraldTint)
                             .foregroundColor(IntraColors.emeraldDeep)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .frame(minHeight: 44)
+                            .frame(minHeight: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -839,108 +807,333 @@ struct ManagerPortalView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                             .background(IntraColors.surfaceMuted)
                             .foregroundColor(IntraColors.textSecondary)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .frame(minHeight: 44)
+                            .frame(minHeight: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Скрыть \(displayName)")
                 }
-                Text(eng.lastGeoText.isEmpty ? "Нет GPS" : eng.lastGeoText)
+                Text(eng.lastGeoText.isEmpty ? "Нет данных" : eng.lastGeoText)
                     .font(.caption2.weight(.semibold))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(IntraColors.textSecondary)
             }
         }
-        .padding(9)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(IntraColors.surfaceWhite)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
     }
 
-    private func selectedEngineerView(_ eng: ManagerLiveEngineer) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Button {
-                        selectedEngineerLogin = nil
-                    } label: {
-                        Label("Все инженеры", systemImage: "chevron.left").font(.caption.bold())
-                    }
-                    .buttonStyle(.bordered)
-                    Spacer()
-                    Button {
-                        geoFilterLogin = eng.login
-                        selectedTab = .geoHistory
-                    } label: {
-                        Label("Маршрут за день", systemImage: "clock.arrow.circlepath").font(.caption.bold())
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(IntraColors.brandPrimary)
-                }
+    // MARK: - Tab 2: Map (Full Spacious Map + Single Provider Toggle + Floating Summary)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Circle().fill(eng.online ? Color.green : Color.gray).frame(width: 8, height: 8)
-                        Text(eng.online ? "Онлайн на линии" : "Офлайн").font(.caption.bold())
-                        Spacer()
-                        Text(eng.lastGeoText.isEmpty ? "Нет GPS" : eng.lastGeoText).font(.caption2).foregroundColor(IntraColors.textSecondary)
-                    }
-                    Text(eng.lastAddress.isEmpty ? "Адрес не определён" : eng.lastAddress).font(.caption.weight(.medium))
-                    if let lat = eng.lastLat, let lon = eng.lastLon {
-                        Text(String(format: "GPS: %.5f, %.5f", lat, lon) + (eng.lastAccuracy.map { " (±\(Int($0)) м)" } ?? ""))
-                            .font(.caption2)
-                            .foregroundColor(IntraColors.textSecondary)
-                    }
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(IntraColors.backgroundIce)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private var mapTabBody: some View {
+        let selectedEng = mapSelectedEngineerLogin.flatMap { sel in engineers.first(where: { $0.login == sel }) }
 
-                HStack {
-                    Text("Заявки инженера (\(eng.tickets.count))").font(.caption.bold())
-                    Spacer()
-                    Text("Только просмотр").font(.caption2).foregroundColor(IntraColors.textTertiary)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                mapStyleToggle
+                Spacer()
+                Button {
+                    fitMapTrigger += 1
+                } label: {
+                    HStack(spacing: 4) {
+                        HyperionIcon(icon: .map, size: 14)
+                        Text("Показать всех (\(mapEngineers.count))")
+                            .font(.caption2.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 32)
+                    .background(IntraColors.surfaceMuted)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
                 }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(IntraColors.surfaceWhite)
+            .overlay(Divider(), alignment: .bottom)
 
-                if eng.tickets.isEmpty {
-                    Text("Активных заявок в снимке нет.")
-                        .font(.caption)
-                        .foregroundColor(IntraColors.textSecondary)
-                } else {
-                    ForEach(eng.tickets) { t in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack {
-                                Text("#\(t.id)").font(.caption.bold()).foregroundColor(IntraColors.brandPrimary)
-                                Spacer()
-                                IntraPill(text: t.statusName.isEmpty ? t.bucket : t.statusName)
+            ZStack(alignment: .bottom) {
+                IosLeafletLiveMapView(
+                    engineers: mapEngineers,
+                    selectedLogin: mapSelectedEngineerLogin ?? "",
+                    mapStyle: mapStyle,
+                    fitTrigger: fitMapTrigger,
+                    layoutKey: "map_full_\(mapStyle)",
+                    onSelectEngineer: { login in
+                        mapSelectedEngineerLogin = login
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if let eng = selectedEng {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(eng.online ? Color(hex: 0x10B981) : Color.gray)
+                                .frame(width: 8, height: 8)
+                            Text(eng.fio.isEmpty ? eng.login : eng.fio)
+                                .font(.footnote.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                mapSelectedEngineerLogin = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.bold())
+                                    .foregroundColor(IntraColors.textSecondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(IntraColors.surfaceMuted)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
-                            Text(t.name.isEmpty ? "Без названия" : t.name).font(.caption.weight(.semibold))
-                            if !t.deadlineText.isEmpty {
-                                Text("Срок: \(t.deadlineText)")
-                                    .font(.caption2.weight(t.isOverdue ? .bold : .regular))
-                                    .foregroundColor(t.isOverdue ? IntraColors.errorRed : IntraColors.textSecondary)
-                            }
+                            .buttonStyle(.plain)
                         }
-                        .padding(9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(t.isOverdue ? IntraColors.errorTint.opacity(0.45) : IntraColors.surfaceWhite)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.isOverdue ? IntraColors.errorRed.opacity(0.45) : IntraColors.subtleBorder))
+
+                        Text(eng.lastAddress.isEmpty ? "Адрес не определён" : eng.lastAddress)
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textSecondary)
+                            .lineLimit(2)
+
+                        HStack(spacing: 6) {
+                            IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                            if eng.overdueCount > 0 {
+                                IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                            }
+                            Spacer()
+                            Button {
+                                selectedEngineerForSheet = eng
+                            } label: {
+                                Text("Подробнее")
+                                    .font(.caption2.bold())
+                                    .foregroundColor(IntraColors.textPrimary)
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 30)
+                                    .background(IntraColors.surfaceMuted)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                geoFilterLogin = eng.login
+                                selectedTab = .routes
+                            } label: {
+                                Text("Маршрут")
+                                    .font(.caption2.bold())
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 30)
+                                    .background(IntraColors.buttonGradient)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(10)
+                    .background(IntraColors.surfaceWhite.opacity(0.97))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
+                    .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+                    .padding(10)
                 }
             }
-            .padding(12)
         }
     }
 
-    private var geoHistoryTabBody: some View {
+    // MARK: - Tab 3: Period Statistics (>55% scrollable list)
+
+    private var statsTabBody: some View {
+        let summary = statsResponse?.summary ?? ManagerStatsSummary(
+            engineerCount: mapBaseEngineers.count,
+            totalCount: mapBaseEngineers.reduce(0) { $0 + $1.inWorkCount + $1.completedCount },
+            inProgressCount: mapBaseEngineers.reduce(0) { $0 + $1.inWorkCount },
+            completedCount: mapBaseEngineers.reduce(0) { $0 + $1.completedCount },
+            overdueCount: mapBaseEngineers.reduce(0) { $0 + $1.overdueCount }
+        )
+        let statEngineers = statsResponse?.engineers ?? buildFallbackStatsEngineers()
+        let kpiCols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+
+        return VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        HyperionIcon(icon: .calendar, size: 15)
+                        Text(statsResponse?.period.label.isEmpty == false ? (statsResponse?.period.label ?? "") : (statsUseSingleDay ? ManagerPeriodFilterBar.formatRuDay(statsSingleDay) : statsPreset.label))
+                            .font(.caption.bold())
+                            .foregroundColor(IntraColors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showStatsFilters.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(showStatsFilters ? "Скрыть период" : "Выбрать период")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                            Image(systemName: showStatsFilters ? "chevron.up" : "chevron.down")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 30)
+                        .background(IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if showStatsFilters {
+                    ManagerPeriodFilterBar(
+                        preset: $statsPreset,
+                        singleDay: $statsSingleDay,
+                        useSingleDayStepper: $statsUseSingleDay,
+                        customFrom: $statsCustomFrom,
+                        customTo: $statsCustomTo,
+                        onApply: { Task { await loadStats() } }
+                    )
+                }
+
+                LazyVGrid(columns: kpiCols, spacing: 6) {
+                    statsKpiCard(title: "Всего заявок", value: summary.totalCount, icon: .work, tint: IntraColors.brandPrimary)
+                    statsKpiCard(title: "В работе", value: summary.inProgressCount, icon: .pending, tint: IntraColors.warningAmber)
+                    statsKpiCard(title: "Выполнено", value: summary.completedCount, icon: .completed, tint: IntraColors.emeraldSuccess)
+                    statsKpiCard(title: "Просрочено", value: summary.overdueCount, icon: .overdue, tint: IntraColors.errorRed)
+                }
+
+                if let statsFallbackNotice {
+                    Text(statsFallbackNotice)
+                        .font(.caption2)
+                        .foregroundColor(IntraColors.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(IntraColors.surfaceWhite)
+            .overlay(Divider(), alignment: .bottom)
+
+            if isStatsLoading && statsResponse == nil {
+                ProgressView("Загрузка статистики за период...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if statEngineers.isEmpty {
+                Text("Нет данных по инженерам за выбранный период.")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.textSecondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(statEngineers) { eng in
+                            Button {
+                                drilldownEngineer = eng
+                                Task { await loadDrilldownTickets(for: eng) }
+                            } label: {
+                                statsEngineerRow(eng)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .refreshable {
+                    await loadStats()
+                }
+            }
+        }
+    }
+
+    private func statsKpiCard(title: String, value: Int, icon: HyperionIconKind, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            HyperionIconWell(icon: icon, size: 28, glyphSize: 16, accentColor: tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(IntraColors.textSecondary)
+                    .lineLimit(1)
+                Text("\(value)")
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundColor(IntraColors.textPrimary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(IntraColors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+    }
+
+    private func statsEngineerRow(_ eng: ManagerStatsEngineer) -> some View {
+        let name = eng.fio.isEmpty ? eng.login : eng.fio
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ZStack(alignment: .bottomTrailing) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(IntraColors.skyTint)
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            Text(engineerInitials(name))
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                        )
+                    Circle()
+                        .fill(eng.online ? Color(hex: 0x10B981) : Color.gray.opacity(0.6))
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(IntraColors.surfaceWhite, lineWidth: 1))
+                        .offset(x: 2, y: 2)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                        .font(.footnote.bold())
+                        .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(eng.department.isEmpty ? eng.login : "\(eng.login) - \(eng.department)")
+                        .font(.caption2)
+                        .foregroundColor(IntraColors.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.bold())
+                    .foregroundColor(IntraColors.textTertiary)
+            }
+
+            IntraFlowLayout(spacing: 5, lineSpacing: 5) {
+                IntraPill(text: "Всего: \(eng.totalCount)", fg: IntraColors.textPrimary, bg: IntraColors.surfaceMuted)
+                IntraPill(text: "В работе: \(eng.inProgressCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+                if eng.overdueCount > 0 {
+                    IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(IntraColors.surfaceWhite)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
+    }
+
+    // MARK: - Tab 4: Routes (GPS History with Collapsible Map Outside ScrollView, >55% List Height)
+
+    private var routesTabBody: some View {
         let isMineScope = activeScope != .all
         let scopedGeoEngineers: [ManagerLiveEngineer] = isMineScope
             ? engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
@@ -977,336 +1170,249 @@ struct ManagerPortalView: View {
         }()
         let hasActiveFilter = !geoFilterLogin.isEmpty || !geoFilterDate.isEmpty || !geoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return ScrollView {
-            VStack(spacing: 7) {
-                VStack(spacing: 7) {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 2) {
-                            Button {
-                                teamScope = .mine
-                                if !geoFilterLogin.isEmpty && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercased()) {
-                                    geoFilterLogin = ""
-                                }
-                                Task { await loadGeoHistory(scopeOverride: .mine) }
-                            } label: {
-                                Text("Мои (\(myEngineersCount))")
-                                    .font(.caption2.bold())
-                                    .foregroundColor(isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(isMineScope ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: isMineScope ? 1.5 : 0)
-                                    )
+        return VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Button {
+                            teamScope = .mine
+                            if !geoFilterLogin.isEmpty && !teamPrefs.selectedLogins.contains(geoFilterLogin.lowercased()) {
+                                geoFilterLogin = ""
                             }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                teamScope = .all
-                                Task { await loadGeoHistory(scopeOverride: .all) }
-                            } label: {
-                                Text("Все (\(engineers.count))")
-                                    .font(.caption2.bold())
-                                    .foregroundColor(!isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(!isMineScope ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(!isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: !isMineScope ? 1.5 : 0)
-                                    )
-                            }
-                            .buttonStyle(.plain)
+                            Task { await loadGeoHistory(scopeOverride: .mine) }
+                        } label: {
+                            Text("Мои (\(myEngineersCount))")
+                                .font(.caption2.bold())
+                                .foregroundColor(isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(isMineScope ? IntraColors.activeSelectionFill : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: isMineScope ? 1.5 : 0)
+                                )
                         }
-                        .padding(2)
-                        .background(IntraColors.backgroundIce)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
-
-                        Spacer()
+                        .buttonStyle(.plain)
 
                         Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                isGeoFiltersExpanded.toggle()
-                            }
+                            teamScope = .all
+                            Task { await loadGeoHistory(scopeOverride: .all) }
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "slider.horizontal.3").font(.caption2.weight(.bold))
-                                Text(isGeoFiltersExpanded ? "Скрыть" : (geoFilterDate.isEmpty ? "Фильтр" : geoFilterDate))
-                                    .font(.caption2.weight(.bold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundColor(IntraColors.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.backgroundIce)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: (isGeoFiltersExpanded || hasActiveFilter) ? 1.5 : 1)
-                            )
+                            Text("Все (\(engineers.count))")
+                                .font(.caption2.bold())
+                                .foregroundColor(!isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(!isMineScope ? IntraColors.activeSelectionFill : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(!isMineScope ? IntraColors.brandPrimary : Color.clear, lineWidth: !isMineScope ? 1.5 : 0)
+                                )
                         }
                         .buttonStyle(.plain)
                     }
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textTertiary)
-                        TextField("Поиск по адресу, ФИО, логину, #заявки...", text: $geoSearchQuery)
-                            .font(.caption)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .onSubmit {
-                                geoSearchTask?.cancel()
-                                Task { await loadGeoHistory() }
-                            }
-                            .onChange(of: geoSearchQuery) { newVal in
-                                geoSearchTask?.cancel()
-                                geoSearchTask = Task {
-                                    try? await Task.sleep(nanoseconds: 350_000_000)
-                                    guard !Task.isCancelled else { return }
-                                    _ = newVal
-                                    await loadGeoHistory()
-                                }
-                            }
-                        if !geoSearchQuery.isEmpty {
-                            Button {
-                                geoSearchQuery = ""
-                                geoSearchTask?.cancel()
-                                Task { await loadGeoHistory() }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundColor(IntraColors.textTertiary)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Очистить поиск по истории GPS")
-                        }
-                    }
-                    .padding(.leading, 8)
-                    .padding(.trailing, geoSearchQuery.isEmpty ? 8 : 2)
-                    .frame(minHeight: 44)
-                    .background(IntraColors.surfaceMuted)
+                    .padding(2)
+                    .background(IntraColors.backgroundIce)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
-                    if isGeoFiltersExpanded {
-                        HStack(spacing: 6) {
-                            Picker(selLabel, selection: $geoFilterLogin) {
-                                Text(defaultEngLabel).tag("")
-                                ForEach(scopedGeoEngineers) { e in
-                                    Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .onChange(of: geoFilterLogin) { _ in Task { await loadGeoHistory() } }
-                            Spacer()
-                            mapStyleToggle
+                    Spacer()
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            isGeoMapExpanded.toggle()
                         }
-                        DateQuickFilterBar(selectedDate: $geoFilterDate) {
+                    } label: {
+                        HStack(spacing: 4) {
+                            HyperionIcon(icon: .map, size: 13)
+                            Text(isGeoMapExpanded ? "Скрыть карту" : "Карта")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(IntraColors.textPrimary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background(isGeoMapExpanded ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(isGeoMapExpanded ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isGeoMapExpanded ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            isGeoFiltersExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "slider.horizontal.3").font(.caption2.weight(.bold))
+                            Text(isGeoFiltersExpanded ? "Скрыть" : (geoFilterDate.isEmpty ? "Фильтр" : geoFilterDate))
+                                .font(.caption2.weight(.bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(IntraColors.textPrimary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                        .background((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke((isGeoFiltersExpanded || hasActiveFilter) ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: (isGeoFiltersExpanded || hasActiveFilter) ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundColor(IntraColors.textTertiary)
+                    TextField("Поиск по адресу, ФИО, логину, #заявки...", text: $geoSearchQuery)
+                        .font(.caption)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit {
+                            geoSearchTask?.cancel()
                             Task { await loadGeoHistory() }
                         }
+                        .onChange(of: geoSearchQuery) { newVal in
+                            geoSearchTask?.cancel()
+                            geoSearchTask = Task {
+                                try? await Task.sleep(nanoseconds: 350_000_000)
+                                guard !Task.isCancelled else { return }
+                                _ = newVal
+                                await loadGeoHistory()
+                            }
+                        }
+                    if !geoSearchQuery.isEmpty {
+                        Button {
+                            geoSearchQuery = ""
+                            geoSearchTask?.cancel()
+                            Task { await loadGeoHistory() }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundColor(IntraColors.textTertiary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Очистить поиск по маршрутам")
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(IntraColors.surfaceWhite)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
+                .padding(.leading, 8)
+                .padding(.trailing, geoSearchQuery.isEmpty ? 8 : 4)
+                .frame(height: 36)
+                .background(IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
-                ZStack(alignment: .bottomTrailing) {
+                if isGeoFiltersExpanded {
+                    HStack(spacing: 6) {
+                        Picker(selLabel, selection: $geoFilterLogin) {
+                            Text(defaultEngLabel).tag("")
+                            ForEach(scopedGeoEngineers) { e in
+                                Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .onChange(of: geoFilterLogin) { _ in Task { await loadGeoHistory() } }
+                        Spacer()
+                    }
+                    DateQuickFilterBar(selectedDate: $geoFilterDate) {
+                        Task { await loadGeoHistory() }
+                    }
+                }
+
+                if isGeoMapExpanded {
                     IosLeafletHistoryMapView(
                         points: chronological,
                         activeIndex: safeIdx,
                         mapStyle: mapStyle,
                         onSelectPoint: { idx in geoPlayIndex = idx }
                     )
-                    .frame(height: isGeoMapExpanded ? 370 : 205)
+                    .frame(height: 185)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
 
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isGeoMapExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: isGeoMapExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.caption2.bold())
-                                .foregroundColor(IntraColors.brandPrimary)
-                            Text(isGeoMapExpanded ? "Свернуть" : "Вся карта")
-                                .font(.caption2.bold())
-                                .foregroundColor(IntraColors.textPrimary)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(IntraColors.surfaceWhite.opacity(0.94))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
-                        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                    if !chronological.isEmpty {
+                        routeScrubberCompactCard(chronological: chronological, safeIdx: safeIdx, activePt: activePt)
                     }
-                    .buttonStyle(.plain)
-                    .padding(7)
                 }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(IntraColors.surfaceWhite)
+            .overlay(Divider(), alignment: .bottom)
 
-                if !chronological.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("\(safeIdx + 1)/\(chronological.count)")
-                                .font(.caption2.weight(.bold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(IntraColors.brandPrimary)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            if let pt = activePt {
-                                Text(pt.fio.isEmpty ? pt.login : pt.fio)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(IntraColors.textPrimary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text(activePt?.createdText ?? "")
-                                .font(.caption2.weight(.bold))
-                                .foregroundColor(IntraColors.brandPrimary)
-                                .lineLimit(1)
-                        }
-                        if chronological.count > 1 {
-                            HStack(spacing: 6) {
-                                Button {
-                                    geoPlayIndex = max(0, safeIdx - 1)
-                                } label: {
-                                    Image(systemName: "chevron.left")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundColor(safeIdx > 0 ? IntraColors.brandPrimary : IntraColors.textTertiary)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .background(safeIdx > 0 ? IntraColors.skyTint : IntraColors.backgroundIce)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(safeIdx <= 0)
-
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(safeIdx) },
-                                        set: { geoPlayIndex = Int($0.rounded()) }
-                                    ),
-                                    in: 0...Double(chronological.count - 1),
-                                    step: 1
-                                )
-                                .controlSize(.mini)
-
-                                Button {
-                                    geoPlayIndex = min(chronological.count - 1, safeIdx + 1)
-                                } label: {
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundColor(safeIdx < chronological.count - 1 ? IntraColors.brandPrimary : IntraColors.textTertiary)
-                                        .frame(minWidth: 44, minHeight: 44)
-                                        .background(safeIdx < chronological.count - 1 ? IntraColors.skyTint : IntraColors.backgroundIce)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(safeIdx >= chronological.count - 1)
-                            }
-                        }
-                        if let pt = activePt {
-                            HStack(spacing: 6) {
-                                Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
-                                    .font(.caption2)
-                                    .foregroundColor(IntraColors.textSecondary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(Self.localizedEventType(pt.eventType))
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundColor(IntraColors.textSecondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(IntraColors.backgroundIce)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(IntraColors.surfaceWhite)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
-                }
-
-                if isMineScope && teamPrefs.selectedLogins.isEmpty {
-                    VStack(spacing: 8) {
-                        Text("В списке «Мои» пока нет инженеров")
-                            .font(.footnote.weight(.bold))
-                            .foregroundColor(IntraColors.textPrimary)
-                            .multilineTextAlignment(.center)
-                        Text("Добавьте инженеров в «Мои» на вкладке «Карта» или выберите «Все», чтобы просматривать историю GPS.")
-                            .font(.caption)
-                            .foregroundColor(IntraColors.textSecondary)
-                            .multilineTextAlignment(.center)
-                        HStack(spacing: 8) {
-                            Button("К карте") {
-                                selectedTab = .live
-                            }
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(IntraColors.backgroundIce)
-                            .foregroundColor(IntraColors.brandPrimary)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.brandPrimary))
-
-                            Button("Показать всех (\(engineers.count))") {
-                                teamScope = .all
-                                Task { await loadGeoHistory(scopeOverride: .all) }
-                            }
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(IntraColors.brandPrimary)
-                            .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(14)
-                    .background(IntraColors.surfaceWhite)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
-                } else if isGeoLoading && visibleGeoPoints.isEmpty {
-                    ProgressView("Загрузка маршрута...").padding(16)
-                } else if visibleGeoPoints.isEmpty {
-                    Text("Точек геолокации за выбранный период не найдено.")
+            if isMineScope && teamPrefs.selectedLogins.isEmpty {
+                VStack(spacing: 8) {
+                    Text("В списке «Мои» пока нет инженеров")
+                        .font(.footnote.weight(.bold))
+                        .foregroundColor(IntraColors.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text("Добавьте инженеров во вкладке «Инженеры» или выберите «Все», чтобы просматривать маршруты.")
                         .font(.caption)
                         .foregroundColor(IntraColors.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(14)
-                        .background(IntraColors.surfaceWhite)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
-                } else {
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 8) {
+                        Button("К инженерам") {
+                            selectedTab = .engineers
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(IntraColors.backgroundIce)
+                        .foregroundColor(IntraColors.textPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.brandPrimary))
+
+                        Button("Показать всех (\(engineers.count))") {
+                            teamScope = .all
+                            Task { await loadGeoHistory(scopeOverride: .all) }
+                        }
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(IntraColors.buttonGradient)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(16)
+            } else if isGeoLoading && visibleGeoPoints.isEmpty {
+                ProgressView("Загрузка маршрута...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if visibleGeoPoints.isEmpty {
+                Text("Точек геолокации за выбранный период не найдено.")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.textSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(16)
+            } else {
+                ScrollView {
                     LazyVStack(spacing: 6) {
                         ForEach(Array(visibleGeoPoints.enumerated()), id: \.offset) { idx, pt in
                             let chronoIdx = chronological.count - 1 - idx
                             let isCur = chronoIdx == safeIdx
                             Button {
                                 geoPlayIndex = chronoIdx
+                                if !isGeoMapExpanded {
+                                    isGeoMapExpanded = true
+                                }
                             } label: {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text("\(chronoIdx + 1)")
                                             .font(.caption2.weight(.bold))
                                             .foregroundColor(isCur ? .white : IntraColors.textPrimary)
-                                            .frame(minWidth: 20, minHeight: 20)
+                                            .frame(minWidth: 22, minHeight: 20)
                                             .background(isCur ? IntraColors.brandPrimary : IntraColors.backgroundIce)
                                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                         Text(pt.fio.isEmpty ? pt.login : pt.fio)
@@ -1316,191 +1422,487 @@ struct ManagerPortalView: View {
                                         Spacer()
                                         Text(pt.createdText)
                                             .font(.caption2.weight(.bold))
-                                            .foregroundColor(IntraColors.brandPrimary)
+                                            .foregroundColor(IntraColors.brandText)
                                             .lineLimit(1)
                                     }
                                     HStack(spacing: 6) {
                                         Text(pt.address.isEmpty ? String(format: "%.5f, %.5f", pt.lat, pt.lon) : pt.address)
                                             .font(.caption2)
                                             .foregroundColor(IntraColors.textSecondary)
-                                            .lineLimit(1)
+                                            .lineLimit(2)
                                         Spacer()
                                         if let tid = pt.ticketId {
                                             Text("#\(tid)")
                                                 .font(.caption2.weight(.bold))
-                                                .foregroundColor(IntraColors.brandPrimary)
+                                                .foregroundColor(IntraColors.brandText)
                                         }
                                         Text(Self.localizedEventType(pt.eventType))
                                             .font(.caption2.weight(.semibold))
                                             .foregroundColor(IntraColors.textSecondary)
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 1)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
                                             .background(IntraColors.backgroundIce)
                                             .clipShape(RoundedRectangle(cornerRadius: 4))
                                     }
                                 }
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
+                                .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(isCur ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceWhite)
+                                .background(isCur ? IntraColors.activeSelectionFill : IntraColors.surfaceWhite)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(isCur ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isCur ? 1.5 : 1))
                             }
                             .buttonStyle(.plain)
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                }
+                .refreshable {
+                    await loadGeoHistory()
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
         }
     }
 
-    private var adminLogsTabBody: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                VStack(spacing: 8) {
-                    HStack {
-                        Picker("Пользователь", selection: $logFilterLogin) {
-                            Text("Все пользователи").tag("")
-                            ForEach(engineers) { e in
-                                Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
-                            }
+    private func routeScrubberCompactCard(chronological: [ManagerGeoPoint], safeIdx: Int, activePt: ManagerGeoPoint?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("\(safeIdx + 1)/\(chronological.count)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(IntraColors.brandPrimary)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                if let pt = activePt {
+                    Text(pt.fio.isEmpty ? pt.login : pt.fio)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(activePt?.createdText ?? "")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(IntraColors.brandText)
+                    .lineLimit(1)
+            }
+            if chronological.count > 1 {
+                HStack(spacing: 6) {
+                    Button {
+                        geoPlayIndex = max(0, safeIdx - 1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(safeIdx > 0 ? IntraColors.brandText : IntraColors.textTertiary)
+                            .frame(width: 30, height: 28)
+                            .background(safeIdx > 0 ? IntraColors.skyTint : IntraColors.backgroundIce)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(safeIdx <= 0)
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(safeIdx) },
+                            set: { geoPlayIndex = Int($0.rounded()) }
+                        ),
+                        in: 0...Double(chronological.count - 1),
+                        step: 1
+                    )
+                    .controlSize(.mini)
+
+                    Button {
+                        geoPlayIndex = min(chronological.count - 1, safeIdx + 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(safeIdx < chronological.count - 1 ? IntraColors.brandText : IntraColors.textTertiary)
+                            .frame(width: 30, height: 28)
+                            .background(safeIdx < chronological.count - 1 ? IntraColors.skyTint : IntraColors.backgroundIce)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(safeIdx >= chronological.count - 1)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(IntraColors.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+    }
+
+    // MARK: - Sheets: Engineer Detail, Stats Drill-down, Admin Logs
+
+    private func engineerLiveDetailSheet(_ eng: ManagerLiveEngineer) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Circle().fill(eng.online ? Color(hex: 0x10B981) : Color.gray).frame(width: 8, height: 8)
+                            Text(eng.online ? "Онлайн на линии" : "Офлайн").font(.caption.bold())
+                            Spacer()
+                            Text(eng.lastGeoText.isEmpty ? "Нет данных" : eng.lastGeoText)
+                                .font(.caption2)
+                                .foregroundColor(IntraColors.textSecondary)
                         }
-                        .pickerStyle(.menu)
-                        .onChange(of: logFilterLogin) { _ in Task { await loadAdminLogs() } }
-                        Spacer()
+                        Text(eng.lastAddress.isEmpty ? "Адрес не определён" : eng.lastAddress)
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(IntraColors.textPrimary)
+                        if let lat = eng.lastLat, let lon = eng.lastLon {
+                            Text(String(format: "Координаты: %.5f, %.5f", lat, lon) + (eng.lastAccuracy.map { " (±\(Int($0)) м)" } ?? ""))
+                                .font(.caption2)
+                                .foregroundColor(IntraColors.textSecondary)
+                        }
+                    }
+                    .intraCard(cornerRadius: 8)
+
+                    IntraFlowLayout(spacing: 6, lineSpacing: 6) {
+                        IntraPill(text: "В работе: \(eng.inWorkCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                        IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+                        if eng.overdueCount > 0 {
+                            IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
                         Button {
-                            Task { await exportCsv() }
+                            selectedEngineerForSheet = nil
+                            geoFilterLogin = eng.login
+                            selectedTab = .routes
                         } label: {
-                            Label("CSV", systemImage: "square.and.arrow.up").font(.caption.bold())
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(IntraColors.brandPrimary)
-                    }
-                    HStack(spacing: 6) {
-                        chipPill("Все", active: logFilterLevel.isEmpty) { logFilterLevel = ""; Task { await loadAdminLogs() } }
-                        chipPill("Ошибки", active: logFilterLevel == "error") { logFilterLevel = "error"; Task { await loadAdminLogs() } }
-                        chipPill("Предупреждения", active: logFilterLevel == "warn") { logFilterLevel = "warn"; Task { await loadAdminLogs() } }
-                        chipPill("Информация", active: logFilterLevel == "info") { logFilterLevel = "info"; Task { await loadAdminLogs() } }
-                        Spacer()
-                    }
-                    DateQuickFilterBar(selectedDate: $logFilterDate) {
-                        Task { await loadAdminLogs() }
-                    }
-                    HStack(spacing: 8) {
-                        TextField("Дата (ДД.ММ.ГГГГ)", text: $logFilterDate)
-                            .textFieldStyle(.roundedBorder)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !logFilterDate.isEmpty {
-                            Button {
-                                logFilterDate = ""
-                                Task { await loadAdminLogs() }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(IntraColors.textTertiary)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
+                            HStack(spacing: 6) {
+                                HyperionIcon(icon: .history, size: 15, onHeader: true)
+                                Text("Маршрут за день")
+                                    .font(.caption.bold())
+                                    .foregroundColor(.white)
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(IntraColors.buttonGradient)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            selectedEngineerForSheet = nil
+                            selectedTab = .stats
+                            let statEng = ManagerStatsEngineer(
+                                login: eng.login,
+                                fio: eng.fio,
+                                department: eng.department,
+                                position: eng.position,
+                                platform: eng.platform,
+                                online: eng.online,
+                                lastGeoText: eng.lastGeoText,
+                                lastAddress: eng.lastAddress,
+                                totalCount: eng.inWorkCount + eng.completedCount,
+                                inProgressCount: eng.inWorkCount,
+                                completedCount: eng.completedCount,
+                                overdueCount: eng.overdueCount
+                            )
+                            drilldownEngineer = statEng
+                            Task { await loadDrilldownTickets(for: statEng) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                HyperionIcon(icon: .chart, size: 15)
+                                Text("Статистика")
+                                    .font(.caption.bold())
+                                    .foregroundColor(IntraColors.textPrimary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(IntraColors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    HStack(spacing: 8) {
-                        TextField("Поиск (таймаут, ошибка сети, HTTP 400...)", text: $logFilterSearch)
-                            .textFieldStyle(.roundedBorder)
-                            .textInputAutocapitalization(.never)
-                        Button("Найти") { Task { await loadAdminLogs() } }
-                            .buttonStyle(.bordered)
+
+                    HStack {
+                        Text("Заявки инженера (\(eng.tickets.count))").font(.caption.bold())
+                        Spacer()
+                        Text("Только просмотр").font(.caption2).foregroundColor(IntraColors.textTertiary)
+                    }
+
+                    if eng.tickets.isEmpty {
+                        Text("Активных заявок в снимке нет.")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textSecondary)
+                    } else {
+                        ForEach(eng.tickets) { t in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text("#\(t.id)").font(.caption.bold()).foregroundColor(IntraColors.brandText)
+                                    Spacer()
+                                    IntraPill(text: t.statusName.isEmpty ? t.bucket : t.statusName)
+                                }
+                                Text(t.name.isEmpty ? "Без названия" : t.name).font(.caption.weight(.semibold))
+                                if !t.deadlineText.isEmpty {
+                                    Text("Срок: \(t.deadlineText)")
+                                        .font(.caption2.weight(t.isOverdue ? .bold : .regular))
+                                        .foregroundColor(t.isOverdue ? IntraColors.errorRed : IntraColors.textSecondary)
+                                }
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(t.isOverdue ? IntraColors.errorTint.opacity(0.45) : IntraColors.surfaceWhite)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.isOverdue ? IntraColors.errorRed.opacity(0.45) : IntraColors.subtleBorder))
+                        }
                     }
                 }
-                .padding(10)
-                .background(IntraColors.surfaceWhite)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
+                .padding(12)
+            }
+            .background(IntraColors.backgroundIce.ignoresSafeArea())
+            .navigationTitle(eng.fio.isEmpty ? eng.login : eng.fio)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Закрыть") { selectedEngineerForSheet = nil }
+                }
+            }
+        }
+    }
 
-                if isLogsLoading && adminLogs.isEmpty {
-                    ProgressView("Загрузка скрытых логов...").padding(20)
-                } else if adminLogs.isEmpty {
-                    Text("Записей логов не найдено.")
-                        .font(.caption)
-                        .foregroundColor(IntraColors.textSecondary)
-                        .padding(16)
-                } else {
-                    LazyVStack(spacing: 8) {
-                        ForEach(adminLogs) { row in
-                            let expanded = expandedLogId == row.id
-                            let lvl = row.level.lowercased()
-                            let accent = lvl == "error" ? IntraColors.errorRed : (lvl == "warn" ? IntraColors.warningAmber : IntraColors.brandPrimary)
-                            Button {
-                                expandedLogId = expanded ? nil : row.id
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        miniHeaderPill(Self.localizedLogLevel(lvl), bg: accent)
-                                        Text(Self.localizedEventType(row.eventType)).font(.caption.bold()).foregroundColor(IntraColors.textPrimary)
-                                        Spacer()
-                                        Text(row.createdText).font(.caption2).foregroundColor(IntraColors.textTertiary)
-                                    }
-                                    Text("\(row.fio.isEmpty ? row.login : row.fio) (\(row.login)) - \(Self.localizedPlatform(row.platform)) \(row.appVersion)")
+    private func statsEngineerDrilldownSheet(_ eng: ManagerStatsEngineer) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    IntraFlowLayout(spacing: 6, lineSpacing: 6) {
+                        IntraPill(text: "Всего: \(eng.totalCount)", fg: IntraColors.textPrimary, bg: IntraColors.surfaceMuted)
+                        IntraPill(text: "В работе: \(eng.inProgressCount)", fg: IntraColors.skyText, bg: IntraColors.skyTint)
+                        IntraPill(text: "Выполнено: \(eng.completedCount)", fg: IntraColors.emeraldDeep, bg: IntraColors.emeraldTint)
+                        if eng.overdueCount > 0 {
+                            IntraPill(text: "Просрочено: \(eng.overdueCount)", fg: IntraColors.errorRed, bg: IntraColors.errorTint)
+                        }
+                    }
+
+                    if isDrilldownLoading {
+                        ProgressView("Загрузка заявок за период...")
+                            .frame(maxWidth: .infinity)
+                            .padding(24)
+                    } else if drilldownTickets.isEmpty {
+                        Text("Заявки инженера за выбранный период не найдены.")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textSecondary)
+                            .padding(16)
+                    } else {
+                        ForEach(drilldownTickets) { t in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("#\(t.id)")
+                                        .font(.caption.bold())
+                                        .foregroundColor(IntraColors.brandText)
+                                    Spacer()
+                                    IntraPill(text: t.statusName.isEmpty ? t.bucket : t.statusName)
+                                }
+                                Text(t.name.isEmpty ? "Без названия" : t.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(IntraColors.textPrimary)
+                                if !t.address.isEmpty {
+                                    Text(t.address)
                                         .font(.caption2)
                                         .foregroundColor(IntraColors.textSecondary)
-                                    Text(row.message)
-                                        .font(.caption)
-                                        .foregroundColor(IntraColors.textPrimary)
-                                    if expanded {
-                                        Text(row.detailsJson)
-                                            .font(.caption2.monospaced())
-                                            .foregroundColor(.white)
-                                            .padding(8)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(Color(red: 0.06, green: 0.09, blue: 0.16))
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                HStack {
+                                    if !t.deadlineText.isEmpty {
+                                        Text("Срок: \(t.deadlineText)")
+                                            .foregroundColor(t.isOverdue ? IntraColors.errorRed : IntraColors.textSecondary)
+                                    }
+                                    Spacer()
+                                    if !t.changedText.isEmpty {
+                                        Text(t.changedText)
+                                            .foregroundColor(IntraColors.textTertiary)
                                     }
                                 }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(IntraColors.surfaceWhite)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(accent.opacity(0.45)))
+                                .font(.caption2)
                             }
-                            .buttonStyle(.plain)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(t.isOverdue ? IntraColors.errorTint.opacity(0.4) : IntraColors.surfaceWhite)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.isOverdue ? IntraColors.errorRed.opacity(0.45) : IntraColors.subtleBorder))
                         }
                     }
                 }
+                .padding(12)
             }
-            .padding(12)
+            .background(IntraColors.backgroundIce.ignoresSafeArea())
+            .navigationTitle(eng.fio.isEmpty ? eng.login : eng.fio)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Закрыть") { drilldownEngineer = nil }
+                }
+            }
         }
     }
+
+    private var adminLogsModalSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    VStack(spacing: 8) {
+                        HStack {
+                            Picker("Пользователь", selection: $logFilterLogin) {
+                                Text("Все пользователи").tag("")
+                                ForEach(engineers) { e in
+                                    Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .onChange(of: logFilterLogin) { _ in Task { await loadAdminLogs() } }
+                            Spacer()
+                            Button {
+                                Task { await exportCsv() }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    HyperionIcon(icon: .archive, size: 14, onHeader: true)
+                                    Text("Экспорт таблицы")
+                                        .font(.caption.bold())
+                                        .foregroundColor(.white)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .background(IntraColors.buttonGradient)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        IntraFlowLayout(spacing: 6, lineSpacing: 6) {
+                            chipGridButton("Все", active: logFilterLevel.isEmpty) { logFilterLevel = ""; Task { await loadAdminLogs() } }
+                            chipGridButton("Ошибки", active: logFilterLevel == "error") { logFilterLevel = "error"; Task { await loadAdminLogs() } }
+                            chipGridButton("Предупреждения", active: logFilterLevel == "warn") { logFilterLevel = "warn"; Task { await loadAdminLogs() } }
+                            chipGridButton("Информация", active: logFilterLevel == "info") { logFilterLevel = "info"; Task { await loadAdminLogs() } }
+                        }
+                        DateQuickFilterBar(selectedDate: $logFilterDate) {
+                            Task { await loadAdminLogs() }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Дата (ДД.ММ.ГГГГ)", text: $logFilterDate)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            if !logFilterDate.isEmpty {
+                                Button {
+                                    logFilterDate = ""
+                                    Task { await loadAdminLogs() }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(IntraColors.textTertiary)
+                                        .frame(width: 34, height: 34)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Поиск (таймаут, ошибка сети, HTTP 400...)", text: $logFilterSearch)
+                                .textFieldStyle(.roundedBorder)
+                                .textInputAutocapitalization(.never)
+                            Button("Найти") { Task { await loadAdminLogs() } }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(10)
+                    .background(IntraColors.surfaceWhite)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(IntraColors.subtleBorder))
+
+                    if isLogsLoading && adminLogs.isEmpty {
+                        ProgressView("Загрузка журнала...").padding(20)
+                    } else if adminLogs.isEmpty {
+                        Text("Записей журнала не найдено.")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textSecondary)
+                            .padding(16)
+                    } else {
+                        LazyVStack(spacing: 8) {
+                            ForEach(adminLogs) { row in
+                                let expanded = expandedLogId == row.id
+                                let lvl = row.level.lowercased()
+                                let accent = lvl == "error" ? IntraColors.errorRed : (lvl == "warn" ? IntraColors.warningAmber : IntraColors.brandPrimary)
+                                Button {
+                                    expandedLogId = expanded ? nil : row.id
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            miniHeaderPill(Self.localizedLogLevel(lvl), bg: accent)
+                                            Text(Self.localizedEventType(row.eventType)).font(.caption.bold()).foregroundColor(IntraColors.textPrimary)
+                                            Spacer()
+                                            Text(row.createdText).font(.caption2).foregroundColor(IntraColors.textTertiary)
+                                        }
+                                        Text("\(row.fio.isEmpty ? row.login : row.fio) (\(row.login)) - \(Self.localizedPlatform(row.platform)) \(row.appVersion)")
+                                            .font(.caption2)
+                                            .foregroundColor(IntraColors.textSecondary)
+                                        Text(row.message)
+                                            .font(.caption)
+                                            .foregroundColor(IntraColors.textPrimary)
+                                        if expanded {
+                                            Text(row.detailsJson)
+                                                .font(.caption2.monospaced())
+                                                .foregroundColor(.white)
+                                                .padding(8)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(Color(red: 0.06, green: 0.09, blue: 0.16))
+                                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(IntraColors.surfaceWhite)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(accent.opacity(0.45)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+            }
+            .background(IntraColors.backgroundIce.ignoresSafeArea())
+            .navigationTitle("Журнал диагностики")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Закрыть") { showAdminLogsSheet = false }
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Helpers
 
     private var mapStyleToggle: some View {
         HStack(spacing: 2) {
             Button("Яндекс") { mapStyle = "yandex" }
                 .font(.caption2.bold())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(mapStyle == "yandex" ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(mapStyle == "yandex" ? IntraColors.activeSelectionFill : Color.clear)
                 .foregroundColor(mapStyle == "yandex" ? IntraColors.textPrimary : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(mapStyle == "yandex" ? IntraColors.brandPrimary : Color.clear, lineWidth: mapStyle == "yandex" ? 1.5 : 0)
                 )
             Button("Открытая карта") { mapStyle = "osm" }
                 .font(.caption2.bold())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(mapStyle == "osm" ? IntraColors.brandPrimary.opacity(0.14) : Color.clear)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(mapStyle == "osm" ? IntraColors.activeSelectionFill : Color.clear)
                 .foregroundColor(mapStyle == "osm" ? IntraColors.textPrimary : IntraColors.textSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(mapStyle == "osm" ? IntraColors.brandPrimary : Color.clear, lineWidth: mapStyle == "osm" ? 1.5 : 0)
                 )
         }
         .padding(2)
         .background(IntraColors.surfaceMuted)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func miniHeaderPill(_ text: String, bg: Color) -> some View {
@@ -1515,34 +1917,44 @@ struct ManagerPortalView: View {
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
-    private func chipPill(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func chipGridButton(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
                 .font(.caption2.bold())
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .minimumScaleFactor(0.8)
                 .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(active ? IntraColors.brandPrimary.opacity(0.14) : IntraColors.surfaceMuted)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 32)
+                .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
                 )
-                .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Actions
+    private func engineerInitials(_ name: String) -> String {
+        let parts = name.split(separator: " ").filter { !$0.isEmpty }
+        if parts.count >= 2 {
+            return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased()
+        }
+        return String((parts.first ?? "И").prefix(1)).uppercased()
+    }
+
+    // MARK: - Actions & API Calls
 
     private func refreshActiveTab() async {
         switch selectedTab {
-        case .live: await loadLive(silent: false)
-        case .geoHistory: await loadGeoHistory()
-        case .adminLogs: if isAdmin { await loadAdminLogs() }
+        case .engineers, .map:
+            await loadLive(silent: false)
+        case .stats:
+            await loadStats()
+        case .routes:
+            await loadGeoHistory()
         }
     }
 
@@ -1572,6 +1984,131 @@ struct ManagerPortalView: View {
         } catch {
             isLiveLoading = false
             if !silent { errorMessage = IntraDomainLogic.localizeNetworkError(error) }
+        }
+    }
+
+    private func loadStats() async {
+        guard !portalBaseUrl.isEmpty, !portalToken.isEmpty else {
+            errorMessage = "Не настроен адрес сервера VPS"
+            return
+        }
+        isStatsLoading = true
+        statsFallbackNotice = nil
+        errorMessage = nil
+
+        let scopeStr = activeScope == .all ? "all" : "mine"
+        let dayParam = statsUseSingleDay ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay) : ""
+        let fromParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomFrom) : ""
+        let toParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomTo) : ""
+
+        do {
+            let resp = try await repository.portalClient.fetchStats(
+                baseUrl: portalBaseUrl,
+                token: portalToken,
+                preset: statsPreset.rawValue,
+                day: dayParam,
+                from: fromParam,
+                to: toParam,
+                scope: scopeStr,
+                includeTickets: false
+            )
+            statsResponse = resp
+            isStatsLoading = false
+        } catch ManagerPortalError.unauthorized {
+            isStatsLoading = false
+            repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
+        } catch ManagerPortalError.notFound {
+            isStatsLoading = false
+            let fallbackList = buildFallbackStatsEngineers()
+            statsResponse = ManagerStatsResponse(
+                ok: true,
+                generatedAt: "",
+                period: ManagerStatsPeriod(preset: statsPreset.rawValue, label: statsPreset.label),
+                scope: scopeStr,
+                filterConfigured: teamPrefs.filterConfigured,
+                selectedLogins: Array(teamPrefs.selectedLogins),
+                summary: ManagerStatsSummary(
+                    engineerCount: fallbackList.count,
+                    totalCount: fallbackList.reduce(0) { $0 + $1.totalCount },
+                    inProgressCount: fallbackList.reduce(0) { $0 + $1.inProgressCount },
+                    completedCount: fallbackList.reduce(0) { $0 + $1.completedCount },
+                    overdueCount: fallbackList.reduce(0) { $0 + $1.overdueCount }
+                ),
+                engineers: fallbackList,
+                tickets: []
+            )
+            statsFallbackNotice = "Показана сводка по текущему снимку (сервер статистики ещё не обновлён)."
+        } catch {
+            isStatsLoading = false
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
+        }
+    }
+
+    private func loadDrilldownTickets(for eng: ManagerStatsEngineer) async {
+        guard !portalBaseUrl.isEmpty, !portalToken.isEmpty else { return }
+        isDrilldownLoading = true
+        drilldownTickets = []
+
+        let scopeStr = activeScope == .all ? "all" : "mine"
+        let dayParam = statsUseSingleDay ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay) : ""
+        let fromParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomFrom) : ""
+        let toParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomTo) : ""
+
+        do {
+            let resp = try await repository.portalClient.fetchStats(
+                baseUrl: portalBaseUrl,
+                token: portalToken,
+                preset: statsPreset.rawValue,
+                day: dayParam,
+                from: fromParam,
+                to: toParam,
+                scope: scopeStr,
+                login: eng.login,
+                includeTickets: true
+            )
+            drilldownTickets = resp.tickets
+            isDrilldownLoading = false
+        } catch ManagerPortalError.notFound {
+            if let liveEng = engineers.first(where: { $0.login.caseInsensitiveCompare(eng.login) == .orderedSame }) {
+                drilldownTickets = liveEng.tickets.map { t in
+                    ManagerStatsTicket(
+                        id: t.id,
+                        login: liveEng.login,
+                        fio: liveEng.fio,
+                        name: t.name,
+                        statusName: t.statusName,
+                        bucket: t.bucket,
+                        deadlineText: t.deadlineText,
+                        isOverdue: t.isOverdue,
+                        isCompleted: t.bucket.uppercased() == "COMPLETED",
+                        isClosed: t.bucket.uppercased() == "CLOSED",
+                        address: t.address
+                    )
+                }
+            }
+            isDrilldownLoading = false
+        } catch {
+            isDrilldownLoading = false
+        }
+    }
+
+    private func buildFallbackStatsEngineers() -> [ManagerStatsEngineer] {
+        mapBaseEngineers.map { e in
+            ManagerStatsEngineer(
+                login: e.login,
+                fio: e.fio,
+                department: e.department,
+                position: e.position,
+                platform: e.platform,
+                online: e.online,
+                lastGeoText: e.lastGeoText,
+                lastAddress: e.lastAddress,
+                totalCount: e.inWorkCount + e.completedCount,
+                inProgressCount: e.inWorkCount,
+                completedCount: e.completedCount,
+                overdueCount: e.overdueCount,
+                isSelected: e.isSelected
+            )
         }
     }
 

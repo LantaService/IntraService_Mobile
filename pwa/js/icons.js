@@ -263,8 +263,82 @@ const ICON_DEFS = {
     tone: 'indigo',
     accent: 'cyan',
     body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-indigo)" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.44.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58z"/><circle cx="12" cy="12" r="3.4" fill="var(--ico-cyan)"/></svg>'
+  },
+  users: {
+    tone: 'indigo',
+    accent: 'sky',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M9 13.5c-3 0-6.5 1.5-6.5 4.2V19c0 .55.45 1 1 1h11c.55 0 1-.45 1-1v-1.3c0-2.7-3.5-4.2-6.5-4.2z"/><circle cx="16.5" cy="9.5" r="2.6" fill="var(--ico-cyan)"/><path fill="var(--ico-teal)" d="M16.5 13.8c1.9 0 4.5 1.1 4.5 3.3V18.5c0 .41-.34.75-.75.75H16.8v-1.55c0-1.45-.68-2.66-1.72-3.53.45-.23.94-.37 1.42-.37z"/></svg>'
+  },
+  chart: {
+    tone: 'violet',
+    accent: 'cyan',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="4" height="8" rx="1.2" fill="var(--ico-sky)"/><rect x="10" y="7" width="4" height="13" rx="1.2" fill="var(--ico-violet)"/><rect x="17" y="4" width="4" height="16" rx="1.2" fill="var(--ico-cyan)"/><path fill="var(--ico-amber)" d="M4.2 9.4l5.4-4.2 3.8 2.4 5.8-4.7 1.2 1.5-6.8 5.5-3.8-2.4-4.4 3.4z"/></svg>'
+  },
+  logs: {
+    tone: 'violet',
+    accent: 'lime',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-violet)" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/><rect x="5" y="7" width="14" height="12" rx="1.2" fill="var(--ico-indigo)" opacity="0.35"/><path fill="var(--ico-lime)" d="M7.2 15.8l3.2-3.2-3.2-3.2 1.4-1.4 4.6 4.6-4.6 4.6z"/><rect x="12.5" y="15" width="5" height="2" rx="0.8" fill="var(--ico-cyan)"/></svg>'
+  },
+  work: {
+    tone: 'sky',
+    accent: 'indigo',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-sky)" d="M22.2 18.6l-8.6-8.6c.8-2.2.3-4.8-1.5-6.6-1.9-1.9-4.7-2.3-7-1.2l4 4-3 3-4-4c-1.1 2.3-.7 5.1 1.2 7 1.8 1.8 4.4 2.3 6.6 1.5l8.6 8.6c.5.5 1.3.5 1.8 0l1.9-1.9c.5-.5.5-1.3 0-1.8z"/><circle cx="18.6" cy="18.6" r="1.8" fill="var(--ico-indigo)"/></svg>'
+  },
+  completed: {
+    tone: 'emerald',
+    accent: 'teal',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="var(--ico-emerald)"/><path fill="var(--ico-teal)" d="M12 3h4a5 5 0 0 1 5 5v4h-3V8a2 2 0 0 0-2-2h-4V3z" opacity="0.45"/><path fill="#ffffff" d="M10.2 16.4l-4-4 1.5-1.5 2.5 2.5 6.3-6.3 1.5 1.5z"/></svg>'
+  },
+  pending: {
+    tone: 'amber',
+    accent: 'orange',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-amber)" d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/><rect x="11" y="11" width="2" height="4.5" rx="0.8" fill="var(--ico-orange)"/><circle cx="12" cy="17.5" r="1.2" fill="var(--ico-orange)"/></svg>'
+  },
+  observer: {
+    tone: 'indigo',
+    accent: 'teal',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-indigo)" d="M12 5C7.2 5 3.1 7.9 1.3 12c1.8 4.1 5.9 7 10.7 7s8.9-2.9 10.7-7C20.9 7.9 16.8 5 12 5zm0 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/><circle cx="12" cy="12" r="2.3" fill="var(--ico-teal)"/></svg>'
+  },
+  overdue: {
+    tone: 'rose',
+    accent: 'amber',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-rose)" d="M1.5 20.5h21L12 2.5 1.5 20.5z"/><path fill="var(--ico-amber)" d="M12 2.5l10.5 18H12V2.5z" opacity="0.25"/><rect x="11" y="9.5" width="2" height="5" rx="0.9" fill="#ffffff"/><circle cx="12" cy="17.2" r="1.25" fill="#ffffff"/></svg>'
+  },
+  roleSwitch: {
+    tone: 'teal',
+    accent: 'sky',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-sky)" d="M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3z"/><path fill="var(--ico-teal)" d="M9 3L5 6.99h3V14h2V6.99h3L9 3z"/></svg>'
+  },
+  calendar: {
+    tone: 'sky',
+    accent: 'amber',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3" fill="var(--ico-sky)"/><rect x="3" y="4" width="18" height="5" rx="2" fill="var(--ico-indigo)"/><rect x="7" y="2" width="2" height="4" rx="1" fill="var(--ico-amber)"/><rect x="15" y="2" width="2" height="4" rx="1" fill="var(--ico-amber)"/><rect x="6.5" y="11.5" width="3" height="3" rx="0.8" fill="#ffffff"/><rect x="10.5" y="11.5" width="3" height="3" rx="0.8" fill="var(--ico-amber)"/><rect x="14.5" y="11.5" width="3" height="3" rx="0.8" fill="#ffffff"/><rect x="6.5" y="15.5" width="3" height="3" rx="0.8" fill="#ffffff"/></svg>'
+  },
+  keyboard: {
+    tone: 'indigo',
+    accent: 'cyan',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3" fill="var(--ico-indigo)"/><rect x="4.5" y="8" width="2.5" height="2.2" rx="0.6" fill="var(--ico-cyan)"/><rect x="8" y="8" width="2.5" height="2.2" rx="0.6" fill="#ffffff"/><rect x="11.5" y="8" width="2.5" height="2.2" rx="0.6" fill="#ffffff"/><rect x="15" y="8" width="2.5" height="2.2" rx="0.6" fill="var(--ico-cyan)"/><rect x="5" y="11.5" width="3" height="2.2" rx="0.6" fill="#ffffff"/><rect x="9" y="11.5" width="3" height="2.2" rx="0.6" fill="#ffffff"/><rect x="13" y="11.5" width="3" height="2.2" rx="0.6" fill="#ffffff"/><rect x="7" y="15" width="10" height="2" rx="0.8" fill="var(--ico-cyan)"/></svg>'
   }
 };
+
+export const HYPERION_16_ICONS = [
+  'users',
+  'map',
+  'chart',
+  'history',
+  'logs',
+  'work',
+  'completed',
+  'pending',
+  'observer',
+  'archive',
+  'overdue',
+  'settings',
+  'refresh',
+  'logout',
+  'roleSwitch',
+  'calendar'
+];
 
 export const STORM_ICON_PACKS = [
   { id: 'minimal', label: 'Минимал' },
@@ -316,6 +390,12 @@ export function svgIcon(name, size = 18, className = '', packOverride = '') {
     svg = svg.replace('<svg ', '<svg stroke="var(--ico-' + def.accent + ')" stroke-width="0.45" ');
   }
   return svg;
+}
+
+export function hyperionIconWell(name, size = 16, className = '', packOverride = '') {
+  const def = ICON_DEFS[name];
+  const tone = def?.tone || 'sky';
+  return `<span class="hyp-ico-well tone-${tone} ${className}" style="--well-ico:var(--ico-${tone}, var(--ico-sky));">${svgIcon(name, size, '', packOverride)}</span>`;
 }
 
 export function shieldBadgeSvg(size = 30) {

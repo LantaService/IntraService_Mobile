@@ -33,9 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +76,8 @@ import com.lantaservice.intra.ui.tasks.TaskListScreen
 import com.lantaservice.intra.ui.manager.ManagerPortalScreen
 import com.lantaservice.intra.ui.tasks.TaskListViewModel
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.LocalStormIconPack
+import com.lantaservice.intra.ui.theme.StormIconPack
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationAccessStatus
 import com.lantaservice.intra.util.LocationPermissionHelper
@@ -114,6 +120,12 @@ fun IntraAppRoot(
     val outboxEntries by repository.outboxEntries.collectAsStateWithLifecycle()
     val forcedLogoutNotice by repository.forcedLogoutNotice.collectAsStateWithLifecycle()
     val hasActiveDetailDraft by repository.hasActiveDetailDraft.collectAsStateWithLifecycle()
+    var iconPack by remember { mutableStateOf(StormIconPack.fromId(sessionStorage.loadIconPack()).id) }
+    val onIconPackChange: (String) -> Unit = { next ->
+        val norm = StormIconPack.fromId(next).id
+        iconPack = norm
+        sessionStorage.saveIconPack(norm)
+    }
 
     val locationStatus = LocationPermissionHelper.evaluateLocationAccess(
         permissionGranted = locationPermissionGranted,
@@ -191,6 +203,7 @@ fun IntraAppRoot(
         }
     }
 
+    CompositionLocalProvider(LocalStormIconPack provides StormIconPack.fromId(iconPack)) {
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = gate,
@@ -243,6 +256,8 @@ fun IntraAppRoot(
                         onThemeModeChange = onThemeModeChange,
                         accentHex = accentHex,
                         onAccentHexChange = onAccentHexChange,
+                        iconPack = iconPack,
+                        onIconPackChange = onIconPackChange,
                         locationStatus = locationStatus,
                         forcedLogoutNotice = forcedLogoutNotice,
                         onDismissForcedLogoutNotice = repository::clearForcedLogoutNotice,
@@ -269,6 +284,8 @@ fun IntraAppRoot(
                         onThemeModeChange = onThemeModeChange,
                         accentHex = accentHex,
                         onAccentHexChange = onAccentHexChange,
+                        iconPack = iconPack,
+                        onIconPackChange = onIconPackChange,
                         hasAvailableUpdate = updateState !is UpdateUiState.Idle,
                         onOpenUpdateDialog = appUpdateManager::reopenDialog,
                         onCheckUpdate = {
@@ -347,6 +364,8 @@ fun IntraAppRoot(
                                 onThemeModeChange = onThemeModeChange,
                                 accentHex = accentHex,
                                 onAccentHexChange = onAccentHexChange,
+                                iconPack = iconPack,
+                                onIconPackChange = onIconPackChange,
                                 onEnableNotifications = onEnableNotifications,
                                 onOpenUpdateDialog = appUpdateManager::reopenDialog,
                                 onCheckUpdate = {
@@ -474,5 +493,6 @@ fun IntraAppRoot(
                 onMoveToBackground = appUpdateManager::dismissDialog
             )
         }
+    }
     }
 }

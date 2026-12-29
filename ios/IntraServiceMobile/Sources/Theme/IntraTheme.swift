@@ -250,30 +250,12 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
 
     var hex: UInt32 {
         switch self {
-        case .electricBlue: return 0x2563EB
-        case .violet: return 0x7C3AED
-        case .emerald: return 0x059669
-        case .cyan: return 0x0891B2
-        case .amber: return 0xB45309
-        case .coral: return 0xEA580C
-        case .crimson: return 0xDC2626
-        case .rose: return 0xDB2777
-        case .indigo: return 0x4F46E5
-        case .teal: return 0x0F766E
-        case .lime: return 0x4D7C0F
-        case .ochre: return 0x92400E
-        case .slate: return 0x475569
-        }
-    }
-
-    var deepHex: UInt32 {
-        switch self {
         case .electricBlue: return 0x1D4ED8
         case .violet: return 0x6D28D9
         case .emerald: return 0x047857
-        case .cyan: return 0x0E7490
+        case .cyan: return 0x155E75
         case .amber: return 0x92400E
-        case .coral: return 0xC2410C
+        case .coral: return 0xB9380A
         case .crimson: return 0xB91C1C
         case .rose: return 0xBE185D
         case .indigo: return 0x4338CA
@@ -284,32 +266,85 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var deepHex: UInt32 {
+        switch self {
+        case .electricBlue: return 0x1E40AF
+        case .violet: return 0x5B21B6
+        case .emerald: return 0x065F46
+        case .cyan: return 0x164E63
+        case .amber: return 0x78350F
+        case .coral: return 0x9A3412
+        case .crimson: return 0x991B1B
+        case .rose: return 0x9D174D
+        case .indigo: return 0x3730A3
+        case .teal: return 0x134E4A
+        case .lime: return 0x365314
+        case .ochre: return 0x602E09
+        case .slate: return 0x1E293B
+        }
+    }
+
     var lightHex: UInt32 {
         switch self {
-        case .electricBlue: return 0x3B82F6
-        case .violet: return 0x8B5CF6
-        case .emerald: return 0x10B981
-        case .cyan: return 0x06B6D4
-        case .amber: return 0xD97706
-        case .coral: return 0xF97316
-        case .crimson: return 0xEF4444
-        case .rose: return 0xEC4899
-        case .indigo: return 0x6366F1
-        case .teal: return 0x14B8A6
-        case .lime: return 0x65A30D
-        case .ochre: return 0xB45309
-        case .slate: return 0x64748B
+        case .electricBlue: return 0x2563EB
+        case .violet: return 0x7C3AED
+        case .emerald: return 0x05805B
+        case .cyan: return 0x0E7490
+        case .amber: return 0xB45309
+        case .coral: return 0xC2410C
+        case .crimson: return 0xDC2626
+        case .rose: return 0xC41C63
+        case .indigo: return 0x4F46E5
+        case .teal: return 0x0F766E
+        case .lime: return 0x4D7C0F
+        case .ochre: return 0x92400E
+        case .slate: return 0x475569
+        }
+    }
+
+    var vividDarkSurfaceHex: UInt32 {
+        switch self {
+        case .electricBlue: return 0x60A5FA
+        case .violet: return 0xA78BFA
+        case .emerald: return 0x34D399
+        case .cyan: return 0x22D3EE
+        case .amber: return 0xFBBF24
+        case .coral: return 0xFB923C
+        case .crimson: return 0xF87171
+        case .rose: return 0xF472B6
+        case .indigo: return 0x818CF8
+        case .teal: return 0x2DD4BF
+        case .lime: return 0xA3E635
+        case .ochre: return 0xF59E0B
+        case .slate: return 0xCBD5E1
         }
     }
 
     var color: Color { Color(hex: hex) }
     var deepColor: Color { Color(hex: deepHex) }
     var lightColor: Color { Color(hex: lightHex) }
+    var vividDarkSurfaceColor: Color { Color(hex: vividDarkSurfaceHex) }
+
+    static func relativeLuminance(hex: UInt32) -> Double {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.03928 ? (channel / 12.92) : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let r = linearize(Double((hex >> 16) & 0xFF) / 255.0)
+        let g = linearize(Double((hex >> 8) & 0xFF) / 255.0)
+        let b = linearize(Double(hex & 0xFF) / 255.0)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    static func wcagContrastAgainstWhite(hex: UInt32) -> Double {
+        let lum = relativeLuminance(hex: hex)
+        return 1.05 / (lum + 0.05)
+    }
 }
 
 enum IntraThemeStorage {
     static let themeKey = "intra_storm_theme"
     static let accentKey = "intra_storm_accent"
+    static let iconPackKey = "intra_storm_icon_pack"
     static let legacySchemeKey = "intra_color_scheme"
 
     static func resolveTheme(
@@ -343,6 +378,14 @@ enum IntraThemeStorage {
         }
         return .electricBlue
     }
+
+    static func resolveIconPack(storedPack: String?) -> StormIconPack {
+        if let raw = storedPack?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let direct = StormIconPack(rawValue: raw) {
+            return direct
+        }
+        return .studio3d
+    }
 }
 
 final class IntraThemeRuntimeStore: @unchecked Sendable {
@@ -351,6 +394,7 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
     private struct State: Sendable {
         var theme: StormHyperionTheme
         var accent: StormHyperionAccent
+        var iconPack: StormIconPack
     }
 
     private let lock: OSAllocatedUnfairLock<State>
@@ -368,7 +412,10 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
         let resolvedAccent = IntraThemeStorage.resolveAccent(
             storedAccent: defaults.string(forKey: IntraThemeStorage.accentKey)
         )
-        self.lock = OSAllocatedUnfairLock(initialState: State(theme: resolvedTheme, accent: resolvedAccent))
+        let resolvedPack = IntraThemeStorage.resolveIconPack(
+            storedPack: defaults.string(forKey: IntraThemeStorage.iconPackKey)
+        )
+        self.lock = OSAllocatedUnfairLock(initialState: State(theme: resolvedTheme, accent: resolvedAccent, iconPack: resolvedPack))
     }
 
     var currentTheme: StormHyperionTheme {
@@ -379,10 +426,17 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
         lock.withLock { $0.accent }
     }
 
-    func update(theme: StormHyperionTheme, accent: StormHyperionAccent) {
+    var currentIconPack: StormIconPack {
+        lock.withLock { $0.iconPack }
+    }
+
+    func update(theme: StormHyperionTheme, accent: StormHyperionAccent, iconPack: StormIconPack? = nil) {
         lock.withLock { state in
             state.theme = theme
             state.accent = accent
+            if let iconPack {
+                state.iconPack = iconPack
+            }
         }
     }
 }
@@ -393,36 +447,54 @@ final class IntraThemeManager: ObservableObject {
 
     @Published private(set) var activeTheme: StormHyperionTheme
     @Published private(set) var activeAccent: StormHyperionAccent
+    @Published private(set) var activeIconPack: StormIconPack
 
     private init() {
         let runtime = IntraThemeRuntimeStore.shared
         self.activeTheme = runtime.currentTheme
         self.activeAccent = runtime.currentAccent
+        self.activeIconPack = runtime.currentIconPack
     }
 
-    func syncFromPreferences(storedTheme: String, storedAccent: String, legacyColorScheme: String, systemIsDark: Bool) {
+    func syncFromPreferences(
+        storedTheme: String,
+        storedAccent: String,
+        legacyColorScheme: String,
+        systemIsDark: Bool,
+        storedIconPack: String? = nil
+    ) {
         let theme = IntraThemeStorage.resolveTheme(
             storedTheme: storedTheme.isEmpty ? nil : storedTheme,
             legacyColorScheme: legacyColorScheme.isEmpty ? nil : legacyColorScheme,
             systemIsDark: systemIsDark
         )
         let accent = IntraThemeStorage.resolveAccent(storedAccent: storedAccent.isEmpty ? nil : storedAccent)
-        IntraThemeRuntimeStore.shared.update(theme: theme, accent: accent)
+        let resolvedPack = IntraThemeStorage.resolveIconPack(
+            storedPack: storedIconPack ?? UserDefaults.standard.string(forKey: IntraThemeStorage.iconPackKey)
+        )
+        IntraThemeRuntimeStore.shared.update(theme: theme, accent: accent, iconPack: resolvedPack)
         if activeTheme != theme { activeTheme = theme }
         if activeAccent != accent { activeAccent = accent }
+        if activeIconPack != resolvedPack { activeIconPack = resolvedPack }
     }
 
     func setTheme(_ theme: StormHyperionTheme) {
         UserDefaults.standard.set(theme.rawValue, forKey: IntraThemeStorage.themeKey)
         UserDefaults.standard.set(theme.isDark ? IntraThemePreference.dark.rawValue : IntraThemePreference.light.rawValue, forKey: IntraThemeStorage.legacySchemeKey)
-        IntraThemeRuntimeStore.shared.update(theme: theme, accent: activeAccent)
+        IntraThemeRuntimeStore.shared.update(theme: theme, accent: activeAccent, iconPack: activeIconPack)
         activeTheme = theme
     }
 
     func setAccent(_ accent: StormHyperionAccent) {
         UserDefaults.standard.set(accent.rawValue, forKey: IntraThemeStorage.accentKey)
-        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: accent)
+        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: accent, iconPack: activeIconPack)
         activeAccent = accent
+    }
+
+    func setIconPack(_ pack: StormIconPack) {
+        UserDefaults.standard.set(pack.rawValue, forKey: IntraThemeStorage.iconPackKey)
+        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: activeAccent, iconPack: pack)
+        activeIconPack = pack
     }
 }
 
@@ -434,19 +506,20 @@ enum IntraColors {
     static var brandBlueMid: Color { accent.color }
     static var brandCyan: Color { accent.lightColor }
     static var brandPrimary: Color { accent.color }
+    static var brandText: Color { theme.isDark ? accent.vividDarkSurfaceColor : accent.color }
     static var subtleBorder: Color { Color(hex: theme.borderHex) }
 
-    static var emeraldSuccess: Color { Color(hex: theme.isDark ? 0x10B981 : 0x059669) }
+    static var emeraldSuccess: Color { Color(hex: theme.isDark ? 0x059669 : 0x047857) }
     static var emeraldDeep: Color { Color(hex: theme.isDark ? 0x34D399 : 0x047857) }
     static var emeraldTint: Color { Color(hex: theme.isDark ? 0x064E3B : 0xD1FAE5) }
 
-    static var skyTint: Color { accent.color.opacity(theme.isDark ? 0.20 : 0.14) }
+    static var skyTint: Color { (theme.isDark ? accent.vividDarkSurfaceColor : accent.color).opacity(theme.isDark ? 0.16 : 0.12) }
     static var skyText: Color { Color(hex: theme.textPrimaryHex) }
 
-    static var warningAmber: Color { Color(hex: theme.isDark ? 0xF59E0B : 0xB45309) }
+    static var warningAmber: Color { Color(hex: theme.isDark ? 0xFBBF24 : 0xB45309) }
     static var warningTint: Color { Color(hex: theme.isDark ? 0x452A0A : 0xFEF3C7) }
 
-    static var errorRed: Color { Color(hex: theme.isDark ? 0xF87171 : 0xDC2626) }
+    static var errorRed: Color { Color(hex: theme.isDark ? 0xFB7185 : 0xDC2626) }
     static var errorTint: Color { Color(hex: theme.isDark ? 0x451218 : 0xFEE2E2) }
 
     static var backgroundIce: Color { Color(hex: theme.bgHex) }
@@ -467,8 +540,16 @@ enum IntraColors {
         )
     }
 
+    static var buttonGradient: LinearGradient {
+        LinearGradient(
+            colors: [brandBlueDeep, brandBlueMid],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
     static var activeSelectionFill: Color {
-        brandPrimary.opacity(0.14)
+        (theme.isDark ? accent.vividDarkSurfaceColor : brandPrimary).opacity(0.12)
     }
 }
 

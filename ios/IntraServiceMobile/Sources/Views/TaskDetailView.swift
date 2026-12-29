@@ -325,7 +325,7 @@ struct TaskDetailView: View {
             }
             Button("Отмена", role: .cancel) {}
         }
-        .alert("Серийный номер (S/N)", isPresented: $showManualSerialAlert) {
+        .alert("Серийный номер", isPresented: $showManualSerialAlert) {
             TextField("Например: CNG9D4V0G3", text: $manualSerialDraft)
                 .textInputAutocapitalization(.characters)
             Button("Сохранить") {
@@ -607,7 +607,7 @@ struct TaskDetailView: View {
 
     func saveTicket(_ d: TicketDetail) {
         guard locationService.accessStatus == .ready else {
-            actionError = "Для отправки ремонта или перевода в СПВ включите геолокацию (GPS) в настройках."
+            actionError = "Для отправки ремонта или перевода в СПВ включите геолокацию в настройках."
             return
         }
         let isSpv = postponeDeadline

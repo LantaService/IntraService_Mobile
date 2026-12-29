@@ -12,21 +12,23 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -36,48 +38,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ExitToApp
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,12 +83,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -108,19 +100,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlin.math.roundToInt
-import androidx.core.content.FileProvider
-import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
-import com.lantaservice.intra.data.model.ManagerTeamPrefs
+import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
+import com.lantaservice.intra.data.model.ManagerStatsResponse
+import com.lantaservice.intra.data.model.ManagerStatsTicketRow
 import com.lantaservice.intra.data.model.MapEngineerMarkerDto
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
 import com.lantaservice.intra.data.model.UserSession
@@ -128,8 +119,10 @@ import com.lantaservice.intra.data.model.managerPortalViewModelKey
 import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.HyperionBadgeChip
-import com.lantaservice.intra.ui.components.HyperionFilterChip
 import com.lantaservice.intra.ui.components.HyperionHeaderPill
+import com.lantaservice.intra.ui.theme.HyperionIcon
+import com.lantaservice.intra.ui.theme.HyperionIconType
+import com.lantaservice.intra.ui.theme.HyperionIconWell
 import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.DateAndTextFormatter
@@ -140,8 +133,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
+private enum class StatsDatePickerTarget {
+    SINGLE_DAY,
+    RANGE_FROM,
+    RANGE_TO,
+    GEO_DAY
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManagerPortalScreen(
     session: UserSession,
@@ -150,6 +156,8 @@ fun ManagerPortalScreen(
     onThemeModeChange: (String) -> Unit = {},
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
     onAccentHexChange: (String) -> Unit = {},
+    iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
+    onIconPackChange: (String) -> Unit = {},
     hasAvailableUpdate: Boolean = false,
     onOpenUpdateDialog: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -176,7 +184,6 @@ fun ManagerPortalScreen(
 
     val selectedTab = uiState.selectedTab
     val mapStyle = uiState.mapStyle
-    val paneMode = uiState.paneMode
     val fitMapTrigger = uiState.fitMapTrigger
     val engineers = uiState.engineers
     val teamPrefs = uiState.teamPrefs
@@ -190,6 +197,7 @@ fun ManagerPortalScreen(
     val liveError = uiState.liveError
     val liveSearch = uiState.liveSearch
     val liveChip = uiState.liveChip
+    val liveFiltersExpanded = uiState.liveFiltersExpanded
     val selectedEngineerLogin = uiState.selectedEngineerLogin
     val lastUpdatedText = uiState.lastUpdatedText
     val geoPoints = uiState.geoPoints
@@ -198,6 +206,7 @@ fun ManagerPortalScreen(
     val geoFilterDate = uiState.geoFilterDate
     val geoPlayIndex = uiState.geoPlayIndex
     val isGeoLoading = uiState.isGeoLoading
+    val geoMapVisible = uiState.geoMapVisible
     val geoMapExpanded = uiState.geoMapExpanded
     val adminLogs = uiState.adminLogs
     val logFilterLogin = uiState.logFilterLogin
@@ -210,6 +219,8 @@ fun ManagerPortalScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var isSwitchingToEngineer by remember { mutableStateOf(false) }
+    var detailSheetEngineerLogin by remember { mutableStateOf<String?>(null) }
+    var activeDatePicker by remember { mutableStateOf<StatsDatePickerTarget?>(null) }
 
     fun handleUnauthorized(err: Throwable) {
         if (err is PortalAuthRejectedException && err.httpCode == 401) {
@@ -220,6 +231,10 @@ fun ManagerPortalScreen(
 
     fun loadLive(silent: Boolean = false) {
         portalViewModel.loadLive(silent = silent, onUnauthorized = ::handleUnauthorized)
+    }
+
+    fun loadStats(scopeOverride: ManagerTeamScope? = null) {
+        portalViewModel.loadStats(scopeOverride = scopeOverride, onUnauthorized = ::handleUnauthorized)
     }
 
     fun updateTeamPrefs(
@@ -296,7 +311,7 @@ fun ManagerPortalScreen(
 
     LaunchedEffect(lifecycleOwner, selectedTab) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (selectedTab == ManagerPortalTab.LIVE) {
+            if (selectedTab == ManagerPortalTab.ENGINEERS || selectedTab == ManagerPortalTab.MAP) {
                 loadLive(silent = engineers.isNotEmpty())
                 while (true) {
                     delay(15_000L)
@@ -308,9 +323,70 @@ fun ManagerPortalScreen(
 
     LaunchedEffect(selectedTab) {
         when (selectedTab) {
-            ManagerPortalTab.LIVE -> Unit
+            ManagerPortalTab.ENGINEERS, ManagerPortalTab.MAP -> Unit
+            ManagerPortalTab.STATS -> loadStats()
             ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
             ManagerPortalTab.ADMIN_LOGS -> if (isAdmin) loadAdminLogs()
+        }
+    }
+
+    activeDatePicker?.let { target ->
+        val initialIso = when (target) {
+            StatsDatePickerTarget.SINGLE_DAY -> uiState.statsDay
+            StatsDatePickerTarget.RANGE_FROM -> uiState.statsFrom
+            StatsDatePickerTarget.RANGE_TO -> uiState.statsTo
+            StatsDatePickerTarget.GEO_DAY -> DateAndTextFormatter.parseDateOnly(geoFilterDate)
+                ?.format(DateTimeFormatter.ISO_LOCAL_DATE).orEmpty()
+        }
+        val initialMillis = runCatching {
+            LocalDate.parse(initialIso, DateTimeFormatter.ISO_LOCAL_DATE)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrElse { System.currentTimeMillis() }
+
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { activeDatePicker = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = pickerState.selectedDateMillis
+                        if (ms != null) {
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            val isoStr = picked.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            when (target) {
+                                StatsDatePickerTarget.SINGLE_DAY -> {
+                                    portalViewModel.setStatsDay(isoStr)
+                                    loadStats()
+                                }
+                                StatsDatePickerTarget.RANGE_FROM -> {
+                                    portalViewModel.setStatsCustomRange(isoStr, uiState.statsTo)
+                                    loadStats()
+                                }
+                                StatsDatePickerTarget.RANGE_TO -> {
+                                    portalViewModel.setStatsCustomRange(uiState.statsFrom, isoStr)
+                                    loadStats()
+                                }
+                                StatsDatePickerTarget.GEO_DAY -> {
+                                    portalViewModel.setGeoFilterDate(DateAndTextFormatter.formatLocalDate(picked))
+                                    loadGeoHistory()
+                                }
+                            }
+                        }
+                        activeDatePicker = null
+                    }
+                ) {
+                    Text("Выбрать", fontWeight = FontWeight.Bold, color = IntraColors.BrandPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeDatePicker = null }) {
+                    Text("Отмена")
+                }
+            }
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 
@@ -320,6 +396,8 @@ fun ManagerPortalScreen(
             onThemeModeChange = onThemeModeChange,
             accentHex = accentHex,
             onAccentHexChange = onAccentHexChange,
+            iconPack = iconPack,
+            onIconPackChange = onIconPackChange,
             hasAvailableUpdate = hasAvailableUpdate,
             onCheckUpdate = {
                 if (hasAvailableUpdate) onOpenUpdateDialog() else onCheckUpdate()
@@ -331,6 +409,7 @@ fun ManagerPortalScreen(
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
+            shape = RoundedCornerShape(8.dp),
             title = { Text("Выйти из аккаунта?") },
             text = { Text("Текущая сессия Отдела менеджера будет завершена.") },
             confirmButton = {
@@ -347,16 +426,43 @@ fun ManagerPortalScreen(
         )
     }
 
-    val resolvedTeamScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
-    val headerTeam = remember(engineers, teamPrefs, resolvedTeamScope) {
-        if (resolvedTeamScope == ManagerTeamScope.ALL) {
-            engineers
-        } else {
-            engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-        }
+    val sheetEngineer = detailSheetEngineerLogin?.let { login ->
+        engineers.firstOrNull { it.login.equals(login, ignoreCase = true) }
     }
-    val onlineCount = headerTeam.count { it.online }
-    val overdueTotal = headerTeam.sumOf { it.overdueCount }
+    if (sheetEngineer != null) {
+        EngineerLiveDetailDialog(
+            engineer = sheetEngineer,
+            onDismiss = { detailSheetEngineerLogin = null },
+            onOpenRoute = {
+                detailSheetEngineerLogin = null
+                portalViewModel.setGeoFilterLogin(sheetEngineer.login)
+                portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY)
+            },
+            onOpenPeriodStats = {
+                detailSheetEngineerLogin = null
+                portalViewModel.openEngineerStatsDetail(sheetEngineer.login, ::handleUnauthorized)
+            }
+        )
+    }
+
+    val statsDetailLogin = uiState.statsDetailLogin
+    if (statsDetailLogin != null) {
+        EngineerPeriodStatsDialog(
+            login = statsDetailLogin,
+            liveEngineer = engineers.firstOrNull { it.login.equals(statsDetailLogin, ignoreCase = true) },
+            statsData = uiState.statsDetailData,
+            isLoading = uiState.isStatsDetailLoading,
+            onDismiss = portalViewModel::closeStatsDetail,
+            onOpenRoute = {
+                portalViewModel.closeStatsDetail()
+                portalViewModel.setGeoFilterLogin(statsDetailLogin)
+                portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY)
+            }
+        )
+    }
+
+    val resolvedTeamScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+    val roleLabel = if (isAdmin) "Администратор" else "Менеджер"
 
     Scaffold(
         containerColor = IntraColors.BackgroundIce,
@@ -370,39 +476,55 @@ fun ManagerPortalScreen(
                         )
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = session.displayName.ifBlank { session.login },
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 18.sp,
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = session.displayName.ifBlank { session.login },
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 17.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                    ) {
+                        Text(
+                            text = roleLabel,
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HyperionHeaderPill("Онлайн: $onlineCount / ${headerTeam.size}", Color.White.copy(alpha = 0.22f))
-                        if (overdueTotal > 0) {
-                            HyperionHeaderPill("Просрочено: $overdueTotal", IntraColors.ErrorRed.copy(alpha = 0.92f))
-                        }
-                        if (lastUpdatedText.isNotEmpty()) {
-                            HyperionHeaderPill(lastUpdatedText, Color.White.copy(alpha = 0.18f))
-                        }
-                    }
+                    Text(
+                        text = if (lastUpdatedText.isNotEmpty()) "Обновлено: $lastUpdatedText" else "Портал руководителя",
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -410,10 +532,11 @@ fun ManagerPortalScreen(
                         if (session.isManagerRole) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = Color.White.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                                color = Color.White.copy(alpha = 0.20f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = !isSwitchingToEngineer) {
                                         isSwitchingToEngineer = true
                                         onSwitchToEngineerMode {
@@ -422,7 +545,7 @@ fun ManagerPortalScreen(
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -433,78 +556,93 @@ fun ManagerPortalScreen(
                                             modifier = Modifier.size(13.dp)
                                         )
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Build,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
+                                        HyperionIcon(
+                                            icon = HyperionIconType.ROLE_SWITCH,
+                                            size = 14.dp,
+                                            onDarkHeader = true
                                         )
                                     }
                                     Text(
                                         text = "Инженер",
                                         color = Color.White,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color.White.copy(alpha = 0.18f),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clickable { showSettingsDialog = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Settings,
-                                    contentDescription = "Настройки и 152-ФЗ",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color.White.copy(alpha = 0.18f),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clickable {
-                                    when (selectedTab) {
-                                        ManagerPortalTab.LIVE -> loadLive(silent = false)
-                                        ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
-                                        ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
+                        if (isAdmin) {
+                            val logsActive = selectedTab == ManagerPortalTab.ADMIN_LOGS
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (logsActive) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    if (logsActive) 1.5.dp else 1.dp,
+                                    if (logsActive) Color.White else Color.White.copy(alpha = 0.34f)
+                                ),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        portalViewModel.selectTab(
+                                            if (logsActive) ManagerPortalTab.ENGINEERS else ManagerPortalTab.ADMIN_LOGS
+                                        )
                                     }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    HyperionIcon(
+                                        icon = HyperionIconType.LOGS,
+                                        size = 14.dp,
+                                        onDarkHeader = true
+                                    )
+                                    Text(
+                                        text = "Журнал",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = "Обновить",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color.White.copy(alpha = 0.18f),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clickable { showLogoutDialog = true }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ExitToApp,
-                                    contentDescription = "Выйти",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        HyperionIconWell(
+                            icon = HyperionIconType.SETTINGS,
+                            size = 32.dp,
+                            glyphSize = 16.dp,
+                            onDarkHeader = true,
+                            onClick = { showSettingsDialog = true },
+                            contentDescription = "Настройки"
+                        )
+                        HyperionIconWell(
+                            icon = HyperionIconType.REFRESH,
+                            size = 32.dp,
+                            glyphSize = 16.dp,
+                            onDarkHeader = true,
+                            onClick = {
+                                when (selectedTab) {
+                                    ManagerPortalTab.ENGINEERS, ManagerPortalTab.MAP -> loadLive(silent = false)
+                                    ManagerPortalTab.STATS -> loadStats()
+                                    ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
+                                    ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
+                                }
+                            },
+                            contentDescription = "Обновить"
+                        )
+                        HyperionIconWell(
+                            icon = HyperionIconType.LOGOUT,
+                            size = 32.dp,
+                            glyphSize = 16.dp,
+                            onDarkHeader = true,
+                            onClick = { showLogoutDialog = true },
+                            contentDescription = "Выйти"
+                        )
                     }
                 }
             }
@@ -512,7 +650,6 @@ fun ManagerPortalScreen(
         bottomBar = {
             ManagerPortalBottomBar(
                 selectedTab = selectedTab,
-                isAdmin = isAdmin,
                 onSelectTab = portalViewModel::selectTab
             )
         }
@@ -522,7 +659,7 @@ fun ManagerPortalScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (liveError != null) {
+            if (liveError != null && selectedTab != ManagerPortalTab.STATS) {
                 Surface(
                     color = IntraColors.ErrorTint,
                     modifier = Modifier.fillMaxWidth()
@@ -542,7 +679,8 @@ fun ManagerPortalScreen(
                         )
                         TextButton(onClick = {
                             when (selectedTab) {
-                                ManagerPortalTab.LIVE -> loadLive(false)
+                                ManagerPortalTab.ENGINEERS, ManagerPortalTab.MAP -> loadLive(false)
+                                ManagerPortalTab.STATS -> loadStats()
                                 ManagerPortalTab.GEO_HISTORY -> loadGeoHistory()
                                 ManagerPortalTab.ADMIN_LOGS -> loadAdminLogs()
                             }
@@ -553,405 +691,146 @@ fun ManagerPortalScreen(
                 }
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (selectedTab == ManagerPortalTab.LIVE) {
-                    val isLiveTab = true
-                    val activeScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
-                    val selectedSet = teamPrefs.selectedLogins
-                    val myCount = remember(engineers, selectedSet) {
-                        engineers.count { selectedSet.contains(it.login.lowercase()) }
-                    }
-                    val hiddenCount = (engineers.size - myCount).coerceAtLeast(0)
-                    val scopedBase = remember(engineers, activeScope, selectedSet, isSelectMode) {
-                        when {
-                            isSelectMode || activeScope == ManagerTeamScope.ALL -> engineers
-                            activeScope == ManagerTeamScope.MINE ->
-                                engineers.filter { selectedSet.contains(it.login.lowercase()) }
-                            else -> engineers.filter { !selectedSet.contains(it.login.lowercase()) }
-                        }
-                    }
-                    val mapBase = remember(engineers, activeScope, selectedSet) {
-                        if (activeScope == ManagerTeamScope.ALL) {
-                            engineers
-                        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                val activeScope = resolvedTeamScope
+                val selectedSet = teamPrefs.selectedLogins
+                val myCount = remember(engineers, selectedSet) {
+                    engineers.count { selectedSet.contains(it.login.lowercase()) }
+                }
+                val hiddenCount = (engineers.size - myCount).coerceAtLeast(0)
+                val scopedBase = remember(engineers, activeScope, selectedSet, isSelectMode) {
+                    when {
+                        isSelectMode || activeScope == ManagerTeamScope.ALL -> engineers
+                        activeScope == ManagerTeamScope.MINE ->
                             engineers.filter { selectedSet.contains(it.login.lowercase()) }
-                        }
+                        else -> engineers.filter { !selectedSet.contains(it.login.lowercase()) }
                     }
-                    val filtered = remember(scopedBase, liveSearch, liveChip, isSelectMode, activeScope) {
-                        filterManagerEngineers(
-                            engineers = scopedBase,
-                            query = liveSearch,
-                            chip = liveChip,
-                            ignoreStatusFilter = isSelectMode || activeScope == ManagerTeamScope.HIDDEN
-                        )
+                }
+                val mapBase = remember(engineers, activeScope, selectedSet) {
+                    if (activeScope == ManagerTeamScope.ALL) {
+                        engineers
+                    } else {
+                        engineers.filter { selectedSet.contains(it.login.lowercase()) }
                     }
-                    val mapEngineers = remember(mapBase, liveSearch, liveChip, selectedEngineerLogin, engineers) {
-                        val res = filterManagerEngineers(
-                            engineers = mapBase,
-                            query = liveSearch,
-                            chip = liveChip,
-                            ignoreStatusFilter = false
-                        ).toMutableList()
-                        val selObj = engineers.firstOrNull { it.login == selectedEngineerLogin }
-                        if (selObj != null && res.none { it.login == selObj.login }) {
-                            res.add(selObj)
-                        }
-                        res
-                    }
-                    val selectedEngineer = if (isSelectMode) null else engineers.firstOrNull { it.login == selectedEngineerLogin }
-                    val effectivePane = if (isSelectMode) MobileMapPaneMode.LIST_FULL else paneMode
+                }
+                val filtered = remember(scopedBase, liveSearch, liveChip, isSelectMode, activeScope) {
+                    filterManagerEngineers(
+                        engineers = scopedBase,
+                        query = liveSearch,
+                        chip = liveChip,
+                        ignoreStatusFilter = isSelectMode || activeScope == ManagerTeamScope.HIDDEN
+                    )
+                }
 
-                    Surface(
-                        color = IntraColors.BackgroundIce,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isLiveTab) 1f else 0f)
-                            .alpha(if (isLiveTab) 1f else 0f)
-                    ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Compact search & quick filter bar
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(IntraColors.SurfaceWhite)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CompactSearchInput(
-                                    value = liveSearch,
-                                    onValueChange = portalViewModel::setLiveSearch,
-                                    placeholder = "ФИО, логин, СЦ, адрес...",
-                                    modifier = Modifier.weight(1f)
-                                )
-                                MapStyleToggle(mapStyle = mapStyle, onStyleChange = portalViewModel::setMapStyle)
-                            }
-                            Row(
+                when (selectedTab) {
+                    ManagerPortalTab.ENGINEERS -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                LiveFilterChip.entries.forEach { chip ->
-                                    val count = when (chip) {
-                                        LiveFilterChip.ALL -> mapBase.size
-                                        LiveFilterChip.ONLINE -> mapBase.count { it.online }
-                                        LiveFilterChip.OVERDUE -> mapBase.count { it.overdueCount > 0 }
-                                        LiveFilterChip.OFFLINE -> mapBase.count { !it.online }
-                                    }
-                                    HyperionFilterChip(
-                                        label = "${chip.label} ($count)",
-                                        selected = liveChip == chip,
-                                        onClick = { portalViewModel.setLiveChip(chip) }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Map Pane (hidden to a sleek bar in LIST_FULL mode so engineer list gets full height)
-                        if (effectivePane == MobileMapPaneMode.LIST_FULL) {
-                            Surface(
-                                color = IntraColors.SkyTint,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        portalViewModel.setSelectMode(false)
-                                        portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT)
-                                    }
+                                    .background(IntraColors.SurfaceWhite)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Map,
-                                            contentDescription = null,
-                                            tint = IntraColors.BrandPrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "Показать карту",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = IntraColors.BrandPrimary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                    Text(
-                                        text = "Нажмите, чтобы вернуть карту",
-                                        fontSize = 11.sp,
-                                        color = IntraColors.TextSecondary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(if (effectivePane == MobileMapPaneMode.MAP_FULL) 1f else 0.42f)
-                            ) {
-                                LeafletLiveMapWebView(
-                                    engineers = mapEngineers,
-                                    selectedLogin = selectedEngineerLogin,
-                                    mapStyle = mapStyle,
-                                    fitTrigger = fitMapTrigger,
-                                    layoutKey = effectivePane.name,
-                                    isVisible = isLiveTab,
-                                    onSelectEngineer = { login ->
-                                        portalViewModel.setSelectMode(false)
-                                        portalViewModel.setSelectedEngineerLogin(login)
-                                        if (paneMode == MobileMapPaneMode.MAP_FULL) {
-                                            portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    CompactSearchInput(
+                                        value = liveSearch,
+                                        onValueChange = portalViewModel::setLiveSearch,
+                                        placeholder = "Поиск: ФИО, логин, адрес...",
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     Surface(
-                                        onClick = { portalViewModel.triggerFitMap() },
+                                        onClick = portalViewModel::toggleLiveFiltersExpanded,
                                         shape = RoundedCornerShape(6.dp),
-                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.96f),
-                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                        shadowElevation = 3.dp,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.MyLocation,
-                                                contentDescription = null,
-                                                tint = IntraColors.BrandPrimary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "Все",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = IntraColors.BrandPrimary,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            portalViewModel.setPaneMode(
-                                                if (paneMode == MobileMapPaneMode.MAP_FULL) MobileMapPaneMode.SPLIT else MobileMapPaneMode.MAP_FULL
-                                            )
+                                        color = if (liveFiltersExpanded || liveChip != LiveFilterChip.ALL) {
+                                            IntraColors.ActiveSelectionBg
+                                        } else {
+                                            IntraColors.SurfaceMuted
                                         },
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.96f),
-                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                        shadowElevation = 3.dp,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        border = BorderStroke(
+                                            if (liveFiltersExpanded || liveChip != LiveFilterChip.ALL) 1.5.dp else 1.dp,
+                                            if (liveFiltersExpanded || liveChip != LiveFilterChip.ALL) {
+                                                IntraColors.BrandPrimary
+                                            } else {
+                                                IntraColors.SubtleBorder
+                                            }
+                                        ),
+                                        modifier = Modifier.height(38.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
-                                                imageVector = if (effectivePane == MobileMapPaneMode.MAP_FULL) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                                imageVector = Icons.Rounded.Tune,
                                                 contentDescription = null,
                                                 tint = IntraColors.BrandPrimary,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Text(
-                                                text = if (effectivePane == MobileMapPaneMode.MAP_FULL) "Список" else "Вся карта",
-                                                fontSize = 11.sp,
+                                                text = if (liveChip == LiveFilterChip.ALL) "Фильтры" else liveChip.label,
+                                                fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = IntraColors.BrandPrimary,
+                                                color = IntraColors.TextPrimary,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        // Bottom Sheet Panel (collapses to a sleek strip in MAP_FULL mode)
-                        if (effectivePane == MobileMapPaneMode.MAP_FULL) {
-                            Surface(
-                                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-                                color = IntraColors.SurfaceWhite,
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { portalViewModel.setPaneMode(MobileMapPaneMode.SPLIT) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Инженеры (${filtered.size}) - Мои: $myCount",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp,
-                                        color = IntraColors.TextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Text(
-                                        text = "Открыть список",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = IntraColors.BrandPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-                                color = IntraColors.SurfaceWhite,
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(if (effectivePane == MobileMapPaneMode.LIST_FULL) 1f else 0.58f)
-                            ) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    // Compact single-row sheet header with integrated "Отметить своих" + Expand toggle
+                                AnimatedVisibility(visible = liveFiltersExpanded) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Text(
-                                            text = selectedEngineer?.let { it.fio.ifBlank { it.login } }
-                                                ?: if (isSelectMode) "Выбор своих (${draftSelectedLogins.size})" else "Инженеры (${filtered.size})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.5.sp,
-                                            color = IntraColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (selectedEngineer == null) {
-                                            Box(
+                                        LiveFilterChip.entries.forEach { chip ->
+                                            val sel = liveChip == chip
+                                            Surface(
+                                                onClick = { portalViewModel.setLiveChip(chip) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (sel) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                                border = BorderStroke(
+                                                    if (sel) 1.5.dp else 1.dp,
+                                                    if (sel) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                ),
                                                 modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .clickable {
-                                                        if (!isSelectMode) {
-                                                            portalViewModel.setDraftSelectedLogins(selectedSet)
-                                                            portalViewModel.setSelectMode(true)
-                                                        } else {
-                                                            portalViewModel.setSelectMode(false)
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center
+                                                    .weight(1f)
+                                                    .height(32.dp)
                                             ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = if (isSelectMode) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
-                                                    border = BorderStroke(
-                                                        if (isSelectMode) 1.5.dp else 1.dp,
-                                                        if (isSelectMode) IntraColors.BrandPrimary else IntraColors.SubtleBorder
-                                                    )
-                                                ) {
+                                                Box(contentAlignment = Alignment.Center) {
                                                     Text(
-                                                        text = if (isSelectMode) "Отмена" else "Отметить своих",
+                                                        text = chip.label,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (isSelectMode) IntraColors.TextPrimary else IntraColors.SkyText,
+                                                        color = if (sel) IntraColors.TextPrimary else IntraColors.TextSecondary,
                                                         maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                            if (canSyncDirectory && !isSelectMode) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable(enabled = !isSyncingDir) { syncDirectoryNow() },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = IntraColors.SurfaceMuted,
-                                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                                        modifier = Modifier.size(26.dp)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                Icons.Rounded.Sync,
-                                                                contentDescription = "Синхронизировать из Интры",
-                                                                tint = IntraColors.TextSecondary,
-                                                                modifier = Modifier.size(15.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (!isSelectMode) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        portalViewModel.setPaneMode(if (effectivePane == MobileMapPaneMode.LIST_FULL) {
-                                                            MobileMapPaneMode.SPLIT
-                                                        } else {
-                                                            MobileMapPaneMode.LIST_FULL
-                                                        })
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = IntraColors.SurfaceMuted,
-                                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
-                                                ) {
-                                                    Text(
-                                                        text = if (effectivePane == MobileMapPaneMode.LIST_FULL) "Карта" else "Развернуть",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = IntraColors.BrandPrimary,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        softWrap = false
                                                     )
                                                 }
                                             }
                                         }
                                     }
+                                }
 
-                                    if (selectedEngineer == null && !isSelectMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!isSelectMode) {
                                         Row(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 10.dp, end = 10.dp, bottom = 6.dp)
+                                                .weight(1f)
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(IntraColors.SurfaceMuted)
                                                 .padding(2.dp),
@@ -970,165 +849,448 @@ fun ManagerPortalScreen(
                                                     border = if (isSel) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .minimumInteractiveComponentSize()
+                                                        .height(30.dp)
                                                 ) {
-                                                    Text(
-                                                        text = title,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                                                        textAlign = TextAlign.Center,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(vertical = 5.dp, horizontal = 4.dp)
-                                                    )
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = title,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                    }
-                                    HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
-
-                                    if (selectedEngineer != null) {
-                                        SelectedEngineerSheetBody(
-                                            engineer = selectedEngineer,
-                                            onBack = { portalViewModel.setSelectedEngineerLogin(null) },
-                                            onOpenRoute = {
-                                                portalViewModel.setGeoFilterLogin(selectedEngineer.login)
-                                                portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY)
-                                            }
-                                        )
-                                    } else if (isLiveLoading && engineers.isEmpty()) {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator()
-                                        }
-                                    } else if (filtered.isEmpty()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(16.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = if (activeScope == ManagerTeamScope.MINE && engineers.isNotEmpty()) {
-                                                    "Отметьте своих инженеров кнопкой «Отметить своих» или добавьте из вкладки «Скрытые»."
-                                                } else {
-                                                    "Инженеры по выбранному фильтру не найдены."
-                                                },
-                                                fontSize = 12.5.sp,
-                                                color = IntraColors.TextSecondary,
-                                                textAlign = TextAlign.Center
-                                            )
                                         }
                                     } else {
-                                        LazyColumn(
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                                        Text(
+                                            text = "Выбор своих (${draftSelectedLogins.size})",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IntraColors.TextPrimary,
                                             modifier = Modifier.weight(1f)
-                                        ) {
-                                        items(filtered, key = { it.login }) { eng ->
-                                            val canon = eng.login.lowercase()
-                                            val isMine = selectedSet.contains(canon)
-                                            if (isSelectMode) {
-                                                val checked = draftSelectedLogins.contains(canon)
-                                                Surface(
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    color = if (checked) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
-                                                    border = BorderStroke(1.dp, if (checked) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable {
-                                                            portalViewModel.setDraftSelectedLogins(if (checked) draftSelectedLogins - canon else draftSelectedLogins + canon)
-                                                        }
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Checkbox(
-                                                            checked = checked,
-                                                            onCheckedChange = { isChk ->
-                                                                portalViewModel.setDraftSelectedLogins(if (isChk) draftSelectedLogins + canon else draftSelectedLogins - canon)
-                                                            }
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(eng.fio.ifBlank { eng.login }, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, lineHeight = 17.sp, maxLines = 2)
-                                                            Text(
-                                                                text = "${eng.login}${if (eng.department.isNotBlank()) " - ${eng.department}" else ""}",
-                                                                fontSize = 11.sp,
-                                                                color = IntraColors.TextSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                        )
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            if (!isSelectMode) {
+                                                portalViewModel.setDraftSelectedLogins(selectedSet)
+                                                portalViewModel.setSelectMode(true)
                                             } else {
-                                                EngineerListCard(
-                                                    engineer = eng,
-                                                    selected = eng.login == selectedEngineerLogin,
-                                                    isMine = isMine,
-                                                    filterConfigured = teamPrefs.filterConfigured,
-                                                    onClick = { portalViewModel.setSelectedEngineerLogin(eng.login) },
-                                                    onAddMine = {
-                                                        updateTeamPrefs(
-                                                            filterConfigured = true,
-                                                            addLogins = listOf(canon),
-                                                            toastMsg = "Инженер добавлен в «Мои»"
-                                                        )
-                                                    },
-                                                    onHideEng = {
-                                                        updateTeamPrefs(
-                                                            filterConfigured = true,
-                                                            removeLogins = listOf(canon),
-                                                            toastMsg = "Инженер перемещён в «Скрытые»"
-                                                        )
-                                                    }
-                                                )
+                                                portalViewModel.setSelectMode(false)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (isSelectMode) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                        border = BorderStroke(
+                                            if (isSelectMode) 1.5.dp else 1.dp,
+                                            if (isSelectMode) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                        ),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 9.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isSelectMode) "Отмена" else "Отметить своих",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelectMode) IntraColors.TextPrimary else IntraColors.SkyText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+
+                                    if (canSyncDirectory && !isSelectMode) {
+                                        Surface(
+                                            onClick = { if (!isSyncingDir) syncDirectoryNow() },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = IntraColors.SurfaceMuted,
+                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (isSyncingDir) {
+                                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                                } else {
+                                                    Icon(
+                                                        Icons.Rounded.Sync,
+                                                        contentDescription = "Синхронизировать справочник",
+                                                        tint = IntraColors.BrandPrimary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                    if (isSelectMode) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(IntraColors.SurfaceWhite)
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    val chosen = draftSelectedLogins
-                                                    portalViewModel.setSelectMode(false)
-                                                    portalViewModel.setTeamScope(ManagerTeamScope.MINE)
-                                                    updateTeamPrefs(
-                                                        filterConfigured = true,
-                                                        selectedLogins = chosen,
-                                                        toastMsg = "Сохранено своих: ${chosen.size}"
-                                                    )
-                                                },
-                                                enabled = !isSavingPrefs && draftSelectedLogins.isNotEmpty(),
-                                                modifier = Modifier.weight(1f),
-                                                shape = RoundedCornerShape(6.dp)
-                                            ) {
-                                                Text("Сохранить (${draftSelectedLogins.size}) и скрыть остальных", fontSize = 12.sp)
-                                            }
-                                            if (teamPrefs.filterConfigured) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        portalViewModel.setSelectMode(false)
-                                                        portalViewModel.setTeamScope(ManagerTeamScope.ALL)
-                                                        updateTeamPrefs(
-                                                            filterConfigured = false,
-                                                            selectedLogins = draftSelectedLogins,
-                                                            toastMsg = "Показаны все инженеры"
+                                }
+                            }
+                            HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+                            if (isLiveLoading && engineers.isEmpty()) {
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            } else if (filtered.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (activeScope == ManagerTeamScope.MINE && engineers.isNotEmpty()) {
+                                            "Отметьте своих инженеров кнопкой «Отметить своих» или добавьте из вкладки «Скрытые»."
+                                        } else {
+                                            "Инженеры по выбранному фильтру не найдены."
+                                        },
+                                        fontSize = 13.sp,
+                                        color = IntraColors.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    items(filtered, key = { it.login }) { eng ->
+                                        val canon = eng.login.lowercase()
+                                        val isMine = selectedSet.contains(canon)
+                                        if (isSelectMode) {
+                                            val checked = draftSelectedLogins.contains(canon)
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (checked) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
+                                                border = BorderStroke(
+                                                    if (checked) 1.5.dp else 1.dp,
+                                                    if (checked) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        portalViewModel.setDraftSelectedLogins(
+                                                            if (checked) draftSelectedLogins - canon else draftSelectedLogins + canon
                                                         )
-                                                    },
-                                                    enabled = !isSavingPrefs,
-                                                    shape = RoundedCornerShape(6.dp)
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text("Всех", fontSize = 12.sp)
+                                                    Checkbox(
+                                                        checked = checked,
+                                                        onCheckedChange = { isChk ->
+                                                            portalViewModel.setDraftSelectedLogins(
+                                                                if (isChk) draftSelectedLogins + canon else draftSelectedLogins - canon
+                                                            )
+                                                        }
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = eng.fio.ifBlank { eng.login },
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 13.5.sp,
+                                                            lineHeight = 17.sp,
+                                                            color = IntraColors.TextPrimary,
+                                                            maxLines = 2
+                                                        )
+                                                        Text(
+                                                            text = "${eng.login}${if (eng.department.isNotBlank()) " - ${eng.department}" else ""}",
+                                                            fontSize = 11.sp,
+                                                            color = IntraColors.TextSecondary
+                                                        )
+                                                    }
                                                 }
                                             }
+                                        } else {
+                                            EngineerListCard(
+                                                engineer = eng,
+                                                isMine = isMine,
+                                                filterConfigured = teamPrefs.filterConfigured,
+                                                onClick = { detailSheetEngineerLogin = eng.login },
+                                                onAddMine = {
+                                                    updateTeamPrefs(
+                                                        filterConfigured = true,
+                                                        addLogins = listOf(canon),
+                                                        toastMsg = "Инженер добавлен в «Мои»"
+                                                    )
+                                                },
+                                                onHideEng = {
+                                                    updateTeamPrefs(
+                                                        filterConfigured = true,
+                                                        removeLogins = listOf(canon),
+                                                        toastMsg = "Инженер перемещён в «Скрытые»"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isSelectMode) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(IntraColors.SurfaceWhite)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val chosen = draftSelectedLogins
+                                            portalViewModel.setSelectMode(false)
+                                            portalViewModel.setTeamScope(ManagerTeamScope.MINE)
+                                            updateTeamPrefs(
+                                                filterConfigured = true,
+                                                selectedLogins = chosen,
+                                                toastMsg = "Сохранено своих: ${chosen.size}"
+                                            )
+                                        },
+                                        enabled = !isSavingPrefs && draftSelectedLogins.isNotEmpty(),
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text("Сохранить (${draftSelectedLogins.size})", fontSize = 12.sp)
+                                    }
+                                    if (teamPrefs.filterConfigured) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                portalViewModel.setSelectMode(false)
+                                                portalViewModel.setTeamScope(ManagerTeamScope.ALL)
+                                                updateTeamPrefs(
+                                                    filterConfigured = false,
+                                                    selectedLogins = draftSelectedLogins,
+                                                    toastMsg = "Показаны все инженеры"
+                                                )
+                                            },
+                                            enabled = !isSavingPrefs,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text("Показать всех", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ManagerPortalTab.MAP -> {
+                        val mapEngineers = remember(mapBase, liveSearch, liveChip, selectedEngineerLogin, engineers) {
+                            val res = filterManagerEngineers(
+                                engineers = mapBase,
+                                query = liveSearch,
+                                chip = liveChip,
+                                ignoreStatusFilter = false
+                            ).toMutableList()
+                            val selObj = engineers.firstOrNull { it.login == selectedEngineerLogin }
+                            if (selObj != null && res.none { it.login == selObj.login }) {
+                                res.add(selObj)
+                            }
+                            res
+                        }
+                        val mappedCount = remember(mapEngineers) {
+                            mapEngineers.count { e ->
+                                val la = e.lastLat
+                                val lo = e.lastLon
+                                la != null && lo != null && la.isFinite() && lo.isFinite() &&
+                                    (kotlin.math.abs(la) >= 0.0001 || kotlin.math.abs(lo) >= 0.0001)
+                            }
+                        }
+                        val selectedMapEngineer = engineers.firstOrNull { it.login == selectedEngineerLogin }
+
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(IntraColors.SurfaceWhite)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.MAP, size = 16.dp)
+                                    Text(
+                                        text = "На карте: $mappedCount из ${mapEngineers.size}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                MapStyleToggle(
+                                    mapStyle = mapStyle,
+                                    onStyleChange = portalViewModel::setMapStyle
+                                )
+                            }
+                            HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            ) {
+                                LeafletLiveMapWebView(
+                                    engineers = mapEngineers,
+                                    selectedLogin = selectedEngineerLogin,
+                                    mapStyle = mapStyle,
+                                    fitTrigger = fitMapTrigger,
+                                    layoutKey = "MAP_FULL",
+                                    isVisible = true,
+                                    onSelectEngineer = { login ->
+                                        portalViewModel.setSelectedEngineerLogin(login)
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                Surface(
+                                    onClick = { portalViewModel.triggerFitMap() },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = IntraColors.SurfaceWhite.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.MyLocation,
+                                            contentDescription = null,
+                                            tint = IntraColors.BrandPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Показать всех",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IntraColors.BrandPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+
+                                if (selectedMapEngineer != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = IntraColors.SurfaceWhite,
+                                        border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .padding(10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (selectedMapEngineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary
+                                                        )
+                                                )
+                                                Text(
+                                                    text = selectedMapEngineer.fio.ifBlank { selectedMapEngineer.login },
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = IntraColors.SurfaceMuted,
+                                                    modifier = Modifier
+                                                        .size(26.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { portalViewModel.setSelectedEngineerLogin(null) }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Rounded.Close,
+                                                            contentDescription = "Закрыть",
+                                                            tint = IntraColors.TextSecondary,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = selectedMapEngineer.lastAddress.ifBlank {
+                                                    selectedMapEngineer.lastGeoText.ifBlank { "Адрес не определён" }
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = IntraColors.TextSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        portalViewModel.openEngineerStatsDetail(
+                                                            selectedMapEngineer.login,
+                                                            ::handleUnauthorized
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                ) {
+                                                    HyperionIcon(icon = HyperionIconType.CHART, size = 14.dp)
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("Статистика", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        portalViewModel.setGeoFilterLogin(selectedMapEngineer.login)
+                                                        portalViewModel.selectTab(ManagerPortalTab.GEO_HISTORY)
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                ) {
+                                                    HyperionIcon(icon = HyperionIconType.HISTORY, size = 14.dp, onDarkHeader = true)
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("Маршрут", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
                                             }
                                         }
                                     }
@@ -1136,70 +1298,189 @@ fun ManagerPortalScreen(
                             }
                         }
                     }
-                    }
-                }
 
-                if (selectedTab == ManagerPortalTab.GEO_HISTORY) {
-                    val isHistoryTab = true
-                    val isMineScope = resolvedTeamScope != ManagerTeamScope.ALL
-                    val myCount = remember(engineers, teamPrefs) {
-                        engineers.count { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                    ManagerPortalTab.STATS -> {
+                        ManagerStatsTabContent(
+                            uiState = uiState,
+                            resolvedTeamScope = activeScope,
+                            onSelectScope = { sc ->
+                                portalViewModel.setTeamScope(sc)
+                                loadStats(sc)
+                            },
+                            onSearchChange = portalViewModel::setStatsSearch,
+                            onSelectPreset = { preset ->
+                                portalViewModel.selectStatsPreset(preset)
+                                if (preset != StatsPeriodPreset.CUSTOM) {
+                                    loadStats()
+                                }
+                            },
+                            onStepDay = { delta ->
+                                portalViewModel.stepStatsDay(delta)
+                                loadStats()
+                            },
+                            onPickSingleDay = { activeDatePicker = StatsDatePickerTarget.SINGLE_DAY },
+                            onPickRangeFrom = { activeDatePicker = StatsDatePickerTarget.RANGE_FROM },
+                            onPickRangeTo = { activeDatePicker = StatsDatePickerTarget.RANGE_TO },
+                            onRetry = { loadStats() },
+                            onSelectEngineer = { row ->
+                                portalViewModel.openEngineerStatsDetail(row.login, ::handleUnauthorized)
+                            }
+                        )
                     }
-                    val scopedGeoEngineers = remember(engineers, teamPrefs, isMineScope) {
-                        if (!isMineScope) engineers
-                        else engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-                    }
-                    val visibleGeoPoints = remember(geoPoints, teamPrefs, isMineScope) {
-                        if (!isMineScope) geoPoints
-                        else if (teamPrefs.selectedLogins.isEmpty()) emptyList()
-                        else geoPoints.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-                    }
-                    val chronological = remember(visibleGeoPoints) { visibleGeoPoints.reversed() }
-                    val safeIdx = if (chronological.isNotEmpty()) geoPlayIndex.coerceIn(0, chronological.lastIndex) else 0
-                    val activePoint = chronological.getOrNull(safeIdx)
-                    val (todayStr, yesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
-                    var engMenuOpen by remember { mutableStateOf(false) }
-                    var geoFiltersOpen by remember { mutableStateOf(false) }
 
-                    Surface(
-                        color = IntraColors.BackgroundIce,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(if (isHistoryTab) 1f else 0f)
-                            .alpha(if (isHistoryTab) 1f else 0f)
-                    ) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        item {
-                            val defaultEngLabel = if (isMineScope) "Мои инженеры ($myCount)" else "Все инженеры"
-                            val selLabel = scopedGeoEngineers.firstOrNull { it.login == geoFilterLogin }
-                                ?.let { it.fio.ifBlank { it.login } } ?: defaultEngLabel
-                            val hasActiveFilter = geoFilterLogin.isNotBlank() || geoFilterDate.isNotBlank()
+                    ManagerPortalTab.GEO_HISTORY -> {
+                        val isMineScope = resolvedTeamScope != ManagerTeamScope.ALL
+                        val scopedGeoEngineers = remember(engineers, teamPrefs, isMineScope) {
+                            if (!isMineScope) engineers
+                            else engineers.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                        }
+                        val visibleGeoPoints = remember(geoPoints, teamPrefs, isMineScope) {
+                            if (!isMineScope) geoPoints
+                            else if (teamPrefs.selectedLogins.isEmpty()) emptyList()
+                            else geoPoints.filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                        }
+                        val chronological = remember(visibleGeoPoints) { visibleGeoPoints.reversed() }
+                        val safeIdx = if (chronological.isNotEmpty()) geoPlayIndex.coerceIn(0, chronological.lastIndex) else 0
+                        val activePoint = chronological.getOrNull(safeIdx)
+                        val (todayStr, yesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
+                        var engMenuOpen by remember { mutableStateOf(false) }
+                        var geoFiltersOpen by remember { mutableStateOf(false) }
+
+                        Column(modifier = Modifier.fillMaxSize()) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
                                 color = IntraColors.SurfaceWhite,
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    val defaultEngLabel = if (isMineScope) "Мои ($myCount)" else "Все (${engineers.size})"
+                                    val selLabel = scopedGeoEngineers.firstOrNull { it.login == geoFilterLogin }
+                                        ?.let { ManagerPortalHelperShortLabel(it) } ?: defaultEngLabel
+                                    val hasActiveFilter = geoFilterLogin.isNotBlank() || geoFilterDate.isNotBlank()
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Surface(
+                                                onClick = { engMenuOpen = true },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = IntraColors.SurfaceMuted,
+                                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(34.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(horizontal = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = selLabel,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = IntraColors.TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    HyperionIcon(icon = HyperionIconType.USERS, size = 14.dp)
+                                                }
+                                            }
+                                            DropdownMenu(expanded = engMenuOpen, onDismissRequest = { engMenuOpen = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(defaultEngLabel) },
+                                                    onClick = {
+                                                        engMenuOpen = false
+                                                        portalViewModel.setGeoFilterLogin("")
+                                                        loadGeoHistory()
+                                                    }
+                                                )
+                                                scopedGeoEngineers.forEach { e ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
+                                                        onClick = {
+                                                            engMenuOpen = false
+                                                            portalViewModel.setGeoFilterLogin(e.login)
+                                                            loadGeoHistory()
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+
                                         Surface(
+                                            onClick = portalViewModel::toggleGeoMapVisible,
                                             shape = RoundedCornerShape(6.dp),
-                                            color = IntraColors.BackgroundIce,
-                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                                            color = if (geoMapVisible) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                            border = BorderStroke(
+                                                if (geoMapVisible) 1.5.dp else 1.dp,
+                                                if (geoMapVisible) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                            ),
+                                            modifier = Modifier.height(34.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(2.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                HyperionIcon(icon = HyperionIconType.MAP, size = 14.dp)
+                                                Text(
+                                                    text = if (geoMapVisible) "Скрыть" else "Карта",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = { geoFiltersOpen = !geoFiltersOpen },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (geoFiltersOpen || hasActiveFilter) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                            border = BorderStroke(
+                                                if (geoFiltersOpen || hasActiveFilter) 1.5.dp else 1.dp,
+                                                if (geoFiltersOpen || hasActiveFilter) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                            ),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Tune,
+                                                    contentDescription = null,
+                                                    tint = IntraColors.BrandPrimary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (geoFilterDate.isNotBlank()) geoFilterDate else "Фильтры",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    AnimatedVisibility(visible = geoFiltersOpen) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 GeoScopeMiniPill(
                                                     label = "Мои ($myCount)",
@@ -1210,7 +1491,8 @@ fun ManagerPortalScreen(
                                                             portalViewModel.setGeoFilterLogin("")
                                                         }
                                                         loadGeoHistory(ManagerTeamScope.MINE)
-                                                    }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
                                                 )
                                                 GeoScopeMiniPill(
                                                     label = "Все (${engineers.size})",
@@ -1218,183 +1500,153 @@ fun ManagerPortalScreen(
                                                     onClick = {
                                                         portalViewModel.setTeamScope(ManagerTeamScope.ALL)
                                                         loadGeoHistory(ManagerTeamScope.ALL)
-                                                    }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
                                                 )
                                             }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                listOf(
+                                                    todayStr to "Сегодня",
+                                                    yesterdayStr to "Вчера",
+                                                    "" to "Все даты"
+                                                ).forEach { (dVal, dLbl) ->
+                                                    val active = geoFilterDate == dVal
+                                                    Surface(
+                                                        onClick = {
+                                                            portalViewModel.setGeoFilterDate(dVal)
+                                                            loadGeoHistory()
+                                                        },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                                        border = BorderStroke(
+                                                            if (active) 1.5.dp else 1.dp,
+                                                            if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(32.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = dLbl,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Surface(
+                                                    onClick = { activeDatePicker = StatsDatePickerTarget.GEO_DAY },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = IntraColors.SurfaceMuted,
+                                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        HyperionIcon(icon = HyperionIconType.CALENDAR, size = 14.dp)
+                                                        Text("Дата", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.TextPrimary)
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CompactSearchInput(
+                                                    value = geoSearchQuery,
+                                                    onValueChange = portalViewModel::setGeoSearchQuery,
+                                                    placeholder = "Адрес, логин, заявка...",
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Button(
+                                                    onClick = { loadGeoHistory() },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier.height(38.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("Найти", fontSize = 11.5.sp)
+                                                }
+                                            }
                                         }
-                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+                            if (geoMapVisible) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .height(if (geoMapExpanded) 280.dp else 175.dp)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        LeafletHistoryMapWebView(
+                                            points = chronological,
+                                            activeIndex = safeIdx,
+                                            mapStyle = mapStyle,
+                                            isVisible = true,
+                                            onSelectPoint = portalViewModel::setGeoPlayIndex,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
                                         Surface(
+                                            onClick = portalViewModel::toggleGeoMapExpanded,
                                             shape = RoundedCornerShape(6.dp),
-                                            color = if (geoFiltersOpen || hasActiveFilter) IntraColors.ActiveSelectionBg else IntraColors.BackgroundIce,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (geoFiltersOpen || hasActiveFilter) IntraColors.BrandPrimary else IntraColors.SubtleBorder
-                                            ),
-                                            modifier = Modifier.clickable { geoFiltersOpen = !geoFiltersOpen }
+                                            color = IntraColors.SurfaceWhite.copy(alpha = 0.94f),
+                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                            shadowElevation = 2.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(7.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Tune,
+                                                    imageVector = if (geoMapExpanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                                                     contentDescription = null,
                                                     tint = IntraColors.BrandPrimary,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = if (geoFiltersOpen) "Скрыть" else (if (geoFilterDate.isNotBlank()) geoFilterDate else "Фильтр"),
+                                                    text = if (geoMapExpanded) "Свернуть" else "Больше",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = IntraColors.BrandPrimary,
+                                                    color = IntraColors.TextPrimary,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
                                             }
                                         }
                                     }
-                                    if (geoFiltersOpen) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(modifier = Modifier.weight(1f)) {
-                                                OutlinedButton(
-                                                    onClick = { engMenuOpen = true },
-                                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                    shape = RoundedCornerShape(6.dp)
-                                                ) {
-                                                    Text(selLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.5.sp)
-                                                }
-                                                DropdownMenu(expanded = engMenuOpen, onDismissRequest = { engMenuOpen = false }) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(defaultEngLabel) },
-                                                        onClick = {
-                                                            engMenuOpen = false
-                                                            portalViewModel.setGeoFilterLogin("")
-                                                            loadGeoHistory()
-                                                        }
-                                                    )
-                                                    scopedGeoEngineers.forEach { e ->
-                                                        DropdownMenuItem(
-                                                            text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
-                                                            onClick = {
-                                                                engMenuOpen = false
-                                                                portalViewModel.setGeoFilterLogin(e.login)
-                                                                loadGeoHistory()
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            MapStyleToggle(mapStyle = mapStyle, onStyleChange = portalViewModel::setMapStyle)
-                                        }
-
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            CompactSearchInput(
-                                                value = geoSearchQuery,
-                                                onValueChange = portalViewModel::setGeoSearchQuery,
-                                                placeholder = "Поиск по адресу, логину, заявке...",
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Button(
-                                                onClick = { loadGeoHistory() },
-                                                shape = RoundedCornerShape(6.dp),
-                                                modifier = Modifier.height(48.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                            ) {
-                                                Text("Найти", fontSize = 11.5.sp)
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            HyperionFilterChip("Сегодня", geoFilterDate == todayStr, {
-                                                portalViewModel.setGeoFilterDate(todayStr)
-                                                loadGeoHistory()
-                                            })
-                                            HyperionFilterChip("Вчера", geoFilterDate == yesterdayStr, {
-                                                portalViewModel.setGeoFilterDate(yesterdayStr)
-                                                loadGeoHistory()
-                                            })
-                                            HyperionFilterChip("Все даты", geoFilterDate.isBlank(), {
-                                                portalViewModel.setGeoFilterDate("")
-                                                loadGeoHistory()
-                                            })
-                                        }
-                                    }
                                 }
                             }
-                        }
 
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(if (geoMapExpanded) 380.dp else 205.dp)
-                            ) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    LeafletHistoryMapWebView(
-                                        points = chronological,
-                                        activeIndex = safeIdx,
-                                        mapStyle = mapStyle,
-                                        isVisible = isHistoryTab,
-                                        onSelectPoint = portalViewModel::setGeoPlayIndex,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = IntraColors.SurfaceWhite.copy(alpha = 0.94f),
-                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                        shadowElevation = 2.dp,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(7.dp)
-                                            .clickable { portalViewModel.toggleGeoMapExpanded() }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (geoMapExpanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                                contentDescription = null,
-                                                tint = IntraColors.BrandPrimary,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = if (geoMapExpanded) "Свернуть" else "Вся карта",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = IntraColors.TextPrimary,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (chronological.isNotEmpty()) {
-                            item {
+                            if (chronological.isNotEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = IntraColors.SurfaceWhite,
-                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Row(
@@ -1441,400 +1693,169 @@ fun ManagerPortalScreen(
                                                 onIndexChange = portalViewModel::setGeoPlayIndex
                                             )
                                         }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = activePoint?.address.orEmpty().ifBlank {
-                                                    "${"%.5f".format(Locale.US, activePoint?.lat ?: 0.0)}, ${"%.5f".format(Locale.US, activePoint?.lon ?: 0.0)}"
-                                                },
-                                                fontSize = 11.sp,
-                                                color = IntraColors.TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(5.dp),
-                                                color = IntraColors.SurfaceMuted
-                                            ) {
-                                                Text(
-                                                    text = activePoint?.eventType.orEmpty().ifBlank { "GPS" },
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = IntraColors.TextSecondary,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if (isMineScope && teamPrefs.selectedLogins.isEmpty()) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = IntraColors.SurfaceWhite,
-                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = "В списке «Мои» пока нет инженеров",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = IntraColors.TextPrimary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Text(
-                                            text = "Добавьте инженеров в «Мои» на вкладке «Карта» или выберите «Все», чтобы просматривать историю GPS.",
-                                            fontSize = 11.5.sp,
-                                            color = IntraColors.TextSecondary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = { portalViewModel.selectTab(ManagerPortalTab.LIVE) },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(6.dp),
-                                                modifier = Modifier.height(48.dp)
-                                            ) {
-                                                Text("К карте", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                            Button(
-                                                onClick = {
-                                                    portalViewModel.setTeamScope(ManagerTeamScope.ALL)
-                                                    loadGeoHistory(ManagerTeamScope.ALL)
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(6.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
-                                                modifier = Modifier.height(48.dp)
-                                            ) {
-                                                Text("Показать всех (${engineers.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (isGeoLoading && visibleGeoPoints.isEmpty()) {
-                            item {
-                                Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                                }
-                            }
-                        } else if (visibleGeoPoints.isEmpty()) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = IntraColors.SurfaceWhite,
-                                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Точек геолокации за выбранный период не найдено.",
-                                        color = IntraColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth().padding(14.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            itemsIndexed(visibleGeoPoints, key = { idx, p -> "${p.id}_$idx" }) { idx, pt ->
-                                val chronoIdx = chronological.size - 1 - idx
-                                val isActive = chronoIdx == safeIdx
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isActive) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
-                                    border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { portalViewModel.setGeoPlayIndex(chronoIdx) }
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(18.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isActive) IntraColors.BrandPrimary else IntraColors.SurfaceMuted),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "${chronoIdx + 1}",
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isActive) Color.White else IntraColors.TextPrimary
-                                                )
-                                            }
-                                            Text(
-                                                text = pt.fio.ifBlank { pt.login },
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = IntraColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = pt.createdText,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                color = IntraColors.BrandPrimary,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = pt.address.ifBlank { "${"%.5f".format(Locale.US, pt.lat)}, ${"%.5f".format(Locale.US, pt.lon)}" },
-                                                fontSize = 11.sp,
-                                                color = IntraColors.TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            pt.ticketId?.let {
-                                                Text(
-                                                    text = "#$it",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = IntraColors.BrandPrimary,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = IntraColors.SurfaceMuted
-                                            ) {
-                                                Text(
-                                                    text = pt.eventType.ifBlank { "GPS" },
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = IntraColors.TextSecondary,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
-                }
-
-                if (isAdmin && selectedTab == ManagerPortalTab.ADMIN_LOGS) {
-                    var userMenuOpen by remember { mutableStateOf(false) }
-                    Surface(
-                        color = IntraColors.BackgroundIce,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(2f)
-                    ) {
-                    LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = IntraColors.SurfaceWhite,
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                            LazyColumn(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            OutlinedButton(
-                                                onClick = { userMenuOpen = true },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(6.dp)
+                                if (isMineScope && teamPrefs.selectedLogins.isEmpty()) {
+                                    item {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = IntraColors.SurfaceWhite,
+                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                val uLabel = engineers.firstOrNull { it.login == logFilterLogin }
-                                                    ?.let { it.fio.ifBlank { it.login } } ?: "Все пользователи"
-                                                Text(uLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
-                                            }
-                                            DropdownMenu(expanded = userMenuOpen, onDismissRequest = { userMenuOpen = false }) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Все пользователи") },
-                                                    onClick = {
-                                                        userMenuOpen = false
-                                                        portalViewModel.setLogFilterLogin("")
-                                                        loadAdminLogs()
-                                                    }
+                                                Text(
+                                                    text = "В списке «Мои» пока нет инженеров",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = IntraColors.TextPrimary,
+                                                    textAlign = TextAlign.Center
                                                 )
-                                                engineers.forEach { e ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
-                                                        onClick = {
-                                                            userMenuOpen = false
-                                                            portalViewModel.setLogFilterLogin(e.login)
-                                                            loadAdminLogs()
-                                                        }
+                                                Button(
+                                                    onClick = {
+                                                        portalViewModel.setTeamScope(ManagerTeamScope.ALL)
+                                                        loadGeoHistory(ManagerTeamScope.ALL)
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
+                                                ) {
+                                                    Text("Показать всех (${engineers.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (isGeoLoading && visibleGeoPoints.isEmpty()) {
+                                    item {
+                                        Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                        }
+                                    }
+                                } else if (visibleGeoPoints.isEmpty()) {
+                                    item {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = IntraColors.SurfaceWhite,
+                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Точек геолокации за выбранный период не найдено.",
+                                                color = IntraColors.TextSecondary,
+                                                fontSize = 12.sp,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(14.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(visibleGeoPoints, key = { idx, p -> "${p.id}_$idx" }) { idx, pt ->
+                                        val chronoIdx = chronological.size - 1 - idx
+                                        val isActive = chronoIdx == safeIdx
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isActive) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
+                                            border = BorderStroke(
+                                                if (isActive) 1.5.dp else 1.dp,
+                                                if (isActive) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { portalViewModel.setGeoPlayIndex(chronoIdx) }
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(20.dp)
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(if (isActive) IntraColors.BrandPrimary else IntraColors.SurfaceMuted),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            text = "${chronoIdx + 1}",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isActive) Color.White else IntraColors.TextPrimary
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = pt.fio.ifBlank { pt.login },
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = IntraColors.TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        text = pt.createdText,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                        color = IntraColors.BrandPrimary,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
-                                            }
-                                        }
-                                        Button(
-                                            onClick = { shareAdminCsv() },
-                                            shape = RoundedCornerShape(6.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
-                                        ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("CSV", fontSize = 12.sp)
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        listOf("" to "Все", "error" to "Ошибки", "warn" to "Предупреждения", "info" to "Информация").forEach { (lvl, lbl) ->
-                                            HyperionFilterChip(lbl, logFilterLevel == lvl, {
-                                                portalViewModel.setLogFilterLevel(lvl)
-                                                loadAdminLogs()
-                                            })
-                                        }
-                                    }
-
-                                    val (logTodayStr, logYesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        HyperionFilterChip("Сегодня", logFilterDate == logTodayStr, {
-                                            portalViewModel.setLogFilterDate(logTodayStr)
-                                            loadAdminLogs()
-                                        })
-                                        HyperionFilterChip("Вчера", logFilterDate == logYesterdayStr, {
-                                            portalViewModel.setLogFilterDate(logYesterdayStr)
-                                            loadAdminLogs()
-                                        })
-                                        HyperionFilterChip("Все даты", logFilterDate.isBlank(), {
-                                            portalViewModel.setLogFilterDate("")
-                                            loadAdminLogs()
-                                        })
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        OutlinedTextField(
-                                            value = logFilterSearch,
-                                            onValueChange = portalViewModel::setLogFilterSearch,
-                                            singleLine = true,
-                                            placeholder = { Text("Поиск (ошибка сети, HTTP 400...)", fontSize = 12.sp) },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        )
-                                        Button(onClick = { loadAdminLogs() }, shape = RoundedCornerShape(6.dp)) {
-                                            Text("Найти", fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isLogsLoading && adminLogs.isEmpty()) {
-                            item {
-                                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                            }
-                        } else if (adminLogs.isEmpty()) {
-                            item {
-                                Text("Записей логов не найдено.", color = IntraColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
-                            }
-                        } else {
-                            items(adminLogs, key = { it.id }) { row ->
-                                val lvl = row.level.lowercase()
-                                val accent = when (lvl) {
-                                    "error" -> IntraColors.ErrorRed
-                                    "warn" -> IntraColors.WarningAmber
-                                    else -> IntraColors.BrandPrimary
-                                }
-                                val expanded = expandedLogId == row.id
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = IntraColors.SurfaceWhite,
-                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { portalViewModel.setExpandedLogId(if (expanded) null else row.id) }
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                val lvlTitle = when (lvl) {
-                                                    "error" -> "ОШИБКА"
-                                                    "warn" -> "ПРЕДУПРЕЖДЕНИЕ"
-                                                    "info" -> "ИНФОРМАЦИЯ"
-                                                    else -> lvl.uppercase()
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = pt.address.ifBlank {
+                                                            "${"%.5f".format(Locale.US, pt.lat)}, ${"%.5f".format(Locale.US, pt.lon)}"
+                                                        },
+                                                        fontSize = 11.sp,
+                                                        color = IntraColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    pt.ticketId?.let {
+                                                        Text(
+                                                            text = "#$it",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = IntraColors.BrandPrimary,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = IntraColors.SurfaceMuted
+                                                    ) {
+                                                        Text(
+                                                            text = pt.eventType.ifBlank { "GPS" },
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = IntraColors.TextSecondary,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
-                                                HyperionHeaderPill(lvlTitle, accent)
-                                                Text(row.eventType, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                            }
-                                            Text(row.createdText, fontSize = 11.sp, color = IntraColors.TextTertiary)
-                                        }
-                                        Text(
-                                            text = "${row.fio.ifBlank { row.login.ifBlank { "Аноним" } }} (${row.login}) - ${row.platform} ${row.appVersion}".trim(),
-                                            fontSize = 11.sp,
-                                            color = IntraColors.TextSecondary
-                                        )
-                                        Text(row.message, fontSize = 12.sp, color = IntraColors.TextPrimary)
-                                        if (expanded) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = IntraColors.SurfaceMuted,
-                                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    text = row.detailsJson,
-                                                    color = IntraColors.TextPrimary,
-                                                    fontSize = 11.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    modifier = Modifier.padding(8.dp)
-                                                )
                                             }
                                         }
                                     }
@@ -1842,11 +1863,1091 @@ fun ManagerPortalScreen(
                             }
                         }
                     }
+
+                    ManagerPortalTab.ADMIN_LOGS -> {
+                        if (isAdmin) {
+                            var userMenuOpen by remember { mutableStateOf(false) }
+                            LazyColumn(
+                                contentPadding = PaddingValues(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = IntraColors.SurfaceWhite,
+                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    HyperionIcon(icon = HyperionIconType.LOGS, size = 16.dp)
+                                                    Text(
+                                                        text = "Журнал диагностики",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp,
+                                                        color = IntraColors.TextPrimary
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { portalViewModel.selectTab(ManagerPortalTab.ENGINEERS) },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(32.dp)
+                                                ) {
+                                                    Text("К инженерам", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    OutlinedButton(
+                                                        onClick = { userMenuOpen = true },
+                                                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        val uLabel = engineers.firstOrNull { it.login == logFilterLogin }
+                                                            ?.let { it.fio.ifBlank { it.login } } ?: "Все пользователи"
+                                                        Text(uLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                                    }
+                                                    DropdownMenu(expanded = userMenuOpen, onDismissRequest = { userMenuOpen = false }) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Все пользователи") },
+                                                            onClick = {
+                                                                userMenuOpen = false
+                                                                portalViewModel.setLogFilterLogin("")
+                                                                loadAdminLogs()
+                                                            }
+                                                        )
+                                                        engineers.forEach { e ->
+                                                            DropdownMenuItem(
+                                                                text = { Text("${e.fio.ifBlank { e.login }} (${e.login})") },
+                                                                onClick = {
+                                                                    userMenuOpen = false
+                                                                    portalViewModel.setLogFilterLogin(e.login)
+                                                                    loadAdminLogs()
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Button(
+                                                    onClick = { shareAdminCsv() },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier.height(40.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
+                                                ) {
+                                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("CSV", fontSize = 12.sp)
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                listOf(
+                                                    "" to "Все",
+                                                    "error" to "Ошибки",
+                                                    "warn" to "Важно",
+                                                    "info" to "Инфо"
+                                                ).forEach { (lvl, lbl) ->
+                                                    val active = logFilterLevel == lvl
+                                                    Surface(
+                                                        onClick = {
+                                                            portalViewModel.setLogFilterLevel(lvl)
+                                                            loadAdminLogs()
+                                                        },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                                        border = BorderStroke(
+                                                            if (active) 1.5.dp else 1.dp,
+                                                            if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(32.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = lbl,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            val (logTodayStr, logYesterdayStr) = remember { DateAndTextFormatter.todayAndYesterdayDateStrings() }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                listOf(
+                                                    logTodayStr to "Сегодня",
+                                                    logYesterdayStr to "Вчера",
+                                                    "" to "Все даты"
+                                                ).forEach { (dVal, dLbl) ->
+                                                    val active = logFilterDate == dVal
+                                                    Surface(
+                                                        onClick = {
+                                                            portalViewModel.setLogFilterDate(dVal)
+                                                            loadAdminLogs()
+                                                        },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                                        border = BorderStroke(
+                                                            if (active) 1.5.dp else 1.dp,
+                                                            if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(32.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = dLbl,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = logFilterSearch,
+                                                    onValueChange = portalViewModel::setLogFilterSearch,
+                                                    singleLine = true,
+                                                    placeholder = { Text("Поиск (ошибка сети, HTTP 400...)", fontSize = 12.sp) },
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                Button(onClick = { loadAdminLogs() }, shape = RoundedCornerShape(6.dp)) {
+                                                    Text("Найти", fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (isLogsLoading && adminLogs.isEmpty()) {
+                                    item {
+                                        Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator()
+                                        }
+                                    }
+                                } else if (adminLogs.isEmpty()) {
+                                    item {
+                                        Text("Записей логов не найдено.", color = IntraColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                                    }
+                                } else {
+                                    items(adminLogs, key = { it.id }) { row ->
+                                        val lvl = row.level.lowercase()
+                                        val accent = when (lvl) {
+                                            "error" -> IntraColors.ErrorRed
+                                            "warn" -> IntraColors.WarningAmber
+                                            else -> IntraColors.BrandPrimary
+                                        }
+                                        val expanded = expandedLogId == row.id
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = IntraColors.SurfaceWhite,
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { portalViewModel.setExpandedLogId(if (expanded) null else row.id) }
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                        val lvlTitle = when (lvl) {
+                                                            "error" -> "ОШИБКА"
+                                                            "warn" -> "ПРЕДУПРЕЖДЕНИЕ"
+                                                            "info" -> "ИНФОРМАЦИЯ"
+                                                            else -> lvl.uppercase()
+                                                        }
+                                                        HyperionHeaderPill(lvlTitle, accent)
+                                                        Text(row.eventType, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                    }
+                                                    Text(row.createdText, fontSize = 11.sp, color = IntraColors.TextTertiary)
+                                                }
+                                                Text(
+                                                    text = "${row.fio.ifBlank { row.login.ifBlank { "Аноним" } }} (${row.login}) - ${row.platform} ${row.appVersion}".trim(),
+                                                    fontSize = 11.sp,
+                                                    color = IntraColors.TextSecondary
+                                                )
+                                                Text(row.message, fontSize = 12.sp, color = IntraColors.TextPrimary)
+                                                if (expanded) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = IntraColors.SurfaceMuted,
+                                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = row.detailsJson,
+                                                            color = IntraColors.TextPrimary,
+                                                            fontSize = 11.sp,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            modifier = Modifier.padding(8.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun ManagerPortalHelperShortLabel(eng: ManagerLiveEngineer): String {
+    return com.lantaservice.intra.data.model.ManagerPortalHelper.shortSurnameLabel(eng.fio, eng.login)
+}
+
+private fun formatIsoToRu(iso: String): String {
+    val parsed = runCatching { LocalDate.parse(iso.trim(), DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        ?: return iso
+    return parsed.format(DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.forLanguageTag("ru-RU")))
+}
+
+@Composable
+private fun ManagerStatsTabContent(
+    uiState: ManagerPortalUiState,
+    resolvedTeamScope: ManagerTeamScope,
+    onSelectScope: (ManagerTeamScope) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onSelectPreset: (StatsPeriodPreset) -> Unit,
+    onStepDay: (Long) -> Unit,
+    onPickSingleDay: () -> Unit,
+    onPickRangeFrom: () -> Unit,
+    onPickRangeTo: () -> Unit,
+    onRetry: () -> Unit,
+    onSelectEngineer: (ManagerStatsEngineerRow) -> Unit
+) {
+    val stats = uiState.statsData
+    val query = uiState.statsSearch.trim().lowercase()
+    val filteredEngineers = remember(stats, query) {
+        val list = stats?.engineers.orEmpty()
+        if (query.isEmpty()) list
+        else list.filter { row ->
+            row.fio.lowercase().contains(query) ||
+                row.login.lowercase().contains(query) ||
+                row.department.lowercase().contains(query)
+        }
+    }
+
+    val isSingleDayMode = uiState.statsPreset == StatsPeriodPreset.TODAY ||
+        uiState.statsPreset == StatsPeriodPreset.YESTERDAY ||
+        (uiState.statsPreset == StatsPeriodPreset.CUSTOM && uiState.statsDay.isNotBlank() && uiState.statsFrom == uiState.statsTo)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(IntraColors.SurfaceWhite)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = IntraColors.SurfaceMuted,
+                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        GeoScopeMiniPill(
+                            label = "Мои",
+                            active = resolvedTeamScope != ManagerTeamScope.ALL,
+                            onClick = { onSelectScope(ManagerTeamScope.MINE) }
+                        )
+                        GeoScopeMiniPill(
+                            label = "Все",
+                            active = resolvedTeamScope == ManagerTeamScope.ALL,
+                            onClick = { onSelectScope(ManagerTeamScope.ALL) }
+                        )
+                    }
+                }
+                CompactSearchInput(
+                    value = uiState.statsSearch,
+                    onValueChange = onSearchChange,
+                    placeholder = "Инженер, отдел...",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf(
+                        StatsPeriodPreset.TODAY,
+                        StatsPeriodPreset.YESTERDAY,
+                        StatsPeriodPreset.DAYS_7
+                    ).forEach { preset ->
+                        val active = uiState.statsPreset == preset
+                        Surface(
+                            onClick = { onSelectPreset(preset) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                            border = BorderStroke(
+                                if (active) 1.5.dp else 1.dp,
+                                if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf(
+                        StatsPeriodPreset.DAYS_30,
+                        StatsPeriodPreset.CUSTOM
+                    ).forEach { preset ->
+                        val active = uiState.statsPreset == preset
+                        Surface(
+                            onClick = { onSelectPreset(preset) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                            border = BorderStroke(
+                                if (active) 1.5.dp else 1.dp,
+                                if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isSingleDayMode) {
+                val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
+                val canGoNext = uiState.statsDay < todayIso
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = { onStepDay(-1L) },
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Предыдущий день", tint = IntraColors.BrandPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Surface(
+                        onClick = onPickSingleDay,
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 14.dp)
+                            Text(
+                                text = formatIsoToRu(uiState.statsDay),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { if (canGoNext) onStepDay(1L) },
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Следующий день",
+                                tint = if (canGoNext) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (uiState.statsPreset == StatsPeriodPreset.CUSTOM) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = onPickRangeFrom,
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                            Text(
+                                text = "С: ${formatIsoToRu(uiState.statsFrom)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onPickRangeTo,
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceMuted,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                            Text(
+                                text = "По: ${formatIsoToRu(uiState.statsTo)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+        if (uiState.statsError != null && stats == null) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(uiState.statsError, color = IntraColors.ErrorRed, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Button(onClick = onRetry, shape = RoundedCornerShape(6.dp)) {
+                        Text("Повторить")
+                    }
+                }
+            }
+        } else if (uiState.isStatsLoading && stats == null) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            val summary = stats?.summary
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                item(key = "stats_kpi_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatsKpiTile(
+                                title = "Всего заявок",
+                                count = summary?.totalCount ?: 0,
+                                icon = HyperionIconType.CALENDAR,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatsKpiTile(
+                                title = "В работе",
+                                count = summary?.inProgressCount ?: 0,
+                                icon = HyperionIconType.WORK,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatsKpiTile(
+                                title = "Выполнено",
+                                count = summary?.completedCount ?: 0,
+                                icon = HyperionIconType.COMPLETED,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatsKpiTile(
+                                title = "Просрочено",
+                                count = summary?.overdueCount ?: 0,
+                                icon = HyperionIconType.OVERDUE,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (stats?.isFallbackFromLive == true) {
+                            Text(
+                                text = "Показаны текущие данные снимка (сервер не обновил статистику периода).",
+                                fontSize = 10.5.sp,
+                                color = IntraColors.TextTertiary
+                            )
+                        }
+                    }
+                }
+
+                if (filteredEngineers.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = IntraColors.SurfaceWhite,
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Нет данных по инженерам за выбранный период.",
+                                color = IntraColors.TextSecondary,
+                                fontSize = 12.5.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredEngineers, key = { it.login }) { row ->
+                        Surface(
+                            onClick = { onSelectEngineer(row) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = IntraColors.SurfaceWhite,
+                            border = BorderStroke(
+                                1.dp,
+                                if (row.overdueCount > 0) IntraColors.ErrorRed.copy(alpha = 0.40f) else IntraColors.SubtleBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (row.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = row.fio.ifBlank { row.login },
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IntraColors.TextPrimary,
+                                            maxLines = 2
+                                        )
+                                        if (row.department.isNotBlank()) {
+                                            Text(
+                                                text = row.department,
+                                                fontSize = 11.sp,
+                                                color = IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = IntraColors.TextTertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    StatsMiniCell("Всего", row.totalCount, IntraColors.TextPrimary, Modifier.weight(1f))
+                                    StatsMiniCell("В работе", row.inProgressCount, IntraColors.SkyText, Modifier.weight(1f))
+                                    StatsMiniCell("Выполнено", row.completedCount, IntraColors.EmeraldDeep, Modifier.weight(1f))
+                                    StatsMiniCell(
+                                        "Просрочено",
+                                        row.overdueCount,
+                                        if (row.overdueCount > 0) IntraColors.ErrorRed else IntraColors.TextSecondary,
+                                        Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsKpiTile(
+    title: String,
+    count: Int,
+    icon: HyperionIconType,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = IntraColors.SurfaceWhite,
+        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HyperionIconWell(
+                icon = icon,
+                size = 28.dp,
+                glyphSize = 16.dp
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = IntraColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = count.toString(),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = IntraColors.TextPrimary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsMiniCell(
+    label: String,
+    count: Int,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = IntraColors.SurfaceMuted,
+        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = valueColor,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = IntraColors.TextSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EngineerLiveDetailDialog(
+    engineer: ManagerLiveEngineer,
+    onDismiss: () -> Unit,
+    onOpenRoute: () -> Unit,
+    onOpenPeriodStats: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        containerColor = IntraColors.SurfaceWhite,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (engineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
+                )
+                Text(
+                    text = engineer.fio.ifBlank { engineer.login },
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = IntraColors.TextPrimary,
+                    maxLines = 2
+                )
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = IntraColors.BackgroundIce,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (engineer.online) "Онлайн на линии" else "Офлайн",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (engineer.online) IntraColors.EmeraldDeep else IntraColors.TextSecondary
+                            )
+                            Text(
+                                text = engineer.lastAddress.ifBlank { "Адрес не определён" },
+                                fontSize = 12.sp,
+                                color = IntraColors.TextPrimary
+                            )
+                            if (engineer.lastLat != null && engineer.lastLon != null) {
+                                Text(
+                                    text = "GPS: ${"%.5f".format(Locale.US, engineer.lastLat)}, ${"%.5f".format(Locale.US, engineer.lastLon)} (${engineer.lastGeoText.ifBlank { "без времени" }})",
+                                    fontSize = 11.sp,
+                                    color = IntraColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenPeriodStats,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.CHART, size = 14.dp)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("За период", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onOpenRoute,
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.HISTORY, size = 14.dp, onDarkHeader = true)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Маршрут", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        text = "Текущие заявки (${engineer.tickets.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = IntraColors.TextPrimary
+                    )
+                }
+                if (engineer.tickets.isEmpty()) {
+                    item {
+                        Text("Активных заявок в снимке нет.", fontSize = 12.sp, color = IntraColors.TextSecondary)
+                    }
+                } else {
+                    items(engineer.tickets, key = { it.id }) { t ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (t.isOverdue) IntraColors.ErrorTint else IntraColors.SurfaceMuted,
+                            border = BorderStroke(
+                                1.dp,
+                                if (t.isOverdue) IntraColors.ErrorRed.copy(alpha = 0.45f) else IntraColors.SubtleBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.SkyText)
+                                    HyperionBadgeChip(t.statusName.ifBlank { t.bucket }, IntraColors.SkyTint, IntraColors.SkyText)
+                                }
+                                Text(t.name.ifBlank { "Без названия" }, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = IntraColors.TextPrimary)
+                                if (t.deadlineText.isNotBlank()) {
+                                    Text(
+                                        text = "Срок: ${t.deadlineText}",
+                                        fontSize = 11.sp,
+                                        color = if (t.isOverdue) IntraColors.ErrorRed else IntraColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть", fontWeight = FontWeight.Bold, color = IntraColors.BrandPrimary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun EngineerPeriodStatsDialog(
+    login: String,
+    liveEngineer: ManagerLiveEngineer?,
+    statsData: ManagerStatsResponse?,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onOpenRoute: () -> Unit
+) {
+    val engRow = statsData?.engineers?.firstOrNull { it.login.equals(login, ignoreCase = true) }
+    val displayTitle = engRow?.fio?.ifBlank { engRow.login }
+        ?: liveEngineer?.fio?.ifBlank { liveEngineer.login }
+        ?: login
+    val tickets: List<ManagerStatsTicketRow> = statsData?.tickets.orEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        containerColor = IntraColors.SurfaceWhite,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = displayTitle,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = IntraColors.TextPrimary,
+                    maxLines = 2
+                )
+                statsData?.period?.label?.takeIf { it.isNotBlank() }?.let { lbl ->
+                    Text(
+                        text = "Период: $lbl",
+                        fontSize = 11.5.sp,
+                        color = IntraColors.TextSecondary
+                    )
+                }
+            }
+        },
+        text = {
+            if (isLoading && statsData == null) {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            StatsMiniCell("Всего", engRow?.totalCount ?: 0, IntraColors.TextPrimary, Modifier.weight(1f))
+                            StatsMiniCell("В работе", engRow?.inProgressCount ?: 0, IntraColors.SkyText, Modifier.weight(1f))
+                            StatsMiniCell("Выполнено", engRow?.completedCount ?: 0, IntraColors.EmeraldDeep, Modifier.weight(1f))
+                            StatsMiniCell(
+                                "Просрочено",
+                                engRow?.overdueCount ?: 0,
+                                if ((engRow?.overdueCount ?: 0) > 0) IntraColors.ErrorRed else IntraColors.TextSecondary,
+                                Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    item {
+                        Button(
+                            onClick = onOpenRoute,
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            HyperionIcon(icon = HyperionIconType.HISTORY, size = 15.dp, onDarkHeader = true)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Открыть маршруты инженера", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    item {
+                        Text(
+                            text = "Заявки за период (${tickets.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = IntraColors.TextPrimary
+                        )
+                    }
+                    if (tickets.isEmpty()) {
+                        item {
+                            Text("Заявок за выбранный период не найдено.", fontSize = 12.sp, color = IntraColors.TextSecondary)
+                        }
+                    } else {
+                        items(tickets, key = { "${it.id}_${it.bucket}" }) { t ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (t.isOverdue) IntraColors.ErrorTint else IntraColors.SurfaceMuted,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (t.isOverdue) IntraColors.ErrorRed.copy(alpha = 0.45f) else IntraColors.SubtleBorder
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.SkyText)
+                                        HyperionBadgeChip(t.statusName.ifBlank { t.bucket }, IntraColors.SkyTint, IntraColors.SkyText)
+                                    }
+                                    Text(t.name.ifBlank { "Без названия" }, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = IntraColors.TextPrimary)
+                                    if (t.deadlineText.isNotBlank()) {
+                                        Text(
+                                            text = "Срок: ${t.deadlineText}",
+                                            fontSize = 11.sp,
+                                            color = if (t.isOverdue) IntraColors.ErrorRed else IntraColors.TextSecondary
+                                        )
+                                    }
+                                    if (t.address.isNotBlank()) {
+                                        Text(t.address, fontSize = 11.sp, color = IntraColors.TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть", fontWeight = FontWeight.Bold, color = IntraColors.BrandPrimary)
+            }
+        }
+    )
 }
 
 internal fun filterManagerEngineers(
@@ -1877,7 +2978,6 @@ internal fun filterManagerEngineers(
 @Composable
 internal fun ManagerPortalBottomBar(
     selectedTab: ManagerPortalTab,
-    isAdmin: Boolean,
     onSelectTab: (ManagerPortalTab) -> Unit
 ) {
     Surface(
@@ -1890,33 +2990,38 @@ internal fun ManagerPortalBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CompactBottomNavItem(
-                    label = "Карта",
-                    icon = Icons.Rounded.Map,
-                    selected = selectedTab == ManagerPortalTab.LIVE,
-                    onClick = { onSelectTab(ManagerPortalTab.LIVE) },
+                    label = "Инженеры",
+                    icon = HyperionIconType.USERS,
+                    selected = selectedTab == ManagerPortalTab.ENGINEERS,
+                    onClick = { onSelectTab(ManagerPortalTab.ENGINEERS) },
                     modifier = Modifier.weight(1f)
                 )
                 CompactBottomNavItem(
-                    label = "История GPS",
-                    icon = Icons.Rounded.History,
+                    label = "Карта",
+                    icon = HyperionIconType.MAP,
+                    selected = selectedTab == ManagerPortalTab.MAP,
+                    onClick = { onSelectTab(ManagerPortalTab.MAP) },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactBottomNavItem(
+                    label = "Статистика",
+                    icon = HyperionIconType.CHART,
+                    selected = selectedTab == ManagerPortalTab.STATS,
+                    onClick = { onSelectTab(ManagerPortalTab.STATS) },
+                    modifier = Modifier.weight(1f)
+                )
+                CompactBottomNavItem(
+                    label = "Маршруты",
+                    icon = HyperionIconType.HISTORY,
                     selected = selectedTab == ManagerPortalTab.GEO_HISTORY,
                     onClick = { onSelectTab(ManagerPortalTab.GEO_HISTORY) },
                     modifier = Modifier.weight(1f)
                 )
-                if (isAdmin) {
-                    CompactBottomNavItem(
-                        label = "Логи",
-                        icon = Icons.Rounded.Terminal,
-                        selected = selectedTab == ManagerPortalTab.ADMIN_LOGS,
-                        onClick = { onSelectTab(ManagerPortalTab.ADMIN_LOGS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
     }
@@ -1925,39 +3030,40 @@ internal fun ManagerPortalBottomBar(
 @Composable
 private fun CompactBottomNavItem(
     label: String,
-    icon: ImageVector,
+    icon: HyperionIconType,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = if (selected) IntraColors.ActiveSelectionBg else Color.Transparent,
+        color = if (selected) IntraColors.BrandPrimary.copy(alpha = 0.12f) else Color.Transparent,
         border = if (selected) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
         modifier = modifier
             .height(48.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                .padding(horizontal = 3.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) IntraColors.SkyText else IntraColors.TextSecondary,
-                modifier = Modifier.size(18.dp)
+            HyperionIcon(
+                icon = icon,
+                size = 18.dp
             )
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1974,7 +3080,7 @@ private fun CompactSearchInput(
         shape = RoundedCornerShape(6.dp),
         color = IntraColors.SurfaceMuted,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        modifier = modifier.height(48.dp)
+        modifier = modifier.height(38.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1996,7 +3102,7 @@ private fun CompactSearchInput(
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         color = IntraColors.TextTertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2008,7 +3114,7 @@ private fun CompactSearchInput(
                     singleLine = true,
                     textStyle = TextStyle(
                         color = IntraColors.TextPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Normal
                     ),
                     cursorBrush = SolidColor(IntraColors.BrandPrimary),
@@ -2016,18 +3122,23 @@ private fun CompactSearchInput(
                 )
             }
             if (value.isNotEmpty()) {
-                IconButton(
-                    onClick = { onValueChange("") },
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = IntraColors.SurfaceWhite,
+                    border = BorderStroke(1.dp, IntraColors.SubtleBorder),
                     modifier = Modifier
-                        .size(48.dp)
-                        .minimumInteractiveComponentSize()
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onValueChange("") }
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Очистить",
-                        tint = IntraColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Очистить",
+                            tint = IntraColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -2040,10 +3151,10 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
         shape = RoundedCornerShape(6.dp),
         color = IntraColors.SurfaceMuted,
         border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-        modifier = Modifier.height(48.dp)
+        modifier = Modifier.height(34.dp)
     ) {
         Row(
-            modifier = Modifier.padding(3.dp),
+            modifier = Modifier.padding(2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -2054,11 +3165,11 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
                     shape = RoundedCornerShape(6.dp),
                     color = if (active) IntraColors.ActiveSelectionBg else Color.Transparent,
                     border = if (active) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
-                    modifier = Modifier.height(40.dp)
+                    modifier = Modifier.height(28.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 9.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
                         Text(
                             text = label,
@@ -2078,24 +3189,28 @@ private fun MapStyleToggle(mapStyle: String, onStyleChange: (String) -> Unit) {
 @Composable
 private fun EngineerListCard(
     engineer: ManagerLiveEngineer,
-    selected: Boolean,
     isMine: Boolean,
     filterConfigured: Boolean,
     onClick: () -> Unit,
     onAddMine: () -> Unit,
     onHideEng: () -> Unit
 ) {
+    val totalCount = engineer.inWorkCount + engineer.completedCount
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) IntraColors.BrandPrimary else IntraColors.SubtleBorder),
+        color = IntraColors.SurfaceWhite,
+        border = BorderStroke(
+            1.dp,
+            if (engineer.overdueCount > 0) IntraColors.ErrorRed.copy(alpha = 0.40f) else IntraColors.SubtleBorder
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2110,7 +3225,7 @@ private fun EngineerListCard(
                     Box(
                         modifier = Modifier
                             .padding(top = 5.dp)
-                            .size(9.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(if (engineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
                     )
@@ -2138,11 +3253,10 @@ private fun EngineerListCard(
                             onClick = onAddMine,
                             shape = RoundedCornerShape(6.dp),
                             color = IntraColors.EmeraldTint,
-                            border = BorderStroke(1.dp, IntraColors.EmeraldSuccess),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            border = BorderStroke(1.dp, IntraColors.EmeraldSuccess)
                         ) {
                             Text(
-                                text = "+ Добавить",
+                                text = "+ Мои",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = IntraColors.EmeraldDeep,
@@ -2156,8 +3270,7 @@ private fun EngineerListCard(
                             onClick = onHideEng,
                             shape = RoundedCornerShape(6.dp),
                             color = IntraColors.SurfaceMuted,
-                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder)
                         ) {
                             Text(
                                 text = "Скрыть",
@@ -2179,6 +3292,7 @@ private fun EngineerListCard(
                     )
                 }
             }
+
             Text(
                 text = engineer.lastAddress.ifBlank {
                     if (engineer.lastLat != null && engineer.lastLon != null) {
@@ -2192,168 +3306,17 @@ private fun EngineerListCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                HyperionBadgeChip("Всего: $totalCount", IntraColors.SurfaceMuted, IntraColors.TextPrimary, IntraColors.SubtleBorder)
                 HyperionBadgeChip("В работе: ${engineer.inWorkCount}", IntraColors.SkyTint, IntraColors.SkyText)
+                HyperionBadgeChip("Выполнено: ${engineer.completedCount}", IntraColors.EmeraldTint, IntraColors.EmeraldDeep)
                 if (engineer.overdueCount > 0) {
                     HyperionBadgeChip("Просрочено: ${engineer.overdueCount}", IntraColors.ErrorTint, IntraColors.ErrorRed)
-                }
-                HyperionBadgeChip("Выполнено: ${engineer.completedCount}", IntraColors.EmeraldTint, IntraColors.EmeraldDeep)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectedEngineerSheetBody(
-    engineer: ManagerLiveEngineer,
-    onBack: () -> Unit,
-    onOpenRoute: () -> Unit
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                OutlinedButton(
-                    onClick = onBack,
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Все инженеры", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                }
-                Button(
-                    onClick = onOpenRoute,
-                    shape = RoundedCornerShape(6.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = IntraColors.BrandPrimary)
-                ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Маршрут за день", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                }
-            }
-        }
-        item {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = IntraColors.BackgroundIce,
-                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (engineer.online) IntraColors.EmeraldSuccess else IntraColors.TextTertiary)
-                            )
-                            Text(
-                                if (engineer.online) "Онлайн на линии" else "Офлайн",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Text(
-                            engineer.lastGeoText.ifBlank { "Нет GPS" },
-                            fontSize = 11.sp,
-                            color = IntraColors.TextSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Text(engineer.lastAddress.ifBlank { "Адрес не определён" }, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (engineer.lastLat != null && engineer.lastLon != null) {
-                            Text(
-                                "GPS: ${"%.5f".format(Locale.US, engineer.lastLat)}, ${"%.5f".format(Locale.US, engineer.lastLon)}",
-                                fontSize = 11.sp,
-                                color = IntraColors.TextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        engineer.lastAccuracy?.let {
-                            Text(
-                                "Точность: ±${it.toInt()} м",
-                                fontSize = 11.sp,
-                                color = IntraColors.TextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Заявки инженера (${engineer.tickets.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
-                Text("Только просмотр", fontSize = 11.sp, color = IntraColors.TextTertiary, maxLines = 1, softWrap = false)
-            }
-        }
-        if (engineer.tickets.isEmpty()) {
-            item {
-                Text("Активных заявок в снимке нет.", fontSize = 12.sp, color = IntraColors.TextSecondary)
-            }
-        } else {
-            items(engineer.tickets, key = { it.id }) { t ->
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (t.isOverdue) IntraColors.ErrorTint else IntraColors.SurfaceWhite,
-                    border = BorderStroke(1.dp, if (t.isOverdue) IntraColors.ErrorRed.copy(alpha = 0.45f) else IntraColors.SubtleBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("#${t.id}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = IntraColors.SkyText, maxLines = 1, softWrap = false)
-                            HyperionBadgeChip(t.statusName.ifBlank { t.bucket }, IntraColors.SkyTint, IntraColors.SkyText)
-                        }
-                        Text(t.name.ifBlank { "Без названия" }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        if (t.deadlineText.isNotBlank()) {
-                            Text(
-                                text = "Срок: ${t.deadlineText}",
-                                fontSize = 11.sp,
-                                fontWeight = if (t.isOverdue) FontWeight.Bold else FontWeight.Normal,
-                                color = if (t.isOverdue) IntraColors.ErrorRed else IntraColors.TextSecondary
-                            )
-                        }
-                        if (t.address.isNotBlank()) {
-                            Text(t.address, fontSize = 11.sp, color = IntraColors.TextSecondary)
-                        }
-                    }
                 }
             }
         }
@@ -2551,24 +3514,29 @@ private fun LeafletLiveMapWebView(
 private fun GeoScopeMiniPill(
     label: String,
     active: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(6.dp),
         color = if (active) IntraColors.ActiveSelectionBg else Color.Transparent,
         border = if (active) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
-        modifier = Modifier.minimumInteractiveComponentSize()
+        modifier = modifier.height(30.dp)
     ) {
-        Text(
-            text = label,
-            color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        ) {
+            Text(
+                text = label,
+                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -2588,28 +3556,22 @@ private fun CompactRouteScrubber(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .clickable(enabled = safeIdx > 0) { onIndexChange((safeIdx - 1).coerceAtLeast(0)) },
-            contentAlignment = Alignment.Center
+        Surface(
+            onClick = { if (safeIdx > 0) onIndexChange((safeIdx - 1).coerceAtLeast(0)) },
+            shape = RoundedCornerShape(6.dp),
+            color = if (safeIdx > 0) IntraColors.SkyTint else IntraColors.SurfaceMuted,
+            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+            modifier = Modifier.size(28.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = if (safeIdx > 0) IntraColors.SkyTint else IntraColors.SurfaceMuted,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "Назад",
-                        tint = if (safeIdx > 0) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "Назад",
+                    tint = if (safeIdx > 0) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
         Box(
@@ -2651,33 +3613,27 @@ private fun CompactRouteScrubber(
                 modifier = Modifier
                     .offset { IntOffset((usablePx * fraction).roundToInt(), 0) }
                     .size(14.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(4.dp))
                     .background(IntraColors.BrandPrimary)
                     .padding(2.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(2.dp))
                     .background(IntraColors.SurfaceWhite)
             )
         }
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clip(CircleShape)
-                .clickable(enabled = safeIdx < maxIdx) { onIndexChange((safeIdx + 1).coerceAtMost(maxIdx)) },
-            contentAlignment = Alignment.Center
+        Surface(
+            onClick = { if (safeIdx < maxIdx) onIndexChange((safeIdx + 1).coerceAtMost(maxIdx)) },
+            shape = RoundedCornerShape(6.dp),
+            color = if (safeIdx < maxIdx) IntraColors.SkyTint else IntraColors.SurfaceMuted,
+            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+            modifier = Modifier.size(28.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = if (safeIdx < maxIdx) IntraColors.SkyTint else IntraColors.SurfaceMuted,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Вперёд",
-                        tint = if (safeIdx < maxIdx) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Вперёд",
+                    tint = if (safeIdx < maxIdx) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

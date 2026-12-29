@@ -6,8 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
+import com.lantaservice.intra.data.model.ManagerStatsCounts
+import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
+import com.lantaservice.intra.data.model.ManagerStatsPeriod
+import com.lantaservice.intra.data.model.ManagerStatsResponse
+import com.lantaservice.intra.data.model.ManagerStatsSummary
+import com.lantaservice.intra.data.model.ManagerStatsTicketRow
 import com.lantaservice.intra.data.model.ManagerTeamPrefs
 import com.lantaservice.intra.data.model.PortalAuthRejectedException
+import com.lantaservice.intra.data.model.PortalEndpointNotFoundException
 import com.lantaservice.intra.data.repository.IntraRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,13 +22,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
 internal enum class ManagerPortalTab {
-    LIVE,
+    ENGINEERS,
+    MAP,
+    STATS,
     GEO_HISTORY,
     ADMIN_LOGS
+}
+
+internal enum class StatsPeriodPreset(val apiKey: String, val label: String) {
+    TODAY("today", "Сегодня"),
+    YESTERDAY("yesterday", "Вчера"),
+    DAYS_7("7d", "7 дней"),
+    DAYS_30("30d", "30 дней"),
+    CUSTOM("custom", "Свой период")
 }
 
 internal enum class LiveFilterChip(val label: String) {
@@ -37,16 +56,9 @@ internal enum class ManagerTeamScope(val label: String) {
     ALL("Все")
 }
 
-internal enum class MobileMapPaneMode {
-    SPLIT,
-    MAP_FULL,
-    LIST_FULL
-}
-
 internal data class ManagerPortalUiState(
-    val selectedTab: ManagerPortalTab = ManagerPortalTab.LIVE,
+    val selectedTab: ManagerPortalTab = ManagerPortalTab.ENGINEERS,
     val mapStyle: String = "yandex",
-    val paneMode: MobileMapPaneMode = MobileMapPaneMode.SPLIT,
     val fitMapTrigger: Int = 0,
     val engineers: List<ManagerLiveEngineer> = emptyList(),
     val teamPrefs: ManagerTeamPrefs = ManagerTeamPrefs(),
@@ -60,14 +72,27 @@ internal data class ManagerPortalUiState(
     val liveError: String? = null,
     val liveSearch: String = "",
     val liveChip: LiveFilterChip = LiveFilterChip.ALL,
+    val liveFiltersExpanded: Boolean = false,
     val selectedEngineerLogin: String? = null,
     val lastUpdatedText: String = "",
+    val statsPreset: StatsPeriodPreset = StatsPeriodPreset.TODAY,
+    val statsDay: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val statsFrom: String = LocalDate.now().minusDays(6).format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val statsTo: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val statsSearch: String = "",
+    val statsData: ManagerStatsResponse? = null,
+    val isStatsLoading: Boolean = false,
+    val statsError: String? = null,
+    val statsDetailLogin: String? = null,
+    val statsDetailData: ManagerStatsResponse? = null,
+    val isStatsDetailLoading: Boolean = false,
     val geoPoints: List<ManagerGeoPoint> = emptyList(),
     val geoFilterLogin: String = "",
     val geoSearchQuery: String = "",
     val geoFilterDate: String = "",
     val geoPlayIndex: Int = 0,
     val isGeoLoading: Boolean = false,
+    val geoMapVisible: Boolean = false,
     val geoMapExpanded: Boolean = false,
     val adminLogs: List<AdminDiagnosticLog> = emptyList(),
     val logFilterLogin: String = "",
@@ -88,20 +113,12 @@ internal class ManagerPortalViewModel(
     private val _uiState = MutableStateFlow(ManagerPortalUiState())
     val uiState: StateFlow<ManagerPortalUiState> = _uiState.asStateFlow()
 
-    fun updateState(transform: (ManagerPortalUiState) -> ManagerPortalUiState) {
-        _uiState.update(transform)
-    }
-
     fun selectTab(tab: ManagerPortalTab) {
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
     fun setMapStyle(style: String) {
         _uiState.update { it.copy(mapStyle = style) }
-    }
-
-    fun setPaneMode(mode: MobileMapPaneMode) {
-        _uiState.update { it.copy(paneMode = mode) }
     }
 
     fun triggerFitMap() {
@@ -128,8 +145,100 @@ internal class ManagerPortalViewModel(
         _uiState.update { it.copy(liveChip = chip) }
     }
 
+    fun toggleLiveFiltersExpanded() {
+        _uiState.update { it.copy(liveFiltersExpanded = !it.liveFiltersExpanded) }
+    }
+
     fun setSelectedEngineerLogin(login: String?) {
         _uiState.update { it.copy(selectedEngineerLogin = login) }
+    }
+
+    fun setStatsSearch(query: String) {
+        _uiState.update { it.copy(statsSearch = query) }
+    }
+
+    fun selectStatsPreset(preset: StatsPeriodPreset) {
+        val today = LocalDate.now()
+        val iso = DateTimeFormatter.ISO_LOCAL_DATE
+        _uiState.update { st ->
+            when (preset) {
+                StatsPeriodPreset.TODAY -> st.copy(
+                    statsPreset = preset,
+                    statsDay = today.format(iso)
+                )
+                StatsPeriodPreset.YESTERDAY -> st.copy(
+                    statsPreset = preset,
+                    statsDay = today.minusDays(1).format(iso)
+                )
+                StatsPeriodPreset.DAYS_7 -> st.copy(
+                    statsPreset = preset,
+                    statsFrom = today.minusDays(6).format(iso),
+                    statsTo = today.format(iso)
+                )
+                StatsPeriodPreset.DAYS_30 -> st.copy(
+                    statsPreset = preset,
+                    statsFrom = today.minusDays(29).format(iso),
+                    statsTo = today.format(iso)
+                )
+                StatsPeriodPreset.CUSTOM -> st.copy(
+                    statsPreset = preset
+                )
+            }
+        }
+    }
+
+    fun setStatsDay(isoDate: String) {
+        val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val yesterday = LocalDate.now().minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val nextPreset = when (isoDate) {
+            today -> StatsPeriodPreset.TODAY
+            yesterday -> StatsPeriodPreset.YESTERDAY
+            else -> StatsPeriodPreset.CUSTOM
+        }
+        _uiState.update {
+            it.copy(
+                statsPreset = nextPreset,
+                statsDay = isoDate,
+                statsFrom = isoDate,
+                statsTo = isoDate
+            )
+        }
+    }
+
+    fun stepStatsDay(deltaDays: Long) {
+        val cur = runCatching { LocalDate.parse(_uiState.value.statsDay, DateTimeFormatter.ISO_LOCAL_DATE) }
+            .getOrElse { LocalDate.now() }
+        val today = LocalDate.now()
+        val target = cur.plusDays(deltaDays).let { if (it.isAfter(today)) today else it }
+        setStatsDay(target.format(DateTimeFormatter.ISO_LOCAL_DATE))
+    }
+
+    fun setStatsCustomRange(fromIso: String, toIso: String) {
+        val f = runCatching { LocalDate.parse(fromIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        val t = runCatching { LocalDate.parse(toIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        val (safeFrom, safeTo) = if (f != null && t != null && f.isAfter(t)) {
+            toIso to fromIso
+        } else {
+            fromIso to toIso
+        }
+        _uiState.update {
+            it.copy(
+                statsPreset = StatsPeriodPreset.CUSTOM,
+                statsDay = "",
+                statsFrom = safeFrom,
+                statsTo = safeTo
+            )
+        }
+    }
+
+    fun closeStatsDetail() {
+        _uiState.update {
+            it.copy(
+                statsDetailLogin = null,
+                statsDetailData = null,
+                isStatsDetailLoading = false
+            )
+        }
     }
 
     fun setGeoFilterLogin(login: String) {
@@ -146,6 +255,10 @@ internal class ManagerPortalViewModel(
 
     fun setGeoPlayIndex(idx: Int) {
         _uiState.update { it.copy(geoPlayIndex = idx) }
+    }
+
+    fun toggleGeoMapVisible() {
+        _uiState.update { it.copy(geoMapVisible = !it.geoMapVisible) }
     }
 
     fun toggleGeoMapExpanded() {
@@ -206,6 +319,146 @@ internal class ManagerPortalViewModel(
                 }
                 if (err is PortalAuthRejectedException && err.httpCode == 401) {
                     onUnauthorized(err)
+                }
+            }
+        }
+    }
+
+    fun loadStats(
+        scopeOverride: ManagerTeamScope? = null,
+        onUnauthorized: (Throwable) -> Unit
+    ) {
+        if (portalBaseUrl.isBlank() || portalToken.isBlank()) {
+            _uiState.update { it.copy(statsError = "Не настроен адрес сервера VPS") }
+            return
+        }
+        val st = _uiState.value
+        val effScope = scopeOverride ?: (st.teamScope ?: if (st.teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL)
+        val scopeParam = when (effScope) {
+            ManagerTeamScope.MINE -> "mine"
+            ManagerTeamScope.HIDDEN -> "hidden"
+            ManagerTeamScope.ALL -> "all"
+        }
+        val useDay = (st.statsPreset == StatsPeriodPreset.TODAY ||
+            st.statsPreset == StatsPeriodPreset.YESTERDAY ||
+            (st.statsPreset == StatsPeriodPreset.CUSTOM && st.statsDay.isNotBlank() && st.statsFrom == st.statsTo))
+        val dayArg = if (useDay) st.statsDay else ""
+        val fromArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsFrom else ""
+        val toArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsTo else ""
+        val presetArg = if (st.statsPreset != StatsPeriodPreset.CUSTOM) st.statsPreset.apiKey else ""
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStatsLoading = true, statsError = null) }
+            runCatching {
+                repository.portalClient.fetchStats(
+                    baseUrl = portalBaseUrl,
+                    token = portalToken,
+                    preset = presetArg,
+                    day = dayArg,
+                    from = fromArg,
+                    to = toArg,
+                    scope = scopeParam,
+                    includeTickets = false
+                )
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        statsData = res,
+                        isStatsLoading = false,
+                        statsError = null
+                    )
+                }
+            }.onFailure { err ->
+                if (err is PortalAuthRejectedException && err.httpCode == 401) {
+                    _uiState.update { it.copy(isStatsLoading = false) }
+                    onUnauthorized(err)
+                    return@onFailure
+                }
+                if (err is PortalEndpointNotFoundException) {
+                    val fallback = buildFallbackStatsFromLive(
+                        engineers = st.engineers,
+                        prefs = st.teamPrefs,
+                        scope = effScope,
+                        periodLabel = st.statsPreset.label
+                    )
+                    _uiState.update {
+                        it.copy(
+                            statsData = fallback,
+                            isStatsLoading = false,
+                            statsError = null
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isStatsLoading = false,
+                            statsError = err.message ?: "Ошибка загрузки статистики"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openEngineerStatsDetail(
+        login: String,
+        onUnauthorized: (Throwable) -> Unit
+    ) {
+        if (portalBaseUrl.isBlank() || portalToken.isBlank()) return
+        val st = _uiState.value
+        val useDay = (st.statsPreset == StatsPeriodPreset.TODAY ||
+            st.statsPreset == StatsPeriodPreset.YESTERDAY ||
+            (st.statsPreset == StatsPeriodPreset.CUSTOM && st.statsDay.isNotBlank() && st.statsFrom == st.statsTo))
+        val dayArg = if (useDay) st.statsDay else ""
+        val fromArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsFrom else ""
+        val toArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsTo else ""
+        val presetArg = if (st.statsPreset != StatsPeriodPreset.CUSTOM) st.statsPreset.apiKey else ""
+
+        _uiState.update {
+            it.copy(
+                statsDetailLogin = login,
+                statsDetailData = null,
+                isStatsDetailLoading = true
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.portalClient.fetchStats(
+                    baseUrl = portalBaseUrl,
+                    token = portalToken,
+                    preset = presetArg,
+                    day = dayArg,
+                    from = fromArg,
+                    to = toArg,
+                    scope = "all",
+                    login = login,
+                    includeTickets = true
+                )
+            }.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        statsDetailData = res,
+                        isStatsDetailLoading = false
+                    )
+                }
+            }.onFailure { err ->
+                if (err is PortalAuthRejectedException && err.httpCode == 401) {
+                    _uiState.update { it.copy(isStatsDetailLoading = false) }
+                    onUnauthorized(err)
+                    return@onFailure
+                }
+                val fallback = buildFallbackStatsFromLive(
+                    engineers = st.engineers.filter { it.login.equals(login, ignoreCase = true) },
+                    prefs = st.teamPrefs,
+                    scope = ManagerTeamScope.ALL,
+                    periodLabel = st.statsPreset.label,
+                    includeTickets = true
+                )
+                _uiState.update {
+                    it.copy(
+                        statsDetailData = fallback,
+                        isStatsDetailLoading = false
+                    )
                 }
             }
         }
@@ -367,6 +620,78 @@ internal class ManagerPortalViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return ManagerPortalViewModel(repository, portalBaseUrl, portalToken, isAdmin) as T
+        }
+    }
+
+    companion object {
+        internal fun buildFallbackStatsFromLive(
+            engineers: List<ManagerLiveEngineer>,
+            prefs: ManagerTeamPrefs,
+            scope: ManagerTeamScope,
+            periodLabel: String,
+            includeTickets: Boolean = false
+        ): ManagerStatsResponse {
+            val selected = prefs.selectedLogins
+            val mineCount = engineers.count { selected.contains(it.login.lowercase()) }
+            val hiddenCount = (engineers.size - mineCount).coerceAtLeast(0)
+            val scoped = when (scope) {
+                ManagerTeamScope.MINE -> engineers.filter { selected.contains(it.login.lowercase()) }
+                ManagerTeamScope.HIDDEN -> engineers.filter { !selected.contains(it.login.lowercase()) }
+                ManagerTeamScope.ALL -> engineers
+            }
+            val rows = scoped.map { e ->
+                val total = e.inWorkCount + e.completedCount
+                ManagerStatsEngineerRow(
+                    login = e.login,
+                    fio = e.fio,
+                    department = e.department,
+                    position = e.position,
+                    online = e.online,
+                    isSelected = selected.contains(e.login.lowercase()),
+                    isHidden = !selected.contains(e.login.lowercase()),
+                    totalCount = total,
+                    inProgressCount = e.inWorkCount,
+                    completedCount = e.completedCount,
+                    overdueCount = e.overdueCount
+                )
+            }
+            val tickets = if (includeTickets) {
+                scoped.flatMap { e ->
+                    e.tickets.map { t ->
+                        ManagerStatsTicketRow(
+                            id = t.id,
+                            login = e.login,
+                            name = t.name,
+                            statusName = t.statusName,
+                            bucket = t.bucket,
+                            deadlineText = t.deadlineText,
+                            isOverdue = t.isOverdue,
+                            isCompleted = t.bucket.equals("COMPLETED", ignoreCase = true),
+                            isClosed = t.bucket.equals("CLOSED", ignoreCase = true),
+                            address = t.address
+                        )
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            return ManagerStatsResponse(
+                period = ManagerStatsPeriod(label = periodLabel),
+                scope = scope.name.lowercase(),
+                filterConfigured = prefs.filterConfigured,
+                selectedLogins = selected,
+                counts = ManagerStatsCounts(mine = mineCount, hidden = hiddenCount, all = engineers.size),
+                summary = ManagerStatsSummary(
+                    engineerCount = rows.size,
+                    totalCount = rows.sumOf { it.totalCount },
+                    inProgressCount = rows.sumOf { it.inProgressCount },
+                    completedCount = rows.sumOf { it.completedCount },
+                    overdueCount = rows.sumOf { it.overdueCount }
+                ),
+                engineers = rows,
+                tickets = tickets,
+                isFallbackFromLive = true
+            )
         }
     }
 }

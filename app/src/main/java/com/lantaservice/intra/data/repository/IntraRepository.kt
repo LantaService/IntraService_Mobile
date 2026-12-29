@@ -1851,6 +1851,7 @@ class IntraRepository(
                             "IN_WORK" to finalSnap.inWork,
                             "REQUIRES_DOCUMENT" to finalSnap.requiresDocument,
                             "COMPLETED" to finalSnap.completed,
+                            "CLOSED" to finalSnap.closed,
                             "REJECTED" to finalSnap.rejected
                         )
                     )
@@ -2008,7 +2009,9 @@ class IntraRepository(
                 hasAvrAttached = hasAvr,
                 isObserverTicket = isObserverFlag,
                 typeId = task.typeId ?: task.taskTypeId,
-                serviceId = task.serviceId
+                serviceId = task.serviceId,
+                createdRaw = task.created?.trim().orEmpty(),
+                closedRaw = task.closed?.trim().orEmpty()
             )
         }
         return if (mergeAppCompleted) {

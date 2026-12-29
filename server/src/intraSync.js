@@ -1,6 +1,11 @@
 import http from 'node:http';
 import https from 'node:https';
 import { canonicalizeLogin } from './auth.js';
+import { classifyTicketStatus, formatRuDateIso, parseTimestampMs } from './db.js';
+
+export function parseIntraDateMs(raw, tzOffsetMinutes = 180) {
+  return parseTimestampMs(raw, tzOffsetMinutes);
+}
 
 const SYSTEM_LOGIN_RE = /^(support|helpdesk|noreply|no-reply|system|robot|bot|monitoring|zabbix|scanner|mailer|service|admin|administrator|postmaster|info|sales|office|test|testsc|testuser|testeng|testadmin|test\d+|demo|.*observer|.*handler|.*notifications)([._-].*)?$/i;
 const TEST_FIO_RE = /^(?:test|тест)(?:[\s._-]*(?:sc|сц|user|eng|инж|акк|аккаунт|\d+))?$/i;
@@ -587,35 +592,54 @@ export async function syncIntraServiceDirectory({
   registerCompanies(companiesRes.items);
   registerDepartments(departmentsRes.items);
 
-  // 2. Fetch active tasks (1-3 pages) to discover active executors and their open tickets
-  const maxTaskPages = 3;
-  for (let page = 1; page <= maxTaskPages; page++) {
-    const tRes = await requestFn(
-      `${base}/api/task?include=status,user&sort=${encodeURIComponent('Changed desc')}&pagesize=200&page=${page}`,
-      basicAuth,
-      14000
-    );
-    if (!tRes.ok || !tRes.data) {
-      if (page === 1) lastError = tRes.error || 'TASK_SYNC_FAILED';
-      break;
-    }
-    registerGroups(extractArray(tRes.data, ['UserGroups', 'userGroups']));
-    registerCompanies(extractArray(tRes.data, ['Companies', 'companies']));
-    const taskUsers = extractArray(tRes.data, ['Users', 'users']);
+  // 2. Fetch active tasks (archive=false) AND recent archived/completed tasks (archive=true, last 90 days)
+  const ticketsMapByUserId = new Map();
+  const tzOffsetMinutes = 180;
+  const nowMs = Date.now();
+  const changedMoreThanIso = formatRuDateIso(nowMs - 90 * 24 * 60 * 60_000, tzOffsetMinutes);
+
+  const ingestTaskResponse = (data) => {
+    registerGroups(extractArray(data, ['UserGroups', 'userGroups']));
+    registerCompanies(extractArray(data, ['Companies', 'companies']));
+    const taskUsers = extractArray(data, ['Users', 'users']);
     for (const u of taskUsers) collectUser(u);
 
-    const statusList = extractArray(tRes.data, ['Statuses', 'TaskStatuses', 'statuses']);
+    const statusList = extractArray(data, ['Statuses', 'TaskStatuses', 'statuses']);
     const statusMap = new Map();
     for (const st of statusList) {
       const sid = Number(st?.Id ?? st?.id ?? 0);
       if (sid > 0) statusMap.set(sid, st);
     }
 
-    const tasks = extractArray(tRes.data, ['Tasks', 'tasks', 'Items']);
+    const tasks = extractArray(data, ['Tasks', 'tasks', 'Items']);
     for (const t of tasks) {
-      const stObj = statusMap.get(Number(t?.StatusId || 0));
+      const taskId = Number(t?.Id ?? t?.id ?? 0);
+      const statusId = Number(t?.StatusId ?? t?.statusId ?? 0) || 0;
+      const stObj = statusMap.get(statusId);
       const statusName = String(t?.StatusName || stObj?.Name || '').trim();
-      const isFinal = Boolean(t?.StatusIsFinal || stObj?.IsFinal || (t?.Closed && String(t.Closed).trim()));
+      const createdRaw = String(t?.Created ?? t?.CreateDate ?? t?.CreatedAt ?? '').trim();
+      const changedRaw = String(t?.Changed ?? t?.ChangeDate ?? t?.ChangedAt ?? '').trim();
+      const closedRaw = String(t?.Closed ?? t?.CloseDate ?? t?.ClosedAt ?? '').trim();
+      const deadlineRaw = String(t?.Deadline ?? t?.DeadlineDate ?? '').trim();
+
+      const createdMs = parseIntraDateMs(createdRaw, tzOffsetMinutes);
+      const changedMs = parseIntraDateMs(changedRaw, tzOffsetMinutes);
+      const closedMs = parseIntraDateMs(closedRaw, tzOffsetMinutes);
+      const deadlineMs = parseIntraDateMs(deadlineRaw, tzOffsetMinutes);
+
+      const isFinalFlag = Boolean(t?.StatusIsFinal || stObj?.IsFinal || closedMs > 0);
+      const cls = classifyTicketStatus({
+        statusId,
+        statusName,
+        isFinal: isFinalFlag,
+        closedMs
+      });
+
+      const resOverdue = Boolean(t?.ResolutionOverdue ?? t?.IsOverdue ?? t?.Overdue);
+      const isOverdue = resOverdue || (
+        deadlineMs > 0 && (cls.isFinal ? (closedMs > 0 ? closedMs > deadlineMs : false) : deadlineMs < nowMs)
+      );
+
       const execIds = [];
       if (Number(t?.ExecutorId) > 0) execIds.push(Number(t.ExecutorId));
       if (Array.isArray(t?.ExecutorIds)) {
@@ -638,29 +662,79 @@ export async function syncIntraServiceDirectory({
           }
         }
       }
+
+      const ticketObj = taskId > 0 ? {
+        id: taskId,
+        name: String(t?.Name || `Заявка #${taskId}`),
+        statusId,
+        statusName: statusName || (cls.isFinal ? 'Выполнена' : 'В работе'),
+        bucket: cls.bucket,
+        isCompleted: cls.isCompleted,
+        isClosed: cls.isClosed,
+        isRejected: cls.isRejected,
+        isFinal: cls.isFinal,
+        createdMs,
+        changedMs,
+        closedMs,
+        deadlineMs,
+        deadlineText: deadlineRaw,
+        isOverdue,
+        serviceName: String(t?.ServiceName || t?.Service?.Name || '').trim(),
+        customerName: String(t?.CompanyName || t?.CustomerName || t?.CreatorName || t?.Company?.Name || '').trim(),
+        address: String(t?.Address || '').trim()
+      } : null;
+
       const uniqueExecs = Array.from(new Set(execIds));
       for (const eid of uniqueExecs) {
         executorIds.add(eid);
-        if (!isFinal && Number(t?.Id) > 0) {
-          if (!ticketsByUserId.has(eid)) ticketsByUserId.set(eid, []);
-          const deadlineRaw = String(t?.Deadline || '').trim();
-          const deadlineMs = deadlineRaw ? Date.parse(deadlineRaw) : NaN;
-          ticketsByUserId.get(eid).push({
-            id: Number(t.Id),
-            name: String(t?.Name || `Заявка #${t.Id}`),
-            statusName: statusName || 'В работе',
-            bucket: /требуетс.*документ/i.test(statusName) ? 'REQUIRES_DOCUMENT' : 'IN_WORK',
-            deadlineText: deadlineRaw,
-            isOverdue: Number.isFinite(deadlineMs) ? deadlineMs < Date.now() : false,
-            serviceName: String(t?.ServiceName || ''),
-            address: ''
-          });
+        if (ticketObj) {
+          let userMap = ticketsMapByUserId.get(eid);
+          if (!userMap) {
+            userMap = new Map();
+            ticketsMapByUserId.set(eid, userMap);
+          }
+          const existing = userMap.get(taskId);
+          if (!existing || (ticketObj.changedMs >= existing.changedMs)) {
+            userMap.set(taskId, ticketObj);
+          }
         }
       }
     }
+    return tasks.length;
+  };
 
+  const maxTaskPages = 3;
+  for (let page = 1; page <= maxTaskPages; page++) {
+    const tRes = await requestFn(
+      `${base}/api/task?include=status,user&archive=false&sort=${encodeURIComponent('Changed desc')}&pagesize=200&page=${page}`,
+      basicAuth,
+      14000
+    );
+    if (!tRes.ok || !tRes.data) {
+      if (page === 1) lastError = tRes.error || 'TASK_SYNC_FAILED';
+      break;
+    }
+    const cnt = ingestTaskResponse(tRes.data);
     const pageCount = getPageCount(tRes.data);
-    if (page >= pageCount || tasks.length < 200) break;
+    if (page >= pageCount || cnt < 200) break;
+  }
+
+  // Fetch recent archived / completed tasks (up to 90 days, max 3 pages) for historical manager statistics
+  const maxArchivePages = 3;
+  for (let page = 1; page <= maxArchivePages; page++) {
+    const archRes = await requestFn(
+      `${base}/api/task?include=status,user&archive=true&ChangedMoreThan=${encodeURIComponent(changedMoreThanIso)}&sort=${encodeURIComponent('Changed desc')}&pagesize=200&page=${page}`,
+      basicAuth,
+      14000
+    );
+    if (!archRes.ok || !archRes.data) break;
+    const cnt = ingestTaskResponse(archRes.data);
+    const pageCount = getPageCount(archRes.data);
+    if (page >= pageCount || cnt < 200) break;
+  }
+
+  for (const [eid, userMap] of ticketsMapByUserId.entries()) {
+    ticketsByUserId.set(eid, Array.from(userMap.values()));
   }
 
   // 3. Fetch full user directory from IntraService (try with include=company,usergroup first)

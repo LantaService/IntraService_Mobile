@@ -134,3 +134,81 @@ class PortalAuthRejectedException(
     val httpCode: Int,
     message: String
 ) : IllegalStateException(message)
+
+class PortalEndpointNotFoundException(
+    val httpCode: Int,
+    message: String
+) : IllegalStateException(message)
+
+@Immutable
+data class ManagerStatsPeriod(
+    val preset: String = "",
+    val day: String = "",
+    val from: String = "",
+    val to: String = "",
+    val label: String = ""
+)
+
+@Immutable
+data class ManagerStatsCounts(
+    val mine: Int = 0,
+    val hidden: Int = 0,
+    val all: Int = 0
+)
+
+@Immutable
+data class ManagerStatsSummary(
+    val engineerCount: Int = 0,
+    val totalCount: Int = 0,
+    val inProgressCount: Int = 0,
+    val completedCount: Int = 0,
+    val overdueCount: Int = 0
+)
+
+@Immutable
+@Serializable
+data class ManagerStatsEngineerRow(
+    val login: String = "",
+    val fio: String = "",
+    val department: String = "",
+    val position: String = "",
+    val online: Boolean = false,
+    val isSelected: Boolean = false,
+    val isHidden: Boolean = false,
+    val totalCount: Int = 0,
+    val inProgressCount: Int = 0,
+    val completedCount: Int = 0,
+    val overdueCount: Int = 0
+)
+
+@Immutable
+@Serializable
+data class ManagerStatsTicketRow(
+    val id: Int = 0,
+    val login: String = "",
+    val name: String = "",
+    val statusName: String = "",
+    val serviceName: String = "",
+    val bucket: String = "",
+    val deadlineText: String = "",
+    val createdText: String = "",
+    val closedText: String = "",
+    val isOverdue: Boolean = false,
+    val isCompleted: Boolean = false,
+    val isClosed: Boolean = false,
+    val address: String = ""
+)
+
+@Immutable
+data class ManagerStatsResponse(
+    val generatedAt: String = "",
+    val period: ManagerStatsPeriod = ManagerStatsPeriod(),
+    val scope: String = "all",
+    val filterConfigured: Boolean = false,
+    val selectedLogins: Set<String> = emptySet(),
+    val counts: ManagerStatsCounts = ManagerStatsCounts(),
+    val summary: ManagerStatsSummary = ManagerStatsSummary(),
+    val engineers: List<ManagerStatsEngineerRow> = emptyList(),
+    val tickets: List<ManagerStatsTicketRow> = emptyList(),
+    val isFallbackFromLive: Boolean = false
+)

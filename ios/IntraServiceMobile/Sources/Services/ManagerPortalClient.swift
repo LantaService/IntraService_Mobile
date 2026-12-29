@@ -14,6 +14,50 @@ enum ManagerPortalHelper {
         }
         return "https://\(clean)"
     }
+
+    static func buildStatsURL(
+        baseUrl: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        login: String = "",
+        includeTickets: Bool = false,
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) -> URL? {
+        let base = normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/manager/stats") else {
+            return nil
+        }
+        var query: [URLQueryItem] = []
+        let cleanDay = day.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFrom = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTo = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPreset = preset.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanDay.isEmpty {
+            query.append(URLQueryItem(name: "day", value: cleanDay))
+        } else if !cleanFrom.isEmpty || !cleanTo.isEmpty {
+            if !cleanFrom.isEmpty { query.append(URLQueryItem(name: "from", value: cleanFrom)) }
+            if !cleanTo.isEmpty { query.append(URLQueryItem(name: "to", value: cleanTo)) }
+        } else if !cleanPreset.isEmpty {
+            query.append(URLQueryItem(name: "preset", value: cleanPreset))
+        }
+        let cleanScope = scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanScope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: cleanScope))
+        }
+        let cleanLogin = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanLogin.isEmpty {
+            query.append(URLQueryItem(name: "login", value: cleanLogin))
+        }
+        if includeTickets {
+            query.append(URLQueryItem(name: "includeTickets", value: "1"))
+        }
+        query.append(URLQueryItem(name: "tzOffsetMinutes", value: String(tzOffsetMinutes)))
+        comps.queryItems = query
+        return comps.url
+    }
 }
 
 struct ManagerEngineerTicket: Codable, Identifiable, Equatable {
@@ -230,6 +274,7 @@ enum ManagerPortalError: LocalizedError {
     case authRejected(Int, String)
     case unauthorized
     case forbidden(String)
+    case notFound(String)
     case server(String)
 
     var errorDescription: String? {
@@ -237,8 +282,280 @@ enum ManagerPortalError: LocalizedError {
         case .authRejected(_, let msg): return msg
         case .unauthorized: return "Сессия менеджера истекла. Войдите повторно."
         case .forbidden(let msg): return msg
+        case .notFound(let msg): return msg
         case .server(let msg): return msg
         }
+    }
+}
+
+struct ManagerStatsPeriod: Codable, Equatable, Sendable {
+    let preset: String
+    let label: String
+    let fromDate: String
+    let toDate: String
+    let fromMs: Int64
+    let toMs: Int64
+
+    init(
+        preset: String = "today",
+        label: String = "Сегодня",
+        fromDate: String = "",
+        toDate: String = "",
+        fromMs: Int64 = 0,
+        toMs: Int64 = 0
+    ) {
+        self.preset = preset
+        self.label = label
+        self.fromDate = fromDate
+        self.toDate = toDate
+        self.fromMs = fromMs
+        self.toMs = toMs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        fromDate = try c.decodeIfPresent(String.self, forKey: .fromDate) ?? ""
+        toDate = try c.decodeIfPresent(String.self, forKey: .toDate) ?? ""
+        fromMs = try c.decodeIfPresent(Int64.self, forKey: .fromMs) ?? 0
+        toMs = try c.decodeIfPresent(Int64.self, forKey: .toMs) ?? 0
+    }
+}
+
+struct ManagerStatsSummary: Codable, Equatable, Sendable {
+    let engineerCount: Int
+    let totalCount: Int
+    let inProgressCount: Int
+    let completedCount: Int
+    let overdueCount: Int
+
+    init(
+        engineerCount: Int = 0,
+        totalCount: Int = 0,
+        inProgressCount: Int = 0,
+        completedCount: Int = 0,
+        overdueCount: Int = 0
+    ) {
+        self.engineerCount = engineerCount
+        self.totalCount = totalCount
+        self.inProgressCount = inProgressCount
+        self.completedCount = completedCount
+        self.overdueCount = overdueCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        engineerCount = try c.decodeIfPresent(Int.self, forKey: .engineerCount) ?? 0
+        totalCount = try c.decodeIfPresent(Int.self, forKey: .totalCount) ?? 0
+        inProgressCount = try c.decodeIfPresent(Int.self, forKey: .inProgressCount) ?? 0
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
+    }
+}
+
+struct ManagerStatsEngineer: Codable, Identifiable, Equatable, Sendable {
+    var id: String { login }
+    let login: String
+    let fio: String
+    let department: String
+    let position: String
+    let platform: String
+    let online: Bool
+    let lastGeoText: String
+    let lastAddress: String
+    let totalCount: Int
+    let inProgressCount: Int
+    let completedCount: Int
+    let overdueCount: Int
+    let isSelected: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case login, fio, department, position, platform, online, isOnline
+        case lastGeoText, lastAddress, totalCount, inProgressCount, inWorkCount
+        case completedCount, overdueCount, isSelected
+    }
+
+    init(
+        login: String = "",
+        fio: String = "",
+        department: String = "",
+        position: String = "",
+        platform: String = "",
+        online: Bool = false,
+        lastGeoText: String = "",
+        lastAddress: String = "",
+        totalCount: Int = 0,
+        inProgressCount: Int = 0,
+        completedCount: Int = 0,
+        overdueCount: Int = 0,
+        isSelected: Bool = false
+    ) {
+        self.login = login
+        self.fio = fio
+        self.department = department
+        self.position = position
+        self.platform = platform
+        self.online = online
+        self.lastGeoText = lastGeoText
+        self.lastAddress = lastAddress
+        self.totalCount = totalCount
+        self.inProgressCount = inProgressCount
+        self.completedCount = completedCount
+        self.overdueCount = overdueCount
+        self.isSelected = isSelected
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        department = try c.decodeIfPresent(String.self, forKey: .department) ?? ""
+        position = try c.decodeIfPresent(String.self, forKey: .position) ?? ""
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
+        let onl = try c.decodeIfPresent(Bool.self, forKey: .online)
+        let isOnl = try c.decodeIfPresent(Bool.self, forKey: .isOnline)
+        online = onl ?? isOnl ?? false
+        lastGeoText = try c.decodeIfPresent(String.self, forKey: .lastGeoText) ?? ""
+        lastAddress = try c.decodeIfPresent(String.self, forKey: .lastAddress) ?? ""
+        totalCount = try c.decodeIfPresent(Int.self, forKey: .totalCount) ?? 0
+        let inProg = try c.decodeIfPresent(Int.self, forKey: .inProgressCount)
+        let inWork = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
+        inProgressCount = inProg ?? inWork ?? 0
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
+        isSelected = try c.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(login, forKey: .login)
+        try c.encode(fio, forKey: .fio)
+        try c.encode(department, forKey: .department)
+        try c.encode(position, forKey: .position)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(online, forKey: .online)
+        try c.encode(lastGeoText, forKey: .lastGeoText)
+        try c.encode(lastAddress, forKey: .lastAddress)
+        try c.encode(totalCount, forKey: .totalCount)
+        try c.encode(inProgressCount, forKey: .inProgressCount)
+        try c.encode(completedCount, forKey: .completedCount)
+        try c.encode(overdueCount, forKey: .overdueCount)
+        try c.encode(isSelected, forKey: .isSelected)
+    }
+}
+
+struct ManagerStatsTicket: Codable, Identifiable, Equatable, Sendable {
+    let id: Int
+    let login: String
+    let fio: String
+    let name: String
+    let statusName: String
+    let bucket: String
+    let deadlineText: String
+    let createdText: String
+    let changedText: String
+    let closedText: String
+    let isOverdue: Bool
+    let isCompleted: Bool
+    let isClosed: Bool
+    let address: String
+
+    init(
+        id: Int = 0,
+        login: String = "",
+        fio: String = "",
+        name: String = "",
+        statusName: String = "",
+        bucket: String = "",
+        deadlineText: String = "",
+        createdText: String = "",
+        changedText: String = "",
+        closedText: String = "",
+        isOverdue: Bool = false,
+        isCompleted: Bool = false,
+        isClosed: Bool = false,
+        address: String = ""
+    ) {
+        self.id = id
+        self.login = login
+        self.fio = fio
+        self.name = name
+        self.statusName = statusName
+        self.bucket = bucket
+        self.deadlineText = deadlineText
+        self.createdText = createdText
+        self.changedText = changedText
+        self.closedText = closedText
+        self.isOverdue = isOverdue
+        self.isCompleted = isCompleted
+        self.isClosed = isClosed
+        self.address = address
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        statusName = try c.decodeIfPresent(String.self, forKey: .statusName) ?? ""
+        bucket = try c.decodeIfPresent(String.self, forKey: .bucket) ?? ""
+        deadlineText = try c.decodeIfPresent(String.self, forKey: .deadlineText) ?? ""
+        createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
+        changedText = try c.decodeIfPresent(String.self, forKey: .changedText) ?? ""
+        closedText = try c.decodeIfPresent(String.self, forKey: .closedText) ?? ""
+        isOverdue = try c.decodeIfPresent(Bool.self, forKey: .isOverdue) ?? false
+        isCompleted = try c.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
+        isClosed = try c.decodeIfPresent(Bool.self, forKey: .isClosed) ?? false
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+    }
+}
+
+struct ManagerStatsResponse: Codable, Equatable, Sendable {
+    let ok: Bool
+    let generatedAt: String
+    let period: ManagerStatsPeriod
+    let scope: String
+    let filterConfigured: Bool
+    let selectedLogins: [String]
+    let summary: ManagerStatsSummary
+    let engineers: [ManagerStatsEngineer]
+    let tickets: [ManagerStatsTicket]
+
+    init(
+        ok: Bool = true,
+        generatedAt: String = "",
+        period: ManagerStatsPeriod = ManagerStatsPeriod(),
+        scope: String = "mine",
+        filterConfigured: Bool = false,
+        selectedLogins: [String] = [],
+        summary: ManagerStatsSummary = ManagerStatsSummary(),
+        engineers: [ManagerStatsEngineer] = [],
+        tickets: [ManagerStatsTicket] = []
+    ) {
+        self.ok = ok
+        self.generatedAt = generatedAt
+        self.period = period
+        self.scope = scope
+        self.filterConfigured = filterConfigured
+        self.selectedLogins = selectedLogins
+        self.summary = summary
+        self.engineers = engineers
+        self.tickets = tickets
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        generatedAt = try c.decodeIfPresent(String.self, forKey: .generatedAt) ?? ""
+        period = try c.decodeIfPresent(ManagerStatsPeriod.self, forKey: .period) ?? ManagerStatsPeriod()
+        scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "mine"
+        filterConfigured = try c.decodeIfPresent(Bool.self, forKey: .filterConfigured) ?? false
+        selectedLogins = try c.decodeIfPresent([String].self, forKey: .selectedLogins) ?? []
+        summary = try c.decodeIfPresent(ManagerStatsSummary.self, forKey: .summary) ?? ManagerStatsSummary()
+        engineers = try c.decodeIfPresent([ManagerStatsEngineer].self, forKey: .engineers) ?? []
+        tickets = try c.decodeIfPresent([ManagerStatsTicket].self, forKey: .tickets) ?? []
     }
 }
 
@@ -500,6 +817,38 @@ final class ManagerPortalClient: @unchecked Sendable {
         return decoded.totalCount ?? 0
     }
 
+    func fetchStats(
+        baseUrl: String,
+        token: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        login: String = "",
+        includeTickets: Bool = false,
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) async throws -> ManagerStatsResponse {
+        guard let url = ManagerPortalHelper.buildStatsURL(
+            baseUrl: baseUrl,
+            preset: preset,
+            day: day,
+            from: from,
+            to: to,
+            scope: scope,
+            login: login,
+            includeTickets: includeTickets,
+            tzOffsetMinutes: tzOffsetMinutes
+        ) else {
+            throw ManagerPortalError.server("Некорректный URL статистики")
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await perform(req)
+        try validatePortalResponse(data: data, resp: resp)
+        return try JSONDecoder().decode(ManagerStatsResponse.self, from: data)
+    }
+
     func fetchGeoHistory(baseUrl: String, token: String, login: String = "", search: String = "", date: String = "", scope: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard var comps = URLComponents(string: "\(base)/api/manager/geo-history") else {
@@ -667,12 +1016,25 @@ final class ManagerPortalClient: @unchecked Sendable {
         let base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
         guard !base.isEmpty, !login.isEmpty, let url = URL(string: "\(base)/api/telemetry/tickets") else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime]
+        func normalizedTimestamp(_ raw: String, fallback: String = "") -> String? {
+            let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosen = candidate.isEmpty ? fallback.trimmingCharacters(in: .whitespacesAndNewlines) : candidate
+            guard !chosen.isEmpty else { return nil }
+            if let parsed = IntraDomainLogic.parseApiDate(chosen) {
+                return isoFormatter.string(from: parsed)
+            }
+            return chosen
+        }
+
         var ticketDicts: [[String: Any]] = []
         let pairs: [(TicketTab, String)] = [
             (.inWork, "IN_WORK"),
             (.requiresDocument, "REQUIRES_DOCUMENT"),
             (.completed, "COMPLETED"),
-            (.rejected, "REJECTED")
+            (.rejected, "REJECTED"),
+            (.closed, "CLOSED")
         ]
         for (tab, key) in pairs {
             for t in (buckets[tab] ?? []).prefix(50) {
@@ -680,16 +1042,36 @@ final class ManagerPortalClient: @unchecked Sendable {
                     description: t.descriptionFull.isEmpty ? t.descriptionPreview : t.descriptionFull,
                     title: t.name
                 )
-                ticketDicts.append([
+                let isCompleted = (tab == .completed) || t.hasHadRepairedStatus
+                let isClosed = t.isClosed || (tab == .closed)
+                var itemDict: [String: Any] = [
                     "id": t.id,
                     "name": String(t.name.prefix(180)),
                     "statusName": String(t.statusName.prefix(80)),
                     "bucket": key,
                     "deadlineText": String(t.deadlineText.prefix(40)),
                     "isOverdue": t.isOverdue,
+                    "isCompleted": isCompleted,
+                    "isClosed": isClosed,
                     "serviceName": String(t.serviceName.prefix(100)),
                     "address": String(extractedAddress.prefix(200))
-                ])
+                ]
+                if let sid = t.statusId {
+                    itemDict["statusId"] = sid
+                }
+                if let createdIso = normalizedTimestamp(t.createdText) {
+                    itemDict["createdAt"] = createdIso
+                }
+                if let changedIso = normalizedTimestamp(t.changedRaw, fallback: t.changedText) {
+                    itemDict["changedAt"] = changedIso
+                    if isClosed {
+                        itemDict["closedAt"] = changedIso
+                    }
+                }
+                if let deadlineIso = normalizedTimestamp(t.deadlineRaw, fallback: t.deadlineText) {
+                    itemDict["deadlineAt"] = deadlineIso
+                }
+                ticketDicts.append(itemDict)
             }
         }
         let payload: [String: Any] = [
@@ -851,6 +1233,10 @@ final class ManagerPortalClient: @unchecked Sendable {
         if code == 403 {
             let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             throw ManagerPortalError.forbidden((dict["error"] as? String) ?? "Доступ запрещён")
+        }
+        if code == 404 {
+            let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            throw ManagerPortalError.notFound((dict["error"] as? String) ?? "Ресурс не найден")
         }
         guard (200...299).contains(code) else {
             let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]

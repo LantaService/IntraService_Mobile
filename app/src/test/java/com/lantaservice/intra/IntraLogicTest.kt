@@ -3242,4 +3242,40 @@ class IntraLogicTest {
         assertEquals("#2563EB", registry.resolveAccent(null).hex)
         assertEquals("#7C3AED", registry.resolveAccent("7c3aed").hex)
     }
+
+    @Test
+    fun hyperion16IconsAnd5PacksAndFullTabLabelsAreComplete() {
+        val icons = com.lantaservice.intra.ui.theme.HyperionIconType.entries
+        assertEquals(16, icons.size)
+        icons.forEach { icon ->
+            val (lightPrimary, lightSecondary) = com.lantaservice.intra.ui.theme.HyperionIconColors.semanticColorsFor(icon, isDark = false)
+            val (darkPrimary, darkSecondary) = com.lantaservice.intra.ui.theme.HyperionIconColors.semanticColorsFor(icon, isDark = true)
+            assertTrue(lightPrimary != lightSecondary)
+            assertTrue(darkPrimary != darkSecondary)
+        }
+
+        val packs = com.lantaservice.intra.ui.theme.StormIconPack.entries
+        assertEquals(5, packs.size)
+        assertEquals(
+            listOf("minimal", "studio_3d", "neo_enamel", "vector_ink", "duotone_pro"),
+            packs.map { it.id }
+        )
+        assertEquals(com.lantaservice.intra.ui.theme.StormIconPack.STUDIO_3D, com.lantaservice.intra.ui.theme.StormIconPack.DEFAULT)
+        packs.forEach { pack ->
+            assertEquals(pack, com.lantaservice.intra.ui.theme.StormIconPack.fromId(pack.id))
+        }
+
+        val tabLabels = com.lantaservice.intra.ui.tasks.TicketTab.entries.associateWith {
+            com.lantaservice.intra.ui.tasks.fullTabLabelForGrid(it)
+        }
+        assertEquals("В работе", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.IN_WORK])
+        assertEquals("Выполнено", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.COMPLETED])
+        assertEquals("Документы", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.REQUIRES_DOCUMENT])
+        assertEquals("Наблюдатель", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.OBSERVER])
+        assertEquals("Закрытые", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.CLOSED])
+        assertEquals("Отклонена", tabLabels[com.lantaservice.intra.ui.tasks.TicketTab.REJECTED])
+        tabLabels.values.forEach { label ->
+            assertFalse("Tab label must never be abbreviated: $label", label.endsWith("."))
+        }
+    }
 }

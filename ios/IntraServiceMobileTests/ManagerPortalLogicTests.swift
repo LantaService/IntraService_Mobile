@@ -235,4 +235,194 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertEqual(info.changelog, "- Улучшен экран заявок")
         XCTAssertEqual(info.downloadUrl, "https://github.com/LantaService/IntraService_Mobile/releases/download/v2.17.0/IntraServiceMobile.ipa")
     }
+
+    func testManagerStatsResponseDecodingAndFallbacks() throws {
+        let json = """
+        {
+          "ok": true,
+          "generatedAt": "2026-12-29T10:00:00Z",
+          "period": {
+            "preset": "7d",
+            "label": "Последние 7 дней",
+            "fromDate": "2026-12-23",
+            "toDate": "2026-12-29",
+            "fromMs": 1700000000000,
+            "toMs": 1700604800000
+          },
+          "scope": "mine",
+          "filterConfigured": true,
+          "selectedLogins": ["i.ivanov"],
+          "summary": {
+            "engineerCount": 2,
+            "totalCount": 14,
+            "inProgressCount": 5,
+            "completedCount": 8,
+            "overdueCount": 1
+          },
+          "engineers": [
+            {
+              "login": "i.ivanov",
+              "fio": "Иванов Иван Иванович",
+              "department": "ОТС",
+              "online": true,
+              "totalCount": 10,
+              "inProgressCount": 3,
+              "completedCount": 6,
+              "overdueCount": 1,
+              "isSelected": true
+            },
+            {
+              "login": "p.petrov",
+              "fio": "Петров Пётр",
+              "isOnline": false,
+              "totalCount": 4,
+              "inWorkCount": 2,
+              "completedCount": 2
+            }
+          ],
+          "tickets": [
+            {
+              "id": 101,
+              "login": "i.ivanov",
+              "fio": "Иванов Иван Иванович",
+              "name": "Ремонт МФУ",
+              "statusName": "В работе",
+              "bucket": "IN_WORK",
+              "isOverdue": true
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(ManagerStatsResponse.self, from: Data(json.utf8))
+        XCTAssertTrue(decoded.ok)
+        XCTAssertEqual(decoded.period.preset, "7d")
+        XCTAssertEqual(decoded.summary.totalCount, 14)
+        XCTAssertEqual(decoded.summary.completedCount, 8)
+        XCTAssertEqual(decoded.engineers.count, 2)
+        XCTAssertEqual(decoded.engineers[0].inProgressCount, 3)
+        XCTAssertTrue(decoded.engineers[0].online)
+        XCTAssertEqual(decoded.engineers[1].inProgressCount, 2)
+        XCTAssertFalse(decoded.engineers[1].online)
+        XCTAssertEqual(decoded.tickets.first?.id, 101)
+        XCTAssertEqual(decoded.tickets.first?.isOverdue, true)
+    }
+
+    func testManagerPortalHelperBuildStatsURL() throws {
+        let presetUrl = try XCTUnwrap(ManagerPortalHelper.buildStatsURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: "30d",
+            scope: "mine",
+            tzOffsetMinutes: 180
+        ))
+        let presetComps = try XCTUnwrap(URLComponents(url: presetUrl, resolvingAgainstBaseURL: false))
+        let presetMap = Dictionary(uniqueKeysWithValues: (presetComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(presetComps.path, "/api/manager/stats")
+        XCTAssertEqual(presetMap["preset"], "30d")
+        XCTAssertEqual(presetMap["scope"], "mine")
+        XCTAssertEqual(presetMap["tzOffsetMinutes"], "180")
+        XCTAssertNil(presetMap["includeTickets"])
+
+        let dayUrl = try XCTUnwrap(ManagerPortalHelper.buildStatsURL(
+            baseUrl: "intraservice-mobile.lantaservice.ru",
+            day: "2026-12-29",
+            scope: "all",
+            login: "i.ivanov",
+            includeTickets: true,
+            tzOffsetMinutes: 180
+        ))
+        let dayComps = try XCTUnwrap(URLComponents(url: dayUrl, resolvingAgainstBaseURL: false))
+        let dayMap = Dictionary(uniqueKeysWithValues: (dayComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(dayMap["day"], "2026-12-29")
+        XCTAssertNil(dayMap["preset"])
+        XCTAssertEqual(dayMap["login"], "i.ivanov")
+        XCTAssertEqual(dayMap["includeTickets"], "1")
+    }
+
+    func testHyperionIconsAndPacksAndWcagContrast() {
+        XCTAssertEqual(HyperionIconKind.allCases.count, 16)
+        XCTAssertEqual(StormIconPack.allCases.count, 5)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: nil), .studio3d)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: "vector_ink"), .vectorInk)
+
+        for kind in HyperionIconKind.allCases {
+            let lightPal = HyperionIconColors.palette(for: kind, isDark: false)
+            let darkPal = HyperionIconColors.palette(for: kind, isDark: true)
+            XCTAssertNotEqual(lightPal.primaryHex, 0)
+            XCTAssertNotEqual(darkPal.primaryHex, 0)
+        }
+
+        for accent in StormHyperionAccent.allCases {
+            XCTAssertGreaterThanOrEqual(StormHyperionAccent.wcagContrastAgainstWhite(hex: accent.deepHex), 4.5)
+            XCTAssertGreaterThanOrEqual(StormHyperionAccent.wcagContrastAgainstWhite(hex: accent.hex), 4.5)
+            XCTAssertGreaterThanOrEqual(StormHyperionAccent.wcagContrastAgainstWhite(hex: accent.lightHex), 4.5)
+        }
+    }
+
+    func testTaskListHeaderPolicySuppressesGpsForManagersAndUsesFullLabels() {
+        let engineer = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "eng1",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 1,
+            displayName: "Петухов Михаил Сергеевич",
+            email: nil,
+            phone: nil,
+            position: "Выездной инженер",
+            roleType: nil,
+            role: "engineer",
+            workspaceMode: "engineer"
+        )
+        let manager = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "mgr1",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 2,
+            displayName: "Воробьева Ксения Константиновна",
+            email: nil,
+            phone: nil,
+            position: "Менеджер",
+            roleType: nil,
+            role: "manager",
+            workspaceMode: "engineer"
+        )
+        let admin = UserSession(
+            baseUrl: IntraConfig.fixedBaseURL,
+            login: "adm1",
+            password: "p",
+            authCookieHeader: nil,
+            userId: 3,
+            displayName: "Администратор Системы",
+            email: nil,
+            phone: nil,
+            position: nil,
+            roleType: nil,
+            role: "admin",
+            workspaceMode: "engineer"
+        )
+
+        XCTAssertTrue(TaskListHeaderPolicy.shouldShowGpsBadge(for: engineer))
+        XCTAssertFalse(TaskListHeaderPolicy.shouldShowGpsBadge(for: manager))
+        XCTAssertFalse(TaskListHeaderPolicy.shouldShowGpsBadge(for: admin))
+        XCTAssertEqual(TaskListHeaderPolicy.resolvedRoleLabel(for: manager), "Менеджер")
+        XCTAssertEqual(TaskListHeaderPolicy.resolvedRoleLabel(for: admin), "Администратор")
+        XCTAssertEqual(TaskListHeaderPolicy.resolvedRoleLabel(for: engineer), "Выездной инженер")
+
+        for tab in TicketTab.allCases {
+            let lbl = TaskListHeaderPolicy.tabDisplayLabel(for: tab)
+            XCTAssertFalse(lbl.contains("."))
+            XCTAssertFalse(lbl.isEmpty)
+        }
+    }
+
+    func testRussianPartsCountPluralization() {
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(0), "Нет позиций")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(1), "1 позиция")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(2), "2 позиции")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(4), "4 позиции")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(5), "5 позиций")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(11), "11 позиций")
+        XCTAssertEqual(IntraPartsFormatter.formatPartsCount(21), "21 позиция")
+    }
 }
