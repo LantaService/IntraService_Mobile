@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
@@ -96,6 +98,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -170,6 +174,11 @@ private enum class ExportReportMode(val label: String) {
 private enum class ExportMapFormat(val label: String) {
     PNG("PNG-карта + статистика"),
     HTML("HTML-отчет")
+}
+
+private enum class ExportDatePickerTarget {
+    FROM,
+    TO
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -535,9 +544,6 @@ fun ManagerPortalScreen(
             repository = repository,
             portalBaseUrl = portalBaseUrl,
             portalToken = portalToken,
-            onSelectPreset = { preset -> portalViewModel.selectStatsPreset(preset) },
-            onPickRangeFrom = { activeDatePicker = StatsDatePickerTarget.RANGE_FROM },
-            onPickRangeTo = { activeDatePicker = StatsDatePickerTarget.RANGE_TO },
             onUnauthorized = ::handleUnauthorized,
             onDismiss = { showExportDialog = false }
         )
@@ -1459,10 +1465,14 @@ fun ManagerPortalScreen(
                         ManagerStatsTabContent(
                             uiState = uiState,
                             resolvedTeamScope = activeScope,
+                            mineCount = myCount,
+                            allCount = engineers.size,
                             onSelectScope = { sc ->
                                 portalViewModel.setTeamScope(sc)
                                 loadStats(sc)
                             },
+                            onToggleFilters = portalViewModel::toggleStatsFiltersExpanded,
+                            onToggleSummary = portalViewModel::toggleStatsSummaryExpanded,
                             onSearchChange = portalViewModel::setStatsSearch,
                             onSelectPreset = { preset ->
                                 portalViewModel.selectStatsPreset(preset)
@@ -2334,11 +2344,21 @@ private fun formatIsoToRu(iso: String): String {
     return parsed.format(DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.forLanguageTag("ru-RU")))
 }
 
+private fun formatIsoToRuShort(iso: String): String {
+    val parsed = runCatching { LocalDate.parse(iso.trim(), DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        ?: return iso
+    return parsed.format(DateTimeFormatter.ofPattern("dd.MM", Locale.forLanguageTag("ru-RU")))
+}
+
 @Composable
 private fun ManagerStatsTabContent(
     uiState: ManagerPortalUiState,
     resolvedTeamScope: ManagerTeamScope,
+    mineCount: Int,
+    allCount: Int,
     onSelectScope: (ManagerTeamScope) -> Unit,
+    onToggleFilters: () -> Unit,
+    onToggleSummary: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSelectPreset: (StatsPeriodPreset) -> Unit,
     onStepDay: (Long) -> Unit,
@@ -2350,7 +2370,9 @@ private fun ManagerStatsTabContent(
     onSelectEngineer: (ManagerStatsEngineerRow) -> Unit
 ) {
     val stats = uiState.statsData
-    val isNarrowPhone = LocalConfiguration.current.screenWidthDp <= 360
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isNarrowPhone = screenWidthDp <= 360
+    val isVeryNarrowPhone = screenWidthDp <= 340
     val query = uiState.statsSearch.trim().lowercase()
     val filteredEngineers = remember(stats, query) {
         val list = stats?.engineers.orEmpty()
@@ -2362,58 +2384,111 @@ private fun ManagerStatsTabContent(
         }
     }
 
-    val isSingleDayMode = uiState.statsPreset == StatsPeriodPreset.TODAY ||
-        uiState.statsPreset == StatsPeriodPreset.YESTERDAY ||
-        (uiState.statsPreset == StatsPeriodPreset.CUSTOM && uiState.statsDay.isNotBlank() && uiState.statsFrom == uiState.statsTo)
+    val queryArgs = ManagerPortalViewModel.resolveStatsQueryArgs(uiState)
+    val isSingleDayMode = queryArgs.useDay
+    val displayMineCount = if (allCount > 0) mineCount else (stats?.counts?.mine ?: 0)
+    val displayAllCount = if (allCount > 0) allCount else (stats?.counts?.all ?: 0)
+    val scopeSummaryLabel = if (resolvedTeamScope == ManagerTeamScope.ALL) "Все" else "Мои"
+    val periodSummaryLabel = when {
+        uiState.statsPreset == StatsPeriodPreset.TODAY -> "Сегодня"
+        uiState.statsPreset == StatsPeriodPreset.YESTERDAY -> "Вчера"
+        uiState.statsPreset == StatsPeriodPreset.YESTERDAY_TODAY -> "Вчера и Сегодня"
+        uiState.statsPreset == StatsPeriodPreset.DAYS_7 -> "7 дней"
+        uiState.statsPreset == StatsPeriodPreset.DAYS_30 -> "30 дней"
+        isSingleDayMode -> formatIsoToRu(uiState.statsDay)
+        else -> "${formatIsoToRuShort(uiState.statsFrom)} - ${formatIsoToRuShort(uiState.statsTo)}"
+    }
+    val filtersHighlighted = uiState.statsFiltersExpanded || uiState.statsSearch.isNotBlank()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(IntraColors.SurfaceWhite)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleFilters)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 14.dp)
+                    Text(
+                        text = "$periodSummaryLabel - $scopeSummaryLabel",
+                        fontSize = if (isNarrowPhone) 11.5.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = IntraColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 Surface(
+                    onClick = onToggleFilters,
                     shape = RoundedCornerShape(6.dp),
-                    color = IntraColors.SurfaceMuted,
-                    border = BorderStroke(1.dp, IntraColors.SubtleBorder)
+                    color = if (filtersHighlighted) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                    border = BorderStroke(
+                        if (filtersHighlighted) 1.5.dp else 1.dp,
+                        if (filtersHighlighted) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                    ),
+                    modifier = Modifier.height(34.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.padding(horizontal = if (isVeryNarrowPhone) 6.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        GeoScopeMiniPill(
-                            label = "Мои",
-                            active = resolvedTeamScope != ManagerTeamScope.ALL,
-                            onClick = { onSelectScope(ManagerTeamScope.MINE) }
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = IntraColors.BrandPrimary,
+                            modifier = Modifier.size(14.dp)
                         )
-                        GeoScopeMiniPill(
-                            label = "Все",
-                            active = resolvedTeamScope == ManagerTeamScope.ALL,
-                            onClick = { onSelectScope(ManagerTeamScope.ALL) }
+                        Text(
+                            text = "Фильтры",
+                            fontSize = if (isNarrowPhone) 10.5.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = if (uiState.statsFiltersExpanded) {
+                                Icons.Rounded.KeyboardArrowUp
+                            } else {
+                                Icons.Rounded.KeyboardArrowDown
+                            },
+                            contentDescription = if (uiState.statsFiltersExpanded) {
+                                "Свернуть фильтры"
+                            } else {
+                                "Развернуть фильтры"
+                            },
+                            tint = IntraColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
-                CompactSearchInput(
-                    value = uiState.statsSearch,
-                    onValueChange = onSearchChange,
-                    placeholder = "Инженер, отдел...",
-                    modifier = Modifier.weight(1f)
-                )
+
                 Surface(
                     onClick = onOpenExport,
                     shape = RoundedCornerShape(6.dp),
                     color = IntraColors.SkyTint,
                     border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
-                    modifier = if (isNarrowPhone) Modifier.size(34.dp) else Modifier.height(38.dp)
+                    modifier = if (isVeryNarrowPhone) Modifier.size(34.dp) else Modifier.height(34.dp)
                 ) {
-                    if (isNarrowPhone) {
+                    if (isVeryNarrowPhone) {
                         Box(contentAlignment = Alignment.Center) {
                             HyperionActionIcon(
                                 icon = HyperionActionIconType.EXPORT,
@@ -2423,14 +2498,14 @@ private fun ManagerStatsTabContent(
                         }
                     } else {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp),
+                            modifier = Modifier.padding(horizontal = if (isNarrowPhone) 6.dp else 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            HyperionActionIcon(icon = HyperionActionIconType.EXPORT, size = 15.dp)
+                            HyperionActionIcon(icon = HyperionActionIconType.EXPORT, size = 14.dp)
                             Text(
                                 text = "Выгрузка",
-                                fontSize = 11.5.sp,
+                                fontSize = if (isNarrowPhone) 10.5.sp else 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = IntraColors.SkyText,
                                 maxLines = 1,
@@ -2442,194 +2517,237 @@ private fun ManagerStatsTabContent(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
+            AnimatedVisibility(visible = uiState.statsFiltersExpanded) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        StatsPeriodPreset.TODAY,
-                        StatsPeriodPreset.YESTERDAY,
-                        StatsPeriodPreset.DAYS_7
-                    ).forEach { preset ->
-                        val active = uiState.statsPreset == preset
-                        Surface(
-                            onClick = { onSelectPreset(preset) },
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
-                            border = BorderStroke(
-                                if (active) 1.5.dp else 1.dp,
-                                if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(30.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = preset.label,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(IntraColors.SurfaceMuted)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        listOf(
+                            ManagerTeamScope.MINE to "Мои ($displayMineCount)",
+                            ManagerTeamScope.ALL to "Все ($displayAllCount)"
+                        ).forEach { (sc, title) ->
+                            val isSel = if (sc == ManagerTeamScope.ALL) {
+                                resolvedTeamScope == ManagerTeamScope.ALL
+                            } else {
+                                resolvedTeamScope != ManagerTeamScope.ALL
+                            }
+                            Surface(
+                                onClick = { onSelectScope(sc) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isSel) IntraColors.ActiveSelectionBg else Color.Transparent,
+                                border = if (isSel) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    listOf(
-                        StatsPeriodPreset.DAYS_30,
-                        StatsPeriodPreset.CUSTOM
-                    ).forEach { preset ->
-                        val active = uiState.statsPreset == preset
-                        Surface(
-                            onClick = { onSelectPreset(preset) },
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
-                            border = BorderStroke(
-                                if (active) 1.5.dp else 1.dp,
-                                if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(30.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = preset.label,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
-            if (isSingleDayMode) {
-                val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
-                val canGoNext = uiState.statsDay < todayIso
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = { onStepDay(-1L) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = IntraColors.SurfaceMuted,
-                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Предыдущий день", tint = IntraColors.BrandPrimary, modifier = Modifier.size(18.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            listOf(
+                                StatsPeriodPreset.TODAY,
+                                StatsPeriodPreset.YESTERDAY,
+                                StatsPeriodPreset.YESTERDAY_TODAY
+                            ),
+                            listOf(
+                                StatsPeriodPreset.DAYS_7,
+                                StatsPeriodPreset.DAYS_30,
+                                StatsPeriodPreset.CUSTOM
+                            )
+                        ).forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                rowPresets.forEach { preset ->
+                                    val active = uiState.statsPreset == preset
+                                    Surface(
+                                        onClick = { onSelectPreset(preset) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                        border = BorderStroke(
+                                            if (active) 1.5.dp else 1.dp,
+                                            if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                fontSize = if (screenWidthDp <= 340) 9.sp else if (isNarrowPhone) 9.5.sp else 10.5.sp,
+                                                letterSpacing = (-0.2).sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    Surface(
-                        onClick = onPickSingleDay,
-                        shape = RoundedCornerShape(6.dp),
-                        color = IntraColors.SurfaceMuted,
-                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
-                    ) {
+
+                    if (isSingleDayMode) {
+                        val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
+                        val canGoNext = uiState.statsDay < todayIso
                         Row(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 14.dp)
-                            Text(
-                                text = formatIsoToRu(uiState.statsDay),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IntraColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Surface(
+                                onClick = { onStepDay(-1L) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.ChevronLeft,
+                                        contentDescription = "Предыдущий день",
+                                        tint = IntraColors.BrandPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onPickSingleDay,
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 14.dp)
+                                    Text(
+                                        text = formatIsoToRu(uiState.statsDay),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { if (canGoNext) onStepDay(1L) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = "Следующий день",
+                                        tint = if (canGoNext) IntraColors.BrandPrimary else IntraColors.TextTertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Surface(
-                        onClick = { if (canGoNext) onStepDay(1L) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = IntraColors.SurfaceMuted,
-                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.ChevronRight,
-                                contentDescription = "Следующий день",
-                                tint = if (canGoNext) IntraColors.BrandPrimary else IntraColors.TextTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            } else if (uiState.statsPreset == StatsPeriodPreset.CUSTOM) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = onPickRangeFrom,
-                        shape = RoundedCornerShape(6.dp),
-                        color = IntraColors.SurfaceMuted,
-                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
-                    ) {
+                    } else if (uiState.statsPreset == StatsPeriodPreset.CUSTOM) {
                         Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
-                            Text(
-                                text = "С: ${formatIsoToRu(uiState.statsFrom)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IntraColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Surface(
+                                onClick = onPickRangeFrom,
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                                    Text(
+                                        text = "С: ${formatIsoToRu(uiState.statsFrom)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onPickRangeTo,
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                                    Text(
+                                        text = "По: ${formatIsoToRu(uiState.statsTo)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
-                    Surface(
-                        onClick = onPickRangeTo,
-                        shape = RoundedCornerShape(6.dp),
-                        color = IntraColors.SurfaceMuted,
-                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                        ) {
-                            HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
-                            Text(
-                                text = "По: ${formatIsoToRu(uiState.statsTo)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IntraColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+
+                    CompactSearchInput(
+                        value = uiState.statsSearch,
+                        onValueChange = onSearchChange,
+                        placeholder = "Поиск: инженер, отдел...",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -2656,56 +2774,153 @@ private fun ManagerStatsTabContent(
             }
         } else {
             val summary = stats?.summary
+            val totalCount = summary?.totalCount ?: 0
+            val inProgressCount = summary?.inProgressCount ?: 0
+            val completedCount = summary?.completedCount ?: 0
+            val overdueCount = summary?.overdueCount ?: 0
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = IntraColors.SurfaceWhite,
+                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 3.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .clickable(onClick = onToggleSummary)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HyperionIcon(icon = HyperionIconType.CHART, size = 14.dp)
+                        Text(
+                            text = "Сводка",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (!uiState.statsSummaryExpanded) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                StatsSummaryCompactBadge(
+                                    count = totalCount,
+                                    description = "Всего заявок",
+                                    bgColor = IntraColors.SurfaceMuted,
+                                    textColor = IntraColors.TextPrimary,
+                                    borderColor = IntraColors.SubtleBorder
+                                )
+                                StatsSummaryCompactBadge(
+                                    count = inProgressCount,
+                                    description = "В работе",
+                                    bgColor = IntraColors.SkyTint,
+                                    textColor = IntraColors.SkyText,
+                                    borderColor = IntraColors.BrandPrimary.copy(alpha = 0.35f)
+                                )
+                                StatsSummaryCompactBadge(
+                                    count = completedCount,
+                                    description = "Выполнено",
+                                    bgColor = IntraColors.EmeraldTint,
+                                    textColor = IntraColors.EmeraldDeep,
+                                    borderColor = IntraColors.EmeraldSuccess.copy(alpha = 0.40f)
+                                )
+                                StatsSummaryCompactBadge(
+                                    count = overdueCount,
+                                    description = "Просрочено",
+                                    bgColor = IntraColors.ErrorTint,
+                                    textColor = IntraColors.ErrorRed,
+                                    borderColor = IntraColors.ErrorRed.copy(alpha = if (overdueCount > 0) 0.50f else 0.28f)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (uiState.statsSummaryExpanded) {
+                                Icons.Rounded.KeyboardArrowUp
+                            } else {
+                                Icons.Rounded.KeyboardArrowDown
+                            },
+                            contentDescription = if (uiState.statsSummaryExpanded) {
+                                "Свернуть сводку"
+                            } else {
+                                "Развернуть сводку"
+                            },
+                            tint = IntraColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = uiState.statsSummaryExpanded) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    StatsKpiTile(
+                                        title = "Всего заявок",
+                                        count = totalCount,
+                                        icon = HyperionIconType.CALENDAR,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatsKpiTile(
+                                        title = "В работе",
+                                        count = inProgressCount,
+                                        icon = HyperionIconType.WORK,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    StatsKpiTile(
+                                        title = "Выполнено",
+                                        count = completedCount,
+                                        icon = HyperionIconType.COMPLETED,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatsKpiTile(
+                                        title = "Просрочено",
+                                        count = overdueCount,
+                                        icon = HyperionIconType.OVERDUE,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                item(key = "stats_kpi_grid") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            StatsKpiTile(
-                                title = "Всего заявок",
-                                count = summary?.totalCount ?: 0,
-                                icon = HyperionIconType.CALENDAR,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatsKpiTile(
-                                title = "В работе",
-                                count = summary?.inProgressCount ?: 0,
-                                icon = HyperionIconType.WORK,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            StatsKpiTile(
-                                title = "Выполнено",
-                                count = summary?.completedCount ?: 0,
-                                icon = HyperionIconType.COMPLETED,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatsKpiTile(
-                                title = "Просрочено",
-                                count = summary?.overdueCount ?: 0,
-                                icon = HyperionIconType.OVERDUE,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (stats?.isFallbackFromLive == true) {
-                            Text(
-                                text = "Показаны текущие данные снимка (сервер не обновил статистику периода).",
-                                fontSize = 10.5.sp,
-                                color = IntraColors.TextTertiary
-                            )
-                        }
+                if (stats?.isFallbackFromLive == true) {
+                    item(key = "stats_fallback_note") {
+                        Text(
+                            text = "Показаны текущие данные снимка (сервер не обновил статистику периода).",
+                            fontSize = 10.5.sp,
+                            color = IntraColors.TextTertiary
+                        )
                     }
                 }
 
@@ -2798,6 +3013,32 @@ private fun ManagerStatsTabContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatsSummaryCompactBadge(
+    count: Int,
+    description: String,
+    bgColor: Color,
+    textColor: Color,
+    borderColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(5.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.semantics { contentDescription = "$description: $count" }
+    ) {
+        Text(
+            text = count.toString(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -3945,6 +4186,7 @@ private fun LeafletHistoryMapWebView(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManagerExportDialog(
     uiState: ManagerPortalUiState,
@@ -3955,15 +4197,13 @@ private fun ManagerExportDialog(
     repository: IntraRepository,
     portalBaseUrl: String,
     portalToken: String,
-    onSelectPreset: (StatsPeriodPreset) -> Unit,
-    onPickRangeFrom: () -> Unit,
-    onPickRangeTo: () -> Unit,
     onUnauthorized: (Throwable) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isNarrow = configuration.screenWidthDp <= 360
+    val screenWidthDp = configuration.screenWidthDp
+    val isNarrow = screenWidthDp <= 360
     val maxDialogHeight = (configuration.screenHeightDp * 0.88f).dp.coerceIn(360.dp, 620.dp)
     val scope = rememberCoroutineScope()
 
@@ -3971,6 +4211,50 @@ private fun ManagerExportDialog(
         engineers.filterNot {
             ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
         }
+    }
+
+    val initialCustomSingleDay =
+        uiState.statsPreset == StatsPeriodPreset.CUSTOM && uiState.statsDay.isNotBlank()
+    var exportPreset by remember { mutableStateOf(uiState.statsPreset) }
+    var exportDay by remember {
+        mutableStateOf(if (initialCustomSingleDay) "" else uiState.statsDay)
+    }
+    var exportFrom by remember {
+        mutableStateOf(if (initialCustomSingleDay) uiState.statsDay else uiState.statsFrom)
+    }
+    var exportTo by remember {
+        mutableStateOf(if (initialCustomSingleDay) uiState.statsDay else uiState.statsTo)
+    }
+    var exportDatePickerTarget by remember { mutableStateOf<ExportDatePickerTarget?>(null) }
+
+    fun selectExportPreset(preset: StatsPeriodPreset) {
+        val next = ManagerPortalViewModel.applyStatsPreset(
+            st = ManagerPortalUiState(
+                statsPreset = exportPreset,
+                statsDay = exportDay,
+                statsFrom = exportFrom,
+                statsTo = exportTo
+            ),
+            preset = preset
+        )
+        exportPreset = next.statsPreset
+        exportDay = next.statsDay
+        exportFrom = next.statsFrom
+        exportTo = next.statsTo
+    }
+
+    fun applyExportCustomRange(fromIso: String, toIso: String) {
+        val f = runCatching { LocalDate.parse(fromIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        val t = runCatching { LocalDate.parse(toIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        val (safeFrom, safeTo) = if (f != null && t != null && f.isAfter(t)) {
+            toIso to fromIso
+        } else {
+            fromIso to toIso
+        }
+        exportPreset = StatsPeriodPreset.CUSTOM
+        exportDay = ""
+        exportFrom = safeFrom
+        exportTo = safeTo
     }
 
     var mode by remember { mutableStateOf(initialMode) }
@@ -4018,22 +4302,37 @@ private fun ManagerExportDialog(
         }
     }
 
-    val useDay = uiState.statsPreset == StatsPeriodPreset.TODAY ||
-        uiState.statsPreset == StatsPeriodPreset.YESTERDAY ||
-        (uiState.statsPreset == StatsPeriodPreset.CUSTOM && uiState.statsDay.isNotBlank() && uiState.statsFrom == uiState.statsTo)
-    val dayArg = if (useDay) uiState.statsDay else ""
-    val fromArg = if (!useDay && uiState.statsPreset == StatsPeriodPreset.CUSTOM) uiState.statsFrom else ""
-    val toArg = if (!useDay && uiState.statsPreset == StatsPeriodPreset.CUSTOM) uiState.statsTo else ""
-    val presetArg = if (uiState.statsPreset != StatsPeriodPreset.CUSTOM) uiState.statsPreset.apiKey else ""
+    val exportPeriodState = ManagerPortalUiState(
+        statsPreset = exportPreset,
+        statsDay = exportDay,
+        statsFrom = exportFrom,
+        statsTo = exportTo
+    )
+    val queryArgs = ManagerPortalViewModel.resolveStatsQueryArgs(exportPeriodState)
+    val useDay = queryArgs.useDay
+    val dayArg = queryArgs.day
+    val fromArg = queryArgs.from
+    val toArg = queryArgs.to
+    val presetArg = queryArgs.preset
     val periodDisplay = when {
-        useDay -> formatIsoToRu(uiState.statsDay)
-        uiState.statsPreset == StatsPeriodPreset.CUSTOM -> "${formatIsoToRu(uiState.statsFrom)} - ${formatIsoToRu(uiState.statsTo)}"
-        else -> uiState.statsPreset.label
-    }
-    val scopeParam = when (resolvedTeamScope) {
-        ManagerTeamScope.MINE -> "mine"
-        ManagerTeamScope.HIDDEN -> "hidden"
-        ManagerTeamScope.ALL -> "all"
+        useDay -> formatIsoToRu(exportDay)
+        exportPreset == StatsPeriodPreset.YESTERDAY_TODAY -> {
+            val yStart = exportFrom.ifBlank {
+                LocalDate.now().minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+            }
+            val yEnd = exportTo.ifBlank {
+                LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            }
+            "${StatsPeriodPreset.YESTERDAY_TODAY.label} (${formatIsoToRuShort(yStart)} - ${formatIsoToRuShort(yEnd)})"
+        }
+        exportPreset == StatsPeriodPreset.CUSTOM -> {
+            if (exportFrom == exportTo && exportFrom.isNotBlank()) {
+                formatIsoToRu(exportFrom)
+            } else {
+                "${formatIsoToRu(exportFrom)} - ${formatIsoToRu(exportTo)}"
+            }
+        }
+        else -> exportPreset.label
     }
 
     fun startExport(target: ShareTarget) {
@@ -4045,8 +4344,8 @@ private fun ManagerExportDialog(
         val activeLogins = selectedLogins
             .filterNot { ManagerPortalHelper.isExcludedEngineerIdentity(it, "") }
             .toSet()
-        if (mode != ExportReportMode.REPORT_XLSX && activeLogins.isEmpty()) {
-            errorText = "Выберите хотя бы одного инженера из списка"
+        if (activeLogins.isEmpty()) {
+            errorText = "Выберите хотя бы одного подрядчика / инженера из списка"
             return
         }
         errorText = null
@@ -4065,7 +4364,8 @@ private fun ManagerExportDialog(
                             day = dayArg,
                             from = fromArg,
                             to = toArg,
-                            scope = scopeParam,
+                            scope = "all",
+                            logins = activeLogins,
                             tzOffsetMinutes = tzOffset
                         )
                         val file = repository.portalClient.downloadBinaryExport(
@@ -4301,47 +4601,65 @@ private fun ManagerExportDialog(
                         fontWeight = FontWeight.Bold,
                         color = IntraColors.TextPrimary
                     )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        StatsPeriodPreset.entries.forEach { preset ->
-                            val active = uiState.statsPreset == preset
-                            Surface(
-                                onClick = { if (!isExporting) onSelectPreset(preset) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
-                                border = BorderStroke(
-                                    if (active) 1.5.dp else 1.dp,
-                                    if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
-                                ),
-                                modifier = Modifier.height(30.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            listOf(
+                                StatsPeriodPreset.TODAY,
+                                StatsPeriodPreset.YESTERDAY,
+                                StatsPeriodPreset.YESTERDAY_TODAY
+                            ),
+                            listOf(
+                                StatsPeriodPreset.DAYS_7,
+                                StatsPeriodPreset.DAYS_30,
+                                StatsPeriodPreset.CUSTOM
+                            )
+                        ).forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                ) {
-                                    Text(
-                                        text = preset.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                rowPresets.forEach { preset ->
+                                    val active = exportPreset == preset
+                                    Surface(
+                                        onClick = { if (!isExporting) selectExportPreset(preset) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                        border = BorderStroke(
+                                            if (active) 1.5.dp else 1.dp,
+                                            if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                fontSize = if (screenWidthDp <= 340) 9.sp else if (isNarrow) 9.5.sp else 10.5.sp,
+                                                letterSpacing = (-0.2).sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    if (uiState.statsPreset == StatsPeriodPreset.CUSTOM) {
+                    if (exportPreset == StatsPeriodPreset.CUSTOM) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
-                                onClick = { if (!isExporting) onPickRangeFrom() },
+                                onClick = { if (!isExporting) exportDatePickerTarget = ExportDatePickerTarget.FROM },
                                 shape = RoundedCornerShape(6.dp),
                                 color = IntraColors.SurfaceMuted,
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
@@ -4356,7 +4674,7 @@ private fun ManagerExportDialog(
                                 ) {
                                     HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
                                     Text(
-                                        text = "С: ${formatIsoToRu(uiState.statsFrom)}",
+                                        text = "С: ${formatIsoToRu(exportFrom)}",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IntraColors.TextPrimary,
@@ -4366,7 +4684,7 @@ private fun ManagerExportDialog(
                                 }
                             }
                             Surface(
-                                onClick = { if (!isExporting) onPickRangeTo() },
+                                onClick = { if (!isExporting) exportDatePickerTarget = ExportDatePickerTarget.TO },
                                 shape = RoundedCornerShape(6.dp),
                                 color = IntraColors.SurfaceMuted,
                                 border = BorderStroke(1.dp, IntraColors.SubtleBorder),
@@ -4381,7 +4699,7 @@ private fun ManagerExportDialog(
                                 ) {
                                     HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
                                     Text(
-                                        text = "По: ${formatIsoToRu(uiState.statsTo)}",
+                                        text = "По: ${formatIsoToRu(exportTo)}",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IntraColors.TextPrimary,
@@ -4395,16 +4713,16 @@ private fun ManagerExportDialog(
 
                     if (mode == ExportReportMode.REPORT_XLSX) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = IntraColors.SkyTint,
                             border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Быстрый отчёт XLSX включает 2 листа: «Сводка по инженерам» и «Детализация заявок» с границами таблиц и закреплёнными заголовками.",
-                                fontSize = 11.5.sp,
+                                text = "XLSX: сводка и детализация заявок по выбранным подрядчикам.",
+                                fontSize = 11.sp,
                                 color = IntraColors.TextPrimary,
-                                modifier = Modifier.padding(10.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -4500,79 +4818,91 @@ private fun ManagerExportDialog(
                         }
                     }
 
-                    if (mode == ExportReportMode.PIVOT_XLSX || mode == ExportReportMode.MAP_ROUTES) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Партнёры / инженеры (${selectedLogins.size} из ${cleanEngineers.size})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IntraColors.TextPrimary
-                            )
-                        }
-                        CompactSearchInput(
-                            value = partnerSearch,
-                            onValueChange = { partnerSearch = it },
-                            placeholder = "Поиск партнёра, отдела...",
-                            modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Подрядчики / инженеры (${selectedLogins.size} из ${cleanEngineers.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    }
+                    CompactSearchInput(
+                        value = partnerSearch,
+                        onValueChange = { partnerSearch = it },
+                        placeholder = "Поиск подрядчика, отдела...",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                if (!isExporting) {
+                                    selectedLogins = cleanEngineers.map { it.login.lowercase() }.toSet()
+                                }
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.SurfaceMuted,
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                            modifier = Modifier.weight(1f).height(30.dp)
                         ) {
-                            Surface(
-                                onClick = {
-                                    if (!isExporting) {
-                                        selectedLogins = cleanEngineers.map { it.login.lowercase() }.toSet()
-                                    }
-                                },
-                                shape = RoundedCornerShape(6.dp),
-                                color = IntraColors.SurfaceMuted,
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                modifier = Modifier.weight(1f).height(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("Все", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.TextPrimary)
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    if (!isExporting) {
-                                        selectedLogins = cleanEngineers
-                                            .filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
-                                            .map { it.login.lowercase() }
-                                            .toSet()
-                                    }
-                                },
-                                shape = RoundedCornerShape(6.dp),
-                                color = IntraColors.SurfaceMuted,
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                modifier = Modifier.weight(1f).height(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("Мои", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.SkyText)
-                                }
-                            }
-                            Surface(
-                                onClick = { if (!isExporting) selectedLogins = emptySet() },
-                                shape = RoundedCornerShape(6.dp),
-                                color = IntraColors.SurfaceMuted,
-                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                modifier = Modifier.weight(1f).height(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("Сбросить", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.ErrorRed)
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("Все", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.TextPrimary)
                             }
                         }
+                        Surface(
+                            onClick = {
+                                if (!isExporting) {
+                                    selectedLogins = cleanEngineers
+                                        .filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                                        .map { it.login.lowercase() }
+                                        .toSet()
+                                }
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.SurfaceMuted,
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                            modifier = Modifier.weight(1f).height(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("Мои", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.SkyText)
+                            }
+                        }
+                        Surface(
+                            onClick = { if (!isExporting) selectedLogins = emptySet() },
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.SurfaceMuted,
+                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                            modifier = Modifier.weight(1f).height(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("Сбросить", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.ErrorRed)
+                            }
+                        }
+                    }
 
+                    if (filteredPartners.isEmpty()) {
+                        Text(
+                            text = "Подрядчики не найдены",
+                            fontSize = 11.5.sp,
+                            color = IntraColors.TextSecondary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             filteredPartners.forEach { eng ->
                                 val canon = eng.login.lowercase()
                                 val checked = selectedLogins.contains(canon)
+                                val subtitle = if (eng.department.isNotBlank()) {
+                                    "${eng.login} - ${eng.department}"
+                                } else {
+                                    eng.login
+                                }
                                 Surface(
                                     onClick = {
                                         if (!isExporting) {
@@ -4587,14 +4917,14 @@ private fun ManagerExportDialog(
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(36.dp)
+                                        .heightIn(min = 44.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 6.dp),
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Checkbox(
                                             checked = checked,
@@ -4605,19 +4935,23 @@ private fun ManagerExportDialog(
                                             },
                                             modifier = Modifier.size(24.dp)
                                         )
-                                        Text(
-                                            text = eng.fio.ifBlank { eng.login },
-                                            fontSize = 12.sp,
-                                            fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                                            color = IntraColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (eng.department.isNotBlank()) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
                                             Text(
-                                                text = eng.department,
+                                                text = eng.fio.ifBlank { eng.login },
+                                                fontSize = 12.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = IntraColors.TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = subtitle,
                                                 fontSize = 10.sp,
+                                                lineHeight = 13.sp,
                                                 color = IntraColors.TextSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -4763,6 +5097,49 @@ private fun ManagerExportDialog(
                     }
                 }
             }
+        }
+    }
+
+    exportDatePickerTarget?.let { target ->
+        val initialIso = when (target) {
+            ExportDatePickerTarget.FROM -> exportFrom
+            ExportDatePickerTarget.TO -> exportTo
+        }
+        val initialMillis = runCatching {
+            LocalDate.parse(initialIso, DateTimeFormatter.ISO_LOCAL_DATE)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrElse { System.currentTimeMillis() }
+
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { exportDatePickerTarget = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ms = pickerState.selectedDateMillis
+                        if (ms != null) {
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            val isoStr = picked.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            when (target) {
+                                ExportDatePickerTarget.FROM -> applyExportCustomRange(isoStr, exportTo)
+                                ExportDatePickerTarget.TO -> applyExportCustomRange(exportFrom, isoStr)
+                            }
+                        }
+                        exportDatePickerTarget = null
+                    }
+                ) {
+                    Text("Выбрать", fontWeight = FontWeight.Bold, color = IntraColors.BrandPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { exportDatePickerTarget = null }) {
+                    Text("Отмена")
+                }
+            }
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }

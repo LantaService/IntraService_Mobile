@@ -24,7 +24,7 @@ import { isTestOrDummyAccount, parseExtraSystemLogins, syncIntraServiceDirectory
 import { XLSX_STYLE, buildXlsxWorkbook, colLetter } from './xlsxBuilder.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
-const SERVER_VERSION = '2.18.0';
+const SERVER_VERSION = '2.19.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const BASE_TEST_DUMMY_LOGINS = ['testsc'];
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -150,11 +150,14 @@ function parseManagerExportQuery(parsedUrl, db, user, defaultTzOffset) {
   };
 }
 
-function buildStatsXlsxBuffer(exportData, tzOffsetMinutes) {
+function buildStatsXlsxBuffer(exportData, tzOffsetMinutes, { explicitLogins = false } = {}) {
   const fromRu = formatRuDateFull(exportData.period.from);
   const toRu = formatRuDateFull(exportData.period.to);
   const genRu = formatRuDateTime(Date.now(), tzOffsetMinutes);
   const scopeRu = scopeLabelRu(exportData.scope);
+  const filterNote = explicitLogins
+    ? `Выбрано подрядчиков: ${exportData.engineers.length}`
+    : `Область: ${scopeRu} | Инженеров: ${exportData.engineers.length}`;
 
   // Sheet 1: Сводка по инженерам
   const s1Header = [
@@ -180,7 +183,7 @@ function buildStatsXlsxBuffer(exportData, tzOffsetMinutes) {
     {
       height: 20,
       cells: [
-        { v: `Период: ${fromRu} - ${toRu} | Область: ${scopeRu} | Инженеров: ${exportData.engineers.length} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
+        { v: `Период: ${fromRu} - ${toRu} | По дате регистрации | ${filterNote} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
         ...new Array(9).fill({ v: '', s: XLSX_STYLE.SUBTITLE })
       ]
     },
@@ -252,7 +255,7 @@ function buildStatsXlsxBuffer(exportData, tzOffsetMinutes) {
     {
       height: 20,
       cells: [
-        { v: `Период: ${fromRu} - ${toRu} | Заявок: ${exportData.tickets.length} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
+        { v: `Период: ${fromRu} - ${toRu} | По дате регистрации | Заявок: ${exportData.tickets.length} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
         ...new Array(11).fill({ v: '', s: XLSX_STYLE.SUBTITLE })
       ]
     },
@@ -339,10 +342,13 @@ function buildPivotDateBuckets(fromIso, toIso, tzOffsetMinutes) {
   return buckets;
 }
 
-function buildPivotXlsxBuffer(exportData, groupBy, tzOffsetMinutes) {
+function buildPivotXlsxBuffer(exportData, groupBy, tzOffsetMinutes, { explicitLogins = false } = {}) {
   const fromRu = formatRuDateFull(exportData.period.from);
   const toRu = formatRuDateFull(exportData.period.to);
   const genRu = formatRuDateTime(Date.now(), tzOffsetMinutes);
+  const pivotFilterNote = explicitLogins
+    ? `Выбрано подрядчиков: ${exportData.engineers.length}`
+    : `Область: ${scopeLabelRu(exportData.scope)} | Партнеров: ${exportData.engineers.length}`;
   const ticketsByLogin = new Map();
   for (const t of exportData.tickets) {
     const key = canonicalizeLogin(t.login);
@@ -425,7 +431,7 @@ function buildPivotXlsxBuffer(exportData, groupBy, tzOffsetMinutes) {
     {
       height: 20,
       cells: [
-        { v: `Период: ${fromRu} - ${toRu} | Группировка: ${groupBy === 'partner' ? 'По партнерам' : 'По подразделениям'} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
+        { v: `Период: ${fromRu} - ${toRu} | По дате регистрации | Группировка: ${groupBy === 'partner' ? 'По партнерам' : 'По подразделениям'} | ${pivotFilterNote} | Сформирован: ${genRu}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
         ...new Array(8).fill({ v: '', s: XLSX_STYLE.SUBTITLE })
       ]
     },
@@ -533,7 +539,7 @@ function buildPivotXlsxBuffer(exportData, groupBy, tzOffsetMinutes) {
     {
       height: 20,
       cells: [
-        { v: `Период: ${fromRu} - ${toRu} | Партнеров: ${exportData.engineers.length}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
+        { v: `Период: ${fromRu} - ${toRu} | По дате регистрации | Партнеров: ${exportData.engineers.length}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
         ...new Array(p2ColCount - 1).fill({ v: '', s: XLSX_STYLE.SUBTITLE })
       ]
     },
@@ -624,7 +630,7 @@ function buildPivotXlsxBuffer(exportData, groupBy, tzOffsetMinutes) {
     {
       height: 20,
       cells: [
-        { v: `Период: ${fromRu} - ${toRu} | Заявок: ${exportData.tickets.length}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
+        { v: `Период: ${fromRu} - ${toRu} | По дате регистрации | Заявок: ${exportData.tickets.length}`, s: XLSX_STYLE.SUBTITLE, skipSanitize: true },
         ...new Array(9).fill({ v: '', s: XLSX_STYLE.SUBTITLE })
       ]
     },
@@ -1959,7 +1965,9 @@ export function createPortalServer(options = {}) {
           preset: q.preset,
           tzOffsetMinutes: q.tzOffsetMinutes
         });
-        const buf = buildStatsXlsxBuffer(exportData, q.tzOffsetMinutes);
+        const buf = buildStatsXlsxBuffer(exportData, q.tzOffsetMinutes, {
+          explicitLogins: Boolean(q.logins && q.logins.length > 0)
+        });
         const safeFrom = exportData.period.from.replace(/[^0-9-]/g, '');
         const safeTo = exportData.period.to.replace(/[^0-9-]/g, '');
         res.writeHead(200, {
@@ -1993,7 +2001,9 @@ export function createPortalServer(options = {}) {
           preset: q.preset,
           tzOffsetMinutes: q.tzOffsetMinutes
         });
-        const buf = buildPivotXlsxBuffer(exportData, q.groupBy, q.tzOffsetMinutes);
+        const buf = buildPivotXlsxBuffer(exportData, q.groupBy, q.tzOffsetMinutes, {
+          explicitLogins: Boolean(q.logins && q.logins.length > 0)
+        });
         const safeFrom = exportData.period.from.replace(/[^0-9-]/g, '');
         const safeTo = exportData.period.to.replace(/[^0-9-]/g, '');
         res.writeHead(200, {

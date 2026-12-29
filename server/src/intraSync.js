@@ -618,7 +618,9 @@ export async function syncIntraServiceDirectory({
       const statusId = Number(t?.StatusId ?? t?.statusId ?? 0) || 0;
       const stObj = statusMap.get(statusId);
       const statusName = String(t?.StatusName || stObj?.Name || '').trim();
-      const createdRaw = String(t?.Created ?? t?.CreateDate ?? t?.CreatedAt ?? '').trim();
+      const createdRaw = String(
+        t?.Created ?? t?.CreateDate ?? t?.CreatedAt ?? t?.DateCreated ?? t?.CreatedDate ?? t?.RegistrationDate ?? ''
+      ).trim();
       const changedRaw = String(t?.Changed ?? t?.ChangeDate ?? t?.ChangedAt ?? '').trim();
       const closedRaw = String(t?.Closed ?? t?.CloseDate ?? t?.ClosedAt ?? '').trim();
       const deadlineRaw = String(t?.Deadline ?? t?.DeadlineDate ?? '').trim();

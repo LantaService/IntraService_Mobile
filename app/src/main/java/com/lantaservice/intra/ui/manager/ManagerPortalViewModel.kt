@@ -39,10 +39,19 @@ internal enum class ManagerPortalTab {
 internal enum class StatsPeriodPreset(val apiKey: String, val label: String) {
     TODAY("today", "Сегодня"),
     YESTERDAY("yesterday", "Вчера"),
+    YESTERDAY_TODAY("yesterday_today", "Вчера и Сегодня"),
     DAYS_7("7d", "7 дней"),
     DAYS_30("30d", "30 дней"),
     CUSTOM("custom", "Свой период")
 }
+
+internal data class StatsQueryArgs(
+    val preset: String,
+    val day: String,
+    val from: String,
+    val to: String,
+    val useDay: Boolean
+)
 
 internal enum class LiveFilterChip(val label: String) {
     ALL("Все"),
@@ -82,6 +91,8 @@ internal data class ManagerPortalUiState(
     val statsFrom: String = LocalDate.now().minusDays(6).format(DateTimeFormatter.ISO_LOCAL_DATE),
     val statsTo: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val statsSearch: String = "",
+    val statsFiltersExpanded: Boolean = false,
+    val statsSummaryExpanded: Boolean = false,
     val statsData: ManagerStatsResponse? = null,
     val isStatsLoading: Boolean = false,
     val statsError: String? = null,
@@ -169,34 +180,16 @@ internal class ManagerPortalViewModel(
         _uiState.update { it.copy(statsSearch = query) }
     }
 
+    fun toggleStatsFiltersExpanded() {
+        _uiState.update { toggleStatsFilters(it) }
+    }
+
+    fun toggleStatsSummaryExpanded() {
+        _uiState.update { toggleStatsSummary(it) }
+    }
+
     fun selectStatsPreset(preset: StatsPeriodPreset) {
-        val today = LocalDate.now()
-        val iso = DateTimeFormatter.ISO_LOCAL_DATE
-        _uiState.update { st ->
-            when (preset) {
-                StatsPeriodPreset.TODAY -> st.copy(
-                    statsPreset = preset,
-                    statsDay = today.format(iso)
-                )
-                StatsPeriodPreset.YESTERDAY -> st.copy(
-                    statsPreset = preset,
-                    statsDay = today.minusDays(1).format(iso)
-                )
-                StatsPeriodPreset.DAYS_7 -> st.copy(
-                    statsPreset = preset,
-                    statsFrom = today.minusDays(6).format(iso),
-                    statsTo = today.format(iso)
-                )
-                StatsPeriodPreset.DAYS_30 -> st.copy(
-                    statsPreset = preset,
-                    statsFrom = today.minusDays(29).format(iso),
-                    statsTo = today.format(iso)
-                )
-                StatsPeriodPreset.CUSTOM -> st.copy(
-                    statsPreset = preset
-                )
-            }
-        }
+        _uiState.update { st -> applyStatsPreset(st, preset) }
     }
 
     fun setStatsDay(isoDate: String) {
@@ -353,19 +346,9 @@ internal class ManagerPortalViewModel(
             return
         }
         val st = _uiState.value
-        val effScope = scopeOverride ?: (st.teamScope ?: if (st.teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL)
-        val scopeParam = when (effScope) {
-            ManagerTeamScope.MINE -> "mine"
-            ManagerTeamScope.HIDDEN -> "hidden"
-            ManagerTeamScope.ALL -> "all"
-        }
-        val useDay = (st.statsPreset == StatsPeriodPreset.TODAY ||
-            st.statsPreset == StatsPeriodPreset.YESTERDAY ||
-            (st.statsPreset == StatsPeriodPreset.CUSTOM && st.statsDay.isNotBlank() && st.statsFrom == st.statsTo))
-        val dayArg = if (useDay) st.statsDay else ""
-        val fromArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsFrom else ""
-        val toArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsTo else ""
-        val presetArg = if (st.statsPreset != StatsPeriodPreset.CUSTOM) st.statsPreset.apiKey else ""
+        val effScope = resolveStatsScope(scopeOverride, st)
+        val scopeParam = if (effScope == ManagerTeamScope.ALL) "all" else "mine"
+        val queryArgs = resolveStatsQueryArgs(st)
 
         viewModelScope.launch {
             _uiState.update { it.copy(isStatsLoading = true, statsError = null) }
@@ -373,10 +356,10 @@ internal class ManagerPortalViewModel(
                 repository.portalClient.fetchStats(
                     baseUrl = portalBaseUrl,
                     token = portalToken,
-                    preset = presetArg,
-                    day = dayArg,
-                    from = fromArg,
-                    to = toArg,
+                    preset = queryArgs.preset,
+                    day = queryArgs.day,
+                    from = queryArgs.from,
+                    to = queryArgs.to,
                     scope = scopeParam,
                     includeTickets = false
                 )
@@ -443,13 +426,7 @@ internal class ManagerPortalViewModel(
     ) {
         if (portalBaseUrl.isBlank() || portalToken.isBlank()) return
         val st = _uiState.value
-        val useDay = (st.statsPreset == StatsPeriodPreset.TODAY ||
-            st.statsPreset == StatsPeriodPreset.YESTERDAY ||
-            (st.statsPreset == StatsPeriodPreset.CUSTOM && st.statsDay.isNotBlank() && st.statsFrom == st.statsTo))
-        val dayArg = if (useDay) st.statsDay else ""
-        val fromArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsFrom else ""
-        val toArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsTo else ""
-        val presetArg = if (st.statsPreset != StatsPeriodPreset.CUSTOM) st.statsPreset.apiKey else ""
+        val queryArgs = resolveStatsQueryArgs(st)
 
         _uiState.update {
             it.copy(
@@ -463,10 +440,10 @@ internal class ManagerPortalViewModel(
                 repository.portalClient.fetchStats(
                     baseUrl = portalBaseUrl,
                     token = portalToken,
-                    preset = presetArg,
-                    day = dayArg,
-                    from = fromArg,
-                    to = toArg,
+                    preset = queryArgs.preset,
+                    day = queryArgs.day,
+                    from = queryArgs.from,
+                    to = queryArgs.to,
                     scope = "all",
                     login = login,
                     includeTickets = true
@@ -664,6 +641,78 @@ internal class ManagerPortalViewModel(
     }
 
     companion object {
+        internal fun toggleStatsFilters(cur: ManagerPortalUiState): ManagerPortalUiState {
+            return cur.copy(statsFiltersExpanded = !cur.statsFiltersExpanded)
+        }
+
+        internal fun toggleStatsSummary(cur: ManagerPortalUiState): ManagerPortalUiState {
+            return cur.copy(statsSummaryExpanded = !cur.statsSummaryExpanded)
+        }
+
+        internal fun applyStatsPreset(
+            st: ManagerPortalUiState,
+            preset: StatsPeriodPreset,
+            today: LocalDate = LocalDate.now()
+        ): ManagerPortalUiState {
+            val iso = DateTimeFormatter.ISO_LOCAL_DATE
+            return when (preset) {
+                StatsPeriodPreset.TODAY -> st.copy(
+                    statsPreset = preset,
+                    statsDay = today.format(iso)
+                )
+                StatsPeriodPreset.YESTERDAY -> st.copy(
+                    statsPreset = preset,
+                    statsDay = today.minusDays(1).format(iso)
+                )
+                StatsPeriodPreset.YESTERDAY_TODAY -> st.copy(
+                    statsPreset = preset,
+                    statsFrom = today.minusDays(1).format(iso),
+                    statsTo = today.format(iso)
+                )
+                StatsPeriodPreset.DAYS_7 -> st.copy(
+                    statsPreset = preset,
+                    statsFrom = today.minusDays(6).format(iso),
+                    statsTo = today.format(iso)
+                )
+                StatsPeriodPreset.DAYS_30 -> st.copy(
+                    statsPreset = preset,
+                    statsFrom = today.minusDays(29).format(iso),
+                    statsTo = today.format(iso)
+                )
+                StatsPeriodPreset.CUSTOM -> st.copy(
+                    statsPreset = preset,
+                    statsDay = ""
+                )
+            }
+        }
+
+        internal fun resolveStatsScope(
+            scopeOverride: ManagerTeamScope?,
+            st: ManagerPortalUiState
+        ): ManagerTeamScope {
+            val raw = scopeOverride
+                ?: st.teamScope
+                ?: if (st.teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+            return if (raw == ManagerTeamScope.ALL) ManagerTeamScope.ALL else ManagerTeamScope.MINE
+        }
+
+        internal fun resolveStatsQueryArgs(st: ManagerPortalUiState): StatsQueryArgs {
+            val useDay = (st.statsPreset == StatsPeriodPreset.TODAY ||
+                st.statsPreset == StatsPeriodPreset.YESTERDAY ||
+                (st.statsPreset == StatsPeriodPreset.CUSTOM && st.statsDay.isNotBlank() && st.statsFrom == st.statsTo))
+            val dayArg = if (useDay) st.statsDay else ""
+            val fromArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsFrom else ""
+            val toArg = if (!useDay && st.statsPreset == StatsPeriodPreset.CUSTOM) st.statsTo else ""
+            val presetArg = if (st.statsPreset != StatsPeriodPreset.CUSTOM) st.statsPreset.apiKey else ""
+            return StatsQueryArgs(
+                preset = presetArg,
+                day = dayArg,
+                from = fromArg,
+                to = toArg,
+                useDay = useDay
+            )
+        }
+
         internal fun pushTabTransition(
             cur: ManagerPortalUiState,
             tab: ManagerPortalTab

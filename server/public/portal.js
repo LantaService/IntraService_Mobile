@@ -150,6 +150,7 @@ function formatIsoToRu(isoStr) {
 }
 
 const todayInitIso = getTodayIsoLocal();
+const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
 
 const state = {
   user: null,
@@ -180,6 +181,9 @@ const state = {
   statsDetailLogin: '',
   statsDetailTickets: [],
   statsDetailLoading: false,
+  statsFiltersCollapsed: false,
+  statsSummaryCollapsed: isCompactViewport,
+  liveSummaryCollapsed: isCompactViewport,
   statsMobileFiltersOpen: false,
   geoHistory: [],
   geoFilterLogin: '',
@@ -255,7 +259,8 @@ function esc(str) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 /* =========================================================================
@@ -297,7 +302,9 @@ const ICON_PATHS = {
   pivot: `<rect x="3" y="3.5" width="18" height="17" rx="2.3" fill="none" stroke="var(--ico-indigo)" stroke-width="1.85" stroke-linejoin="round"/><path fill="none" stroke="var(--ico-indigo)" stroke-width="1.7" d="M3 9h18M9.5 3.5v17"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.75" stroke-linecap="round" d="M12.3 6.3h5.2M5.6 12.6h1.6M5.6 16.6h1.6"/><path fill="none" stroke="var(--ico-amber)" stroke-width="1.85" stroke-linecap="round" d="M12.3 12.6h5.7M12.3 16.6h3.6"/>`,
   telegram: `<circle cx="12" cy="12" r="9.5" fill="var(--ico-sky)"/><path fill="var(--ico-cyan)" d="M6.4 11.8l10.8-4.2c.5-.2.9.1.7.8l-1.8 8.6c-.1.6-.5.7-1.1.5l-3-2.2-1.5 1.4c-.2.2-.3.3-.7.3l.2-3.1 5.6-5.1c.2-.2-.1-.3-.4-.1l-6.9 4.4-3-.9c-.6-.2-.6-.6.1-.9z"/>`,
   max: `<rect x="3" y="3.5" width="18" height="15" rx="4" fill="var(--ico-violet)"/><path fill="var(--ico-pink)" d="M7 18.5l2.8-2.5h4.2c3 0 5-1.9 5-4.5S17 7 14 7h-4C7 7 5 8.9 5 11.5c0 1.8.8 3.2 2 4v3z"/><circle cx="10" cy="11.5" r="1.2" fill="var(--ico-amber)"/><circle cx="14" cy="11.5" r="1.2" fill="var(--ico-cyan)"/>`,
-  globe: `<circle cx="12" cy="12" r="9" fill="var(--ico-sky)"/><path fill="var(--ico-emerald)" d="M12 3a9 9 0 0 0-3 17.5c-.6-2-.9-4.5-.9-8.5s.3-6.5.9-8.5A9 9 0 0 0 12 3zm0 0c2.2 0 4 4 4 9s-1.8 9-4 9c2.2 0 4.8-4 4.8-9S14.2 3 12 3z"/><path fill="var(--ico-cyan)" d="M3.6 9.5h16.8v1.6H3.6zm0 3.4h16.8v1.6H3.6z"/>`
+  globe: `<circle cx="12" cy="12" r="9" fill="var(--ico-sky)"/><path fill="var(--ico-emerald)" d="M12 3a9 9 0 0 0-3 17.5c-.6-2-.9-4.5-.9-8.5s.3-6.5.9-8.5A9 9 0 0 0 12 3zm0 0c2.2 0 4 4 4 9s-1.8 9-4 9c2.2 0 4.8-4 4.8-9S14.2 3 12 3z"/><path fill="var(--ico-cyan)" d="M3.6 9.5h16.8v1.6H3.6zm0 3.4h16.8v1.6H3.6z"/>`,
+  chevronDown: `<path fill="none" stroke="var(--ico-sky)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>`,
+  chevronUp: `<path fill="none" stroke="var(--ico-indigo)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/>`
 };
 
 function portalIcon(key, size = 16) {
@@ -384,9 +391,42 @@ async function apiJson(path, opts = {}) {
   return data;
 }
 
+function isMapContainerVisible(map) {
+  if (!map || typeof map.getContainer !== 'function') return false;
+  const el = map.getContainer();
+  if (!el || !el.isConnected) return false;
+  return el.offsetWidth > 0 && el.offsetHeight > 0;
+}
+
+function isLiveMapActiveAndVisible() {
+  const isLiveOrMap = state.tab === 'LIVE' || state.tab === 'MAP';
+  return isLiveOrMap && isMapContainerVisible(liveMapState.map);
+}
+
+function isHistoryMapActiveAndVisible() {
+  return state.tab === 'GEO_HISTORY' && isMapContainerVisible(historyMapState.map);
+}
+
+function safeStopMap(mapState) {
+  const map = mapState?.map;
+  if (map && typeof map.stop === 'function') {
+    try { map.stop(); } catch {}
+  }
+}
+
+function safeInvalidateMap(mapState, isTabActiveFn) {
+  const map = mapState?.map;
+  if (!map || !isTabActiveFn()) return;
+  try {
+    if (typeof map.stop === 'function') map.stop();
+    map.invalidateSize(false);
+  } catch {}
+}
+
 function destroyMapState(mapState) {
   if (mapState.map) {
-    mapState.map.remove();
+    safeStopMap(mapState);
+    try { mapState.map.remove(); } catch {}
     mapState.map = null;
     mapState.layerGroup = null;
     mapState.tileLayer = null;
@@ -513,7 +553,7 @@ function getPortalFilteredEngineers() {
   return (state.liveSnapshot || []).filter((e) => {
     if (isExcludedEngineerIdentityClient(e)) return false;
     const canon = String(e.login || '').toLowerCase();
-    if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
+    if (scope === 'MINE' && !selSet.has(canon)) return false;
     if (scope === 'HIDDEN' && selSet.has(canon)) return false;
     if (!q) return true;
     return `${e.fio || ''} ${e.login || ''} ${e.department || ''} ${e.lastAddress || ''}`.toLowerCase().includes(q);
@@ -660,36 +700,59 @@ function computeKpiSummary() {
 
 function renderKpiBarHtml() {
   const kpi = computeKpiSummary();
+  const collapsed = Boolean(state.liveSummaryCollapsed);
   return `
-    <section class="kpi-bar" aria-label="Сводные показатели">
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Онлайн</span>
-          <span class="kpi-value tabular" id="kpi-online-val">${kpi.online}</span>
+    <section class="kpi-collapsible-panel ${collapsed ? 'is-collapsed' : ''}" aria-label="Сводные показатели">
+      <div class="kpi-panel-header">
+        <div class="kpi-panel-title-wrap">
+          ${portalIcon('chart', 15)}
+          <span class="kpi-panel-title">Сводка</span>
         </div>
-        <span class="kpi-ico-box">${portalIcon('online', 18)}</span>
+        ${collapsed ? `
+          <div class="kpi-collapsed-pills">
+            <span class="kpi-inline-pill tone-online" title="Онлайн" aria-label="Онлайн: ${kpi.online}"><span id="kpi-pill-online-val" class="tabular">${kpi.online}</span></span>
+            <span class="kpi-inline-pill tone-work" title="В работе" aria-label="В работе: ${kpi.inWork}"><span id="kpi-pill-inwork-val" class="tabular">${kpi.inWork}</span></span>
+            <span class="kpi-inline-pill tone-completed" title="Выполнено" aria-label="Выполнено: ${kpi.completed}"><span id="kpi-pill-completed-val" class="tabular">${kpi.completed}</span></span>
+            <span class="kpi-inline-pill tone-overdue" title="Просрочено" aria-label="Просрочено: ${kpi.overdue}"><span id="kpi-pill-overdue-val" class="tabular">${kpi.overdue}</span></span>
+          </div>
+        ` : ''}
+        <button type="button" class="btn btn-outline btn-compact kpi-toggle-btn" id="toggle-live-summary-btn" aria-expanded="${collapsed ? 'false' : 'true'}">
+          ${portalIcon(collapsed ? 'chevronDown' : 'chevronUp', 14)}
+          <span>${collapsed ? 'Развернуть' : 'Свернуть'}</span>
+        </button>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">В работе</span>
-          <span class="kpi-value tabular" id="kpi-inwork-val">${kpi.inWork}</span>
+      ${!collapsed ? `
+        <div class="kpi-bar">
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Онлайн</span>
+              <span class="kpi-value tabular" id="kpi-online-val">${kpi.online}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('online', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">В работе</span>
+              <span class="kpi-value tabular" id="kpi-inwork-val">${kpi.inWork}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Выполнено</span>
+              <span class="kpi-value tabular" id="kpi-completed-val">${kpi.completed}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Просрочено</span>
+              <span class="kpi-value tabular" id="kpi-overdue-val">${kpi.overdue}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('overdue', 18)}</span>
+          </div>
         </div>
-        <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Выполнено</span>
-          <span class="kpi-value tabular" id="kpi-completed-val">${kpi.completed}</span>
-        </div>
-        <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Просрочено</span>
-          <span class="kpi-value tabular" id="kpi-overdue-val">${kpi.overdue}</span>
-        </div>
-        <span class="kpi-ico-box">${portalIcon('overdue', 18)}</span>
-      </div>
+      ` : ''}
     </section>
   `;
 }
@@ -707,7 +770,7 @@ function renderScopeButtonsHtml(mode = 'live') {
   }
   if (mode === 'stats') {
     return `
-      <div class="scope-btn-row">
+      <div class="scope-btn-row stats-scope-seg" role="group" aria-label="Группа инженеров">
         <button type="button" class="scope-btn ${scope === 'MINE' ? 'is-active' : ''}" data-stats-scope="MINE">Мои (${counts.mineCount})</button>
         <button type="button" class="scope-btn ${scope === 'HIDDEN' ? 'is-active' : ''}" data-stats-scope="HIDDEN">Скрытые (${counts.hiddenCount})</button>
         <button type="button" class="scope-btn ${scope === 'ALL' ? 'is-active' : ''}" data-stats-scope="ALL">Все (${counts.allCount})</button>
@@ -874,6 +937,14 @@ function updateLiveDomIncremental() {
   if (elWork) elWork.textContent = String(kpi.inWork);
   if (elComp) elComp.textContent = String(kpi.completed);
   if (elOver) elOver.textContent = String(kpi.overdue);
+  const elPillOnline = document.getElementById('kpi-pill-online-val');
+  const elPillWork = document.getElementById('kpi-pill-inwork-val');
+  const elPillComp = document.getElementById('kpi-pill-completed-val');
+  const elPillOver = document.getElementById('kpi-pill-overdue-val');
+  if (elPillOnline) elPillOnline.textContent = String(kpi.online);
+  if (elPillWork) elPillWork.textContent = String(kpi.inWork);
+  if (elPillComp) elPillComp.textContent = String(kpi.completed);
+  if (elPillOver) elPillOver.textContent = String(kpi.overdue);
 
   const counts = getLiveScopeCounts();
 
@@ -1156,36 +1227,59 @@ function renderStatsSummaryHtml() {
     completedCount: 0,
     overdueCount: 0
   };
+  const collapsed = Boolean(state.statsSummaryCollapsed);
   return `
-    <section class="kpi-bar" aria-label="Сводка статистики за период">
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Всего заявок</span>
-          <span class="kpi-value tabular">${sum.totalCount}</span>
+    <section class="kpi-collapsible-panel ${collapsed ? 'is-collapsed' : ''}" aria-label="Сводка статистики за период">
+      <div class="kpi-panel-header">
+        <div class="kpi-panel-title-wrap">
+          ${portalIcon('chart', 15)}
+          <span class="kpi-panel-title">Сводка</span>
         </div>
-        <span class="kpi-ico-box">${portalIcon('archive', 18)}</span>
+        ${collapsed ? `
+          <div class="kpi-collapsed-pills">
+            <span class="kpi-inline-pill tone-neutral" title="Всего заявок" aria-label="Всего заявок: ${sum.totalCount}"><span class="tabular">${sum.totalCount}</span></span>
+            <span class="kpi-inline-pill tone-work" title="В работе" aria-label="В работе: ${sum.inProgressCount}"><span class="tabular">${sum.inProgressCount}</span></span>
+            <span class="kpi-inline-pill tone-completed" title="Выполнено" aria-label="Выполнено: ${sum.completedCount}"><span class="tabular">${sum.completedCount}</span></span>
+            <span class="kpi-inline-pill tone-overdue" title="Просрочено" aria-label="Просрочено: ${sum.overdueCount}"><span class="tabular">${sum.overdueCount}</span></span>
+          </div>
+        ` : ''}
+        <button type="button" class="btn btn-outline btn-compact kpi-toggle-btn" id="toggle-stats-summary-btn" aria-expanded="${collapsed ? 'false' : 'true'}">
+          ${portalIcon(collapsed ? 'chevronDown' : 'chevronUp', 14)}
+          <span>${collapsed ? 'Развернуть' : 'Свернуть'}</span>
+        </button>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">В работе</span>
-          <span class="kpi-value tabular">${sum.inProgressCount}</span>
+      ${!collapsed ? `
+        <div class="kpi-bar">
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Всего заявок</span>
+              <span class="kpi-value tabular">${sum.totalCount}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('archive', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">В работе</span>
+              <span class="kpi-value tabular">${sum.inProgressCount}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Выполнено</span>
+              <span class="kpi-value tabular">${sum.completedCount}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-meta">
+              <span class="kpi-label">Просрочено</span>
+              <span class="kpi-value tabular">${sum.overdueCount}</span>
+            </div>
+            <span class="kpi-ico-box">${portalIcon('overdue', 18)}</span>
+          </div>
         </div>
-        <span class="kpi-ico-box">${portalIcon('work', 18)}</span>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Выполнено</span>
-          <span class="kpi-value tabular">${sum.completedCount}</span>
-        </div>
-        <span class="kpi-ico-box">${portalIcon('completed', 18)}</span>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-meta">
-          <span class="kpi-label">Просрочено</span>
-          <span class="kpi-value tabular">${sum.overdueCount}</span>
-        </div>
-        <span class="kpi-ico-box">${portalIcon('overdue', 18)}</span>
-      </div>
+      ` : ''}
     </section>
   `;
 }
@@ -1203,8 +1297,10 @@ function renderStatsTableRowsHtml() {
     return `
       <tr class="stats-row-clickable ${isSel ? 'selected' : ''}" data-stats-eng="${esc(e.login)}" tabindex="0" role="button" aria-label="Детализация заявок: ${esc(e.fio || e.login)}">
         <td data-label="Инженер">
-          <div class="eng-name">${esc(e.fio || e.login)}</div>
-          <div class="eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+          <div class="stats-eng-cell-val">
+            <div class="eng-name">${esc(e.fio || e.login)}</div>
+            <div class="eng-login">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+          </div>
         </td>
         <td data-label="Статус">
           <span class="pill ${e.online ? 'pill-online' : 'pill-offline'}">${e.online ? 'Онлайн' : 'Офлайн'}</span>
@@ -1292,30 +1388,50 @@ function sortArrow(colKey) {
   return `<svg class="sort-glyph" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${dir}"/></svg>`;
 }
 
-function getStatsActivePeriodLabel() {
+function getStatsActivePeriodLabel({ compact } = {}) {
   const p = state.statsPreset || 'today';
-  const fromIso = state.statsData?.period?.from || state.statsFrom || getTodayIsoLocal();
+  const todayIso = getTodayIsoLocal();
+  const fromIso = state.statsData?.period?.from || state.statsFrom || todayIso;
   const toIso = state.statsData?.period?.to || state.statsTo || fromIso;
-  if (p === 'today') return `Сегодня (${formatIsoToRu(fromIso)})`;
-  if (p === 'yesterday') return `Вчера (${formatIsoToRu(state.statsData?.period?.from || shiftIsoDate(getTodayIsoLocal(), -1))})`;
-  if (p === '7d') return `7 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
-  if (p === '30d') return `30 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
-  if (p === 'day') return `День (${formatIsoToRu(state.statsDay || fromIso)})`;
-  return `${formatIsoToRu(state.statsFrom || fromIso)} - ${formatIsoToRu(state.statsTo || toIso)}`;
+  const scope = getPortalScope();
+  const scopeSuffix = scope === 'MINE' ? ' - Мои' : (scope === 'HIDDEN' ? ' - Скрытые' : ' - Все');
+  const useCompact = typeof compact === 'boolean'
+    ? compact
+    : (typeof window !== 'undefined' && window.innerWidth <= 380);
+  let periodText;
+  if (p === 'today') {
+    periodText = useCompact ? 'Сегодня' : `Сегодня (${formatIsoToRu(fromIso)})`;
+  } else if (p === 'yesterday') {
+    periodText = useCompact ? 'Вчера' : `Вчера (${formatIsoToRu(state.statsData?.period?.from || shiftIsoDate(todayIso, -1))})`;
+  } else if (p === 'yesterday_today' || p === '2d') {
+    const f = state.statsData?.period?.from || shiftIsoDate(todayIso, -1);
+    const t = state.statsData?.period?.to || todayIso;
+    periodText = useCompact ? 'Вчера и Сегодня' : `Вчера и Сегодня (${formatIsoToRu(f)} - ${formatIsoToRu(t)})`;
+  } else if (p === '7d') {
+    periodText = useCompact ? '7 дней' : `7 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
+  } else if (p === '30d') {
+    periodText = useCompact ? '30 дней' : `30 дней (${formatIsoToRu(fromIso)} - ${formatIsoToRu(toIso)})`;
+  } else if (p === 'day') {
+    periodText = useCompact ? formatIsoToRu(state.statsDay || fromIso) : `День (${formatIsoToRu(state.statsDay || fromIso)})`;
+  } else {
+    periodText = `${formatIsoToRu(state.statsFrom || fromIso)} - ${formatIsoToRu(state.statsTo || toIso)}`;
+  }
+  return `${periodText}${scopeSuffix}`;
 }
 
 function renderStatsViewHtml() {
   const p = state.statsPreset || 'today';
   const activeDayDisplay = formatIsoToRu(state.statsDay || state.statsData?.period?.from || getTodayIsoLocal());
   const mobileOpen = Boolean(state.statsMobileFiltersOpen);
+  const desktopCollapsed = Boolean(state.statsFiltersCollapsed);
   return `
-    ${renderStatsSummaryHtml()}
+    <div id="stats-kpi-slot">${renderStatsSummaryHtml()}</div>
 
-    <section class="panel stats-controls-card ${mobileOpen ? 'is-mobile-open' : ''}">
+    <section class="panel stats-controls-card ${mobileOpen ? 'is-mobile-open' : ''} ${desktopCollapsed ? 'is-desktop-collapsed' : ''}">
       <div class="stats-mobile-bar">
         <div class="stats-mobile-period">
           ${portalIcon('calendar', 15)}
-          <span class="stats-mobile-period-text">${esc(getStatsActivePeriodLabel())}</span>
+          <span class="stats-mobile-period-text">${esc(getStatsActivePeriodLabel({ compact: true }))}</span>
         </div>
         <div class="stats-mobile-actions">
           <button type="button" class="btn btn-outline btn-compact" id="stats-mobile-filters-btn" aria-expanded="${mobileOpen ? 'true' : 'false'}">
@@ -1334,8 +1450,13 @@ function renderStatsViewHtml() {
           <div class="toolbar-title-wrap">
             ${portalIcon('calendar', 18)}
             <span>Период и фильтры статистики</span>
+            ${desktopCollapsed ? `<span class="pill pill-offline stats-collapsed-period-pill">${esc(getStatsActivePeriodLabel({ compact: false }))}</span>` : ''}
           </div>
           <div class="toolbar-actions">
+            <button type="button" class="btn btn-outline btn-compact" id="stats-collapse-filters-btn" aria-expanded="${desktopCollapsed ? 'false' : 'true'}">
+              ${portalIcon(desktopCollapsed ? 'chevronDown' : 'chevronUp', 14)}
+              <span>${desktopCollapsed ? 'Развернуть' : 'Свернуть'}</span>
+            </button>
             <button type="button" class="btn btn-primary btn-compact" data-open-export="STATS_XLSX">
               ${portalIcon('xlsx', 15)}
               <span>Выгрузка / XLSX</span>
@@ -1343,47 +1464,50 @@ function renderStatsViewHtml() {
           </div>
         </div>
 
-        <div class="stats-preset-grid" role="group" aria-label="Быстрый выбор периода">
-          <button type="button" class="scope-btn ${p === 'today' ? 'is-active' : ''}" data-stats-preset="today">Сегодня</button>
-          <button type="button" class="scope-btn ${p === 'yesterday' ? 'is-active' : ''}" data-stats-preset="yesterday">Вчера</button>
-          <button type="button" class="scope-btn ${p === '7d' ? 'is-active' : ''}" data-stats-preset="7d">7 дней</button>
-          <button type="button" class="scope-btn ${p === '30d' ? 'is-active' : ''}" data-stats-preset="30d">30 дней</button>
-          <button type="button" class="scope-btn ${p === 'custom' ? 'is-active' : ''}" data-stats-preset="custom">Свой период</button>
-        </div>
-
-        <div class="stats-filter-row">
-          <div>
-            <span class="hv-field-label">Быстрый выбор дня</span>
-            <div class="stats-day-stepper">
-              <button type="button" class="btn btn-outline btn-compact" id="stats-day-prev" title="Предыдущий день" aria-label="Предыдущий день">&lt;</button>
-              <span class="stats-day-label tabular" id="stats-day-label">${esc(activeDayDisplay)}</span>
-              <button type="button" class="btn btn-outline btn-compact" id="stats-day-next" title="Следующий день" aria-label="Следующий день">&gt;</button>
-            </div>
+        <div class="stats-filters-collapsible-inner">
+          <div class="stats-preset-grid" role="group" aria-label="Быстрый выбор периода">
+            <button type="button" class="scope-btn stats-preset-btn ${p === 'today' ? 'is-active' : ''}" data-stats-preset="today">Сегодня</button>
+            <button type="button" class="scope-btn stats-preset-btn ${p === 'yesterday' ? 'is-active' : ''}" data-stats-preset="yesterday">Вчера</button>
+            <button type="button" class="scope-btn stats-preset-btn ${p === 'yesterday_today' ? 'is-active' : ''}" data-stats-preset="yesterday_today">Вчера и Сегодня</button>
+            <button type="button" class="scope-btn stats-preset-btn ${p === '7d' ? 'is-active' : ''}" data-stats-preset="7d">7 дней</button>
+            <button type="button" class="scope-btn stats-preset-btn ${p === '30d' ? 'is-active' : ''}" data-stats-preset="30d">30 дней</button>
+            <button type="button" class="scope-btn stats-preset-btn ${p === 'custom' ? 'is-active' : ''}" data-stats-preset="custom">Свой период</button>
           </div>
 
-          <div class="stats-date-pair">
-            <div class="stats-date-field">
-              <label class="hv-field-label" for="stats-from-date">С</label>
-              <input class="input" id="stats-from-date" type="date" value="${esc(state.statsFrom)}">
+          <div class="stats-filter-row">
+            <div>
+              <span class="hv-field-label">Быстрый выбор дня</span>
+              <div class="stats-day-stepper">
+                <button type="button" class="btn btn-outline btn-compact" id="stats-day-prev" title="Предыдущий день" aria-label="Предыдущий день">&lt;</button>
+                <span class="stats-day-label tabular" id="stats-day-label">${esc(activeDayDisplay)}</span>
+                <button type="button" class="btn btn-outline btn-compact" id="stats-day-next" title="Следующий день" aria-label="Следующий день">&gt;</button>
+              </div>
             </div>
-            <div class="stats-date-field">
-              <label class="hv-field-label" for="stats-to-date">По</label>
-              <input class="input" id="stats-to-date" type="date" value="${esc(state.statsTo)}">
+
+            <div class="stats-date-pair">
+              <div class="stats-date-field">
+                <label class="hv-field-label" for="stats-from-date">С</label>
+                <input class="input" id="stats-from-date" type="date" value="${esc(state.statsFrom)}">
+              </div>
+              <div class="stats-date-field">
+                <label class="hv-field-label" for="stats-to-date">По</label>
+                <input class="input" id="stats-to-date" type="date" value="${esc(state.statsTo)}">
+              </div>
+              <button type="button" class="btn btn-primary" id="stats-apply-range-btn">
+                ${portalIcon('filter', 15)}
+                <span>Показать</span>
+              </button>
             </div>
-            <button type="button" class="btn btn-primary" id="stats-apply-range-btn">
-              ${portalIcon('filter', 15)}
-              <span>Показать</span>
-            </button>
-          </div>
 
-          <div class="stats-scope-wrap">
-            <span class="hv-field-label">Группа инженеров</span>
-            ${renderScopeButtonsHtml('stats')}
-          </div>
+            <div class="stats-scope-wrap">
+              <span class="hv-field-label">Группа инженеров</span>
+              ${renderScopeButtonsHtml('stats')}
+            </div>
 
-          <div class="stats-search-field">
-            <label class="hv-field-label" for="stats-search-input">Поиск инженера</label>
-            <input class="input" id="stats-search-input" placeholder="ФИО, логин или подразделение..." value="${esc(state.statsSearch)}">
+            <div class="stats-search-field">
+              <label class="hv-field-label" for="stats-search-input">Поиск инженера</label>
+              <input class="input" id="stats-search-input" placeholder="ФИО, логин или подразделение..." value="${esc(state.statsSearch)}">
+            </div>
           </div>
         </div>
       </div>
@@ -1434,7 +1558,7 @@ function render() {
             <span class="brand-well">${portalIcon('shield', 20)}</span>
             <div>
               <h1 class="login-title">Вход в отдел менеджера</h1>
-              <p class="login-sub">Авторизация руководителей и администратора (версия 2.18.0)</p>
+              <p class="login-sub">Авторизация руководителей и администратора (версия 2.19.0)</p>
             </div>
           </div>
 
@@ -1462,7 +1586,7 @@ function render() {
           </button>
           <span class="login-footer-badge">
             ${portalIcon('shield', 14)}
-            <span>Версия 2.18.0</span>
+            <span>Версия 2.19.0</span>
           </span>
         </div>
       </div>
@@ -1569,7 +1693,7 @@ function render() {
 
     <main class="main-wrap">
       <div id="portal-banner-slot"></div>
-      ${isLiveOrMap ? renderKpiBarHtml() : ''}
+      ${isLiveOrMap ? `<div id="live-kpi-slot">${renderKpiBarHtml()}</div>` : ''}
 
       ${isLiveOrMap ? `
         <div class="live-grid" data-mobile-view="${mobileMapView}">
@@ -1788,11 +1912,11 @@ function render() {
   bindPortalEvents();
   if (isLiveOrMap) {
     initLiveMap();
-    setTimeout(() => liveMapState.map?.invalidateSize?.(), 60);
+    setTimeout(() => safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible), 60);
   }
   if (state.tab === 'GEO_HISTORY') {
     initHistoryMap();
-    setTimeout(() => historyMapState.map?.invalidateSize?.(), 60);
+    setTimeout(() => safeInvalidateMap(historyMapState, isHistoryMapActiveAndVisible), 60);
   }
 }
 
@@ -1809,10 +1933,13 @@ function selectEngineerInLive(login, panToMap = true) {
     detailSlot.innerHTML = renderSelectedEngineerDetailHtml();
   }
   renderLiveMarkers();
-  if (panToMap) {
+  if (panToMap && isLiveMapActiveAndVisible()) {
     const eng = state.liveSnapshot.find((e) => e.login === state.selectedEngineerLogin);
     if (eng && hasValidCoords(eng.lastLat, eng.lastLon) && liveMapState.map) {
-      liveMapState.map.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
+      try {
+        safeStopMap(liveMapState);
+        liveMapState.map.setView([eng.lastLat, eng.lastLon], 14, { animate: true });
+      } catch {}
     }
   }
 }
@@ -1896,7 +2023,7 @@ function bindSidebarInteractions() {
       sidebar.classList.toggle('collapsed', state.sidebarCollapsed);
       toggleBtn.innerHTML = `${portalIcon(state.sidebarCollapsed ? 'expand' : 'collapse', 15)}<span class="sb-btn-lbl">${state.sidebarCollapsed ? 'Развернуть' : 'Свернуть'}</span>`;
       setTimeout(() => {
-        liveMapState.map?.invalidateSize?.();
+        safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
       }, 180);
     });
   }
@@ -1904,7 +2031,7 @@ function bindSidebarInteractions() {
   if (resizer && sidebar) {
     resizer.addEventListener('dblclick', () => {
       state.sidebarWidth = applySidebarWidth(272);
-      liveMapState.map?.invalidateSize?.();
+      safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
     });
 
     resizer.addEventListener('pointerdown', (ev) => {
@@ -1925,7 +2052,7 @@ function bindSidebarInteractions() {
         sidebar.classList.remove('is-resizing');
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        liveMapState.map?.invalidateSize?.();
+        safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -1979,7 +2106,7 @@ function bindSettingsModalEvents() {
     btn.addEventListener('click', () => {
       state.mapStyle = btn.dataset.mapstyle === 'yandex' ? 'yandex' : 'osm';
       writeLs(MAP_STYLE_KEY, state.mapStyle);
-      if (state.tab === 'LIVE') initLiveMap();
+      if (state.tab === 'LIVE' || state.tab === 'MAP') initLiveMap();
       if (state.tab === 'GEO_HISTORY') initHistoryMap();
       render();
     });
@@ -2038,6 +2165,8 @@ function bindSettingsModalEvents() {
 async function switchPortalTab(nextTab, { fromPopState = false } = {}) {
   if (!state.user) return;
   if (nextTab === 'ADMIN_LOGS' && state.user.role !== 'admin') return;
+  if (nextTab !== 'LIVE' && nextTab !== 'MAP') safeStopMap(liveMapState);
+  if (nextTab !== 'GEO_HISTORY') safeStopMap(historyMapState);
   if (!fromPopState && state.tab && state.tab !== nextTab) {
     state.tabBackStack.push(state.tab);
     if (state.tabBackStack.length > 30) state.tabBackStack.shift();
@@ -2085,12 +2214,12 @@ async function refreshActiveTab() {
 }
 
 function getExportAllEngineersPool() {
-  const scope = state.exportScope || 'ALL';
+  const scope = String(state.exportScope || 'ALL').toUpperCase();
   const selSet = getPortalSelectedSet();
   return (state.liveSnapshot || []).filter((e) => {
     if (isExcludedEngineerIdentityClient(e)) return false;
     const canon = String(e.login || '').toLowerCase();
-    if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
+    if (scope === 'MINE' && !selSet.has(canon)) return false;
     if (scope === 'HIDDEN' && selSet.has(canon)) return false;
     return true;
   });
@@ -2137,7 +2266,7 @@ function buildExportApiQuery({ includeGroupBy = false, includeLogins = true } = 
   }
   if (includeLogins) {
     const selected = getEffectiveExportSelectedLogins();
-    if (state.exportSelectionTouched && selected.length > 0) {
+    if (selected.length > 0 && selected.length <= 500) {
       qs.set('logins', selected.join(','));
       qs.set('scope', 'all');
     }
@@ -2157,6 +2286,10 @@ function getExportDatesForFilename() {
   if (p === 'yesterday') {
     const y = shiftIsoDate(getTodayIsoLocal(), -1);
     return `${y}_${y}`;
+  }
+  if (p === 'yesterday_today' || p === '2d') {
+    const today = getTodayIsoLocal();
+    return `${shiftIsoDate(today, -1)}_${today}`;
   }
   if (p === '7d') {
     return `${shiftIsoDate(getTodayIsoLocal(), -6)}_${getTodayIsoLocal()}`;
@@ -2671,10 +2804,20 @@ async function generateExportRoutesPreview({ requireSelection = true } = {}) {
 function openExportModal(defaultTab = 'STATS_XLSX') {
   state.showExportModal = true;
   state.exportTab = defaultTab || 'STATS_XLSX';
-  state.exportPreset = state.statsPreset || 'today';
-  state.exportDay = state.statsDay || getTodayIsoLocal();
-  state.exportFrom = state.statsFrom || getTodayIsoLocal();
-  state.exportTo = state.statsTo || getTodayIsoLocal();
+  state.exportSelectionTouched = false;
+  state.exportSelectedLogins = [];
+  state.exportPartnerSearch = '';
+  if (state.statsPreset === 'day' && state.statsDay) {
+    state.exportPreset = 'custom';
+    state.exportDay = state.statsDay;
+    state.exportFrom = state.statsDay;
+    state.exportTo = state.statsDay;
+  } else {
+    state.exportPreset = state.statsPreset || 'today';
+    state.exportDay = state.statsDay || getTodayIsoLocal();
+    state.exportFrom = state.statsFrom || getTodayIsoLocal();
+    state.exportTo = state.statsTo || getTodayIsoLocal();
+  }
   state.exportScope = getPortalScope();
   state.exportStatus = '';
   state.exportStatusType = 'success';
@@ -2719,7 +2862,7 @@ function renderExportPartnerSelectorHtml() {
           <button type="button" class="btn btn-outline btn-compact" id="exp-sel-clear-btn">Сбросить</button>
         </div>
       </div>
-      <input class="input" id="exp-partner-search" placeholder="Поиск партнера по ФИО, логину, отделу..." value="${esc(state.exportPartnerSearch)}">
+      <input class="input" id="exp-partner-search" placeholder="Поиск по ФИО, логину, СЦ..." value="${esc(state.exportPartnerSearch)}">
       <div class="export-partner-list">
         ${filtered.length === 0
           ? '<div class="empty-state">Нет доступных партнеров по фильтру.</div>'
@@ -2753,6 +2896,7 @@ function renderExportModalHtml() {
 
   if (tab === 'STATS_XLSX') {
     tabBodyHtml = `
+      ${renderExportPartnerSelectorHtml()}
       <div class="export-summary-strip">
         <span>Двухлистовая книга Excel (.xlsx): <strong>Сводка по инженерам</strong> + <strong>Детализация заявок</strong></span>
         <span class="pill pill-online">Фильтры, границы, заморозка шапки</span>
@@ -2877,11 +3021,12 @@ function renderExportModalHtml() {
           <div class="settings-section">
             <span class="hv-field-label">Период отчета</span>
             <div class="stats-preset-grid">
-              <button type="button" class="scope-btn ${ep === 'today' ? 'is-active' : ''}" data-exp-preset="today">Сегодня</button>
-              <button type="button" class="scope-btn ${ep === 'yesterday' ? 'is-active' : ''}" data-exp-preset="yesterday">Вчера</button>
-              <button type="button" class="scope-btn ${ep === '7d' ? 'is-active' : ''}" data-exp-preset="7d">7 дней</button>
-              <button type="button" class="scope-btn ${ep === '30d' ? 'is-active' : ''}" data-exp-preset="30d">30 дней</button>
-              <button type="button" class="scope-btn ${ep === 'custom' ? 'is-active' : ''}" data-exp-preset="custom">Свой период</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === 'today' ? 'is-active' : ''}" data-exp-preset="today">Сегодня</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === 'yesterday' ? 'is-active' : ''}" data-exp-preset="yesterday">Вчера</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === 'yesterday_today' ? 'is-active' : ''}" data-exp-preset="yesterday_today">Вчера и Сегодня</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === '7d' ? 'is-active' : ''}" data-exp-preset="7d">7 дней</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === '30d' ? 'is-active' : ''}" data-exp-preset="30d">30 дней</button>
+              <button type="button" class="scope-btn stats-preset-btn ${ep === 'custom' ? 'is-active' : ''}" data-exp-preset="custom">Свой период</button>
             </div>
             ${ep === 'custom' ? `
               <div class="stats-date-pair">
@@ -2995,8 +3140,12 @@ function bindExportModalEvents() {
 
   document.getElementById('exp-sel-mine-btn')?.addEventListener('click', () => {
     const selSet = getPortalSelectedSet();
+    if (String(state.exportScope || '').toUpperCase() === 'HIDDEN') {
+      state.exportScope = 'MINE';
+    }
     state.exportSelectionTouched = true;
-    state.exportSelectedLogins = getExportAllEngineersPool()
+    state.exportSelectedLogins = (state.liveSnapshot || [])
+      .filter((e) => !isExcludedEngineerIdentityClient(e))
       .map((e) => String(e.login || '').toLowerCase())
       .filter((l) => selSet.has(l));
     if (state.exportSelectedLogins.length > 0 && state.exportStatusType === 'error') {
@@ -3061,11 +3210,13 @@ function bindExportModalEvents() {
   };
 
   document.getElementById('exp-dl-stats-btn')?.addEventListener('click', () => {
-    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: true });
     downloadFromEndpoint(`${apiBase}/manager/export/stats.xlsx?${qs}`, `IntraService_Statistika_${dateSpan}.xlsx`);
   });
   document.getElementById('exp-tg-stats-btn')?.addEventListener('click', () => {
-    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: true });
     shareExportArtifact({
       url: `${apiBase}/manager/export/stats.xlsx?${qs}`,
       filename: `IntraService_Statistika_${dateSpan}.xlsx`,
@@ -3075,7 +3226,8 @@ function bindExportModalEvents() {
     });
   });
   document.getElementById('exp-max-stats-btn')?.addEventListener('click', () => {
-    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: true });
     shareExportArtifact({
       url: `${apiBase}/manager/export/stats.xlsx?${qs}`,
       filename: `IntraService_Statistika_${dateSpan}.xlsx`,
@@ -3290,8 +3442,42 @@ function bindPortalEvents() {
       btn.innerHTML = `${portalIcon('map', 14)}<span>${state.historyMapExpandedMobile ? 'Скрыть карту' : 'Показать карту'}</span>`;
     }
     if (state.historyMapExpandedMobile) {
-      setTimeout(() => historyMapState.map?.invalidateSize?.(), 60);
+      if (!historyMapState.map) initHistoryMap();
+      setTimeout(() => safeInvalidateMap(historyMapState, isHistoryMapActiveAndVisible), 60);
+    } else {
+      safeStopMap(historyMapState);
     }
+  });
+
+  function bindLiveSummaryToggle() {
+    document.getElementById('toggle-live-summary-btn')?.addEventListener('click', () => {
+      state.liveSummaryCollapsed = !state.liveSummaryCollapsed;
+      const slot = document.getElementById('live-kpi-slot');
+      if (slot) {
+        slot.innerHTML = renderKpiBarHtml();
+        bindLiveSummaryToggle();
+      }
+      setTimeout(() => safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible), 60);
+    });
+  }
+
+  function bindStatsSummaryToggle() {
+    document.getElementById('toggle-stats-summary-btn')?.addEventListener('click', () => {
+      state.statsSummaryCollapsed = !state.statsSummaryCollapsed;
+      const slot = document.getElementById('stats-kpi-slot');
+      if (slot) {
+        slot.innerHTML = renderStatsSummaryHtml();
+        bindStatsSummaryToggle();
+      }
+    });
+  }
+
+  bindLiveSummaryToggle();
+  bindStatsSummaryToggle();
+
+  document.getElementById('stats-collapse-filters-btn')?.addEventListener('click', () => {
+    state.statsFiltersCollapsed = !state.statsFiltersCollapsed;
+    render();
   });
 
   document.getElementById('stats-mobile-filters-btn')?.addEventListener('click', () => {
@@ -3309,6 +3495,11 @@ function bindPortalEvents() {
     btn.addEventListener('click', async () => {
       const preset = btn.dataset.statsPreset;
       state.statsPreset = preset;
+      if (preset === 'today' || preset === 'yesterday_today') {
+        state.statsDay = getTodayIsoLocal();
+      } else if (preset === 'yesterday') {
+        state.statsDay = shiftIsoDate(getTodayIsoLocal(), -1);
+      }
       state.statsDetailLogin = '';
       state.statsDetailTickets = [];
       if (preset !== 'custom') {
@@ -3455,8 +3646,8 @@ document.addEventListener('fullscreenchange', () => {
     state.preFullscreenScroll = null;
   }
   setTimeout(() => {
-    liveMapState.map?.invalidateSize?.();
-    historyMapState.map?.invalidateSize?.();
+    safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
+    safeInvalidateMap(historyMapState, isHistoryMapActiveAndVisible);
   }, 80);
 });
 
@@ -3559,6 +3750,11 @@ document.addEventListener('keydown', (ev) => {
 
   if (ctrlOrMeta && (code === 'KeyK' || code === 'KeyF')) {
     ev.preventDefault();
+    if (state.tab === 'STATS' && (state.statsFiltersCollapsed || !state.statsMobileFiltersOpen)) {
+      state.statsFiltersCollapsed = false;
+      state.statsMobileFiltersOpen = true;
+      render();
+    }
     const searchEl =
       document.getElementById('portal-live-search') ||
       document.getElementById('stats-search-input') ||
@@ -3642,6 +3838,7 @@ function createTileLayerWithFallback(styleKey, forceCartoFallback, onFallbackNee
 function createPortalMap(containerId, mapState, onRenderLayers, onFallbackRebuild) {
   const el = document.getElementById(containerId);
   if (!el || !window.L) return;
+  if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
   const style = state.mapStyle === 'yandex' ? 'yandex' : 'osm';
   const useYandexCrs = style === 'yandex' && !mapState.fallbackUsed;
 
@@ -3651,9 +3848,10 @@ function createPortalMap(containerId, mapState, onRenderLayers, onFallbackRebuil
   );
 
   if (needsProjectionRebuild) {
+    safeStopMap(mapState);
     const prevCenter = mapState.map.getCenter();
     const prevZoom = mapState.map.getZoom();
-    mapState.map.remove();
+    try { mapState.map.remove(); } catch {}
     mapState.map = null;
     mapState.layerGroup = null;
     mapState.tileLayer = null;
@@ -3768,9 +3966,12 @@ function renderLiveMarkers() {
     }
   }
 
-  if (bounds.length > 0 && !liveMapState.hasInitialFit) {
+  if (bounds.length > 0 && !liveMapState.hasInitialFit && isLiveMapActiveAndVisible()) {
     liveMapState.hasInitialFit = true;
-    liveMapState.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
+    try {
+      safeStopMap(liveMapState);
+      liveMapState.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14, animate: false });
+    } catch {}
   }
 }
 
@@ -3814,8 +4015,11 @@ function renderHistoryLayers() {
     marker.bindPopup(`<strong>${esc(g.createdText)}</strong><br>${esc(g.fio || g.login)}<br>${esc(g.eventType)}<br>${esc(g.address || '')}`);
     marker.addTo(historyMapState.layerGroup);
   });
-  if (latLngs.length > 0) {
-    historyMapState.map.fitBounds(latLngs, { padding: [35, 35], maxZoom: 15 });
+  if (latLngs.length > 0 && isHistoryMapActiveAndVisible()) {
+    try {
+      safeStopMap(historyMapState);
+      historyMapState.map.fitBounds(latLngs, { padding: [35, 35], maxZoom: 15, animate: false });
+    } catch {}
   }
 
   const slider = document.getElementById('geo-time-slider');
@@ -3824,10 +4028,15 @@ function renderHistoryLayers() {
     const item = ordered[idxVal];
     if (!item || !label) return;
     label.textContent = `${item.createdText} - ${item.fio || item.login} (${item.address || item.eventType})`;
-    if (historyMapState.map) historyMapState.map.panTo([item.lat, item.lon], { animate: true });
+    if (isHistoryMapActiveAndVisible()) {
+      try {
+        safeStopMap(historyMapState);
+        historyMapState.map.panTo([item.lat, item.lon], { animate: true });
+      } catch {}
+    }
   };
   if (slider) {
-    slider.addEventListener('input', () => updatePlayback(Number(slider.value)));
+    slider.oninput = () => updatePlayback(Number(slider.value));
     updatePlayback(Number(slider.value));
   }
 }

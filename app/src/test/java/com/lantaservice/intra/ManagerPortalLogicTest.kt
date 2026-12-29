@@ -12,6 +12,7 @@ import com.lantaservice.intra.ui.manager.ManagerPortalTab
 import com.lantaservice.intra.ui.manager.ManagerPortalUiState
 import com.lantaservice.intra.ui.manager.ManagerPortalViewModel
 import com.lantaservice.intra.ui.manager.ManagerTeamScope
+import com.lantaservice.intra.ui.manager.StatsPeriodPreset
 import com.lantaservice.intra.ui.manager.filterManagerEngineers
 import com.lantaservice.intra.ui.tasks.TicketTab
 import com.lantaservice.intra.ui.tasks.cleanTicketDescriptionPreview
@@ -36,6 +37,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
 
 class ManagerPortalLogicTest {
 
@@ -747,5 +749,245 @@ class ManagerPortalLogicTest {
         val settingsSnippet = loginText.substring(settingsIdx, (settingsIdx + 260).coerceAtMost(loginText.length))
         assertTrue(settingsSnippet.contains("FontWeight.SemiBold"))
         assertFalse(settingsSnippet.contains("FontWeight.Bold"))
+    }
+
+    @Test
+    fun statsPeriodPreset_containsYesterdayTodayAndAllSixPresetsWithValidQueryArgs() {
+        val allPresets = StatsPeriodPreset.entries
+        assertEquals(6, allPresets.size)
+        assertEquals(
+            listOf(
+                StatsPeriodPreset.TODAY,
+                StatsPeriodPreset.YESTERDAY,
+                StatsPeriodPreset.YESTERDAY_TODAY,
+                StatsPeriodPreset.DAYS_7,
+                StatsPeriodPreset.DAYS_30,
+                StatsPeriodPreset.CUSTOM
+            ),
+            allPresets
+        )
+        assertEquals("yesterday_today", StatsPeriodPreset.YESTERDAY_TODAY.apiKey)
+        assertEquals("Вчера и Сегодня", StatsPeriodPreset.YESTERDAY_TODAY.label)
+
+        val fixedToday = LocalDate.of(2026, 12, 29)
+        val initial = ManagerPortalUiState()
+        assertFalse(initial.statsFiltersExpanded)
+        assertFalse(initial.statsSummaryExpanded)
+
+        val filtersOpen = ManagerPortalViewModel.toggleStatsFilters(initial)
+        assertTrue(filtersOpen.statsFiltersExpanded)
+        assertFalse(filtersOpen.statsSummaryExpanded)
+
+        val summaryOpen = ManagerPortalViewModel.toggleStatsSummary(filtersOpen)
+        assertTrue(summaryOpen.statsFiltersExpanded)
+        assertTrue(summaryOpen.statsSummaryExpanded)
+
+        val filtersClosed = ManagerPortalViewModel.toggleStatsFilters(summaryOpen)
+        assertFalse(filtersClosed.statsFiltersExpanded)
+        assertTrue(filtersClosed.statsSummaryExpanded)
+
+        val yestTodayState = ManagerPortalViewModel.applyStatsPreset(
+            st = initial,
+            preset = StatsPeriodPreset.YESTERDAY_TODAY,
+            today = fixedToday
+        )
+        assertEquals(StatsPeriodPreset.YESTERDAY_TODAY, yestTodayState.statsPreset)
+        assertEquals("2026-12-28", yestTodayState.statsFrom)
+        assertEquals("2026-12-29", yestTodayState.statsTo)
+
+        val queryArgs = ManagerPortalViewModel.resolveStatsQueryArgs(yestTodayState)
+        assertFalse(queryArgs.useDay)
+        assertEquals("yesterday_today", queryArgs.preset)
+        assertEquals("", queryArgs.day)
+        assertEquals("", queryArgs.from)
+        assertEquals("", queryArgs.to)
+
+        val client = ManagerPortalClient(Json { ignoreUnknownKeys = true })
+        val statsUrl = client.buildStatsUrl(
+            baseUrl = "https://portal.example.com",
+            preset = queryArgs.preset,
+            day = queryArgs.day,
+            from = queryArgs.from,
+            to = queryArgs.to,
+            scope = "mine",
+            tzOffsetMinutes = 180
+        )
+        assertTrue(statsUrl.contains("preset=yesterday_today"))
+        assertFalse(statsUrl.contains("day="))
+        assertFalse(statsUrl.contains("from="))
+        assertFalse(statsUrl.contains("to="))
+    }
+
+    @Test
+    fun buildExportStatsXlsxUrl_supportsYesterdayTodayAndMultiContractorLoginsExcludingIdentity() {
+        val client = ManagerPortalClient(Json { ignoreUnknownKeys = true })
+        val url = client.buildExportStatsXlsxUrl(
+            baseUrl = "https://portal.example.com/",
+            preset = "yesterday_today",
+            scope = "all",
+            logins = listOf("ivanov", "p.stasyuk", "petrov", "stasyuk_p"),
+            tzOffsetMinutes = 180
+        )
+        assertTrue(url.startsWith("https://portal.example.com/api/manager/export/stats.xlsx?"))
+        assertTrue(url.contains("preset=yesterday_today"))
+        assertTrue(url.contains("scope=all"))
+        assertTrue(url.contains("logins=ivanov%2Cpetrov") || url.contains("logins=ivanov,petrov"))
+        assertFalse(url.contains("stasyuk"))
+        assertFalse(url.contains("day="))
+    }
+
+    @Test
+    fun managerPortalScreen_enablesPartnerPickerForReportXlsxAndCollapsibleStatsUi() {
+        val screenCandidates = listOf(
+            File("src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt"),
+            File("app/src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt")
+        )
+        val screenText = screenCandidates.first { it.isFile }.readText(Charsets.UTF_8)
+
+        val statsStart = screenText.indexOf("private fun ManagerStatsTabContent(")
+        val statsEnd = screenText.indexOf("private fun StatsKpiTile(")
+        assertTrue("ManagerStatsTabContent block must exist", statsStart in 0 until statsEnd)
+        val statsBlock = screenText.substring(statsStart, statsEnd)
+        assertTrue("Stats tab must use collapsible statsFiltersExpanded", statsBlock.contains("uiState.statsFiltersExpanded"))
+        assertTrue("Stats tab must use collapsible statsSummaryExpanded", statsBlock.contains("uiState.statsSummaryExpanded"))
+        assertTrue("Stats tab must expose YESTERDAY_TODAY preset", statsBlock.contains("StatsPeriodPreset.YESTERDAY_TODAY"))
+        assertTrue("Stats tab must render collapsible Сводка header", statsBlock.contains("text = \"Сводка\""))
+        assertFalse("Stats tab must remove floating GeoScopeMiniPill", statsBlock.contains("GeoScopeMiniPill("))
+        assertFalse("Stats tab must never use abbreviated labels", statsBlock.contains("Вып.") || statsBlock.contains("Проср."))
+
+        val exportStart = screenText.indexOf("private fun ManagerExportDialog(")
+        assertTrue("ManagerExportDialog must exist", exportStart >= 0)
+        val exportBlock = screenText.substring(exportStart)
+        assertFalse(
+            "Partner picker must NOT be hidden on REPORT_XLSX",
+            exportBlock.contains("if (mode == ExportReportMode.PIVOT_XLSX || mode == ExportReportMode.MAP_ROUTES)")
+        )
+        assertFalse(
+            "startExport must NOT skip empty-login validation on REPORT_XLSX",
+            exportBlock.contains("if (mode != ExportReportMode.REPORT_XLSX && activeLogins.isEmpty())")
+        )
+        assertTrue(
+            "ManagerExportDialog must render Подрядчики / инженеры header",
+            exportBlock.contains("Подрядчики / инженеры (")
+        )
+        assertTrue(
+            "ManagerExportDialog must validate empty contractor selection",
+            exportBlock.contains("Выберите хотя бы одного подрядчика / инженера из списка")
+        )
+        assertTrue(
+            "ManagerExportDialog must render YESTERDAY_TODAY in 3x2 preset grid",
+            exportBlock.contains("StatsPeriodPreset.YESTERDAY_TODAY")
+        )
+
+        val reportBranchStart = exportBlock.indexOf("ExportReportMode.REPORT_XLSX ->")
+        val pivotBranchStart = exportBlock.indexOf("ExportReportMode.PIVOT_XLSX ->")
+        assertTrue("REPORT_XLSX branch must precede PIVOT_XLSX branch", reportBranchStart in 0 until pivotBranchStart)
+        val reportBranch = exportBlock.substring(reportBranchStart, pivotBranchStart)
+        assertTrue("REPORT_XLSX must call buildExportStatsXlsxUrl", reportBranch.contains("buildExportStatsXlsxUrl("))
+        assertTrue("REPORT_XLSX must pass scope = \"all\"", reportBranch.contains("scope = \"all\""))
+        assertTrue("REPORT_XLSX must pass logins = activeLogins", reportBranch.contains("logins = activeLogins"))
+
+        // P1-RT-003: ManagerExportDialog keeps local export period state and never mutates uiState
+        assertTrue("ManagerExportDialog must hold local exportPreset", exportBlock.contains("var exportPreset by remember"))
+        assertTrue("ManagerExportDialog must hold local exportDay", exportBlock.contains("var exportDay by remember"))
+        assertTrue("ManagerExportDialog must hold local exportFrom", exportBlock.contains("var exportFrom by remember"))
+        assertTrue("ManagerExportDialog must hold local exportTo", exportBlock.contains("var exportTo by remember"))
+        assertTrue(
+            "ManagerExportDialog must compute query args from local exportPeriodState",
+            exportBlock.contains("ManagerPortalViewModel.resolveStatsQueryArgs(exportPeriodState)")
+        )
+        assertFalse(
+            "ManagerExportDialog must not mutate parent statsPreset via onSelectPreset callback",
+            exportBlock.contains("onSelectPreset(")
+        )
+
+        // P1-417: Contractor checklist row uses >= 44.dp stacked 2-line FIO over login - department
+        assertTrue("Contractor row must use heightIn(min = 44.dp)", exportBlock.contains(".heightIn(min = 44.dp)"))
+        assertFalse("Contractor row must not use cramped height(36.dp)", exportBlock.contains(".height(36.dp)"))
+        assertTrue("Contractor row must stack login - department subtitle", exportBlock.contains("\"\${eng.login} - \${eng.department}\""))
+        assertTrue("Contractor row must allow 2 lines for FIO", exportBlock.contains("maxLines = 2"))
+        assertTrue("Contractor row FIO must use SemiBold", exportBlock.contains("fontWeight = FontWeight.SemiBold"))
+
+        // P2-RT-004: Both 3x2 preset grids use narrow-safe typography and uniform 32.dp height
+        listOf("ManagerStatsTabContent" to statsBlock, "ManagerExportDialog" to exportBlock).forEach { (name, block) ->
+            assertTrue("$name preset grid must use 9.sp at <= 340dp", block.contains("if (screenWidthDp <= 340) 9.sp"))
+            assertTrue("$name preset grid must use letterSpacing = (-0.2).sp", block.contains("letterSpacing = (-0.2).sp"))
+            assertTrue("$name preset grid must use horizontal padding 2.dp", block.contains("Modifier.padding(horizontal = 2.dp)"))
+            assertTrue("$name preset grid must use uniform height(32.dp)", block.contains(".height(32.dp)"))
+        }
+    }
+
+    @Test
+    fun resolveStatsScope_normalizesHiddenToMineAndRespectsOverrides() {
+        val hiddenState = ManagerPortalUiState(teamScope = ManagerTeamScope.HIDDEN)
+        val mineState = ManagerPortalUiState(teamScope = ManagerTeamScope.MINE)
+        val allState = ManagerPortalUiState(teamScope = ManagerTeamScope.ALL)
+        val unsetConfigured = ManagerPortalUiState(
+            teamScope = null,
+            teamPrefs = ManagerTeamPrefs(filterConfigured = true)
+        )
+        val unsetUnconfigured = ManagerPortalUiState(
+            teamScope = null,
+            teamPrefs = ManagerTeamPrefs(filterConfigured = false)
+        )
+
+        assertEquals(ManagerTeamScope.MINE, ManagerPortalViewModel.resolveStatsScope(null, hiddenState))
+        assertEquals(ManagerTeamScope.MINE, ManagerPortalViewModel.resolveStatsScope(null, mineState))
+        assertEquals(ManagerTeamScope.ALL, ManagerPortalViewModel.resolveStatsScope(null, allState))
+        assertEquals(ManagerTeamScope.MINE, ManagerPortalViewModel.resolveStatsScope(null, unsetConfigured))
+        assertEquals(ManagerTeamScope.ALL, ManagerPortalViewModel.resolveStatsScope(null, unsetUnconfigured))
+
+        // Explicit scopeOverride normalization
+        assertEquals(ManagerTeamScope.MINE, ManagerPortalViewModel.resolveStatsScope(ManagerTeamScope.HIDDEN, allState))
+        assertEquals(ManagerTeamScope.MINE, ManagerPortalViewModel.resolveStatsScope(ManagerTeamScope.MINE, allState))
+        assertEquals(ManagerTeamScope.ALL, ManagerPortalViewModel.resolveStatsScope(ManagerTeamScope.ALL, hiddenState))
+        assertEquals(ManagerTeamScope.ALL, ManagerPortalViewModel.resolveStatsScope(ManagerTeamScope.ALL, mineState))
+    }
+
+    @Test
+    fun applyStatsPreset_customAfterSteppedSingleDayClearsStatsDayAndExitsSingleDayMode() {
+        val steppedDayState = ManagerPortalUiState(
+            statsPreset = StatsPeriodPreset.CUSTOM,
+            statsDay = "2026-12-27",
+            statsFrom = "2026-12-27",
+            statsTo = "2026-12-27"
+        )
+        val beforeCustomArgs = ManagerPortalViewModel.resolveStatsQueryArgs(steppedDayState)
+        assertTrue(beforeCustomArgs.useDay)
+        assertEquals("2026-12-27", beforeCustomArgs.day)
+        assertEquals("", beforeCustomArgs.from)
+        assertEquals("", beforeCustomArgs.to)
+
+        val customRangeState = ManagerPortalViewModel.applyStatsPreset(
+            st = steppedDayState,
+            preset = StatsPeriodPreset.CUSTOM,
+            today = LocalDate.of(2026, 12, 29)
+        )
+        assertEquals(StatsPeriodPreset.CUSTOM, customRangeState.statsPreset)
+        assertEquals("", customRangeState.statsDay)
+        assertEquals("2026-12-27", customRangeState.statsFrom)
+        assertEquals("2026-12-27", customRangeState.statsTo)
+
+        val afterCustomArgs = ManagerPortalViewModel.resolveStatsQueryArgs(customRangeState)
+        assertFalse(afterCustomArgs.useDay)
+        assertEquals("", afterCustomArgs.preset)
+        assertEquals("", afterCustomArgs.day)
+        assertEquals("2026-12-27", afterCustomArgs.from)
+        assertEquals("2026-12-27", afterCustomArgs.to)
+
+        val client = ManagerPortalClient(Json { ignoreUnknownKeys = true })
+        val statsUrl = client.buildStatsUrl(
+            baseUrl = "https://portal.example.com",
+            preset = afterCustomArgs.preset,
+            day = afterCustomArgs.day,
+            from = afterCustomArgs.from,
+            to = afterCustomArgs.to,
+            scope = "mine",
+            tzOffsetMinutes = 180
+        )
+        assertFalse(statsUrl.contains("day="))
+        assertFalse(statsUrl.contains("preset="))
+        assertTrue(statsUrl.contains("from=2026-12-27"))
+        assertTrue(statsUrl.contains("to=2026-12-27"))
     }
 }

@@ -649,4 +649,63 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertEqual(singleDay.toDate, "2026-12-29")
         XCTAssertEqual(singleDay.label, "29.12.2026")
     }
+
+    func testManagerStatsPresetYesterdayTodayAndMultiContractorStatsXlsxURL() throws {
+        XCTAssertEqual(ManagerStatsPreset.allCases.count, 6)
+        XCTAssertEqual(
+            ManagerStatsPreset.allCases,
+            [.today, .yesterday, .yesterdayToday, .sevenDays, .thirtyDays, .custom]
+        )
+        XCTAssertEqual(ManagerStatsPreset.yesterdayToday.rawValue, "yesterday_today")
+        XCTAssertEqual(ManagerStatsPreset.yesterdayToday.id, "yesterday_today")
+        XCTAssertEqual(ManagerStatsPreset.yesterdayToday.label, "Вчера и Сегодня")
+
+        for item in ManagerStatsPreset.allCases {
+            XCTAssertFalse(item.label.isEmpty)
+            XCTAssertFalse(item.label.contains("."))
+        }
+
+        let statsUrl = try XCTUnwrap(ManagerPortalHelper.buildStatsURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: ManagerStatsPreset.yesterdayToday.rawValue,
+            scope: "all",
+            tzOffsetMinutes: 180
+        ))
+        let statsComps = try XCTUnwrap(URLComponents(url: statsUrl, resolvingAgainstBaseURL: false))
+        let statsMap = Dictionary(uniqueKeysWithValues: (statsComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(statsComps.path, "/api/manager/stats")
+        XCTAssertEqual(statsMap["preset"], "yesterday_today")
+        XCTAssertEqual(statsMap["scope"], "all")
+        XCTAssertNil(statsMap["day"])
+
+        let statsMineUrl = try XCTUnwrap(ManagerPortalHelper.buildStatsURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: ManagerStatsPreset.yesterdayToday.rawValue,
+            scope: "mine",
+            tzOffsetMinutes: 180
+        ))
+        let statsMineComps = try XCTUnwrap(URLComponents(url: statsMineUrl, resolvingAgainstBaseURL: false))
+        let statsMineMap = Dictionary(uniqueKeysWithValues: (statsMineComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(statsMineMap["preset"], "yesterday_today")
+        XCTAssertEqual(statsMineMap["scope"], "mine")
+        XCTAssertNil(statsMineMap["day"])
+
+        let exportUrl = try XCTUnwrap(ManagerPortalHelper.buildExportStatsXlsxURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: "yesterday_today",
+            scope: "mine",
+            logins: ["i.ivanov", "p.petrov", "p.stasyuk"],
+            tzOffsetMinutes: 180
+        ))
+        let exportComps = try XCTUnwrap(URLComponents(url: exportUrl, resolvingAgainstBaseURL: false))
+        let exportMap = Dictionary(uniqueKeysWithValues: (exportComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(exportComps.path, "/api/manager/export/stats.xlsx")
+        XCTAssertEqual(exportMap["scope"], "all")
+        XCTAssertEqual(exportMap["preset"], "yesterday_today")
+        XCTAssertEqual(exportMap["logins"], "i.ivanov,p.petrov")
+        XCTAssertNil(exportMap["day"])
+        XCTAssertNil(exportMap["login"])
+        XCTAssertEqual(exportMap["tzOffsetMinutes"], "180")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.19.0")
+    }
 }

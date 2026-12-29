@@ -76,7 +76,8 @@ struct ManagerPortalView: View {
     @State private var statsUseSingleDay: Bool = false
     @State private var statsCustomFrom: Date = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
     @State private var statsCustomTo: Date = Date()
-    @State private var showStatsFilters: Bool = true
+    @State private var showStatsFilters: Bool = false
+    @State private var showStatsSummary: Bool = false
     @State private var statsResponse: ManagerStatsResponse?
     @State private var isStatsLoading: Bool = false
     @State private var statsFallbackNotice: String?
@@ -1021,7 +1022,7 @@ struct ManagerPortalView: View {
         }
     }
 
-    // MARK: - Tab 3: Period Statistics (>55% scrollable list)
+    // MARK: - Tab 3: Period Statistics (>65% scrollable list)
 
     private var statsTabBody: some View {
         let summary = statsResponse?.summary ?? ManagerStatsSummary(
@@ -1035,59 +1036,200 @@ struct ManagerPortalView: View {
             !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
         }
         let kpiCols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+        let responsePeriodLabel = (!isStatsLoading ? (statsResponse?.period.label ?? "") : "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let periodTitle: String = {
+            if !responsePeriodLabel.isEmpty {
+                return responsePeriodLabel
+            }
+            if statsUseSingleDay && statsPreset != .custom && statsPreset != .yesterdayToday {
+                return ManagerPeriodFilterBar.formatRuDay(statsSingleDay)
+            }
+            if statsPreset == .custom {
+                return "\(ManagerPeriodFilterBar.formatRuDay(statsCustomFrom)) - \(ManagerPeriodFilterBar.formatRuDay(statsCustomTo))"
+            }
+            return statsPreset.label
+        }()
+        let scopeTitle = activeScope == .all ? "Все" : "Мои"
 
         return VStack(spacing: 0) {
             VStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    HStack(spacing: 4) {
-                        HyperionIcon(icon: .calendar, size: 15)
-                        Text(statsResponse?.period.label.isEmpty == false ? (statsResponse?.period.label ?? "") : (statsUseSingleDay ? ManagerPeriodFilterBar.formatRuDay(statsSingleDay) : statsPreset.label))
-                            .font(.caption.bold())
-                            .foregroundColor(IntraColors.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showStatsFilters.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            HyperionIcon(icon: .calendar, size: 15)
+                            Text("\(periodTitle) - \(scopeTitle)")
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 4)
-                    exportToolbarButton(mode: .statsXlsx, height: 30)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Период и область: \(periodTitle) - \(scopeTitle). Нажмите, чтобы открыть фильтры")
+
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             showStatsFilters.toggle()
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(showStatsFilters ? "Скрыть" : "Период")
+                            Text("Фильтры")
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textPrimary)
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             Image(systemName: showStatsFilters ? "chevron.up" : "chevron.down")
                                 .font(.caption2.bold())
-                                .foregroundColor(IntraColors.textSecondary)
+                                .foregroundColor(showStatsFilters ? IntraColors.brandText : IntraColors.textSecondary)
                         }
                         .padding(.horizontal, 8)
                         .frame(height: 30)
-                        .background(IntraColors.surfaceMuted)
+                        .background(showStatsFilters ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(showStatsFilters ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: showStatsFilters ? 1.5 : 1)
+                        )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(showStatsFilters ? "Скрыть фильтры статистики" : "Показать фильтры статистики")
+
+                    exportToolbarButton(mode: .statsXlsx, height: 30)
                 }
 
                 if showStatsFilters {
-                    ManagerPeriodFilterBar(
-                        preset: $statsPreset,
-                        singleDay: $statsSingleDay,
-                        useSingleDayStepper: $statsUseSingleDay,
-                        customFrom: $statsCustomFrom,
-                        customTo: $statsCustomTo,
-                        onApply: { Task { await loadStats() } }
-                    )
+                    VStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            statsScopeSegmentButton(isAll: false, title: "Мои (\(myEngineersCount))")
+                            statsScopeSegmentButton(isAll: true, title: "Все (\(visibleAllEngineers.count))")
+                        }
+                        .padding(3)
+                        .background(IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(maxWidth: .infinity)
+
+                        ManagerPeriodFilterBar(
+                            preset: $statsPreset,
+                            singleDay: $statsSingleDay,
+                            useSingleDayStepper: $statsUseSingleDay,
+                            customFrom: $statsCustomFrom,
+                            customTo: $statsCustomTo,
+                            onApply: { Task { await loadStats() } }
+                        )
+                    }
                 }
 
-                LazyVGrid(columns: kpiCols, spacing: 6) {
-                    statsKpiCard(title: "Всего заявок", value: summary.totalCount, icon: .work, tint: IntraColors.brandPrimary)
-                    statsKpiCard(title: "В работе", value: summary.inProgressCount, icon: .pending, tint: IntraColors.warningAmber)
-                    statsKpiCard(title: "Выполнено", value: summary.completedCount, icon: .completed, tint: IntraColors.emeraldSuccess)
-                    statsKpiCard(title: "Просрочено", value: summary.overdueCount, icon: .overdue, tint: IntraColors.errorRed)
+                VStack(spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showStatsSummary.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            HyperionIcon(icon: .chart, size: 15)
+                            Text("Сводка")
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if !showStatsSummary {
+                                HStack(spacing: 4) {
+                                    statsCompactCountBadge(
+                                        value: summary.totalCount,
+                                        fg: IntraColors.textPrimary,
+                                        bg: IntraColors.surfaceMuted,
+                                        border: IntraColors.subtleBorder,
+                                        accessibilityTitle: "Всего заявок"
+                                    )
+                                    statsCompactCountBadge(
+                                        value: summary.inProgressCount,
+                                        fg: IntraColors.skyText,
+                                        bg: IntraColors.skyTint,
+                                        border: IntraColors.brandPrimary.opacity(0.35),
+                                        accessibilityTitle: "В работе"
+                                    )
+                                    statsCompactCountBadge(
+                                        value: summary.completedCount,
+                                        fg: IntraColors.emeraldDeep,
+                                        bg: IntraColors.emeraldTint,
+                                        border: IntraColors.emeraldSuccess.opacity(0.35),
+                                        accessibilityTitle: "Выполнено"
+                                    )
+                                    statsCompactCountBadge(
+                                        value: summary.overdueCount,
+                                        fg: IntraColors.errorRed,
+                                        bg: IntraColors.errorTint,
+                                        border: IntraColors.errorRed.opacity(0.35),
+                                        accessibilityTitle: "Просрочено"
+                                    )
+                                }
+                            }
+                            Image(systemName: showStatsSummary ? "chevron.up" : "chevron.down")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(showStatsSummary ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: showStatsSummary ? 1.5 : 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Сводка: всего заявок \(summary.totalCount), в работе \(summary.inProgressCount), выполнено \(summary.completedCount), просрочено \(summary.overdueCount)")
+
+                    if showStatsSummary {
+                        LazyVGrid(columns: kpiCols, spacing: 6) {
+                            statsKpiCard(
+                                title: "Всего заявок",
+                                value: summary.totalCount,
+                                icon: .calendar,
+                                iconAccent: IntraColors.textSecondary,
+                                bg: IntraColors.surfaceMuted,
+                                textColor: IntraColors.textPrimary,
+                                borderColor: IntraColors.subtleBorder
+                            )
+                            statsKpiCard(
+                                title: "В работе",
+                                value: summary.inProgressCount,
+                                icon: .work,
+                                iconAccent: IntraColors.brandPrimary,
+                                bg: IntraColors.skyTint,
+                                textColor: IntraColors.skyText,
+                                borderColor: IntraColors.brandPrimary.opacity(0.35)
+                            )
+                            statsKpiCard(
+                                title: "Выполнено",
+                                value: summary.completedCount,
+                                icon: .completed,
+                                iconAccent: IntraColors.emeraldSuccess,
+                                bg: IntraColors.emeraldTint,
+                                textColor: IntraColors.emeraldDeep,
+                                borderColor: IntraColors.emeraldSuccess.opacity(0.35)
+                            )
+                            statsKpiCard(
+                                title: "Просрочено",
+                                value: summary.overdueCount,
+                                icon: .overdue,
+                                iconAccent: IntraColors.errorRed,
+                                bg: IntraColors.errorTint,
+                                textColor: IntraColors.errorRed,
+                                borderColor: IntraColors.errorRed.opacity(0.35)
+                            )
+                        }
+                    }
                 }
 
                 if let statsFallbackNotice {
@@ -1098,7 +1240,7 @@ struct ManagerPortalView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background(IntraColors.surfaceWhite)
             .overlay(Divider(), alignment: .bottom)
 
@@ -1134,9 +1276,67 @@ struct ManagerPortalView: View {
         }
     }
 
-    private func statsKpiCard(title: String, value: Int, icon: HyperionIconKind, tint: Color) -> some View {
+    private func statsScopeSegmentButton(isAll: Bool, title: String) -> some View {
+        let active = isAll ? (activeScope == .all) : (activeScope != .all)
+        return Button {
+            let target: IosTeamScope = isAll ? .all : .mine
+            if activeScope != target || teamScope != target {
+                teamScope = target
+                Task { await loadStats() }
+            }
+        } label: {
+            Text(title)
+                .font(.caption2.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(active ? IntraColors.activeSelectionFill : Color.clear)
+                .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .stroke(active ? IntraColors.brandPrimary : Color.clear, lineWidth: active ? 1.5 : 0)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func statsCompactCountBadge(
+        value: Int,
+        fg: Color,
+        bg: Color,
+        border: Color,
+        accessibilityTitle: String
+    ) -> some View {
+        Text("\(value)")
+            .font(.caption2.bold().monospacedDigit())
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundColor(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .frame(minWidth: 24)
+            .background(bg)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(border, lineWidth: 1)
+            )
+            .accessibilityLabel("\(accessibilityTitle): \(value)")
+    }
+
+    private func statsKpiCard(
+        title: String,
+        value: Int,
+        icon: HyperionIconKind,
+        iconAccent: Color,
+        bg: Color,
+        textColor: Color,
+        borderColor: Color
+    ) -> some View {
         HStack(spacing: 7) {
-            HyperionIconWell(icon: icon, size: 28, glyphSize: 16, accentColor: tint)
+            HyperionIconWell(icon: icon, size: 28, glyphSize: 16, accentColor: iconAccent)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption2.weight(.semibold))
@@ -1145,15 +1345,15 @@ struct ManagerPortalView: View {
                     .minimumScaleFactor(0.78)
                 Text("\(value)")
                     .font(.subheadline.bold().monospacedDigit())
-                    .foregroundColor(IntraColors.textPrimary)
+                    .foregroundColor(textColor)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
-        .background(IntraColors.surfaceMuted)
+        .background(bg)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(borderColor, lineWidth: 1))
     }
 
     private func statsEngineerRow(_ eng: ManagerStatsEngineer) -> some View {
@@ -2091,7 +2291,9 @@ struct ManagerPortalView: View {
         errorMessage = nil
 
         let scopeStr = activeScope == .all ? "all" : "mine"
-        let dayParam = statsUseSingleDay ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay) : ""
+        let dayParam = (statsUseSingleDay && statsPreset != .custom && statsPreset != .yesterdayToday)
+            ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay)
+            : ""
         let fromParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomFrom) : ""
         let toParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomTo) : ""
 
@@ -2143,8 +2345,9 @@ struct ManagerPortalView: View {
         isDrilldownLoading = true
         drilldownTickets = []
 
-        let scopeStr = activeScope == .all ? "all" : "mine"
-        let dayParam = statsUseSingleDay ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay) : ""
+        let dayParam = (statsUseSingleDay && statsPreset != .custom && statsPreset != .yesterdayToday)
+            ? ManagerPeriodFilterBar.formatIsoDay(statsSingleDay)
+            : ""
         let fromParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomFrom) : ""
         let toParam = statsPreset == .custom ? ManagerPeriodFilterBar.formatIsoDay(statsCustomTo) : ""
 
@@ -2156,7 +2359,7 @@ struct ManagerPortalView: View {
                 day: dayParam,
                 from: fromParam,
                 to: toParam,
-                scope: scopeStr,
+                scope: "all",
                 login: eng.login,
                 includeTickets: true
             )
@@ -2390,7 +2593,7 @@ struct ManagerPortalView: View {
                 Text("Выгрузка")
                     .font(.caption2.bold())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundColor(IntraColors.textPrimary)
             .padding(.horizontal, 8)
@@ -2484,8 +2687,8 @@ private struct ManagerExportSheet: View {
     @State private var customFrom: Date
     @State private var customTo: Date
 
-    @State private var statsScopeAll: Bool
-    @State private var statsSingleLogin: String = ""
+    @State private var selectedStatsLogins: Set<String>
+    @State private var statsSearch: String = ""
 
     @State private var pivotGroupBy: ManagerExportPivotGroupBy = .department
     @State private var selectedPartnerLogins: Set<String>
@@ -2523,7 +2726,7 @@ private struct ManagerExportSheet: View {
         let initialMine = myLogins.filter {
             visibleLoginSet.contains($0.lowercased()) && !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0)
         }
-        let initialSelection = initialMine.isEmpty ? visibleLoginSet : initialMine
+        let initialSelection = (defaultScopeAll || initialMine.isEmpty) ? visibleLoginSet : initialMine
 
         self.portalBaseUrl = portalBaseUrl
         self.portalToken = portalToken
@@ -2538,9 +2741,13 @@ private struct ManagerExportSheet: View {
         _useSingleDay = State(initialValue: initialUseSingleDay)
         _customFrom = State(initialValue: initialCustomFrom)
         _customTo = State(initialValue: initialCustomTo)
-        _statsScopeAll = State(initialValue: defaultScopeAll)
+        _selectedStatsLogins = State(initialValue: initialSelection)
         _selectedPartnerLogins = State(initialValue: initialSelection)
         _selectedMapLogins = State(initialValue: initialSelection)
+    }
+
+    private var filteredStatsEngineers: [ManagerLiveEngineer] {
+        filterEngineers(by: statsSearch)
     }
 
     private var filteredPivotEngineers: [ManagerLiveEngineer] {
@@ -2706,32 +2913,15 @@ private struct ManagerExportSheet: View {
                     .lineLimit(2)
             }
 
-            Text("Формирует книгу Excel с 2 листами: «Сводка по инженерам» и «Детализация заявок» с границами, фильтрами и закрепленной шапкой.")
+            Text("Формирует книгу Excel с 2 листами: «Сводка по инженерам» и «Детализация заявок» с границами, фильтрами и закрепленной шапкой. Выберите нужных подрядчиков / инженеров ниже:")
                 .font(.caption)
                 .foregroundColor(IntraColors.textSecondary)
 
-            HStack(spacing: 6) {
-                exportOptionButton("Мои инженеры (\(myLogins.count))", active: !statsScopeAll) {
-                    statsScopeAll = false
-                }
-                exportOptionButton("Все инженеры (\(engineers.count))", active: statsScopeAll) {
-                    statsScopeAll = true
-                }
-            }
-
-            HStack {
-                Text("Инженер:")
-                    .font(.caption.bold())
-                    .foregroundColor(IntraColors.textSecondary)
-                Picker("Инженер", selection: $statsSingleLogin) {
-                    Text("Все в выбранной области").tag("")
-                    ForEach(engineers) { e in
-                        Text(e.fio.isEmpty ? e.login : e.fio).tag(e.login)
-                    }
-                }
-                .pickerStyle(.menu)
-                Spacer()
-            }
+            multiEngineerPickerSection(
+                search: $statsSearch,
+                selected: $selectedStatsLogins,
+                filtered: filteredStatsEngineers
+            )
         }
         .intraCard(cornerRadius: 8)
     }
@@ -2825,7 +3015,7 @@ private struct ManagerExportSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
-            HStack(spacing: 6) {
+            IntraFlowLayout(spacing: 5, lineSpacing: 5) {
                 quickPickButton("Все (\(engineers.count))") {
                     selected.wrappedValue = Set(engineers.map { $0.login.lowercased() })
                 }
@@ -2835,10 +3025,13 @@ private struct ManagerExportSheet: View {
                 quickPickButton("Сбросить") {
                     selected.wrappedValue = []
                 }
-                Spacer(minLength: 4)
                 Text("Выбрано: \(selected.wrappedValue.count)")
                     .font(.caption2.bold())
                     .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: 28)
             }
 
             if filtered.isEmpty {
@@ -2964,7 +3157,9 @@ private struct ManagerExportSheet: View {
         isGenerating = true
         errorMessage = nil
 
-        let dayParam = useSingleDay ? ManagerPeriodFilterBar.formatIsoDay(singleDay) : ""
+        let dayParam = (useSingleDay && preset != .custom && preset != .yesterdayToday)
+            ? ManagerPeriodFilterBar.formatIsoDay(singleDay)
+            : ""
         let fromParam = preset == .custom ? ManagerPeriodFilterBar.formatIsoDay(customFrom) : ""
         let toParam = preset == .custom ? ManagerPeriodFilterBar.formatIsoDay(customTo) : ""
         let dateSlug = !dayParam.isEmpty
@@ -2976,16 +3171,18 @@ private struct ManagerExportSheet: View {
             let exportedURL: URL
             switch activeTab {
             case .statsXlsx:
-                let cleanSingleLogin = statsSingleLogin.trimmingCharacters(in: .whitespacesAndNewlines)
-                let scopeStr = (!cleanSingleLogin.isEmpty || statsScopeAll) ? "all" : "mine"
+                let chosen = selectedStatsLogins.sorted()
+                guard !chosen.isEmpty else {
+                    throw ManagerPortalError.server("Выберите хотя бы одного подрядчика / инженера для отчета XLSX")
+                }
                 guard let url = ManagerPortalHelper.buildExportStatsXlsxURL(
                     baseUrl: portalBaseUrl,
                     preset: preset.rawValue,
                     day: dayParam,
                     from: fromParam,
                     to: toParam,
-                    scope: scopeStr,
-                    login: cleanSingleLogin
+                    scope: "all",
+                    logins: chosen
                 ) else {
                     throw ManagerPortalError.server("Некорректный URL выгрузки XLSX")
                 }

@@ -242,6 +242,7 @@ struct AppUpdateNoticeBanner: View {
 enum ManagerStatsPreset: String, CaseIterable, Identifiable, Sendable {
     case today = "today"
     case yesterday = "yesterday"
+    case yesterdayToday = "yesterday_today"
     case sevenDays = "7d"
     case thirtyDays = "30d"
     case custom = "custom"
@@ -252,6 +253,7 @@ enum ManagerStatsPreset: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .today: return "Сегодня"
         case .yesterday: return "Вчера"
+        case .yesterdayToday: return "Вчера и Сегодня"
         case .sevenDays: return "7 дней"
         case .thirtyDays: return "30 дней"
         case .custom: return "Свой период"
@@ -312,29 +314,67 @@ struct ManagerPeriodFilterBar: View {
                             onApply()
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            if item == .custom {
-                                HyperionIcon(icon: .calendar, size: 13)
-                            }
-                            Text(item.label)
-                                .font(.caption2.bold())
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
-                        .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
-                        )
+                        Text(item.label)
+                            .font(.caption2.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .padding(.horizontal, 4)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                            .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            if preset != .custom {
+            if preset == .custom {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("С")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                            DatePicker("С", selection: $customFrom, in: ...customTo, displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+                                .environment(\.locale, Locale(identifier: "ru_RU"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("По")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                            DatePicker("По", selection: $customTo, in: customFrom...Date(), displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+                                .environment(\.locale, Locale(identifier: "ru_RU"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if showApplyButton {
+                        Button {
+                            useSingleDayStepper = false
+                            onApply()
+                        } label: {
+                            Text("Показать")
+                                .font(.caption.bold())
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(IntraColors.buttonGradient)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else if useSingleDayStepper || preset == .today || preset == .yesterday {
                 HStack(spacing: 6) {
                     Button {
                         singleDay = Calendar.current.date(byAdding: .day, value: -1, to: singleDay) ?? singleDay
@@ -399,47 +439,6 @@ struct ManagerPeriodFilterBar: View {
                     .buttonStyle(.plain)
                     .disabled(Calendar.current.isDateInToday(singleDay))
                     .accessibilityLabel("Следующий день")
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("С")
-                                .font(.caption2.bold())
-                                .foregroundColor(IntraColors.textSecondary)
-                            DatePicker("С", selection: $customFrom, in: ...customTo, displayedComponents: .date)
-                                .labelsHidden()
-                                .datePickerStyle(.compact)
-                                .environment(\.locale, Locale(identifier: "ru_RU"))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("По")
-                                .font(.caption2.bold())
-                                .foregroundColor(IntraColors.textSecondary)
-                            DatePicker("По", selection: $customTo, in: customFrom...Date(), displayedComponents: .date)
-                                .labelsHidden()
-                                .datePickerStyle(.compact)
-                                .environment(\.locale, Locale(identifier: "ru_RU"))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if showApplyButton {
-                        Button {
-                            useSingleDayStepper = false
-                            onApply()
-                        } label: {
-                            Text("Показать")
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(IntraColors.buttonGradient)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
             }
         }

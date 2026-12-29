@@ -155,6 +155,9 @@ export function getStatsDateRangeForPreset(preset, now = new Date()) {
       const y = shiftIsoDateDays(today, -1);
       return { from: y, to: y, label: 'Вчера' };
     }
+    case 'yesterday_today':
+    case '2d':
+      return { from: shiftIsoDateDays(today, -1), to: today, label: 'Вчера и Сегодня' };
     case '7d':
       return { from: shiftIsoDateDays(today, -6), to: today, label: '7 дней' };
     case '30d':
@@ -767,11 +770,13 @@ export class ManagerPortalController {
     this.error = null;
     this.lastUpdated = '';
 
-    this.statsPreset = 'today'; // today | yesterday | 7d | 30d | day | custom
+    this.statsPreset = 'today'; // today | yesterday | yesterday_today | 7d | 30d | day | custom
     this.statsDay = todayIso;
     this.statsFrom = shiftIsoDateDays(todayIso, -6);
     this.statsTo = todayIso;
     this.statsSearch = '';
+    this.statsFiltersOpen = false;
+    this.statsSummaryOpen = false;
     this.statsData = null;
     this.statsLoading = false;
     this.statsError = null;
@@ -914,6 +919,10 @@ export class ManagerPortalController {
       const inp = document.getElementById('mgr-live-search');
       if (inp) { inp.focus(); return true; }
     } else if (this.tab === 'STATS') {
+      if (!this.statsFiltersOpen) {
+        this.statsFiltersOpen = true;
+        this.onRequestRender?.();
+      }
       const inp = document.getElementById('mgr-stats-search-inp');
       if (inp) { inp.focus(); return true; }
     } else if (this.tab === 'GEO_HISTORY') {
@@ -1587,7 +1596,7 @@ export class ManagerPortalController {
             <button type="button" class="mgr-filter-toggle-btn ${this.engineersFiltersOpen || this.filterChip !== 'ALL' ? 'active' : ''}" id="mgr-toggle-eng-filters-btn">
               <span>${this.engineersFiltersOpen ? 'Скрыть' : `Фильтры${activeFilterTag}`}</span>
             </button>
-            <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-eng-btn" title="Выгрузить отчёт">
+            <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-eng-btn" title="Выгрузка" aria-label="Выгрузка">
               ${svgIcon('download', 14)}
               <span>Выгрузка</span>
             </button>
@@ -1910,11 +1919,57 @@ export class ManagerPortalController {
     `;
   }
 
+  _getStatsActiveSummaryLabel() {
+    const scopeLbl = this.getActiveScope() === 'ALL' ? 'Все' : 'Мои';
+    let periodLbl = 'Сегодня';
+    if (this.statsPreset === 'day') {
+      periodLbl = formatIsoToRuDate(this.statsDay);
+    } else if (this.statsPreset === 'custom') {
+      periodLbl = `${formatIsoToRuDate(this.statsFrom)} - ${formatIsoToRuDate(this.statsTo)}`;
+    } else {
+      periodLbl = getStatsDateRangeForPreset(this.statsPreset).label;
+    }
+    return `${periodLbl} - ${scopeLbl}`;
+  }
+
+  _renderStatsSummaryHtml(summary = {}) {
+    const total = Number(summary.totalCount) || 0;
+    const inProg = Number(summary.inProgressCount) || 0;
+    const comp = Number(summary.completedCount) || 0;
+    const over = Number(summary.overdueCount) || 0;
+    return `
+      <div class="mgr-stats-summary-card ${this.statsSummaryOpen ? 'open' : 'collapsed'}">
+        <button type="button" class="mgr-stats-summary-head" id="mgr-stats-toggle-summary-btn" aria-expanded="${this.statsSummaryOpen ? 'true' : 'false'}">
+          ${svgIcon('chart', 14)}
+          <span class="mgr-stats-summary-title">Сводка</span>
+          ${!this.statsSummaryOpen ? `
+            <span class="mgr-stats-summary-pills">
+              <span class="mgr-sum-pill neutral" title="Всего заявок" aria-label="Всего заявок: ${total}">${total}</span>
+              <span class="mgr-sum-pill blue" title="В работе" aria-label="В работе: ${inProg}">${inProg}</span>
+              <span class="mgr-sum-pill green" title="Выполнено" aria-label="Выполнено: ${comp}">${comp}</span>
+              <span class="mgr-sum-pill red" title="Просрочено" aria-label="Просрочено: ${over}">${over}</span>
+            </span>
+          ` : '<span class="mgr-stats-summary-spacer"></span>'}
+          ${svgIcon(this.statsSummaryOpen ? 'chevronUp' : 'chevronDown', 15, 'mgr-summary-chevron')}
+        </button>
+        ${this.statsSummaryOpen ? `
+          <div class="mgr-kpi-grid-2x2 mgr-stats-summary-body" id="mgr-stats-kpi-slot">
+            <div class="mgr-kpi-tile"><span class="mgr-kpi-lbl">Всего заявок</span><strong class="mgr-kpi-val">${total}</strong></div>
+            <div class="mgr-kpi-tile tone-blue"><span class="mgr-kpi-lbl">В работе</span><strong class="mgr-kpi-val">${inProg}</strong></div>
+            <div class="mgr-kpi-tile tone-green"><span class="mgr-kpi-lbl">Выполнено</span><strong class="mgr-kpi-val">${comp}</strong></div>
+            <div class="mgr-kpi-tile tone-red"><span class="mgr-kpi-lbl">Просрочено</span><strong class="mgr-kpi-val">${over}</strong></div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   _renderStatsTab() {
     const scope = this.getActiveScope() === 'ALL' ? 'all' : 'mine';
     const selSet = this.getSelectedSet();
-    const myCount = (this.engineers || []).filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
-    const totalCount = (this.engineers || []).length;
+    const cleanEngineers = filterExcludedEngineers(this.engineers || []);
+    const myCount = cleanEngineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length;
+    const totalCount = cleanEngineers.length;
     const data = this.statsData || computeFallbackStatsFromLive(this.engineers, {
       scope,
       selectedSet: selSet
@@ -1923,11 +1978,13 @@ export class ManagerPortalController {
     const presets = [
       { id: 'today', label: 'Сегодня' },
       { id: 'yesterday', label: 'Вчера' },
+      { id: 'yesterday_today', label: 'Вчера и Сегодня' },
       { id: '7d', label: '7 дней' },
       { id: '30d', label: '30 дней' },
       { id: 'custom', label: 'Свой период' }
     ];
     const displayDayRu = formatIsoToRuDate(this.statsDay);
+    const showSingleDayStepper = this.statsPreset === 'today' || this.statsPreset === 'yesterday' || this.statsPreset === 'day';
 
     if (this.selectedStatsEngineerLogin) {
       const drill = this.statsEngineerDetail;
@@ -1980,58 +2037,69 @@ export class ManagerPortalController {
     return `
       <div class="mgr-stats-page">
         <div class="mgr-stats-controls">
-          <div class="mgr-stats-presets-grid" role="group" aria-label="Выбор периода">
-            ${presets.map((p) => `
-              <button type="button" class="mgr-stats-preset-btn ${this.statsPreset === p.id ? 'active' : ''}" data-stats-preset="${p.id}">
-                <span>${esc(p.label)}</span>
+          <div class="mgr-stats-top-bar">
+            <button type="button" class="mgr-stats-period-bar-btn" id="mgr-stats-period-bar-btn" aria-expanded="${this.statsFiltersOpen ? 'true' : 'false'}" title="Показать или скрыть фильтры">
+              ${svgIcon('calendar', 14)}
+              <span class="mgr-stats-period-lbl" id="mgr-stats-period-lbl">${esc(this._getStatsActiveSummaryLabel())}</span>
+            </button>
+            <div class="mgr-stats-top-actions">
+              <button type="button" class="mgr-filter-toggle-btn ${this.statsFiltersOpen || this.statsSearch ? 'active' : ''}" id="mgr-stats-toggle-filters-btn" aria-expanded="${this.statsFiltersOpen ? 'true' : 'false'}">
+                <span>${this.statsFiltersOpen ? 'Скрыть' : 'Фильтры'}</span>
               </button>
-            `).join('')}
-          </div>
-
-          <div class="mgr-stats-day-row">
-            <div class="mgr-day-stepper">
-              <button type="button" class="mgr-step-btn" id="mgr-stats-day-prev" title="Предыдущий день" aria-label="Предыдущий день">&lsaquo;</button>
-              <label class="mgr-day-picker-wrap" for="mgr-stats-day-input">
-                ${svgIcon('calendar', 14)}
-                <span>${esc(displayDayRu)}</span>
-                <input id="mgr-stats-day-input" type="date" value="${esc(this.statsDay)}" class="mgr-day-native-input" aria-label="Выбрать день">
-              </label>
-              <button type="button" class="mgr-step-btn" id="mgr-stats-day-next" title="Следующий день" aria-label="Следующий день">&rsaquo;</button>
-            </div>
-            <div class="mgr-geo-scope-toggle">
-              <button type="button" class="mgr-geo-scope-btn ${scope === 'mine' ? 'active' : ''}" data-stats-scope="MINE">Мои (${myCount})</button>
-              <button type="button" class="mgr-geo-scope-btn ${scope === 'all' ? 'active' : ''}" data-stats-scope="ALL">Все (${totalCount})</button>
+              <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-stats-btn" title="Выгрузка" aria-label="Выгрузка">
+                ${svgIcon('download', 14)}
+                <span>Выгрузка</span>
+              </button>
             </div>
           </div>
 
-          ${this.statsPreset === 'custom' ? `
-            <div class="mgr-stats-range-row">
-              <label class="mgr-range-lbl">С <input id="mgr-stats-from-input" type="date" value="${esc(this.statsFrom)}" class="mgr-input"></label>
-              <label class="mgr-range-lbl">По <input id="mgr-stats-to-input" type="date" value="${esc(this.statsTo)}" class="mgr-input"></label>
-              <button type="button" class="btn btn-sm btn-primary" id="mgr-stats-apply-range-btn">Применить</button>
+          ${this.statsFiltersOpen ? `
+            <div class="mgr-stats-filters-drawer" id="mgr-stats-filters-drawer">
+              <div class="mgr-stats-scope-seg" role="group" aria-label="Область инженеров">
+                <button type="button" class="mgr-stats-scope-btn ${scope === 'mine' ? 'active' : ''}" data-stats-scope="MINE">Мои (${myCount})</button>
+                <button type="button" class="mgr-stats-scope-btn ${scope === 'all' ? 'active' : ''}" data-stats-scope="ALL">Все (${totalCount})</button>
+              </div>
+
+              <div class="mgr-stats-presets-grid" role="group" aria-label="Выбор периода">
+                ${presets.map((p) => `
+                  <button type="button" class="mgr-stats-preset-btn ${this.statsPreset === p.id ? 'active' : ''}" data-stats-preset="${p.id}">
+                    <span>${esc(p.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+
+              ${showSingleDayStepper ? `
+                <div class="mgr-stats-day-row">
+                  <div class="mgr-day-stepper mgr-day-stepper-full">
+                    <button type="button" class="mgr-step-btn" id="mgr-stats-day-prev" title="Предыдущий день" aria-label="Предыдущий день">&lsaquo;</button>
+                    <label class="mgr-day-picker-wrap" for="mgr-stats-day-input">
+                      ${svgIcon('calendar', 14)}
+                      <span>${esc(displayDayRu)}</span>
+                      <input id="mgr-stats-day-input" type="date" value="${esc(this.statsDay)}" class="mgr-day-native-input" aria-label="Выбрать день">
+                    </label>
+                    <button type="button" class="mgr-step-btn" id="mgr-stats-day-next" title="Следующий день" aria-label="Следующий день">&rsaquo;</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${this.statsPreset === 'custom' ? `
+                <div class="mgr-stats-range-row">
+                  <label class="mgr-range-lbl">С <input id="mgr-stats-from-input" type="date" value="${esc(this.statsFrom)}" class="mgr-input"></label>
+                  <label class="mgr-range-lbl">По <input id="mgr-stats-to-input" type="date" value="${esc(this.statsTo)}" class="mgr-input"></label>
+                  <button type="button" class="btn btn-sm btn-primary" id="mgr-stats-apply-range-btn">Применить</button>
+                </div>
+              ` : ''}
+
+              <div class="input-box" style="min-height:30px;">
+                <span class="input-ico">${svgIcon('search', 15)}</span>
+                <input id="mgr-stats-search-inp" type="text" placeholder="Поиск инженера в статистике..." value="${esc(this.statsSearch)}">
+              </div>
             </div>
           ` : ''}
 
-          <div class="mgr-kpi-grid-2x2" id="mgr-stats-kpi-slot">
-            <div class="mgr-kpi-tile"><span class="mgr-kpi-lbl">Всего заявок</span><strong class="mgr-kpi-val">${Number(summary.totalCount) || 0}</strong></div>
-            <div class="mgr-kpi-tile tone-blue"><span class="mgr-kpi-lbl">В работе</span><strong class="mgr-kpi-val">${Number(summary.inProgressCount) || 0}</strong></div>
-            <div class="mgr-kpi-tile tone-green"><span class="mgr-kpi-lbl">Выполнено</span><strong class="mgr-kpi-val">${Number(summary.completedCount) || 0}</strong></div>
-            <div class="mgr-kpi-tile tone-red"><span class="mgr-kpi-lbl">Просрочено</span><strong class="mgr-kpi-val">${Number(summary.overdueCount) || 0}</strong></div>
-          </div>
+          <div id="mgr-stats-summary-slot">${this._renderStatsSummaryHtml(summary)}</div>
 
-          <div class="mgr-stats-search-row">
-            <div class="input-box" style="min-height:30px;flex:1;min-width:0;">
-              <span class="input-ico">${svgIcon('search', 15)}</span>
-              <input id="mgr-stats-search-inp" type="text" placeholder="Поиск инженера в статистике..." value="${esc(this.statsSearch)}">
-            </div>
-            <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-stats-btn" title="Выгрузить отчёт XLSX">
-              ${svgIcon('download', 14)}
-              <span>Выгрузка</span>
-            </button>
-          </div>
-
-          ${this.statsError ? `<div class="mgr-error-strip">${esc(this.statsError)}</div>` : ''}
-          ${this.statsIsFallback ? '<div class="mgr-stats-fallback-note">Показаны оперативные данные текущего снимка</div>' : ''}
+          <div id="mgr-stats-meta-slot">${this._renderStatsMetaHtml()}</div>
         </div>
 
         <div class="mgr-stats-list-scroll" id="mgr-stats-list-slot">
@@ -2039,6 +2107,13 @@ export class ManagerPortalController {
         </div>
       </div>
     `;
+  }
+
+  _renderStatsMetaHtml() {
+    return [
+      this.statsError ? `<div class="mgr-error-strip">${esc(this.statsError)}</div>` : '',
+      this.statsIsFallback ? '<div class="mgr-stats-fallback-note">Показаны оперативные данные текущего снимка</div>' : ''
+    ].filter(Boolean).join('');
   }
 
   _renderStatsEngineersListHtml(rows = []) {
@@ -2086,20 +2161,24 @@ export class ManagerPortalController {
     if (refreshBtn) {
       refreshBtn.innerHTML = svgIcon('refresh', 16, this.statsLoading ? 'spin-ico' : '');
     }
+    const periodLblEl = document.getElementById('mgr-stats-period-lbl');
+    if (periodLblEl) {
+      periodLblEl.textContent = this._getStatsActiveSummaryLabel();
+    }
     const scope = this.getActiveScope() === 'ALL' ? 'all' : 'mine';
     const data = this.statsData || computeFallbackStatsFromLive(this.engineers, {
       scope,
       selectedSet: this.getSelectedSet()
     });
     const summary = data.summary || { totalCount: 0, inProgressCount: 0, completedCount: 0, overdueCount: 0 };
-    const kpiSlot = document.getElementById('mgr-stats-kpi-slot');
-    if (kpiSlot) {
-      kpiSlot.innerHTML = `
-        <div class="mgr-kpi-tile"><span class="mgr-kpi-lbl">Всего заявок</span><strong class="mgr-kpi-val">${Number(summary.totalCount) || 0}</strong></div>
-        <div class="mgr-kpi-tile tone-blue"><span class="mgr-kpi-lbl">В работе</span><strong class="mgr-kpi-val">${Number(summary.inProgressCount) || 0}</strong></div>
-        <div class="mgr-kpi-tile tone-green"><span class="mgr-kpi-lbl">Выполнено</span><strong class="mgr-kpi-val">${Number(summary.completedCount) || 0}</strong></div>
-        <div class="mgr-kpi-tile tone-red"><span class="mgr-kpi-lbl">Просрочено</span><strong class="mgr-kpi-val">${Number(summary.overdueCount) || 0}</strong></div>
-      `;
+    const summarySlot = document.getElementById('mgr-stats-summary-slot');
+    if (summarySlot) {
+      summarySlot.innerHTML = this._renderStatsSummaryHtml(summary);
+      this._bindStatsSummaryToggle();
+    }
+    const metaSlot = document.getElementById('mgr-stats-meta-slot');
+    if (metaSlot) {
+      metaSlot.innerHTML = this._renderStatsMetaHtml();
     }
     const listSlot = document.getElementById('mgr-stats-list-slot');
     if (listSlot) {
@@ -2374,9 +2453,6 @@ export class ManagerPortalController {
   }
 
   _bindLiveDynamicEvents() {
-    document.getElementById('mgr-open-export-eng-btn')?.addEventListener('click', () => {
-      this.openExportModal('STATS_XLSX');
-    });
     document.querySelectorAll('[data-mgr-chip]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.filterChip = btn.dataset.mgrChip;
@@ -2501,6 +2577,13 @@ export class ManagerPortalController {
       const login = ev.currentTarget.dataset.mapStatsLogin || '';
       this.selectedStatsEngineerLogin = login;
       this.switchTab('STATS');
+    });
+  }
+
+  _bindStatsSummaryToggle() {
+    document.getElementById('mgr-stats-toggle-summary-btn')?.addEventListener('click', () => {
+      this.statsSummaryOpen = !this.statsSummaryOpen;
+      this._patchStatsTabInPlace();
     });
   }
 
@@ -2690,6 +2773,9 @@ export class ManagerPortalController {
         this.engineersFiltersOpen = !this.engineersFiltersOpen;
         this._notifyUiUpdate();
       });
+      document.getElementById('mgr-open-export-eng-btn')?.addEventListener('click', () => {
+        this.openExportModal('STATS_XLSX');
+      });
       this._bindLiveDynamicEvents();
       this._bindExportModalEvents();
     } else if (this.tab === 'MAP') {
@@ -2712,6 +2798,13 @@ export class ManagerPortalController {
       this._mountOrUpdateLiveMap();
       this._bindExportModalEvents();
     } else if (this.tab === 'STATS') {
+      const toggleFilters = () => {
+        this.statsFiltersOpen = !this.statsFiltersOpen;
+        this.onRequestRender();
+      };
+      document.getElementById('mgr-stats-period-bar-btn')?.addEventListener('click', toggleFilters);
+      document.getElementById('mgr-stats-toggle-filters-btn')?.addEventListener('click', toggleFilters);
+      this._bindStatsSummaryToggle();
       document.getElementById('mgr-open-export-stats-btn')?.addEventListener('click', () => {
         this.openExportModal('STATS_XLSX');
       });
@@ -2729,8 +2822,9 @@ export class ManagerPortalController {
           if (p === 'custom') {
             this.onRequestRender();
           } else {
-            if (p === 'today') this.statsDay = toLocalIsoDate(new Date());
+            if (p === 'today' || p === 'yesterday_today') this.statsDay = toLocalIsoDate(new Date());
             else if (p === 'yesterday') this.statsDay = shiftIsoDateDays(toLocalIsoDate(new Date()), -1);
+            this.onRequestRender();
             this.loadStats();
           }
         });
@@ -2738,17 +2832,20 @@ export class ManagerPortalController {
       document.getElementById('mgr-stats-day-prev')?.addEventListener('click', () => {
         this.statsDay = shiftIsoDateDays(this.statsDay, -1);
         this.statsPreset = 'day';
+        this.onRequestRender();
         this.loadStats();
       });
       document.getElementById('mgr-stats-day-next')?.addEventListener('click', () => {
         this.statsDay = shiftIsoDateDays(this.statsDay, 1);
         this.statsPreset = 'day';
+        this.onRequestRender();
         this.loadStats();
       });
       document.getElementById('mgr-stats-day-input')?.addEventListener('change', (ev) => {
         if (ev.target.value) {
           this.statsDay = ev.target.value;
           this.statsPreset = 'day';
+          this.onRequestRender();
           this.loadStats();
         }
       });
@@ -2760,11 +2857,13 @@ export class ManagerPortalController {
       });
       document.getElementById('mgr-stats-apply-range-btn')?.addEventListener('click', () => {
         this.statsPreset = 'custom';
+        this.onRequestRender();
         this.loadStats();
       });
       document.querySelectorAll('[data-stats-scope]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.teamScope = btn.dataset.statsScope;
+          this.onRequestRender();
           this.loadStats();
         });
       });
@@ -3073,16 +3172,18 @@ export class ManagerPortalController {
       }
     }
 
+    const isSingleDayStats = this.statsPreset === 'day' && Boolean(this.statsDay);
+    const todayIso = toLocalIsoDate(new Date());
     this.exportModal = {
       ...this.exportModal,
       open: true,
       tab: tabKey,
       search: '',
       selectedLogins: initialLogins,
-      preset: this.statsPreset || 'today',
-      day: this.statsDay || toLocalIsoDate(new Date()),
-      from: this.statsFrom || shiftIsoDateDays(toLocalIsoDate(new Date()), -6),
-      to: this.statsTo || toLocalIsoDate(new Date()),
+      preset: isSingleDayStats ? 'custom' : (this.statsPreset || 'today'),
+      day: this.statsDay || todayIso,
+      from: isSingleDayStats ? this.statsDay : (this.statsFrom || shiftIsoDateDays(todayIso, -6)),
+      to: isSingleDayStats ? this.statsDay : (this.statsTo || todayIso),
       busy: false,
       busyAction: '',
       statusText: '',
@@ -3143,10 +3244,10 @@ export class ManagerPortalController {
       ? allEngineers
       : allEngineers.filter((e) => `${e.fio || ''} ${e.login || ''} ${e.department || ''}`.toLowerCase().includes(q));
     const selectedCount = Array.from(em.selectedLogins || []).filter((l) => !isExcludedEngineerIdentity({ login: l })).length;
-    const scopeLabel = this.getActiveScope() === 'ALL' ? 'Все инженеры' : 'Мои инженеры';
     const presets = [
       { id: 'today', label: 'Сегодня' },
       { id: 'yesterday', label: 'Вчера' },
+      { id: 'yesterday_today', label: 'Вчера и Сегодня' },
       { id: '7d', label: '7 дней' },
       { id: '30d', label: '30 дней' },
       { id: 'custom', label: 'Свой период' }
@@ -3184,15 +3285,6 @@ export class ManagerPortalController {
               ` : ''}
             </div>
 
-            ${em.tab === 'STATS_XLSX' ? `
-              <div class="mgr-export-info-card">
-                <div><strong>Быстрый отчёт Excel (.xlsx)</strong></div>
-                <div class="mgr-export-info-row">Период: <strong>${esc(this._getExportPeriodLabel(em))}</strong></div>
-                <div class="mgr-export-info-row">Охват: <strong>${esc(scopeLabel)}</strong></div>
-                <div class="mgr-export-info-sub">2 листа с закреплённой шапкой, границами таблиц и автофильтром: «Сводка по инженерам» и «Детализация заявок».</div>
-              </div>
-            ` : ''}
-
             ${em.tab === 'PIVOT_XLSX' ? `
               <div class="mgr-export-section">
                 <div class="mgr-export-sec-label">Группировка в сводной таблице</div>
@@ -3221,40 +3313,45 @@ export class ManagerPortalController {
               </div>
             ` : ''}
 
-            ${(em.tab === 'PIVOT_XLSX' || em.tab === 'MAP_ROUTES') ? `
-              <div class="mgr-export-section">
-                <div class="mgr-export-picker-head">
-                  <span class="mgr-export-sec-label">${em.tab === 'PIVOT_XLSX' ? 'Партнёры и инженеры' : 'Инженеры на карте'}</span>
-                  <span class="mgr-export-count-badge">Выбрано: ${selectedCount}</span>
+            <div class="mgr-export-section">
+              <div class="mgr-export-picker-head">
+                <span class="mgr-export-sec-label">Подрядчики и инженеры</span>
+                <span class="mgr-export-count-badge">Выбрано: ${selectedCount}</span>
+              </div>
+              <div class="mgr-export-picker-tools">
+                <div class="input-box" style="min-height:30px;flex:1;min-width:0;">
+                  <span class="input-ico">${svgIcon('search', 14)}</span>
+                  <input id="mgr-export-search-inp" type="text" placeholder="Поиск по ФИО, логину, СЦ..." value="${esc(em.search)}">
                 </div>
-                <div class="mgr-export-picker-tools">
-                  <div class="input-box" style="min-height:30px;flex:1;min-width:0;">
-                    <span class="input-ico">${svgIcon('search', 14)}</span>
-                    <input id="mgr-export-search-inp" type="text" placeholder="Поиск по ФИО, логину, СЦ..." value="${esc(em.search)}">
-                  </div>
-                </div>
-                <div class="mgr-export-picker-btns">
-                  <button type="button" class="mgr-team-btn" id="mgr-export-pick-all">Все (${allEngineers.length})</button>
-                  <button type="button" class="mgr-team-btn" id="mgr-export-pick-mine">Мои (${allEngineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length})</button>
-                  <button type="button" class="mgr-team-btn subtle" id="mgr-export-pick-none">Сбросить</button>
-                </div>
-                <div class="mgr-export-checklist">
-                  ${visiblePickers.length === 0
-                    ? '<div class="mgr-empty-state" style="padding:12px;">Подходящие инженеры не найдены.</div>'
-                    : visiblePickers.map((e) => {
-                      const canon = String(e.login || '').toLowerCase();
-                      const checked = em.selectedLogins.has(canon);
-                      return `
-                        <label class="mgr-export-check-row ${checked ? 'checked' : ''}">
-                          <input type="checkbox" data-export-eng-chk="${esc(canon)}" ${checked ? 'checked' : ''}>
-                          <div class="mgr-export-check-meta">
-                            <div class="mgr-export-check-name">${esc(e.fio || e.login)}</div>
-                            <div class="mgr-export-check-sub">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
-                          </div>
-                        </label>
-                      `;
-                    }).join('')}
-                </div>
+              </div>
+              <div class="mgr-export-picker-btns">
+                <button type="button" class="mgr-team-btn" id="mgr-export-pick-all">Все (${allEngineers.length})</button>
+                <button type="button" class="mgr-team-btn" id="mgr-export-pick-mine">Мои (${allEngineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length})</button>
+                <button type="button" class="mgr-team-btn subtle" id="mgr-export-pick-none">Сбросить</button>
+              </div>
+              <div class="mgr-export-checklist">
+                ${visiblePickers.length === 0
+                  ? '<div class="mgr-empty-state" style="padding:12px;">Подходящие инженеры не найдены.</div>'
+                  : visiblePickers.map((e) => {
+                    const canon = String(e.login || '').toLowerCase();
+                    const checked = em.selectedLogins.has(canon);
+                    return `
+                      <label class="mgr-export-check-row ${checked ? 'checked' : ''}">
+                        <input type="checkbox" data-export-eng-chk="${esc(canon)}" ${checked ? 'checked' : ''}>
+                        <div class="mgr-export-check-meta">
+                          <div class="mgr-export-check-name">${esc(e.fio || e.login)}</div>
+                          <div class="mgr-export-check-sub">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+                        </div>
+                      </label>
+                    `;
+                  }).join('')}
+              </div>
+            </div>
+
+            ${em.tab === 'STATS_XLSX' ? `
+              <div class="mgr-export-info-card">
+                <div class="mgr-export-info-row"><strong>Excel (.xlsx)</strong> - ${esc(this._getExportPeriodLabel(em))}</div>
+                <div class="mgr-export-info-sub">2 листа с закреплённой шапкой, границами таблиц и автофильтром: «Сводка по инженерам» и «Детализация заявок».</div>
               </div>
             ` : ''}
 
@@ -3315,7 +3412,7 @@ export class ManagerPortalController {
         if (this.exportModal.busy) return;
         const p = btn.dataset.exportPreset || 'today';
         this.exportModal.preset = p;
-        if (p === 'today') this.exportModal.day = toLocalIsoDate(new Date());
+        if (p === 'today' || p === 'yesterday_today') this.exportModal.day = toLocalIsoDate(new Date());
         else if (p === 'yesterday') this.exportModal.day = shiftIsoDateDays(toLocalIsoDate(new Date()), -1);
         this.exportModal.errorText = '';
         this._patchExportModalSlot();
@@ -3399,9 +3496,9 @@ export class ManagerPortalController {
         else this.exportModal.selectedLogins.delete(login);
         const row = ev.target.closest('.mgr-export-check-row');
         if (row) row.classList.toggle('checked', ev.target.checked);
+        const count = Array.from(this.exportModal.selectedLogins).filter((l) => !isExcludedEngineerIdentity({ login: l })).length;
         const badge = document.querySelector('.mgr-export-count-badge');
         if (badge) {
-          const count = Array.from(this.exportModal.selectedLogins).filter((l) => !isExcludedEngineerIdentity({ login: l })).length;
           badge.textContent = `Выбрано: ${count}`;
         }
       });
@@ -3916,24 +4013,29 @@ export class ManagerPortalController {
     }
 
     const selectedLogins = sanitizeExportLogins(Array.from(em.selectedLogins || []));
-    if ((em.tab === 'PIVOT_XLSX' || em.tab === 'MAP_ROUTES') && selectedLogins.length === 0) {
-      em.errorText = 'Выберите хотя бы одного инженера или партнёра для выгрузки';
+    if (selectedLogins.length === 0) {
+      em.errorText = 'Выберите хотя бы одного подрядчика или инженера для выгрузки';
       this._patchExportModalSlot();
       return;
     }
 
-    const activeScope = this.getActiveScope() === 'ALL' ? 'all' : 'mine';
-    const effectiveScope = selectedLogins.length > 0 ? 'all' : activeScope;
+    const todayIso = toLocalIsoDate(new Date());
     const dateTag = em.preset === 'custom'
       ? `${em.from}_${em.to}`
-      : (em.preset === 'day' ? em.day : toLocalIsoDate(new Date()));
+      : (em.preset === 'day'
+        ? em.day
+        : (em.preset === 'yesterday'
+          ? shiftIsoDateDays(todayIso, -1)
+          : (em.preset === 'yesterday_today' || em.preset === '2d'
+            ? `${shiftIsoDateDays(todayIso, -1)}_${todayIso}`
+            : todayIso)));
     const periodLabel = this._getExportPeriodLabel(em);
     const commonParams = {
       preset: em.preset,
       day: em.day,
       from: em.from,
       to: em.to,
-      scope: effectiveScope,
+      scope: 'all',
       logins: selectedLogins
     };
 
@@ -3952,13 +4054,7 @@ export class ManagerPortalController {
       let title;
 
       if (em.tab === 'STATS_XLSX') {
-        const url = ManagerApiClient.buildExportStatsXlsxUrl(baseUrl, {
-          preset: em.preset,
-          day: em.day,
-          from: em.from,
-          to: em.to,
-          scope: activeScope
-        });
+        const url = ManagerApiClient.buildExportStatsXlsxUrl(baseUrl, commonParams);
         const dl = await ManagerApiClient.downloadExportBlob(url, token);
         blob = dl.blob;
         filename = dl.filename || `intraservice-stats-${dateTag}.xlsx`;

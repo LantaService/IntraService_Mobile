@@ -577,7 +577,7 @@ struct PrivacyAndAboutSheet: View {
     }
 
     private var versionFooterSection: some View {
-        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "59"
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "60"
         return HStack(spacing: 8) {
             Text("IntraService Mobile")
                 .font(.caption.bold())

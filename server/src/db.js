@@ -147,6 +147,12 @@ export function classifyTicketStatus(row = {}) {
   };
 }
 
+function formatIsoToRuDate(isoStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoStr || '').trim());
+  if (!m) return String(isoStr || '');
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
 export function resolveStatsPeriod({
   preset = '',
   day = '',
@@ -179,6 +185,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: 'day',
+      label: formatIsoToRuDate(cleanDay),
       from: cleanDay,
       to: cleanDay,
       startMs: b.startMs,
@@ -208,6 +215,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: 'custom',
+      label: `${formatIsoToRuDate(cleanFrom)} - ${formatIsoToRuDate(cleanTo)}`,
       from: cleanFrom,
       to: cleanTo,
       startMs: fromB.startMs,
@@ -223,6 +231,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: 'today',
+      label: 'Сегодня',
       from: todayIso,
       to: todayIso,
       startMs: todayBounds.startMs,
@@ -239,8 +248,25 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: 'yesterday',
+      label: 'Вчера',
       from: yestIso,
       to: yestIso,
+      startMs,
+      endMs,
+      tzOffsetMinutes: tz,
+      todayStartMs: todayBounds.startMs,
+      todayEndMs: todayBounds.endMs
+    };
+  }
+  if (effPreset === 'yesterday_today' || effPreset === '2d') {
+    const startMs = todayBounds.startMs - dayMs;
+    const endMs = todayBounds.endMs;
+    return {
+      ok: true,
+      preset: 'yesterday_today',
+      label: 'Вчера и Сегодня',
+      from: formatRuDateIso(startMs, tz),
+      to: todayIso,
       startMs,
       endMs,
       tzOffsetMinutes: tz,
@@ -253,6 +279,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: '7d',
+      label: '7 дней',
       from: formatRuDateIso(startMs, tz),
       to: todayIso,
       startMs,
@@ -267,6 +294,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: '30d',
+      label: '30 дней',
       from: formatRuDateIso(startMs, tz),
       to: todayIso,
       startMs,
@@ -283,6 +311,7 @@ export function resolveStatsPeriod({
     return {
       ok: true,
       preset: 'month',
+      label: 'Текущий месяц',
       from: monthStartIso,
       to: todayIso,
       startMs: mBounds.startMs,
@@ -1241,7 +1270,10 @@ export class PortalDb {
         if (!Number.isFinite(tid) || tid <= 0) continue;
         const cleanTid = Math.trunc(tid);
         const cls = classifyTicketStatus(t);
-        const createdMs = parseTimestampMs(t.createdMs ?? t.createdAt ?? t.Created, this.tzOffsetMinutes);
+        const createdMs = parseTimestampMs(
+          t.createdMs ?? t.createdAt ?? t.Created ?? t.CreateDate ?? t.CreatedAt ?? t.DateCreated ?? t.CreatedDate ?? t.RegistrationDate,
+          this.tzOffsetMinutes
+        );
         const changedMs = parseTimestampMs(t.changedMs ?? t.changedAt ?? t.Changed, this.tzOffsetMinutes);
         const closedMs = parseTimestampMs(t.closedMs ?? t.closedAt ?? t.Closed, this.tzOffsetMinutes);
         const deadlineText = String(t.deadlineText || t.deadlineAt || t.Deadline || '').slice(0, 40);
@@ -1557,7 +1589,6 @@ export class PortalDb {
     });
 
     const targetLogins = scopedEngineers.map((e) => canonicalizeLogin(e.login));
-    const includesToday = periodRes.startMs <= periodRes.todayEndMs && periodRes.endMs > periodRes.todayStartMs ? 1 : 0;
 
     const statsByLogin = new Map();
     if (targetLogins.length > 0) {
@@ -1570,21 +1601,12 @@ export class PortalDb {
           SUM(CASE WHEN is_rejected = 0 AND is_overdue = 1 THEN 1 ELSE 0 END) AS overdue_count
         FROM engineer_tickets
         WHERE login IN (SELECT value FROM json_each(?))
-          AND (
-            (created_ms >= ? AND created_ms < ?)
-            OR (closed_ms >= ? AND closed_ms < ?)
-            OR (changed_ms >= ? AND changed_ms < ?)
-            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
-            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
-          )
+          AND created_ms >= ? AND created_ms < ?
         GROUP BY login
       `).all(
         JSON.stringify(targetLogins),
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        includesToday
+        periodRes.startMs,
+        periodRes.endMs
       );
       for (const r of aggRows) {
         statsByLogin.set(canonicalizeLogin(r.login), {
@@ -1648,22 +1670,13 @@ export class PortalDb {
                created_ms, changed_ms, closed_ms, deadline_ms, updated_ms
         FROM engineer_tickets
         WHERE login = ?
-          AND (
-            (created_ms >= ? AND created_ms < ?)
-            OR (closed_ms >= ? AND closed_ms < ?)
-            OR (changed_ms >= ? AND changed_ms < ?)
-            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
-            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
-          )
-        ORDER BY is_overdue DESC, changed_ms DESC, updated_ms DESC, ticket_id DESC
+          AND created_ms >= ? AND created_ms < ?
+        ORDER BY is_overdue DESC, created_ms DESC, ticket_id DESC
         LIMIT 200
       `).all(
         targetLogin,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        includesToday
+        periodRes.startMs,
+        periodRes.endMs
       );
       tickets = ticketRows.map((row) => {
         const cls = classifyTicketStatus(row);
@@ -1698,6 +1711,7 @@ export class PortalDb {
       generatedAt: new Date(nowMs).toISOString(),
       period: {
         preset: periodRes.preset,
+        label: periodRes.label,
         from: periodRes.from,
         to: periodRes.to,
         startMs: periodRes.startMs,
@@ -1807,9 +1821,6 @@ export class PortalDb {
       engByLogin.set(cLogin, eng);
     }
 
-    const includesToday = periodRes.startMs <= periodRes.todayEndMs && periodRes.endMs > periodRes.todayStartMs ? 1 : 0;
-    const todayIso = formatRuDateIso(nowMs, periodRes.tzOffsetMinutes);
-
     const statsByLogin = new Map();
     const ticketItems = [];
 
@@ -1821,21 +1832,12 @@ export class PortalDb {
                created_ms, changed_ms, closed_ms, deadline_ms, updated_ms
         FROM engineer_tickets
         WHERE login IN (SELECT value FROM json_each(?))
-          AND (
-            (created_ms >= ? AND created_ms < ?)
-            OR (closed_ms >= ? AND closed_ms < ?)
-            OR (changed_ms >= ? AND changed_ms < ?)
-            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
-            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
-          )
-        ORDER BY login ASC, is_overdue DESC, changed_ms DESC, updated_ms DESC, ticket_id DESC
+          AND created_ms >= ? AND created_ms < ?
+        ORDER BY login ASC, is_overdue DESC, created_ms DESC, ticket_id DESC
       `).all(
         JSON.stringify(targetLogins),
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        includesToday
+        periodRes.startMs,
+        periodRes.endMs
       );
 
       for (const row of rows) {
@@ -1864,14 +1866,7 @@ export class PortalDb {
           if (cls.isReqDoc) st.reqDocCount += 1;
         }
 
-        const candIsos = [
-          row.closed_ms ? formatRuDateIso(row.closed_ms, periodRes.tzOffsetMinutes) : '',
-          row.created_ms ? formatRuDateIso(row.created_ms, periodRes.tzOffsetMinutes) : '',
-          row.changed_ms ? formatRuDateIso(row.changed_ms, periodRes.tzOffsetMinutes) : '',
-          row.updated_ms ? formatRuDateIso(row.updated_ms, periodRes.tzOffsetMinutes) : ''
-        ];
-        const inRangeIso = candIsos.find((d) => d && d >= periodRes.from && d <= periodRes.to)
-          || (includesToday ? todayIso : periodRes.to);
+        const eventIsoDate = formatRuDateIso(row.created_ms, periodRes.tzOffsetMinutes);
 
         ticketItems.push({
           login: eng.login,
@@ -1896,7 +1891,7 @@ export class PortalDb {
           closedText: formatRuDateTime(row.closed_ms, periodRes.tzOffsetMinutes),
           changedMs: Number(row.changed_ms || 0),
           changedText: formatRuDateTime(row.changed_ms, periodRes.tzOffsetMinutes),
-          eventIsoDate: inRangeIso
+          eventIsoDate
         });
       }
     }
@@ -1950,6 +1945,7 @@ export class PortalDb {
       generatedAt: new Date(nowMs).toISOString(),
       period: {
         preset: periodRes.preset,
+        label: periodRes.label,
         from: periodRes.from,
         to: periodRes.to,
         startMs: periodRes.startMs,
@@ -2012,7 +2008,6 @@ export class PortalDb {
       .map((e) => canonicalizeLogin(e.login))
       .filter(Boolean);
 
-    const includesToday = periodRes.startMs <= periodRes.todayEndMs && periodRes.endMs > periodRes.todayStartMs ? 1 : 0;
     const statsByLogin = new Map();
     const pointsByLogin = new Map();
 
@@ -2028,21 +2023,12 @@ export class PortalDb {
           SUM(CASE WHEN is_rejected = 0 AND is_overdue = 1 THEN 1 ELSE 0 END) AS overdue_count
         FROM engineer_tickets
         WHERE login IN (SELECT value FROM json_each(?))
-          AND (
-            (created_ms >= ? AND created_ms < ?)
-            OR (closed_ms >= ? AND closed_ms < ?)
-            OR (changed_ms >= ? AND changed_ms < ?)
-            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
-            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
-          )
+          AND created_ms >= ? AND created_ms < ?
         GROUP BY login
       `).all(
         targetJson,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        periodRes.startMs, periodRes.endMs,
-        includesToday
+        periodRes.startMs,
+        periodRes.endMs
       );
       for (const r of aggRows) {
         statsByLogin.set(canonicalizeLogin(r.login), {
@@ -2144,6 +2130,7 @@ export class PortalDb {
       generatedAt: new Date(nowMs).toISOString(),
       period: {
         preset: periodRes.preset,
+        label: periodRes.label,
         from: periodRes.from,
         to: periodRes.to,
         startMs: periodRes.startMs,

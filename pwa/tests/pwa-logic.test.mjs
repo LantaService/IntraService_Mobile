@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -292,9 +293,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light dark"'));
-  assert.ok(indexHtml.includes('?v=2.18.0'));
+  assert.ok(indexHtml.includes('?v=2.19.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.18.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.19.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1762,9 +1763,9 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
 
-  assert.equal(APP_VERSION, '2.18.0');
-  assert.equal(APP_BUILD, 59);
-  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.18.0';"));
+  assert.equal(APP_VERSION, '2.19.0');
+  assert.equal(APP_BUILD, 60);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.19.0';"));
   assert.ok(swJs.includes("const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';"));
   assert.ok(swJs.includes('./js/modals.js'));
   assert.ok(swJs.includes('./js/listAndDetailViews.js'));
@@ -1773,12 +1774,12 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   assert.ok(swJs.includes('cacheFirstOcr'));
   assert.ok(indexHtml.includes('Content-Security-Policy'));
   assert.ok(!indexHtml.includes('user-scalable=no'));
-  assert.ok(indexHtml.includes('app.js?v=2.18.0'));
-  assert.equal(sideStore.apps[0].versions[0].version, '2.18.0');
-  assert.equal(sideStore.apps[0].versions[0].buildVersion, '59');
+  assert.ok(indexHtml.includes('app.js?v=2.19.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.19.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '60');
   assert.equal(
     sideStore.apps[0].versions[0].downloadURL,
-    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.18.0/IntraService-Mobile-iOS-2.18.0.ipa'
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.19.0/IntraService-Mobile-iOS-2.19.0.ipa'
   );
   for (const v of sideStore.apps[0].versions) {
     assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -2458,11 +2459,13 @@ test('2.17.0 P0-208, P1-210 & P1-212 Manager 4-tab bottom nav, stats API query b
   assert.equal((admHtml.match(/class="mgr-nav-item/g) || []).length, 4, 'Bottom nav stays strictly 4 columns for admin');
 
   ctrl.switchTab('STATS');
+  ctrl.statsFiltersOpen = true;
+  ctrl.statsSummaryOpen = true;
   const statsHtml = ctrl.renderHtml();
   for (const kpi of ['Всего заявок', 'В работе', 'Выполнено', 'Просрочено']) {
     assert.ok(statsHtml.includes(kpi));
   }
-  for (const presetLbl of ['Сегодня', 'Вчера', '7 дней', '30 дней', 'Свой период']) {
+  for (const presetLbl of ['Сегодня', 'Вчера', 'Вчера и Сегодня', '7 дней', '30 дней', 'Свой период']) {
     assert.ok(statsHtml.includes(presetLbl));
   }
 });
@@ -2632,12 +2635,17 @@ test('2.17.0 Team 125 & Team 106 remediation: toast bottom placement, 2-line mic
   assert.match(appCss, /\.btn-primary,\s*\.btn-emerald,\s*\.btn-amber,\s*\.btn-danger\s*\{[^}]*--ico-sky:\s*#ffffff;/);
   assert.match(appCss, /\.btn-primary \.svg-ico[^}]*filter:\s*none;/);
 
-  // P1-002: overdue warning triangle + stats custom preset 2-col span
+  // P1-002 & 2.19.0: overdue warning triangle + symmetrical 6-preset grid & collapsible stats CSS
   const overdueSvg = svgIcon('overdue', 16);
   assert.ok(overdueSvg.includes('M1.5 20.5h21L12 2.5 1.5 20.5z'), 'overdue must be warning triangle');
   assert.equal(overdueSvg.includes('cy="13" r="8.5"'), false, 'overdue must not be stopwatch');
-  assert.ok(appCss.includes('.mgr-stats-preset-btn[data-stats-preset="custom"]'));
-  assert.ok(appCss.includes('grid-column: span 2;'));
+  assert.equal(appCss.includes('.mgr-stats-preset-btn[data-stats-preset="custom"]'), false, 'legacy 5-preset span-2 override must be removed');
+  assert.ok(appCss.includes('.mgr-stats-presets-grid'));
+  assert.ok(appCss.includes('grid-template-columns: repeat(6, minmax(0, 1fr));'));
+  assert.ok(appCss.includes('.mgr-stats-top-bar'));
+  assert.ok(appCss.includes('.mgr-stats-filters-drawer'));
+  assert.ok(appCss.includes('.mgr-stats-summary-card'));
+  assert.ok(appCss.includes('.mgr-stats-scope-seg'));
 
   // Team 106 [Note-1]: _buildItemsFromTasks attaches createdRaw & closedRaw for TelemetryClient
   const repo = new IntraRepository();
@@ -3041,7 +3049,7 @@ test('2.18.0 P0-310 equal-height 32px login footer badges and small-screen 320x5
   const pillMatches = loginHtml.match(/class="pill-frosted login-footer-pill"/g) || [];
   assert.equal(pillMatches.length, 3, 'All 3 login footer badges must share login-footer-pill class');
   assert.ok(loginHtml.includes(`id="login-version-pill"`));
-  assert.match(loginHtml, /id="login-version-pill"[\s\S]*<svg[\s\S]*Версия 2\.18\.0/);
+  assert.match(loginHtml, /id="login-version-pill"[\s\S]*<svg[\s\S]*Версия 2\.19\.0/);
 
   const pillRule = appCss.match(/\.footer-pills \.pill-frosted,\s*\.login-footer-pill\s*\{[^}]*\}/)?.[0] || '';
   assert.ok(pillRule.includes('height: 32px;'));
@@ -3052,4 +3060,474 @@ test('2.18.0 P0-310 equal-height 32px login footer badges and small-screen 320x5
 
   assert.ok(appCss.includes('@media (max-width: 380px)'));
   assert.ok(appCss.includes('@media (max-height: 660px)'));
+});
+
+test('2.19.0 P0-406, P1-406 & P1-408 yesterday_today preset, STATS_XLSX contractor picker & collapsible Stats UI', async () => {
+  const {
+    ManagerApiClient,
+    ManagerPortalController,
+    buildManagerStatsQueryParams,
+    getStatsDateRangeForPreset
+  } = await import('../js/manager-portal.js');
+
+  const now = new Date(2026, 11, 29, 12, 0, 0);
+  const rangeYt = getStatsDateRangeForPreset('yesterday_today', now);
+  assert.deepEqual(rangeYt, {
+    from: '2026-12-28',
+    to: '2026-12-29',
+    label: 'Вчера и Сегодня'
+  });
+  const range2d = getStatsDateRangeForPreset('2d', now);
+  assert.deepEqual(range2d, rangeYt);
+
+  const qYt = buildManagerStatsQueryParams({
+    preset: 'yesterday_today',
+    scope: 'mine',
+    tzOffsetMinutes: 180
+  });
+  assert.equal(qYt.get('preset'), 'yesterday_today');
+  assert.equal(qYt.get('scope'), 'mine');
+  assert.equal(qYt.get('tzOffsetMinutes'), '180');
+
+  const base = 'https://intraservice-mobile.lantaservice.ru';
+  const statsXlsxUrl = ManagerApiClient.buildExportStatsXlsxUrl(base, {
+    preset: 'yesterday_today',
+    scope: 'mine',
+    logins: ['ivanov', 'petrov', 'p.stasyuk'],
+    tzOffsetMinutes: 180
+  });
+  assert.ok(statsXlsxUrl.startsWith(`${base}/api/manager/export/stats.xlsx?`));
+  assert.ok(statsXlsxUrl.includes('preset=yesterday_today'));
+  assert.ok(statsXlsxUrl.includes('scope=all'));
+  assert.ok(statsXlsxUrl.includes('logins=ivanov%2Cpetrov'));
+  assert.equal(statsXlsxUrl.includes('p.stasyuk'), false);
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = {
+    role: 'manager',
+    login: 'mgr',
+    displayName: 'Менеджер Тест',
+    portalBaseUrl: base,
+    portalToken: 'tok-test'
+  };
+  ctrl.engineers = [
+    { login: 'ivanov', fio: 'Иванов Иван', department: 'СЦ Москва', online: true, inWorkCount: 3, completedCount: 4, overdueCount: 1 },
+    { login: 'petrov', fio: 'Петров Петр', department: 'СЦ Казань', online: false, inWorkCount: 2, completedCount: 5, overdueCount: 0 },
+    { login: 'p.stasyuk', fio: 'Стасюк Павел', department: 'СЦ', online: true, inWorkCount: 1, completedCount: 1, overdueCount: 0 }
+  ];
+  ctrl.managerPrefs = { filterConfigured: true, selectedLogins: ['ivanov'] };
+  ctrl.teamScope = 'MINE';
+
+  ctrl.switchTab('STATS', { skipRefresh: true });
+  assert.equal(ctrl.statsFiltersOpen, false, 'STATS filters must start collapsed by default');
+  assert.equal(ctrl.statsSummaryOpen, false, 'STATS summary must start collapsed by default');
+
+  const collapsedHtml = ctrl.renderHtml();
+  assert.ok(collapsedHtml.includes('id="mgr-stats-period-bar-btn"'));
+  assert.ok(collapsedHtml.includes('Сегодня - Мои'));
+  assert.ok(collapsedHtml.includes('id="mgr-stats-toggle-filters-btn"'));
+  assert.ok(collapsedHtml.includes('id="mgr-stats-toggle-summary-btn"'));
+  assert.ok(collapsedHtml.includes('class="mgr-stats-summary-pills"'));
+  assert.ok(collapsedHtml.includes('title="Всего заявок"'));
+  assert.ok(collapsedHtml.includes('title="Просрочено"'));
+  assert.ok(collapsedHtml.includes('mgr-summary-chevron'));
+  assert.equal(collapsedHtml.includes('id="mgr-stats-filters-drawer"'), false, 'Filters drawer must not render while collapsed');
+  assert.equal(collapsedHtml.includes('id="mgr-stats-kpi-slot"'), false, 'Expanded 2x2 KPI grid must not render while summary is collapsed');
+
+  ctrl.statsFiltersOpen = true;
+  ctrl.statsSummaryOpen = true;
+  const expandedHtml = ctrl.renderHtml();
+  assert.ok(expandedHtml.includes('id="mgr-stats-filters-drawer"'));
+  assert.ok(expandedHtml.includes('class="mgr-stats-scope-seg"'));
+  assert.ok(expandedHtml.includes('Мои (1)'));
+  assert.ok(expandedHtml.includes('Все (2)'));
+  assert.ok(expandedHtml.includes('data-stats-preset="yesterday_today"'));
+  for (const label of ['Сегодня', 'Вчера', 'Вчера и Сегодня', '7 дней', '30 дней', 'Свой период']) {
+    assert.ok(expandedHtml.includes(`<span>${label}</span>`), `Missing stats preset ${label}`);
+  }
+  assert.ok(expandedHtml.includes('id="mgr-stats-kpi-slot"'));
+  for (const kpi of ['Всего заявок', 'В работе', 'Выполнено', 'Просрочено']) {
+    assert.ok(expandedHtml.includes(kpi));
+  }
+  assert.equal(expandedHtml.includes('Вып.'), false);
+  assert.equal(expandedHtml.includes('Проср.'), false);
+
+  ctrl.openExportModal('STATS_XLSX');
+  const statsExportHtml = ctrl._renderExportModalHtml();
+  assert.ok(statsExportHtml.includes('Отчёт XLSX'));
+  assert.ok(statsExportHtml.includes('Подрядчики и инженеры'));
+  assert.ok(statsExportHtml.includes('data-export-eng-chk="ivanov"'));
+  assert.ok(statsExportHtml.includes('data-export-eng-chk="petrov"'));
+  assert.equal(statsExportHtml.includes('p.stasyuk'), false);
+  assert.equal(statsExportHtml.includes('Стасюк Павел'), false);
+  assert.ok(statsExportHtml.includes('data-export-preset="yesterday_today"'));
+  assert.ok(statsExportHtml.includes('Вчера и Сегодня'));
+
+  // Empty selection blocks STATS_XLSX export
+  ctrl.exportModal.selectedLogins = new Set();
+  await ctrl._runExportAction('download');
+  assert.ok(ctrl.exportModal.errorText.includes('Выберите хотя бы одного'));
+
+  // Non-empty selection sends logins + scope=all + preset=yesterday_today to stats.xlsx
+  ctrl.exportModal.selectedLogins = new Set(['ivanov', 'petrov', 'p.stasyuk']);
+  ctrl.exportModal.preset = 'yesterday_today';
+  const prevFetch = globalThis.fetch;
+  let capturedExportUrl = '';
+  const origDeliver = ctrl._deliverExportFile.bind(ctrl);
+  ctrl._deliverExportFile = async () => ({ downloaded: true });
+  try {
+    globalThis.fetch = async (url) => {
+      capturedExportUrl = String(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '' },
+        blob: async () => new Blob(['xlsx'])
+      };
+    };
+    await ctrl._runExportAction('download');
+    assert.ok(capturedExportUrl.includes('/api/manager/export/stats.xlsx?'));
+    assert.ok(capturedExportUrl.includes('preset=yesterday_today'));
+    assert.ok(capturedExportUrl.includes('scope=all'));
+    assert.ok(capturedExportUrl.includes('logins=ivanov%2Cpetrov'));
+    assert.equal(capturedExportUrl.includes('p.stasyuk'), false);
+  } finally {
+    globalThis.fetch = prevFetch;
+    ctrl._deliverExportFile = origDeliver;
+  }
+});
+
+test('2.19.0 P0-406 & P1-407 Web Portal version bump, yesterday_today, STATS_XLSX contractor picker, and collapsible controls', () => {
+  const portalIndex = fs.readFileSync(path.join(repoRoot, 'server', 'public', 'index.html'), 'utf8');
+  const portalJsPath = path.join(repoRoot, 'server', 'public', 'portal.js');
+  const portalJs = fs.readFileSync(portalJsPath, 'utf8');
+  const portalCss = fs.readFileSync(path.join(repoRoot, 'server', 'public', 'portal.css'), 'utf8');
+
+  execFileSync(process.execPath, ['--check', portalJsPath], { stdio: 'pipe' });
+
+  assert.ok(portalIndex.includes('./portal.css?v=2.19.0'));
+  assert.ok(portalIndex.includes('./portal.js?v=2.19.0'));
+  assert.ok(portalJs.includes('версия 2.19.0'));
+  assert.ok(portalJs.includes('Версия 2.19.0'));
+
+  assert.ok(portalJs.includes("data-stats-preset=\"yesterday_today\""));
+  assert.ok(portalJs.includes("data-exp-preset=\"yesterday_today\""));
+  assert.ok(portalJs.includes('Вчера и Сегодня'));
+  assert.ok(portalJs.includes('const isCompactViewport = typeof window !== \'undefined\' && window.innerWidth <= 768;'));
+  assert.ok(portalJs.includes('statsFiltersCollapsed: false'));
+  assert.ok(portalJs.includes('statsSummaryCollapsed: isCompactViewport'));
+  assert.ok(portalJs.includes('liveSummaryCollapsed: isCompactViewport'));
+  assert.ok(portalJs.includes('id="stats-collapse-filters-btn"'));
+  assert.ok(portalJs.includes('id="toggle-stats-summary-btn"'));
+  assert.ok(portalJs.includes('id="toggle-live-summary-btn"'));
+  assert.ok(portalJs.includes('kpi-collapsible-panel'));
+
+  // STATS_XLSX tab renders contractor picker and requires >=1 selected contractor with includeLogins: true
+  const statsTabBlock = portalJs.match(/if \(tab === 'STATS_XLSX'\) \{[\s\S]*?\} else if \(tab === 'PIVOT_XLSX'\)/)?.[0] || '';
+  assert.ok(statsTabBlock.includes('renderExportPartnerSelectorHtml()'));
+  assert.equal(portalJs.includes('includeLogins: false'), false, 'STATS_XLSX must pass includeLogins: true');
+
+  // CSS symmetrical 6/3 preset grid without legacy 5-preset custom span hack or 2-col 360px fallback
+  assert.ok(portalCss.includes('grid-template-columns: repeat(6, minmax(0, 1fr));'));
+  assert.ok(portalCss.includes('@media (max-width: 900px)'));
+  assert.ok(portalCss.includes('@media (max-width: 360px)'));
+  assert.equal(portalCss.includes('[data-stats-preset="custom"]'), false);
+  assert.ok(portalCss.includes('.kpi-collapsible-panel'));
+  assert.ok(portalCss.includes('.stats-scope-seg'));
+
+  // Formatting hygiene: zero Unicode dashes U+2012..U+2015, U+00B7, U+2026 across modified files
+  const ownedToCheck = [
+    path.join(pwaDir, 'js', 'manager-portal.js'),
+    path.join(pwaDir, 'css', 'app.css'),
+    path.join(pwaDir, 'js', 'constants.js'),
+    path.join(pwaDir, 'sw.js'),
+    path.join(pwaDir, 'index.html'),
+    path.join(pwaDir, 'sidestore-source.json'),
+    path.join(repoRoot, 'server', 'public', 'index.html'),
+    portalJsPath,
+    path.join(repoRoot, 'server', 'public', 'portal.css')
+  ];
+  for (const filePath of ownedToCheck) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(/[\u2012-\u2015\u00B7\u2026]/.test(content), false, `Forbidden Unicode dash/dot/ellipsis found in ${path.basename(filePath)}`);
+  }
+});
+
+test('2.19.0 Pass 2 remediation: Web Portal state, export query/reset, esc, period label, day sync, and Leaflet guards', () => {
+  const portalJsPath = path.join(repoRoot, 'server', 'public', 'portal.js');
+  const portalJs = fs.readFileSync(portalJsPath, 'utf8');
+  const portalCss = fs.readFileSync(path.join(repoRoot, 'server', 'public', 'portal.css'), 'utf8');
+
+  function loadPortalSandbox(innerWidth) {
+    const noop = () => {};
+    const fakeEl = () => ({
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      style: { setProperty: noop },
+      dataset: {},
+      classList: { toggle: noop, add: noop, remove: noop },
+      setAttribute: noop,
+      addEventListener: noop,
+      querySelectorAll: () => [],
+      querySelector: () => null
+    });
+    const fakeDoc = {
+      documentElement: { setAttribute: noop, style: { setProperty: noop } },
+      body: { className: '' },
+      fullscreenElement: null,
+      addEventListener: noop,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    const fakeWin = {
+      innerWidth,
+      location: { origin: 'https://intra.test' },
+      history: { pushState: noop, replaceState: noop },
+      addEventListener: noop,
+      scrollX: 0,
+      scrollY: 0,
+      scrollTo: noop
+    };
+    const ctx = vm.createContext({
+      window: fakeWin,
+      document: fakeDoc,
+      localStorage: { getItem: () => null, setItem: noop },
+      URLSearchParams,
+      Date,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Set,
+      Map,
+      RegExp,
+      Object,
+      JSON,
+      setTimeout: () => 0,
+      clearTimeout: noop,
+      setInterval: () => 0,
+      clearInterval: noop,
+      console
+    });
+    const instrumented = portalJs.replace(
+      /\bbootstrap\(\);\s*$/,
+      'globalThis.__portalApi = { state, esc, buildExportApiQuery, openExportModal, getExportAllEngineersPool, getStatsActivePeriodLabel, getTodayIsoLocal, shiftIsoDate };'
+    );
+    vm.runInContext(instrumented, ctx);
+    return ctx.__portalApi;
+  }
+
+  // P0-410 & P1-413: compact viewports (<= 768px) start with Summary collapsed; desktop keeps expanded
+  const mobilePortal = loadPortalSandbox(390);
+  assert.equal(mobilePortal.state.statsSummaryCollapsed, true);
+  assert.equal(mobilePortal.state.liveSummaryCollapsed, true);
+
+  const desktopPortal = loadPortalSandbox(1280);
+  assert.equal(desktopPortal.state.statsSummaryCollapsed, false);
+  assert.equal(desktopPortal.state.liveSummaryCollapsed, false);
+
+  // P2-407: esc() escapes single quotes to &#39;
+  assert.equal(desktopPortal.esc(`O'Brien "test" <a&b>`), 'O&#39;Brien &quot;test&quot; &lt;a&amp;b&gt;');
+
+  // P1-409: buildExportApiQuery ALWAYS includes logins= and scope=all even when exportSelectionTouched === false
+  desktopPortal.state.liveSnapshot = [
+    { login: 'ivanov', fio: 'Иванов Иван' },
+    { login: 'petrov', fio: 'Петров Петр' },
+    { login: 'sidorov', fio: 'Сидоров Сергей' }
+  ];
+  desktopPortal.state.managerPrefs = { filterConfigured: true, selectedLogins: ['ivanov', 'petrov'] };
+  desktopPortal.state.teamScope = 'MINE';
+  desktopPortal.state.exportScope = 'MINE';
+  desktopPortal.state.exportSelectionTouched = false;
+  desktopPortal.state.exportPreset = 'yesterday_today';
+  const qsUntouched = new URLSearchParams(desktopPortal.buildExportApiQuery({ includeLogins: true }));
+  assert.equal(qsUntouched.get('logins'), 'ivanov,petrov');
+  assert.equal(qsUntouched.get('scope'), 'all');
+  assert.equal(qsUntouched.get('preset'), 'yesterday_today');
+
+  // When > 500 contractors selected, logins is omitted
+  desktopPortal.state.liveSnapshot = Array.from({ length: 505 }, (_, i) => ({ login: `eng_${i}`, fio: `Eng ${i}` }));
+  desktopPortal.state.exportScope = 'ALL';
+  desktopPortal.state.exportSelectionTouched = false;
+  const qsOver500 = new URLSearchParams(desktopPortal.buildExportApiQuery({ includeLogins: true }));
+  assert.equal(qsOver500.has('logins'), false);
+  assert.equal(qsOver500.get('scope'), 'all');
+
+  // P2-407: MINE(0) returns 0 engineers when !filterConfigured and selectedLogins is empty
+  desktopPortal.state.liveSnapshot = [
+    { login: 'ivanov', fio: 'Иванов Иван' },
+    { login: 'petrov', fio: 'Петров Петр' }
+  ];
+  desktopPortal.state.managerPrefs = { filterConfigured: false, selectedLogins: [] };
+  desktopPortal.state.exportScope = 'MINE';
+  assert.equal(desktopPortal.getExportAllEngineersPool().length, 0);
+
+  // P1-410 & P2-406: openExportModal resets selection/search state and converts statsPreset='day' to 'custom'
+  desktopPortal.state.managerPrefs = { filterConfigured: true, selectedLogins: ['ivanov'] };
+  desktopPortal.state.teamScope = 'MINE';
+  desktopPortal.state.exportSelectionTouched = true;
+  desktopPortal.state.exportSelectedLogins = ['petrov'];
+  desktopPortal.state.exportPartnerSearch = 'Петр';
+  desktopPortal.state.statsPreset = 'day';
+  desktopPortal.state.statsDay = '2026-04-12';
+  desktopPortal.openExportModal('STATS_XLSX');
+  assert.equal(desktopPortal.state.exportSelectionTouched, false);
+  assert.deepEqual(Array.from(desktopPortal.state.exportSelectedLogins), []);
+  assert.equal(desktopPortal.state.exportPartnerSearch, '');
+  assert.equal(desktopPortal.state.exportScope, 'MINE');
+  assert.equal(desktopPortal.state.exportPreset, 'custom');
+  assert.equal(desktopPortal.state.exportFrom, '2026-04-12');
+  assert.equal(desktopPortal.state.exportTo, '2026-04-12');
+
+  // P2-420 & P1-426: getStatsActivePeriodLabel({ compact }) works at any mobile width (320..768px) and keeps full form for desktop
+  const narrowPortal = loadPortalSandbox(320);
+  narrowPortal.state.teamScope = 'MINE';
+  narrowPortal.state.statsPreset = 'yesterday_today';
+  assert.equal(narrowPortal.getStatsActivePeriodLabel(), 'Вчера и Сегодня - Мои');
+  narrowPortal.state.teamScope = 'HIDDEN';
+  assert.equal(narrowPortal.getStatsActivePeriodLabel(), 'Вчера и Сегодня - Скрытые');
+  const mobile390Portal = loadPortalSandbox(390);
+  mobile390Portal.state.teamScope = 'MINE';
+  mobile390Portal.state.statsPreset = 'today';
+  assert.equal(mobile390Portal.getStatsActivePeriodLabel({ compact: true }), 'Сегодня - Мои');
+  mobile390Portal.state.statsPreset = 'yesterday_today';
+  assert.equal(mobile390Portal.getStatsActivePeriodLabel({ compact: true }), 'Вчера и Сегодня - Мои');
+  desktopPortal.state.teamScope = 'ALL';
+  desktopPortal.state.statsPreset = 'yesterday_today';
+  assert.ok(desktopPortal.getStatsActivePeriodLabel({ compact: false }).startsWith('Вчера и Сегодня ('));
+  assert.ok(desktopPortal.getStatsActivePeriodLabel({ compact: false }).endsWith(' - Все'));
+  assert.ok(portalJs.includes('getStatsActivePeriodLabel({ compact: true })'));
+  assert.ok(portalJs.includes('getStatsActivePeriodLabel({ compact: false })'));
+
+  // P1-427: concise partner search placeholder and compact 3-col action bar at <= 380px
+  assert.ok(portalJs.includes('placeholder="Поиск по ФИО, логину, СЦ..."'));
+  const m380Block = portalCss.match(/@media \(max-width: 380px\) \{[\s\S]*?\n\}\r?\n\r?\n@media \(max-width: 360px\)/)?.[0] || '';
+  assert.ok(m380Block.includes('.export-partner-actions'));
+  assert.ok(m380Block.includes('grid-template-columns: repeat(3, minmax(0, 1fr));'));
+  assert.ok(m380Block.includes('font-size: 9px;'));
+
+  // P2-425: guarded initHistoryMap on mobile toggle and idempotent slider.oninput handler
+  assert.ok(portalJs.includes('if (!historyMapState.map) initHistoryMap();'));
+  assert.ok(portalJs.includes('slider.oninput = () => updatePlayback(Number(slider.value));'));
+
+  // P2-405: preset click handler syncs state.statsDay on today / yesterday_today / yesterday
+  assert.ok(portalJs.includes("if (preset === 'today' || preset === 'yesterday_today')"));
+  assert.ok(portalJs.includes('state.statsDay = getTodayIsoLocal();'));
+  assert.ok(portalJs.includes("} else if (preset === 'yesterday')"));
+  assert.ok(portalJs.includes('state.statsDay = shiftIsoDate(getTodayIsoLocal(), -1);'));
+
+  // P1-415: export-summary-strip placed AFTER renderExportPartnerSelectorHtml() in STATS_XLSX
+  const statsTabSrc = portalJs.match(/if \(tab === 'STATS_XLSX'\) \{[\s\S]*?\} else if \(tab === 'PIVOT_XLSX'\)/)?.[0] || '';
+  assert.ok(
+    statsTabSrc.indexOf('renderExportPartnerSelectorHtml()') < statsTabSrc.indexOf('export-summary-strip'),
+    'Contractor picker must appear above export-summary-strip'
+  );
+
+  // P1-416: engineer cell wrapped in .stats-eng-cell-val
+  assert.ok(portalJs.includes('<div class="stats-eng-cell-val">'));
+  assert.ok(portalCss.includes('.stats-eng-cell-val'));
+
+  // P1-414 & P2-419: 3-column preset grid preserved down to 320px and crisp 4-sided borders on light inputs
+  const m360Block = portalCss.match(/@media \(max-width: 360px\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.equal(m360Block.includes('repeat(2,'), false, '360px media query must NOT fall back to 2 columns');
+  assert.ok(m360Block.includes('font-size: 9.2px;'));
+  assert.ok(portalCss.includes('--f-top: rgba(15, 23, 42, 0.22);'));
+
+  // Leaflet _leaflet_pos safety guards
+  assert.ok(portalJs.includes('typeof map.stop === \'function\''));
+  assert.ok(portalJs.includes('el.offsetWidth > 0 && el.offsetHeight > 0'));
+});
+
+test('2.19.0 Pass 2 remediation: PWA ManagerPortal _patchStatsTabInPlace meta slot, non-stacking export listener, and day-to-custom export', async () => {
+  const { ManagerPortalController } = await import('../js/manager-portal.js');
+  const mgrSrc = fs.readFileSync(path.join(pwaDir, 'js', 'manager-portal.js'), 'utf8');
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+
+  // P1-412 (Team 106): #mgr-open-export-eng-btn must NOT be bound inside _bindLiveDynamicEvents()
+  const dynBindMatch = mgrSrc.match(/_bindLiveDynamicEvents\(\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(dynBindMatch, '_bindLiveDynamicEvents method must exist');
+  assert.equal(
+    dynBindMatch[0].includes('mgr-open-export-eng-btn'),
+    false,
+    '#mgr-open-export-eng-btn must be bound statically in bindEvents(), not _bindLiveDynamicEvents()'
+  );
+
+  // P1-411 (Team 106): _patchStatsTabInPlace patches #mgr-stats-meta-slot for statsError and statsIsFallback
+  const ctrl = new ManagerPortalController({
+    session: { role: 'manager', portalBaseUrl: 'https://portal.test', portalToken: 'tok' },
+    onRequestRender: () => {}
+  });
+  ctrl.tab = 'STATS';
+  ctrl.engineers = [{ login: 'ivanov', fio: 'Иванов Иван', online: true, inWorkCount: 2, completedCount: 1, overdueCount: 0 }];
+  ctrl.statsData = {
+    summary: { engineerCount: 1, totalCount: 3, inProgressCount: 2, completedCount: 1, overdueCount: 0 },
+    engineers: [{ login: 'ivanov', fio: 'Иванов Иван', online: true, totalCount: 3, inProgressCount: 2, completedCount: 1, overdueCount: 0 }]
+  };
+
+  const initialHtml = ctrl._renderStatsTab();
+  assert.ok(initialHtml.includes('id="mgr-stats-meta-slot"'));
+
+  const mockEls = {
+    'mgr-stats-meta-slot': { innerHTML: '' },
+    'mgr-stats-summary-slot': { innerHTML: '' },
+    'mgr-stats-list-slot': { innerHTML: '', scrollTop: 0 },
+    'mgr-stats-period-lbl': { textContent: '' },
+    'mgr-refresh-btn': { innerHTML: '' }
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    getElementById: (id) => mockEls[id] || null,
+    querySelectorAll: () => []
+  };
+  try {
+    ctrl.statsError = 'Некорректный диапазон дат';
+    ctrl.statsIsFallback = false;
+    ctrl._patchStatsTabInPlace();
+    assert.ok(mockEls['mgr-stats-meta-slot'].innerHTML.includes('Некорректный диапазон дат'));
+    assert.equal(mockEls['mgr-stats-meta-slot'].innerHTML.includes('оперативные данные'), false);
+
+    ctrl.statsError = null;
+    ctrl.statsIsFallback = true;
+    ctrl._patchStatsTabInPlace();
+    assert.equal(mockEls['mgr-stats-meta-slot'].innerHTML.includes('Некорректный диапазон дат'), false);
+    assert.ok(mockEls['mgr-stats-meta-slot'].innerHTML.includes('оперативные данные'));
+
+    ctrl.statsIsFallback = false;
+    ctrl._patchStatsTabInPlace();
+    assert.equal(mockEls['mgr-stats-meta-slot'].innerHTML, '');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // P2-406 (PWA): openExportModal converts statsPreset='day' -> preset='custom' with from=to=statsDay
+  ctrl.statsPreset = 'day';
+  ctrl.statsDay = '2026-04-10';
+  ctrl.openExportModal('STATS_XLSX');
+  assert.equal(ctrl.exportModal.preset, 'custom');
+  assert.equal(ctrl.exportModal.from, '2026-04-10');
+  assert.equal(ctrl.exportModal.to, '2026-04-10');
+
+  // P1-412 (Team 125): .mgr-export-info-card sits BELOW contractor picker and omits duplicate count row
+  const modalHtml = ctrl._renderExportModalHtml();
+  assert.ok(
+    modalHtml.indexOf('mgr-export-checklist') < modalHtml.indexOf('mgr-export-info-card'),
+    'Contractor picker must appear above .mgr-export-info-card'
+  );
+  assert.equal(modalHtml.includes('Выбрано подрядчиков'), false);
+
+  // P1-413 & P1-411 (Team 125): 340px icon-only export trigger with aria-label and equal-row preset grid
+  assert.ok(initialHtml.includes('id="mgr-open-export-stats-btn" title="Выгрузка" aria-label="Выгрузка"'));
+  assert.ok(appCss.includes('@media (max-width: 340px)'));
+  assert.ok(appCss.includes('#mgr-open-export-stats-btn.mgr-export-trigger-btn'));
+  assert.ok(appCss.includes('grid-auto-rows: 1fr;'));
 });

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { isExcludedEngineerIdentity, parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
-import { PortalDb, classifyTicketStatus, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
+import { PortalDb, classifyTicketStatus, formatLogsCsv, formatRuDateTime, resolveStatsPeriod, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, parseIntraDateMs, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer, isServerEntrypoint } from '../src/server.js';
 import { buildXlsxWorkbook, sanitizeXlsxCellText } from '../src/xlsxBuilder.js';
@@ -251,7 +251,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
-    assert.equal(cfg.version, '2.18.0');
+    assert.equal(cfg.version, '2.19.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
@@ -1721,7 +1721,7 @@ test('2.17.0 historical ticket upsert, non-destructive persistence, archive sync
   }
 });
 
-test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 400 validation, RBAC, and telemetry spoofing hardening', async () => {
+test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown (strict created_ms), strict 400 validation, RBAC, and telemetry spoofing hardening', async () => {
   const secret = 'test-session-secret-0123456789abcdef';
   const app = await startTestServer({
     sessionSecret: secret,
@@ -1738,11 +1738,16 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
       const d = new Date(ms + 180 * 60_000);
       return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
     };
+    const toRuFull = (iso) => {
+      const [y, m, d] = iso.split('-');
+      return `${d}.${m}.${y}`;
+    };
     const todayIso = toMskIso(nowMs);
     const yesterdayIso = toMskIso(nowMs - dayMs);
+    const sixDaysAgoIso = toMskIso(nowMs - 6 * dayMs);
     const tenDaysAgoIso = toMskIso(nowMs - 10 * dayMs);
 
-    // Seed two engineers and one manager (manager must NEVER appear in stats!)
+    // Seed two engineers and tickets across Today, Yesterday (including closed Today!), and 10 days ago (including open overdue!)
     app.server.db.upsertDirectoryEngineers([
       {
         login: 'eng_alpha',
@@ -1751,17 +1756,26 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
         department: 'СЦ Москва',
         tickets: [
           {
+            id: 1005,
+            name: 'Зарегистрирована сегодня',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: false,
+            createdAt: `${todayIso}T09:30:00+03:00`,
+            changedAt: `${todayIso}T10:00:00+03:00`
+          },
+          {
             id: 1001,
-            name: 'В работе просроченная',
+            name: 'В работе просроченная (10 дней назад)',
             statusName: 'В работе',
             bucket: 'IN_WORK',
             isOverdue: true,
             createdAt: `${tenDaysAgoIso}T09:00:00+03:00`,
-            changedAt: `${tenDaysAgoIso}T10:00:00+03:00`
+            changedAt: `${todayIso}T10:00:00+03:00`
           },
           {
             id: 1002,
-            name: 'Закрыта сегодня',
+            name: 'Создана вчера и закрыта сегодня',
             statusName: 'Закрыта',
             bucket: 'COMPLETED',
             isOverdue: false,
@@ -1818,33 +1832,82 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
     })).json();
     const mgrHeaders = { Authorization: `Bearer ${mgrAuth.token}`, 'Content-Type': 'application/json' };
 
-    // 1. preset=today: includes active non-final 1001 + closed today 1002 = 2 total (1 inProgress, 1 completed, 1 overdue)
+    // 1. preset=today: strictly counts ONLY ticket 1005 registered Today (excludes 10-day-old open 1001 AND excludes yesterday-registered closed-today 1002!)
     const todayRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
     assert.equal(todayRes.ok, true);
+    assert.equal(todayRes.period.preset, 'today');
+    assert.equal(todayRes.period.label, 'Сегодня');
     assert.equal(todayRes.summary.engineerCount, 2);
-    assert.equal(todayRes.summary.totalCount, 2);
+    assert.equal(todayRes.summary.totalCount, 1);
     assert.equal(todayRes.summary.inProgressCount, 1);
-    assert.equal(todayRes.summary.completedCount, 1);
-    assert.equal(todayRes.summary.overdueCount, 1);
+    assert.equal(todayRes.summary.completedCount, 0);
+    assert.equal(todayRes.summary.overdueCount, 0);
     assert.equal(todayRes.engineers.some((e) => e.login === 'mgr_demo' || e.login === 'admin_demo'), false);
 
-    // 2. preset=yesterday & day=yesterdayIso: 1002 created yesterday (still completed), 2001 created & closed yesterday
+    // 2. preset=yesterday & day=yesterdayIso: strictly tickets registered Yesterday (1002 + 2001 = 2)
     const yestRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=yesterday&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(yestRes.period.preset, 'yesterday');
+    assert.equal(yestRes.period.label, 'Вчера');
     assert.equal(yestRes.period.from, yesterdayIso);
+    assert.equal(yestRes.period.to, yesterdayIso);
+    assert.equal(yestRes.summary.totalCount, 2);
     assert.equal(yestRes.summary.completedCount, 2);
+    assert.equal(yestRes.summary.inProgressCount, 0);
     const dayRes = await (await fetch(`${app.baseUrl}/api/manager/stats?day=${yesterdayIso}&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
     assert.equal(dayRes.period.preset, 'day');
+    assert.equal(dayRes.period.label, toRuFull(yesterdayIso));
+    assert.equal(dayRes.summary.totalCount, 2);
     assert.equal(dayRes.summary.completedCount, 2);
 
-    // 3. preset=30d & custom range: includes 1001, 1002, 1003, 2001
+    // 2b. preset=yesterday_today AND alias preset=2d: counts Yesterday + Today (1005 + 1002 + 2001 = 3), excludes 10-day-old (1001, 1003)
+    for (const p of ['yesterday_today', '2d']) {
+      const ytRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=${p}&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+      assert.equal(ytRes.period.preset, 'yesterday_today');
+      assert.equal(ytRes.period.label, 'Вчера и Сегодня');
+      assert.equal(ytRes.period.from, yesterdayIso);
+      assert.equal(ytRes.period.to, todayIso);
+      assert.equal(ytRes.summary.totalCount, 3);
+      assert.equal(ytRes.summary.inProgressCount, 1);
+      assert.equal(ytRes.summary.completedCount, 2);
+      assert.equal(ytRes.summary.overdueCount, 0);
+    }
+
+    // 2c. preset=7d: strictly includes Today + Yesterday tickets (1005, 1002, 2001 = 3) and excludes 10-day-old tickets (1001, 1003)
+    const res7d = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=7d&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(res7d.ok, true);
+    assert.equal(res7d.period.preset, '7d');
+    assert.equal(res7d.period.label, '7 дней');
+    assert.equal(res7d.period.from, sixDaysAgoIso);
+    assert.equal(res7d.period.to, todayIso);
+    assert.equal(res7d.summary.engineerCount, 2);
+    assert.equal(res7d.summary.totalCount, 3);
+    assert.equal(res7d.summary.inProgressCount, 1);
+    assert.equal(res7d.summary.completedCount, 2);
+    assert.equal(res7d.summary.overdueCount, 0);
+    const alpha7d = res7d.engineers.find((e) => e.login === 'eng_alpha');
+    const beta7d = res7d.engineers.find((e) => e.login === 'eng_beta');
+    assert.ok(alpha7d && beta7d);
+    assert.equal(alpha7d.totalCount, 2);
+    assert.equal(alpha7d.inProgressCount, 1);
+    assert.equal(alpha7d.completedCount, 1);
+    assert.equal(alpha7d.overdueCount, 0);
+    assert.equal(beta7d.totalCount, 1);
+    assert.equal(beta7d.inProgressCount, 0);
+    assert.equal(beta7d.completedCount, 1);
+    assert.equal(beta7d.overdueCount, 0);
+
+    // 3. preset=30d & custom range: includes all 5 registered tickets (1005, 1001, 1002, 1003, 2001)
     const res30d = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
-    assert.equal(res30d.summary.totalCount, 4);
+    assert.equal(res30d.period.label, '30 дней');
+    assert.equal(res30d.summary.totalCount, 5);
     assert.equal(res30d.summary.completedCount, 3);
-    assert.equal(res30d.summary.inProgressCount, 1);
+    assert.equal(res30d.summary.inProgressCount, 2);
+    assert.equal(res30d.summary.overdueCount, 1);
 
     const customRes = await (await fetch(`${app.baseUrl}/api/manager/stats?from=${tenDaysAgoIso}&to=${todayIso}&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
     assert.equal(customRes.period.preset, 'custom');
-    assert.equal(customRes.summary.totalCount, 4);
+    assert.equal(customRes.period.label, `${toRuFull(tenDaysAgoIso)} - ${toRuFull(todayIso)}`);
+    assert.equal(customRes.summary.totalCount, 5);
 
     // 4. scope=mine / scope=hidden
     await fetch(`${app.baseUrl}/api/manager/preferences`, {
@@ -1862,11 +1925,20 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
     assert.equal(hiddenStats.engineers.length, 1);
     assert.equal(hiddenStats.engineers[0].login, 'eng_beta');
 
-    // 5. Single engineer drill-down via engineerId & login + includeTickets=1 (sorted overdue DESC, changed_ms DESC)
+    // 5. Single engineer drill-down via engineerId & login + includeTickets=1 (sorted overdue DESC, created_ms DESC, ticket_id DESC)
+    const drillToday = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&scope=all&engineerId=101&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(drillToday.engineers.length, 1);
+    assert.deepEqual(drillToday.tickets.map((t) => t.id), [1005]);
+
+    const drill7d = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=7d&scope=all&engineerId=101&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(drill7d.engineers.length, 1);
+    assert.deepEqual(drill7d.tickets.map((t) => t.id), [1005, 1002]);
+    assert.equal(drill7d.tickets.some((t) => t.id === 1001 || t.id === 1003), false);
+
     const drillRes = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&scope=all&engineerId=101&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
     assert.equal(drillRes.engineers.length, 1);
-    assert.equal(drillRes.tickets.length, 3);
-    assert.equal(drillRes.tickets[0].id, 1001); // isOverdue=true comes first
+    assert.equal(drillRes.tickets.length, 4);
+    assert.deepEqual(drillRes.tickets.map((t) => t.id), [1001, 1005, 1002, 1003]);
 
     // 6. Strict 400 validation
     for (const badUrl of [
@@ -1927,13 +1999,18 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         login: 'eng_alpha',
-        tickets: [{ id: 1004, name: 'Добавленная', statusName: 'В работе', bucket: 'IN_WORK' }]
+        tickets: [{ id: 1004, name: 'Добавленная', statusName: 'В работе', bucket: 'IN_WORK', createdAt: `${todayIso}T12:00:00+03:00` }]
       })
     });
     assert.equal(anonUpsert.status, 200);
-    const afterAnon = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&login=eng_alpha&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
-    assert.ok(afterAnon.tickets.some((t) => t.id === 1001));
-    assert.ok(afterAnon.tickets.some((t) => t.id === 1004));
+    const afterAnon30d = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=30d&login=eng_alpha&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.ok(afterAnon30d.tickets.some((t) => t.id === 1001));
+    assert.ok(afterAnon30d.tickets.some((t) => t.id === 1004));
+    const afterAnonToday = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&login=eng_alpha&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
+    assert.equal(afterAnonToday.tickets.some((t) => t.id === 1001), false);
+    assert.equal(afterAnonToday.tickets.some((t) => t.id === 1002), false);
+    assert.equal(afterAnonToday.tickets.some((t) => t.id === 1004), true);
+    assert.equal(afterAnonToday.tickets.some((t) => t.id === 1005), true);
   } finally {
     await app.close();
   }
@@ -2348,5 +2425,308 @@ test('isServerEntrypoint matches direct and atomic-symlinked release paths and r
     try { fs.unlinkSync(realServerLink); } catch {}
     try { fs.unlinkSync(atomicSymlinkDir); } catch {}
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('2.19.0 P0-401/P0-402/P1-401 strict registration-date (created_ms) filtering, yesterday_today preset & labels, expanded createdRaw, and multi-contractor XLSX/Pivot/Routes exports', async () => {
+  // 1. Unit check resolveStatsPeriod labels and exact bounds for all presets (including yesterday_today & 2d alias)
+  const fixedNowMs = Date.UTC(2026, 11, 29, 9, 0, 0); // 29.12.2026 12:00 MSK
+  const pToday = resolveStatsPeriod({ preset: 'today', tzOffsetMinutes: 180, nowMs: fixedNowMs });
+  assert.equal(pToday.ok, true);
+  assert.equal(pToday.preset, 'today');
+  assert.equal(pToday.label, 'Сегодня');
+  assert.equal(pToday.from, '2026-12-29');
+  assert.equal(pToday.to, '2026-12-29');
+
+  const pYest = resolveStatsPeriod({ preset: 'yesterday', tzOffsetMinutes: 180, nowMs: fixedNowMs });
+  assert.equal(pYest.ok, true);
+  assert.equal(pYest.preset, 'yesterday');
+  assert.equal(pYest.label, 'Вчера');
+  assert.equal(pYest.from, '2026-12-28');
+  assert.equal(pYest.to, '2026-12-28');
+
+  for (const rawPreset of ['yesterday_today', '2d', 'YESTERDAY_TODAY', '2D']) {
+    const pYT = resolveStatsPeriod({ preset: rawPreset, tzOffsetMinutes: 180, nowMs: fixedNowMs });
+    assert.equal(pYT.ok, true);
+    assert.equal(pYT.preset, 'yesterday_today');
+    assert.equal(pYT.label, 'Вчера и Сегодня');
+    assert.equal(pYT.from, '2026-12-28');
+    assert.equal(pYT.to, '2026-12-29');
+    assert.equal(pYT.startMs, pYest.startMs);
+    assert.equal(pYT.endMs, pToday.endMs);
+    assert.equal(pYT.endMs - pYT.startMs, 48 * 60 * 60_000);
+  }
+
+  assert.equal(resolveStatsPeriod({ preset: '7d', tzOffsetMinutes: 180, nowMs: fixedNowMs }).label, '7 дней');
+  assert.equal(resolveStatsPeriod({ preset: '30d', tzOffsetMinutes: 180, nowMs: fixedNowMs }).label, '30 дней');
+  assert.equal(resolveStatsPeriod({ preset: 'month', tzOffsetMinutes: 180, nowMs: fixedNowMs }).label, 'Текущий месяц');
+  assert.equal(resolveStatsPeriod({ day: '2026-12-15', tzOffsetMinutes: 180, nowMs: fixedNowMs }).label, '15.12.2026');
+  assert.equal(
+    resolveStatsPeriod({ fromDate: '2026-12-10', toDate: '2026-12-20', tzOffsetMinutes: 180, nowMs: fixedNowMs }).label,
+    '10.12.2026 - 20.12.2026'
+  );
+
+  // 2. syncIntraServiceDirectory extracts DateCreated / CreatedDate / RegistrationDate fallbacks
+  const syncRes = await syncIntraServiceDirectory({
+    basicAuth: 'dGVzdDp0ZXN0',
+    requestFn: async (url) => {
+      if (url.includes('/api/usergroup?')) return { ok: true, status: 200, data: { UserGroups: [{ Id: 10, Name: 'Подрядчики' }] } };
+      if (url.includes('/api/company?')) return { ok: true, status: 200, data: { Companies: [] } };
+      if (url.includes('/api/department?')) return { ok: false, status: 404, data: null };
+      if (url.includes('/api/task?') && url.includes('archive=false')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Statuses: [{ Id: 1, Name: 'В работе', IsFinal: false }],
+            Tasks: [
+              { Id: 9101, Name: 'По DateCreated', StatusId: 1, ExecutorId: 101, DateCreated: '2026-12-28T09:00:00Z' },
+              { Id: 9102, Name: 'По CreatedDate', StatusId: 1, ExecutorId: 101, CreatedDate: '2026-12-29T08:00:00Z' },
+              { Id: 9103, Name: 'По RegistrationDate', StatusId: 1, ExecutorId: 101, RegistrationDate: '29.12.2026 12:30' }
+            ]
+          }
+        };
+      }
+      if (url.includes('/api/task?') && url.includes('archive=true')) {
+        return { ok: true, status: 200, data: { Tasks: [] } };
+      }
+      if (url.includes('/api/user?')) {
+        return { ok: true, status: 200, data: { Users: [{ Id: 101, Login: 'eng_dates', Name: 'Даты Инженер', UserGroupIds: '10' }] } };
+      }
+      return { ok: false, status: 404, data: null };
+    }
+  });
+  assert.equal(syncRes.engineers.length, 1);
+  const syncedTix = new Map(syncRes.engineers[0].tickets.map((t) => [t.id, t]));
+  assert.equal(syncedTix.get(9101).createdMs, Date.UTC(2026, 11, 28, 9, 0, 0));
+  assert.equal(syncedTix.get(9102).createdMs, Date.UTC(2026, 11, 29, 8, 0, 0));
+  assert.equal(syncedTix.get(9103).createdMs, Date.UTC(2026, 11, 29, 9, 30, 0));
+
+  // 3. End-to-end exports: stats.xlsx, pivot.xlsx (daily matrix strictly by created_ms), routes-data
+  const app = await startTestServer();
+  try {
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60_000;
+    const pad2 = (v) => String(v).padStart(2, '0');
+    const toMskIso = (ms) => {
+      const d = new Date(ms + 180 * 60_000);
+      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    };
+    const todayIso = toMskIso(nowMs);
+    const yesterdayIso = toMskIso(nowMs - dayMs);
+    const tenDaysAgoIso = toMskIso(nowMs - 10 * dayMs);
+
+    app.server.db.upsertDirectoryEngineers([
+      {
+        login: 'eng_alpha',
+        fio: 'Альфа Алексей',
+        intraUserId: 101,
+        department: 'СЦ Москва',
+        tickets: [
+          {
+            id: 4001,
+            name: 'Альфа сегодня в работе',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: false,
+            serviceName: 'Ремонт МФУ',
+            createdAt: `${todayIso}T10:00:00+03:00`
+          },
+          {
+            id: 4002,
+            name: 'Альфа вчера, закрыта сегодня',
+            statusName: 'Закрыта',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            serviceName: 'ТО',
+            createdAt: `${yesterdayIso}T09:00:00+03:00`,
+            changedAt: `${todayIso}T13:00:00+03:00`,
+            closedAt: `${todayIso}T13:00:00+03:00`
+          },
+          {
+            id: 4003,
+            name: 'Альфа вчера в работе',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: false,
+            serviceName: 'Выезд',
+            createdAt: `${yesterdayIso}T15:00:00+03:00`
+          },
+          {
+            id: 4004,
+            name: 'Альфа 10 дней назад просрочена',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: true,
+            serviceName: 'Ремонт МФУ',
+            createdAt: `${tenDaysAgoIso}T08:00:00+03:00`,
+            changedAt: `${todayIso}T10:00:00+03:00`
+          }
+        ]
+      },
+      {
+        login: 'eng_beta',
+        fio: 'Бета Борис',
+        intraUserId: 102,
+        department: 'Подрядчики',
+        tickets: [
+          {
+            id: 4005,
+            name: 'Бета вчера закрыта',
+            statusName: 'Закрыта',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            serviceName: 'ТО',
+            createdAt: `${yesterdayIso}T11:00:00+03:00`,
+            closedAt: `${yesterdayIso}T17:00:00+03:00`
+          },
+          {
+            id: 4006,
+            name: 'Бета 10 дней назад открыта',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: true,
+            serviceName: 'Выезд',
+            createdAt: `${tenDaysAgoIso}T09:00:00+03:00`
+          }
+        ]
+      }
+    ], nowMs, { pruneStale: false });
+
+    const mgrAuth = await (await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
+    })).json();
+    const mgrHdrs = { Authorization: `Bearer ${mgrAuth.token}`, 'Content-Type': 'application/json' };
+
+    // Configure manager prefs to ONLY eng_beta to prove explicit logins=eng_alpha still overrides via scope=all fallback
+    await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: mgrHdrs,
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng_beta'] })
+    });
+
+    // Helper to parse row cells from worksheet XML
+    const parseWorksheetRows = (xml) => {
+      const rows = [];
+      for (const rm of xml.matchAll(/<row[^>]*r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)) {
+        const rowNum = Number(rm[1]);
+        const cells = [];
+        for (const cm of rm[2].matchAll(/<c\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+          const attrs = cm[1] || '';
+          const inner = cm[2] || '';
+          if (/\bt="n"/.test(attrs)) {
+            const vm = /<v>([^<]*)<\/v>/.exec(inner);
+            cells.push(vm ? Number(vm[1]) : 0);
+          } else {
+            const tm = /<t[^>]*>([\s\S]*?)<\/t>/.exec(inner);
+            cells.push(tm ? tm[1] : '');
+          }
+        }
+        rows.push({ rowNum, cells });
+      }
+      return rows;
+    };
+
+    // 3a. stats.xlsx?preset=today&logins=eng_alpha -> ONLY eng_alpha, ONLY ticket 4001 (registered Today)
+    const todayStatsResp = await fetch(
+      `${app.baseUrl}/api/manager/export/stats.xlsx?preset=today&logins=eng_alpha&tzOffsetMinutes=180`,
+      { headers: mgrHdrs }
+    );
+    assert.equal(todayStatsResp.status, 200);
+    const todayStatsFiles = readZipEntries(Buffer.from(await todayStatsResp.arrayBuffer()));
+    const tsSheet1 = todayStatsFiles.get('xl/worksheets/sheet1.xml');
+    const tsSheet2 = todayStatsFiles.get('xl/worksheets/sheet2.xml');
+    assert.ok(tsSheet1.includes('По дате регистрации'));
+    assert.ok(tsSheet1.includes('Выбрано подрядчиков: 1'));
+    assert.ok(tsSheet1.includes('Альфа Алексей'));
+    assert.equal(tsSheet1.includes('Бета Борис'), false);
+    assert.ok(tsSheet2.includes('По дате регистрации'));
+    assert.ok(tsSheet2.includes('Альфа сегодня в работе'));
+    assert.equal(tsSheet2.includes('Альфа вчера, закрыта сегодня'), false);
+    assert.equal(tsSheet2.includes('Альфа 10 дней назад просрочена'), false);
+    assert.equal(tsSheet2.includes('Бета вчера закрыта'), false);
+
+    // Verify numeric total in Sheet 1 eng_alpha row (row 5): total=1, inProgress=1, completed=0, overdue=0
+    const ts1Rows = parseWorksheetRows(tsSheet1);
+    const alphaSummaryRow = ts1Rows.find((r) => r.cells.includes('eng_alpha'));
+    assert.ok(alphaSummaryRow);
+    assert.equal(alphaSummaryRow.cells[5], 1); // totalCount
+    assert.equal(alphaSummaryRow.cells[6], 1); // inProgressCount
+    assert.equal(alphaSummaryRow.cells[7], 0); // completedCount
+    assert.equal(alphaSummaryRow.cells[8], 0); // overdueCount
+
+    // 3b. stats.xlsx?preset=yesterday_today&logins=eng_alpha,eng_beta -> both contractors, Yesterday+Today tickets only (4001, 4002, 4003, 4005)
+    const ytStatsResp = await fetch(
+      `${app.baseUrl}/api/manager/export/stats.xlsx?preset=yesterday_today&logins=eng_alpha,eng_beta&tzOffsetMinutes=180`,
+      { headers: mgrHdrs }
+    );
+    assert.equal(ytStatsResp.status, 200);
+    const ytStatsFiles = readZipEntries(Buffer.from(await ytStatsResp.arrayBuffer()));
+    const ytS1 = ytStatsFiles.get('xl/worksheets/sheet1.xml');
+    const ytS2 = ytStatsFiles.get('xl/worksheets/sheet2.xml');
+    assert.ok(ytS1.includes('Выбрано подрядчиков: 2'));
+    assert.ok(ytS1.includes('Альфа Алексей'));
+    assert.ok(ytS1.includes('Бета Борис'));
+    assert.ok(ytS2.includes('Альфа сегодня в работе'));
+    assert.ok(ytS2.includes('Альфа вчера, закрыта сегодня'));
+    assert.ok(ytS2.includes('Альфа вчера в работе'));
+    assert.ok(ytS2.includes('Бета вчера закрыта'));
+    assert.equal(ytS2.includes('Альфа 10 дней назад просрочена'), false);
+    assert.equal(ytS2.includes('Бета 10 дней назад открыта'), false);
+
+    // 3c. pivot.xlsx?preset=yesterday_today&logins=eng_alpha,eng_beta&groupBy=partner -> Матрица по дням strictly buckets by created_ms!
+    // Ticket 4002 was registered Yesterday and closed Today -> MUST land in Yesterday column (2 for eng_alpha on Yesterday, 1 on Today)!
+    const pivotResp = await fetch(
+      `${app.baseUrl}/api/manager/export/pivot.xlsx?preset=yesterday_today&logins=eng_alpha,eng_beta&groupBy=partner&tzOffsetMinutes=180`,
+      { headers: mgrHdrs }
+    );
+    assert.equal(pivotResp.status, 200);
+    const pivotFiles = readZipEntries(Buffer.from(await pivotResp.arrayBuffer()));
+    const p1Xml = pivotFiles.get('xl/worksheets/sheet1.xml');
+    const p2Xml = pivotFiles.get('xl/worksheets/sheet2.xml');
+    assert.ok(p1Xml.includes('По дате регистрации'));
+    assert.ok(p1Xml.includes('Выбрано подрядчиков: 2'));
+    assert.ok(p2Xml.includes('По дате регистрации'));
+
+    const p2Rows = parseWorksheetRows(p2Xml);
+    const p2Alpha = p2Rows.find((r) => r.cells[0] === 'Альфа Алексей');
+    const p2Beta = p2Rows.find((r) => r.cells[0] === 'Бета Борис');
+    const p2Total = p2Rows.find((r) => r.cells[0] === 'ИТОГО');
+    assert.ok(p2Alpha && p2Beta && p2Total);
+    // Columns in Матрица по дням: [Name, Yesterday, Today, Всего, Выполнено, Просрочено]
+    assert.deepEqual(p2Alpha.cells.slice(1), [2, 1, 3, 1, 0]);
+    assert.deepEqual(p2Beta.cells.slice(1), [1, 0, 1, 1, 0]);
+    assert.deepEqual(p2Total.cells.slice(1), [3, 1, 4, 2, 0]);
+
+    // 3d. routes-data?preset=yesterday_today&logins=eng_alpha -> ONLY eng_alpha, ONLY Yesterday+Today registered tickets (3 total, 0 overdue)
+    const routesYT = await (await fetch(
+      `${app.baseUrl}/api/manager/export/routes-data?preset=yesterday_today&logins=eng_alpha&tzOffsetMinutes=180`,
+      { headers: mgrHdrs }
+    )).json();
+    assert.equal(routesYT.ok, true);
+    assert.equal(routesYT.period.preset, 'yesterday_today');
+    assert.equal(routesYT.period.label, 'Вчера и Сегодня');
+    assert.equal(routesYT.period.from, yesterdayIso);
+    assert.equal(routesYT.period.to, todayIso);
+    assert.equal(routesYT.engineers.length, 1);
+    assert.equal(routesYT.engineers[0].login, 'eng_alpha');
+    assert.equal(routesYT.engineers[0].totalCount, 3);
+    assert.equal(routesYT.engineers[0].inProgressCount, 2);
+    assert.equal(routesYT.engineers[0].completedCount, 1);
+    assert.equal(routesYT.engineers[0].overdueCount, 0);
+    assert.equal(routesYT.summary.totalCount, 3);
+
+    // routes-data?preset=today&logins=eng_alpha -> ONLY 1 ticket registered Today
+    const routesToday = await (await fetch(
+      `${app.baseUrl}/api/manager/export/routes-data?preset=today&logins=eng_alpha&tzOffsetMinutes=180`,
+      { headers: mgrHdrs }
+    )).json();
+    assert.equal(routesToday.period.label, 'Сегодня');
+    assert.equal(routesToday.summary.totalCount, 1);
+    assert.equal(routesToday.summary.overdueCount, 0);
+  } finally {
+    await app.close();
   }
 });
