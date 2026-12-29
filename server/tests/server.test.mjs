@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { isExcludedEngineerIdentity, parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
 import { PortalDb, classifyTicketStatus, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, parseIntraDateMs, syncIntraServiceDirectory } from '../src/intraSync.js';
-import { createPortalServer } from '../src/server.js';
+import { createPortalServer, isServerEntrypoint } from '../src/server.js';
 import { buildXlsxWorkbook, sanitizeXlsxCellText } from '../src/xlsxBuilder.js';
 
 function readZipEntries(buf) {
@@ -2300,5 +2300,53 @@ test('2.18.0 P0-302/P0-303/P0-304/P1-301 XLSX stats, Pivot XLSX with groupings, 
     assert.ok(formulaPivotFiles.get('xl/worksheets/sheet1.xml').includes('&apos;  =CMD|calc'));
   } finally {
     await app.close();
+  }
+});
+
+test('isServerEntrypoint matches direct and atomic-symlinked release paths and rejects other/empty paths', () => {
+  const realServerDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const realServerFile = path.join(realServerDir, 'src', 'server.js');
+  const realServerUrl = pathToFileURL(fs.realpathSync(realServerFile)).href;
+
+  // 1. Direct path returns true
+  assert.equal(isServerEntrypoint(realServerFile, realServerUrl), true);
+
+  // 2. Atomic-symlink deployment layout (symlink/junction to releases/<ts>/server and to real server/)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intra-entrypoint-test-'));
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const realServerLink = path.join(tmpDir, 'server-real-link');
+  const releaseServerDir = path.join(tmpDir, 'releases', '20261229-100000', 'server');
+  const releaseEntryFile = path.join(releaseServerDir, 'src', 'server.js');
+  const atomicSymlinkDir = path.join(tmpDir, 'server');
+  const atomicArgvPath = path.join(atomicSymlinkDir, 'src', 'server.js');
+  try {
+    fs.mkdirSync(path.dirname(releaseEntryFile), { recursive: true });
+    fs.writeFileSync(releaseEntryFile, '// mock server entrypoint\n', 'utf8');
+    fs.symlinkSync(releaseServerDir, atomicSymlinkDir, linkType);
+    fs.symlinkSync(realServerDir, realServerLink, linkType);
+
+    const releaseModuleUrl = pathToFileURL(fs.realpathSync(releaseEntryFile)).href;
+    // Confirm naive path.resolve comparison fails on symlinked deploy path
+    assert.notEqual(path.resolve(atomicArgvPath), path.resolve(fileURLToPath(releaseModuleUrl)));
+    assert.equal(isServerEntrypoint(atomicArgvPath, releaseModuleUrl), true);
+
+    // Symlinked real server/ directory against real server.js URL
+    const linkedRealArgv = path.join(realServerLink, 'src', 'server.js');
+    assert.equal(isServerEntrypoint(linkedRealArgv, realServerUrl), true);
+
+    // 3. Different script path, non-existent path, and empty/invalid inputs return false
+    const otherScript = path.join(realServerDir, 'src', 'auth.js');
+    assert.equal(isServerEntrypoint(otherScript, realServerUrl), false);
+    assert.equal(isServerEntrypoint(path.join(tmpDir, 'does-not-exist', 'server.js'), realServerUrl), false);
+    assert.equal(isServerEntrypoint('', realServerUrl), false);
+    assert.equal(isServerEntrypoint('   ', realServerUrl), false);
+    assert.equal(isServerEntrypoint(undefined, realServerUrl), false);
+    assert.equal(isServerEntrypoint(null, realServerUrl), false);
+    assert.equal(isServerEntrypoint(realServerFile, ''), false);
+    assert.equal(isServerEntrypoint(realServerFile, 'file://[::1'), false);
+  } finally {
+    try { fs.unlinkSync(realServerLink); } catch {}
+    try { fs.unlinkSync(atomicSymlinkDir); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

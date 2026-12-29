@@ -2174,7 +2174,34 @@ export function createPortalServer(options = {}) {
   return server;
 }
 
-const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+function resolveCanonicalPath(filePath) {
+  const resolved = path.resolve(filePath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+export function isServerEntrypoint(argvPath, moduleUrl) {
+  if (typeof argvPath !== 'string' || !argvPath.trim() || !moduleUrl) return false;
+  let modulePath;
+  try {
+    modulePath = (moduleUrl instanceof URL || (typeof moduleUrl === 'string' && moduleUrl.startsWith('file:')))
+      ? fileURLToPath(moduleUrl)
+      : String(moduleUrl);
+  } catch {
+    return false;
+  }
+  const left = resolveCanonicalPath(argvPath);
+  const right = resolveCanonicalPath(modulePath);
+  if (process.platform === 'win32') {
+    return left.toLowerCase() === right.toLowerCase();
+  }
+  return left === right;
+}
+
+const isEntrypoint = isServerEntrypoint(process.argv[1], import.meta.url);
 if (isEntrypoint) {
   const port = Number(process.env.PORT || 8080);
   const host = process.env.HOST || '0.0.0.0';

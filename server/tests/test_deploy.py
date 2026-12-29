@@ -201,11 +201,19 @@ class TestCommonSshOpts(unittest.TestCase):
                 msys_opts = deploy.common_ssh_opts(is_msys=True)
 
             self.assertTrue(kh_path.parent.is_dir())
-            self.assertIn(f'UserKnownHostsFile="{kh_path}"', opts)
+            # OpenSSH 10.5p1 rejects `-o UserKnownHostsFile="..."` with
+            # "command-line line 0: invalid quotes"; space-separated quoting
+            # works for paths both with and without spaces.
+            self.assertIn(f'UserKnownHostsFile "{kh_path}"', opts)
             self.assertIn(
-                f'UserKnownHostsFile="{deploy._to_msys_path(kh_path)}"',
+                f'UserKnownHostsFile "{deploy._to_msys_path(kh_path)}"',
                 msys_opts,
             )
+            for opt in opts + msys_opts:
+                self.assertFalse(
+                    opt.startswith('UserKnownHostsFile="'),
+                    f"OpenSSH 10.5p1 rejects '=' before quoted path: {opt!r}",
+                )
 
 
 class TestInputValidation(unittest.TestCase):
@@ -522,6 +530,110 @@ class TestRemoteSetupTemplateAndMain(unittest.TestCase):
         tar_pos = script.index('tar -xzf "$BUNDLE_PATH" -C "$REL_DIR"')
         self.assertLess(guard_pos, verify_pos)
         self.assertLess(verify_pos, tar_pos)
+
+    def test_render_remote_setup_script_sets_safe_umask_and_explicit_permissions(self):
+        bundle_path = "/tmp/intraservice-bundle-0123456789abcdef01234567.tar.gz"
+        bundle_sha = "b" * 64
+        env_b64 = base64.b64encode(b"PORT=8080\n").decode("ascii")
+
+        script = deploy.render_remote_setup_script(
+            skip_backup=False,
+            sync_env=True,
+            lan_host="10.20.30.40",
+            runtime_env_b64=env_b64,
+            bundle_path=bundle_path,
+            bundle_sha256=bundle_sha,
+        )
+
+        # Global umask must be 022 (never global umask 077) so dirs/units/nginx are readable.
+        self.assertIsNone(
+            re.search(r"(?m)^\s*umask\s+077\s*$", script),
+            "remote setup script must not set global umask 077",
+        )
+        self.assertIsNotNone(re.search(r"(?m)^\s*umask\s+022\s*$", script))
+
+        # umask 022 must precede mkdir -p "$REL_DIR" and explicit 0755 must cover release dirs.
+        rel_mkdir_pos = script.index('mkdir -p "$REL_DIR"')
+        umask_before_rel = script.rfind("umask 022", 0, rel_mkdir_pos)
+        self.assertNotEqual(umask_before_rel, -1)
+        self.assertIn(
+            'chmod 0755 /opt/intraservice-mobile /opt/intraservice-mobile/releases "$REL_DIR"',
+            script,
+        )
+
+        # Secret and backup temp files keep strict 0600 permissions + umask 077 creation.
+        self.assertIn("umask 077 && mktemp /tmp/intraservice-runtime.env.XXXXXXXXXX", script)
+        self.assertIn('chmod 600 "$RUNTIME_ENV_TMP"', script)
+        self.assertIn('chmod 600 "$PREV_NGINX_BAK"', script)
+        self.assertIn('chmod 600 "$PREV_NGINX_INC_BAK"', script)
+
+        # Runtime env and DB backups keep strict 0640 permissions.
+        self.assertIn("chmod 640 /etc/intraservice-mobile/server.env", script)
+        self.assertIn('chmod 640 "$BACKUP_FILE"', script)
+
+        # Systemd units, journald drop-in, and nginx configs must explicitly get mode 644.
+        for path in (
+            "/etc/systemd/system/intraservice-api.service",
+            "/etc/systemd/system/intraservice-db-backup.service",
+            "/etc/systemd/system/intraservice-db-backup.timer",
+            "/etc/systemd/journald.conf.d/intraservice-mobile.conf",
+            "/etc/nginx/nginx.common.inc",
+            "/etc/nginx/sites-available/intraservice-mobile",
+        ):
+            self.assertIn(f"chmod 644 {path}", script)
+
+        # Nginx site chmod 644 must run after sed -i so LAN_HOST substitution cannot alter mode.
+        sed_pos = script.index("server_name intraservice-mobile\\.lantaservice\\.ru")
+        nginx_chmod_after_sed = script.find(
+            "chmod 644 /etc/nginx/sites-available/intraservice-mobile",
+            sed_pos,
+        )
+        self.assertNotEqual(nginx_chmod_after_sed, -1)
+
+    def test_render_remote_setup_script_prevents_self_referential_symlink_rollback(self):
+        bundle_path = "/tmp/intraservice-bundle-0123456789abcdef01234567.tar.gz"
+        bundle_sha = "c" * 64
+        env_b64 = base64.b64encode(b"PORT=8080\n").decode("ascii")
+
+        script = deploy.render_remote_setup_script(
+            skip_backup=False,
+            sync_env=False,
+            lan_host="",
+            runtime_env_b64=env_b64,
+            bundle_path=bundle_path,
+            bundle_sha256=bundle_sha,
+        )
+
+        # Must resolve previous targets only via symlink-checked helper, never raw readlink -f.
+        self.assertIn("resolve_prev_target()", script)
+        self.assertIn('if [ -L "$link_path" ]; then', script)
+        self.assertIn('[ -n "$resolved" ] && [ "$resolved" != "$link_path" ] && [ -d "$resolved" ]', script)
+        self.assertIn("PREV_APP=$(resolve_prev_target /opt/intraservice-mobile/app)", script)
+        self.assertIn("PREV_SERVER=$(resolve_prev_target /opt/intraservice-mobile/server)", script)
+        self.assertIn("PREV_PWA=$(resolve_prev_target /opt/intraservice-mobile/pwa)", script)
+        self.assertNotIn("PREV_SERVER=$(readlink -f", script)
+
+        # atomic_swap must preserve .prev-${TS} path as rollback target when moving a real directory.
+        self.assertIn('local prev_backup="${link_path}.prev-${TS}"', script)
+        self.assertIn('mv "$link_path" "$prev_backup"', script)
+        self.assertIn('printf -v "$prev_var" \'%s\' "$prev_backup"', script)
+        self.assertIn('atomic_swap /opt/intraservice-mobile/app "${REL_DIR}/server" PREV_APP', script)
+        self.assertIn('atomic_swap /opt/intraservice-mobile/server "${REL_DIR}/server" PREV_SERVER', script)
+        self.assertIn('atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa" PREV_PWA', script)
+
+        # rollback_release must strictly guard every ln -sfn against self-referential symlinks.
+        self.assertIn(
+            'if [ -n "$PREV_APP" ] && [ "$PREV_APP" != "/opt/intraservice-mobile/app" ] && [ -d "$PREV_APP" ]; then',
+            script,
+        )
+        self.assertIn(
+            'if [ -n "$PREV_SERVER" ] && [ "$PREV_SERVER" != "/opt/intraservice-mobile/server" ] && [ -d "$PREV_SERVER" ]; then',
+            script,
+        )
+        self.assertIn(
+            'if [ -n "$PREV_PWA" ] && [ "$PREV_PWA" != "/opt/intraservice-mobile/pwa" ] && [ -d "$PREV_PWA" ]; then',
+            script,
+        )
 
     def test_render_remote_setup_script_rejects_invalid_bundle_path(self):
         valid_sha = "a" * 64

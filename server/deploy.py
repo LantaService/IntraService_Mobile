@@ -232,7 +232,7 @@ def common_ssh_opts(is_msys: bool = False) -> list:
     known_hosts = _to_msys_path(KNOWN_HOSTS_PATH) if is_msys else str(KNOWN_HOSTS_PATH)
     return [
         "-o", "StrictHostKeyChecking=accept-new",
-        "-o", f'UserKnownHostsFile="{known_hosts}"',
+        "-o", f'UserKnownHostsFile "{known_hosts}"',
         "-o", "PreferredAuthentications=publickey,password,keyboard-interactive",
         "-o", "ConnectTimeout=15",
     ]
@@ -362,7 +362,7 @@ def render_remote_setup_script(
 
     remote_setup_template = """
 set -euo pipefail
-umask 077
+umask 022
 
 SKIP_BACKUP="__SKIP_BACKUP__"
 SYNC_ENV="__SYNC_ENV__"
@@ -407,6 +407,9 @@ if ! id -u intraservice >/dev/null 2>&1; then
 fi
 
 mkdir -p /opt/intraservice-mobile /opt/intraservice-mobile/releases /var/lib/intraservice-mobile /etc/intraservice-mobile /var/backups/intraservice-mobile
+chown root:intraservice /opt/intraservice-mobile /opt/intraservice-mobile/releases /etc/intraservice-mobile
+chmod 0755 /opt/intraservice-mobile /opt/intraservice-mobile/releases
+chmod 750 /etc/intraservice-mobile
 chown intraservice:intraservice /var/backups/intraservice-mobile
 chmod 750 /var/backups/intraservice-mobile
 
@@ -425,7 +428,7 @@ if [ -f "$DB_FILE" ] && [ "$SKIP_BACKUP" != "1" ]; then
   ls -1t "${BACKUP_DIR}"/intraservice-portal-*.db 2>/dev/null | tail -n +15 | xargs -r rm -f
 fi
 
-RUNTIME_ENV_TMP=$(mktemp /tmp/intraservice-runtime.env.XXXXXXXXXX)
+RUNTIME_ENV_TMP=$(umask 077 && mktemp /tmp/intraservice-runtime.env.XXXXXXXXXX)
 chmod 600 "$RUNTIME_ENV_TMP"
 printf '%s' "$RUNTIME_ENV_B64" | base64 -d > "$RUNTIME_ENV_TMP"
 
@@ -436,6 +439,7 @@ fi
 echo "${BUNDLE_SHA256}  ${BUNDLE_PATH}" | sha256sum -c -
 
 REL_DIR="/opt/intraservice-mobile/releases/${TS}"
+umask 022
 rm -rf "$REL_DIR"
 mkdir -p "$REL_DIR"
 tar -xzf "$BUNDLE_PATH" -C "$REL_DIR"
@@ -443,21 +447,33 @@ rm -f -- "$BUNDLE_PATH"
 
 chown root:intraservice /opt/intraservice-mobile /opt/intraservice-mobile/releases
 chown -R root:intraservice "$REL_DIR"
-chmod -R a+rX "$REL_DIR"
+chmod -R go-w,a+rX "$REL_DIR"
+chmod 0755 /opt/intraservice-mobile /opt/intraservice-mobile/releases "$REL_DIR"
 
-PREV_APP=$(readlink -f /opt/intraservice-mobile/app 2>/dev/null || true)
-PREV_SERVER=$(readlink -f /opt/intraservice-mobile/server 2>/dev/null || true)
-PREV_PWA=$(readlink -f /opt/intraservice-mobile/pwa 2>/dev/null || true)
-PREV_NGINX_BAK="/tmp/intraservice-nginx-prev-${TS}.conf"
-PREV_NGINX_INC_BAK="/tmp/intraservice-nginx-inc-prev-${TS}.inc"
+resolve_prev_target() {
+  local link_path="$1"
+  local resolved=""
+  if [ -L "$link_path" ]; then
+    resolved=$(readlink -f "$link_path" 2>/dev/null || true)
+    if [ -n "$resolved" ] && [ "$resolved" != "$link_path" ] && [ -d "$resolved" ]; then
+      printf '%s\\n' "$resolved"
+    fi
+  fi
+}
+
+PREV_APP=$(resolve_prev_target /opt/intraservice-mobile/app)
+PREV_SERVER=$(resolve_prev_target /opt/intraservice-mobile/server)
+PREV_PWA=$(resolve_prev_target /opt/intraservice-mobile/pwa)
 HAD_PREV_NGINX="0"
 HAD_PREV_NGINX_INC="0"
 if [ -f /etc/nginx/sites-available/intraservice-mobile ]; then
+  PREV_NGINX_BAK=$(umask 077 && mktemp "/tmp/intraservice-nginx-prev-${TS}.conf.XXXXXX")
   cp /etc/nginx/sites-available/intraservice-mobile "$PREV_NGINX_BAK"
   chmod 600 "$PREV_NGINX_BAK"
   HAD_PREV_NGINX="1"
 fi
 if [ -f /etc/nginx/nginx.common.inc ]; then
+  PREV_NGINX_INC_BAK=$(umask 077 && mktemp "/tmp/intraservice-nginx-inc-prev-${TS}.inc.XXXXXX")
   cp /etc/nginx/nginx.common.inc "$PREV_NGINX_INC_BAK"
   chmod 600 "$PREV_NGINX_INC_BAK"
   HAD_PREV_NGINX_INC="1"
@@ -468,23 +484,27 @@ rollback_release() {
   local rc=$?
   if [ "$SWITCHED" = "1" ]; then
     echo "ERROR: Healthcheck or restart failed (exit=${rc}). Rolling back to previous release..." >&2
-    if [ -n "$PREV_APP" ] && [ -d "$PREV_APP" ]; then
+    if [ -n "$PREV_APP" ] && [ "$PREV_APP" != "/opt/intraservice-mobile/app" ] && [ -d "$PREV_APP" ]; then
       ln -sfn "$PREV_APP" /opt/intraservice-mobile/app
     fi
-    if [ -n "$PREV_SERVER" ] && [ -d "$PREV_SERVER" ]; then
+    if [ -n "$PREV_SERVER" ] && [ "$PREV_SERVER" != "/opt/intraservice-mobile/server" ] && [ -d "$PREV_SERVER" ]; then
       ln -sfn "$PREV_SERVER" /opt/intraservice-mobile/server
     fi
-    if [ -n "$PREV_PWA" ] && [ -d "$PREV_PWA" ]; then
+    if [ -n "$PREV_PWA" ] && [ "$PREV_PWA" != "/opt/intraservice-mobile/pwa" ] && [ -d "$PREV_PWA" ]; then
       ln -sfn "$PREV_PWA" /opt/intraservice-mobile/pwa
     fi
+    chown -h root:intraservice /opt/intraservice-mobile/app /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa 2>/dev/null || true
     if [ "$HAD_PREV_NGINX" = "1" ] && [ -f "$PREV_NGINX_BAK" ]; then
       cp "$PREV_NGINX_BAK" /etc/nginx/sites-available/intraservice-mobile
+      chmod 644 /etc/nginx/sites-available/intraservice-mobile
       ln -sf /etc/nginx/sites-available/intraservice-mobile /etc/nginx/sites-enabled/intraservice-mobile
     fi
     if [ "$HAD_PREV_NGINX_INC" = "1" ] && [ -f "$PREV_NGINX_INC_BAK" ]; then
       cp "$PREV_NGINX_INC_BAK" /etc/nginx/nginx.common.inc
+      chmod 644 /etc/nginx/nginx.common.inc
     fi
     nginx -t >/dev/null 2>&1 || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl restart intraservice-api >/dev/null 2>&1 || true
     systemctl restart nginx >/dev/null 2>&1 || true
   fi
@@ -496,18 +516,35 @@ trap rollback_release ERR
 atomic_swap() {
   local link_path="$1"
   local target_path="$2"
+  local prev_var="${3:-}"
   local tmp_link="${link_path}.tmp-${TS}"
+  local prev_backup="${link_path}.prev-${TS}"
   ln -sfn "$target_path" "$tmp_link"
   if [ -d "$link_path" ] && [ ! -L "$link_path" ]; then
-    mv "$link_path" "${link_path}.prev-${TS}"
+    if [ -e "$prev_backup" ]; then
+      prev_backup="${link_path}.prev-${TS}-$$"
+    fi
+    mv "$link_path" "$prev_backup"
+    if [ -n "$prev_var" ]; then
+      printf -v "$prev_var" '%s' "$prev_backup"
+    fi
+    if [ "${PREV_APP:-}" = "$link_path" ]; then
+      PREV_APP="$prev_backup"
+    fi
+    if [ "${PREV_SERVER:-}" = "$link_path" ]; then
+      PREV_SERVER="$prev_backup"
+    fi
+    if [ "${PREV_PWA:-}" = "$link_path" ]; then
+      PREV_PWA="$prev_backup"
+    fi
   fi
   mv -Tf "$tmp_link" "$link_path"
 }
 
 SWITCHED="1"
-atomic_swap /opt/intraservice-mobile/app "${REL_DIR}/server"
-atomic_swap /opt/intraservice-mobile/server "${REL_DIR}/server"
-atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa"
+atomic_swap /opt/intraservice-mobile/app "${REL_DIR}/server" PREV_APP
+atomic_swap /opt/intraservice-mobile/server "${REL_DIR}/server" PREV_SERVER
+atomic_swap /opt/intraservice-mobile/pwa "${REL_DIR}/pwa" PREV_PWA
 chown -h root:intraservice /opt/intraservice-mobile/app /opt/intraservice-mobile/server /opt/intraservice-mobile/pwa
 
 if [ ! -f /etc/intraservice-mobile/server.env ] || [ "$SYNC_ENV" = "1" ]; then
@@ -518,7 +555,7 @@ else
   CUR_TK=$(grep '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env | head -n 1 | cut -d= -f2- || true)
   if [ -n "$NEW_TK" ] && [ -z "$CUR_TK" ]; then
     if grep -q '^TELEMETRY_KEY=' /etc/intraservice-mobile/server.env; then
-      sed -i "s|^TELEMETRY_KEY=.*|TELEMETRY_KEY=${NEW_TK}|" /etc/intraservice-mobile/server.env
+      (umask 077 && sed -i "s|^TELEMETRY_KEY=.*|TELEMETRY_KEY=${NEW_TK}|" /etc/intraservice-mobile/server.env)
     else
       printf '\\nTELEMETRY_KEY=%s\\n' "$NEW_TK" >> /etc/intraservice-mobile/server.env
     fi
@@ -533,11 +570,13 @@ chmod 750 /var/lib/intraservice-mobile
 
 rm -f /etc/logrotate.d/intraservice-mobile
 mkdir -p /etc/systemd/journald.conf.d
+chmod 0755 /etc/systemd/journald.conf.d
 cat >/etc/systemd/journald.conf.d/intraservice-mobile.conf <<'EOF'
 [Journal]
 SystemMaxUse=200M
 MaxRetentionSec=14day
 EOF
+chmod 644 /etc/systemd/journald.conf.d/intraservice-mobile.conf
 systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 cat >/usr/local/bin/intraservice-db-backup.sh <<EOF
@@ -570,6 +609,7 @@ ProtectSystem=strict
 ReadWritePaths=/var/backups/intraservice-mobile
 ReadOnlyPaths=/var/lib/intraservice-mobile
 EOF
+chmod 644 /etc/systemd/system/intraservice-db-backup.service
 
 cat >/etc/systemd/system/intraservice-db-backup.timer <<'EOF'
 [Unit]
@@ -583,6 +623,7 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+chmod 644 /etc/systemd/system/intraservice-db-backup.timer
 
 cat >/etc/systemd/system/intraservice-api.service <<EOF
 [Unit]
@@ -609,6 +650,7 @@ MemoryMax=512M
 [Install]
 WantedBy=multi-user.target
 EOF
+chmod 644 /etc/systemd/system/intraservice-api.service
 
 cp /opt/intraservice-mobile/server/nginx/nginx.common.inc /etc/nginx/nginx.common.inc
 chmod 644 /etc/nginx/nginx.common.inc
@@ -616,6 +658,7 @@ cp /opt/intraservice-mobile/server/nginx/nginx.port80.conf /etc/nginx/sites-avai
 if [ -n "$LAN_HOST" ]; then
   sed -i "s|server_name intraservice-mobile\\.lantaservice\\.ru _;|server_name intraservice-mobile.lantaservice.ru ${LAN_HOST} _;|" /etc/nginx/sites-available/intraservice-mobile
 fi
+chmod 644 /etc/nginx/sites-available/intraservice-mobile
 ln -sf /etc/nginx/sites-available/intraservice-mobile /etc/nginx/sites-enabled/intraservice-mobile
 rm -f /etc/nginx/sites-enabled/default
 
