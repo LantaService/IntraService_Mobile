@@ -1,6 +1,8 @@
 package com.lantaservice.intra.ui.tasks
 
 import android.content.res.Configuration
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -59,6 +61,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -118,16 +122,57 @@ fun TaskListScreen(
     onCheckUpdate: () -> Unit = {},
     onOpenTicket: (Int) -> Unit,
     canSwitchToManager: Boolean = false,
+    canReturnToManagerOnBack: Boolean = false,
     onSwitchToManager: () -> Unit = {},
     onExitApp: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isNarrowPhone = configuration.screenWidthDp <= 360
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     val listStatesByTab = remember { mutableMapOf<TicketTab, LazyListState>() }
+    val tabBackStack = remember { mutableStateListOf<TicketTab>() }
+    var lastBackToastMs by remember { mutableLongStateOf(0L) }
+
+    fun selectTabWithHistory(nextTab: TicketTab) {
+        if (nextTab == state.selectedTab) return
+        if (tabBackStack.lastOrNull() != state.selectedTab) {
+            tabBackStack.add(state.selectedTab)
+            if (tabBackStack.size > 20) {
+                tabBackStack.removeAt(0)
+            }
+        }
+        viewModel.selectTab(nextTab)
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            showAboutDialog -> showAboutDialog = false
+            showLogoutConfirm -> showLogoutConfirm = false
+            tabBackStack.isNotEmpty() -> {
+                val prevTab = tabBackStack.removeAt(tabBackStack.lastIndex)
+                viewModel.selectTab(prevTab)
+            }
+            canReturnToManagerOnBack && canSwitchToManager -> {
+                onSwitchToManager()
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackToastMs >= 2000L) {
+                    lastBackToastMs = now
+                    Toast.makeText(
+                        context,
+                        "Вы на главном экране. Для выхода нажмите кнопку «Выйти»",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     if (showAboutDialog) {
         AboutAndPrivacyDialog(
@@ -195,7 +240,11 @@ fun TaskListScreen(
                     .fillMaxWidth()
                     .intraHeaderInsetsPadding()
                     .padding(
-                        horizontal = if (isLandscape) 14.dp else 12.dp,
+                        horizontal = when {
+                            isLandscape -> 14.dp
+                            isNarrowPhone -> 8.dp
+                            else -> 12.dp
+                        },
                         vertical = if (isLandscape) 4.dp else 6.dp
                     ),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -292,6 +341,7 @@ fun TaskListScreen(
                     TaskListHeaderBadges(
                         canSwitchToManager = canSwitchToManager,
                         hasAvailableUpdate = hasAvailableUpdate,
+                        compact = isNarrowPhone,
                         onSwitchToManager = onSwitchToManager,
                         onOpenUpdateDialog = onOpenUpdateDialog,
                         onOpenSettings = { showAboutDialog = true },
@@ -334,7 +384,8 @@ fun TaskListScreen(
                 countOf = state::countOf,
                 showAllManagerTabs = canSwitchToManager,
                 compact = isLandscape,
-                onSelectTab = viewModel::selectTab,
+                narrow = isNarrowPhone,
+                onSelectTab = ::selectTabWithHistory,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -875,12 +926,13 @@ private fun TicketTabSwitcher(
     countOf: (TicketTab) -> Int,
     showAllManagerTabs: Boolean = false,
     compact: Boolean = false,
+    narrow: Boolean = false,
     onSelectTab: (TicketTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val visibleTabs = if (showAllManagerTabs) ALL_MANAGER_TABS else VISIBLE_ENGINEER_TABS
     val activeTab = if (selectedTab in visibleTabs) selectedTab else TicketTab.IN_WORK
-    val gap = if (compact) 4.dp else 5.dp
+    val gap = if (compact || narrow) 4.dp else 5.dp
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
@@ -914,6 +966,7 @@ private fun TicketTabSwitcher(
                             selected = activeTab == tab,
                             activeColor = activeColor,
                             compact = compact,
+                            narrow = narrow,
                             onClick = { onSelectTab(tab) },
                             modifier = Modifier.weight(1f)
                         )
@@ -932,6 +985,7 @@ private fun TabSegmentItem(
     selected: Boolean,
     activeColor: Color,
     compact: Boolean = false,
+    narrow: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -987,9 +1041,9 @@ private fun TabSegmentItem(
             Text(
                 text = label,
                 color = if (selected) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                fontSize = if (compact) 9.5.sp else 10.sp,
+                fontSize = if (compact || narrow) 9.sp else 10.sp,
                 lineHeight = 12.sp,
-                letterSpacing = (-0.2).sp,
+                letterSpacing = if (narrow) (-0.35).sp else (-0.2).sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -1282,14 +1336,17 @@ private fun EmptyTicketsState(
 private fun TaskListHeaderBadges(
     canSwitchToManager: Boolean,
     hasAvailableUpdate: Boolean,
+    compact: Boolean = false,
     onSwitchToManager: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val wellSize = if (compact) 28.dp else 32.dp
+    val glyphSize = if (compact) 14.dp else 16.dp
     Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (canSwitchToManager) {
@@ -1298,24 +1355,24 @@ private fun TaskListHeaderBadges(
                 color = Color.White.copy(alpha = 0.22f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(wellSize)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onSwitchToManager)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp),
+                    modifier = Modifier.padding(horizontal = if (compact) 6.dp else 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HyperionIcon(
                         icon = HyperionIconType.ROLE_SWITCH,
-                        size = 15.dp,
+                        size = if (compact) 13.dp else 15.dp,
                         onDarkHeader = true
                     )
                     Text(
                         text = "Менеджер",
                         color = Color.White,
-                        fontSize = 11.5.sp,
+                        fontSize = if (compact) 10.5.sp else 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false
@@ -1329,7 +1386,7 @@ private fun TaskListHeaderBadges(
                 color = Color.White.copy(alpha = 0.20f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(wellSize)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onOpenUpdateDialog)
             ) {
@@ -1338,31 +1395,31 @@ private fun TaskListHeaderBadges(
                         Icons.Rounded.SystemUpdate,
                         contentDescription = "Обновление",
                         tint = Color(0xFF9AF5C6),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(glyphSize)
                     )
                 }
             }
         }
         HyperionIconWell(
             icon = HyperionIconType.SETTINGS,
-            size = 32.dp,
-            glyphSize = 16.dp,
+            size = wellSize,
+            glyphSize = glyphSize,
             onDarkHeader = true,
             onClick = onOpenSettings,
             contentDescription = "Настройки"
         )
         HyperionIconWell(
             icon = HyperionIconType.REFRESH,
-            size = 32.dp,
-            glyphSize = 16.dp,
+            size = wellSize,
+            glyphSize = glyphSize,
             onDarkHeader = true,
             onClick = onRefresh,
             contentDescription = "Обновить"
         )
         HyperionIconWell(
             icon = HyperionIconType.LOGOUT,
-            size = 32.dp,
-            glyphSize = 16.dp,
+            size = wellSize,
+            glyphSize = glyphSize,
             onDarkHeader = true,
             onClick = onLogout,
             contentDescription = "Выйти"

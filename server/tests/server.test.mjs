@@ -5,10 +5,33 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
+import zlib from 'node:zlib';
+import { isExcludedEngineerIdentity, parseCookies, signSessionCookie, verifyPasswordAsync } from '../src/auth.js';
 import { PortalDb, classifyTicketStatus, formatLogsCsv, formatRuDateTime, sanitizeDetails } from '../src/db.js';
 import { discoverManagersFromIntraUsers, isTargetEngineerAffiliation, isTestOrDummyAccount, parseIntraDateMs, syncIntraServiceDirectory } from '../src/intraSync.js';
 import { createPortalServer } from '../src/server.js';
+import { buildXlsxWorkbook, sanitizeXlsxCellText } from '../src/xlsxBuilder.js';
+
+function readZipEntries(buf) {
+  const entries = new Map();
+  let pos = 0;
+  while (pos + 30 <= buf.length) {
+    const sig = buf.readUInt32LE(pos);
+    if (sig !== 0x04034b50) break;
+    const method = buf.readUInt16LE(pos + 8);
+    const compSize = buf.readUInt32LE(pos + 18);
+    const nameLen = buf.readUInt16LE(pos + 26);
+    const extraLen = buf.readUInt16LE(pos + 28);
+    const nameStart = pos + 30;
+    const dataStart = nameStart + nameLen + extraLen;
+    const name = buf.subarray(nameStart, nameStart + nameLen).toString('utf8');
+    const compData = buf.subarray(dataStart, dataStart + compSize);
+    const raw = method === 8 ? zlib.inflateRawSync(compData) : compData;
+    entries.set(name, raw.toString('utf8'));
+    pos = dataStart + compSize;
+  }
+  return entries;
+}
 
 function startTestServer(extraOpts = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intra-portal-test-'));
@@ -228,7 +251,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
-    assert.equal(cfg.version, '2.17.0');
+    assert.equal(cfg.version, '2.18.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
@@ -1560,6 +1583,7 @@ test('all server backend and portal JS files pass node --check syntax validation
     path.join(serverDir, 'src', 'db.js'),
     path.join(serverDir, 'src', 'auth.js'),
     path.join(serverDir, 'src', 'intraSync.js'),
+    path.join(serverDir, 'src', 'xlsxBuilder.js'),
     path.join(serverDir, 'src', 'server.js'),
     path.join(serverDir, 'public', 'portal.js')
   ];
@@ -1910,6 +1934,370 @@ test('2.17.0 GET /api/manager/stats presets/day/range/scope/drilldown, strict 40
     const afterAnon = await (await fetch(`${app.baseUrl}/api/manager/stats?preset=today&login=eng_alpha&includeTickets=1&tzOffsetMinutes=180`, { headers: mgrHeaders })).json();
     assert.ok(afterAnon.tickets.some((t) => t.id === 1001));
     assert.ok(afterAnon.tickets.some((t) => t.id === 1004));
+  } finally {
+    await app.close();
+  }
+});
+
+test('2.18.0 P0-301 universal exclusion of Stasyuk Pavel across auth, DB purge, intraSync, telemetry, and manager APIs', async () => {
+  // 1. Identity matching unit assertions + zero false positives
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Павел' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Павел Николаевич' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк П.' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Павел Стасюк' }), true);
+  assert.equal(isExcludedEngineerIdentity({ login: 'p.stasyuk' }), true);
+  assert.equal(isExcludedEngineerIdentity({ login: 'CORP\\stasyuk_p' }), true);
+  assert.equal(isExcludedEngineerIdentity({ email: 'pavel.stasyuk@lantaservice.ru' }), true);
+  assert.equal(isExcludedEngineerIdentity({ login: 'custom_hidden_eng' }, { excludedEngineerLogins: 'custom_hidden_eng' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Скрытый Сотрудник' }, { excludedEngineerNames: 'Скрытый Сотрудник' }), true);
+  assert.equal(isExcludedEngineerIdentity({ login: 'pavlov', fio: 'Павлов Павел Сергеевич' }), false);
+  assert.equal(isExcludedEngineerIdentity({ login: 'ivanov', fio: 'Иванов Иван Иванович' }), false);
+
+  // 2. Startup purge of legacy rows from engineers, geo_history, engineer_tickets, and manager_engineer_prefs
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intra-stasyuk-purge-'));
+  const dbPath = path.join(tmpDir, 'portal.db');
+  try {
+    const preDb = new PortalDb(dbPath, { tzOffsetMinutes: 180 });
+    preDb.db.prepare('INSERT INTO engineers (login, fio, email, source) VALUES (?, ?, ?, ?)').run('p.stasyuk', 'Стасюк Павел', 'p.stasyuk@lantaservice.ru', 'intraservice');
+    preDb.db.prepare('INSERT INTO engineers (login, fio, email, source) VALUES (?, ?, ?, ?)').run('legacy_alias', 'Стасюк П.', '', 'telemetry');
+    preDb.db.prepare('INSERT INTO engineers (login, fio, email, source) VALUES (?, ?, ?, ?)').run('eng_valid', 'Петров Петр', 'petrov@example.test', 'telemetry');
+    preDb.db.prepare('INSERT INTO geo_history (login, fio, lat, lon, created_ms, created_text) VALUES (?, ?, ?, ?, ?, ?)').run('p.stasyuk', 'Стасюк Павел', 55.75, 37.61, Date.now(), '29.12.2026 10:00');
+    preDb.db.prepare('INSERT INTO geo_history (login, fio, lat, lon, created_ms, created_text) VALUES (?, ?, ?, ?, ?, ?)').run('legacy_alias', 'Стасюк П.', 55.76, 37.62, Date.now(), '29.12.2026 10:01');
+    preDb.db.prepare('INSERT INTO engineer_tickets (login, ticket_id, name, updated_ms) VALUES (?, ?, ?, ?)').run('p.stasyuk', 7771, 'Скрытая заявка', Date.now());
+    preDb.db.prepare('INSERT INTO manager_engineer_prefs (manager_login, engineer_login, updated_ms) VALUES (?, ?, ?)').run('mgr_demo', 'p.stasyuk', Date.now());
+    preDb.close();
+
+    // Opening server triggers purgeExcludedEngineers()
+    const app = createPortalServer({
+      dbPath,
+      sessionSecret: 'test-session-secret-0123456789abcdef',
+      allowAnonymousTelemetry: true,
+      managers: [{ username: 'mgr_demo', password: 'ManagerPassword!1', displayName: 'Менеджер Демо' }],
+      syncIntraDirectory: async () => ({
+        ok: true,
+        isComplete: true,
+        engineers: []
+      })
+    });
+    await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.address().port}`;
+    try {
+      const remEng = app.db.listEngineers().map((e) => e.login);
+      assert.deepEqual(remEng, ['eng_valid']);
+      assert.equal(app.db.db.prepare('SELECT COUNT(*) AS c FROM geo_history WHERE login IN (?, ?)').get('p.stasyuk', 'legacy_alias').c, 0);
+      assert.equal(app.db.db.prepare('SELECT COUNT(*) AS c FROM engineer_tickets WHERE login = ?').get('p.stasyuk').c, 0);
+
+      // 3. Telemetry geo & tickets for excluded identity return 200 { ok: true, skipped: true } and do NOT store
+      const geoSkip = await fetch(`${baseUrl}/api/telemetry/geo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: 'p.stasyuk', fio: 'Стасюк Павел', lat: 55.75, lon: 37.61 })
+      });
+      assert.equal(geoSkip.status, 200);
+      assert.equal((await geoSkip.json()).skipped, true);
+
+      const tixSkip = await fetch(`${baseUrl}/api/telemetry/tickets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: 'eng_x', fio: 'Стасюк П.', tickets: [{ id: 8888, name: 'Test', statusName: 'В работе', bucket: 'IN_WORK' }] })
+      });
+      assert.equal(tixSkip.status, 200);
+      const tixJson = await tixSkip.json();
+      assert.equal(tixJson.skipped, true);
+      assert.equal(tixJson.count, 0);
+
+      // 4. Absent from all /api/manager/* endpoints
+      const mgrAuth = await (await fetch(`${baseUrl}/api/app-auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
+      })).json();
+      const hdrs = { Authorization: `Bearer ${mgrAuth.token}` };
+
+      const engList = await (await fetch(`${baseUrl}/api/manager/engineers`, { headers: hdrs })).json();
+      const liveList = await (await fetch(`${baseUrl}/api/manager/live`, { headers: hdrs })).json();
+      const statsRes = await (await fetch(`${baseUrl}/api/manager/stats?preset=30d`, { headers: hdrs })).json();
+      const routesRes = await (await fetch(`${baseUrl}/api/manager/export/routes-data?preset=30d`, { headers: hdrs })).json();
+      for (const arr of [engList.engineers, liveList.engineers, statsRes.engineers, routesRes.engineers]) {
+        assert.equal(arr.some((e) => e.login === 'p.stasyuk' || /стасюк/i.test(e.fio || '')), false);
+      }
+    } finally {
+      await new Promise((done) => app.close(done));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. syncIntraServiceDirectory skips Stasyuk Pavel
+  const syncRes = await syncIntraServiceDirectory({
+    basicAuth: 'dGVzdDp0ZXN0',
+    requestFn: async (url) => {
+      if (url.includes('/api/usergroup?')) return { ok: true, status: 200, data: { UserGroups: [{ Id: 10, Name: 'Подрядчики' }] } };
+      if (url.includes('/api/company?')) return { ok: true, status: 200, data: { Companies: [] } };
+      if (url.includes('/api/department?')) return { ok: false, status: 404, data: null };
+      if (url.includes('/api/task?')) return { ok: true, status: 200, data: { Tasks: [] } };
+      if (url.includes('/api/user?')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            Users: [
+              { Id: 1, Login: 'p.stasyuk', Name: 'Стасюк Павел', UserGroupIds: '10' },
+              { Id: 2, Login: 'eng_ok', Name: 'Орлов Олег', UserGroupIds: '10' }
+            ]
+          }
+        };
+      }
+      return { ok: false, status: 404, data: null };
+    }
+  });
+  assert.deepEqual(syncRes.engineers.map((e) => e.login), ['eng_ok']);
+});
+
+test('2.18.0 P0-302/P0-303/P0-304/P1-301 XLSX stats, Pivot XLSX with groupings, routes-data JSON, map-report HTML, and RBAC/validation', async () => {
+  // Unit check formula neutralization (including leading whitespace/newline triggers) & ZIP structure
+  assert.equal(sanitizeXlsxCellText('=CMD|calc'), "'=CMD|calc");
+  assert.equal(sanitizeXlsxCellText('+1+2'), "'+1+2");
+  assert.equal(sanitizeXlsxCellText('-cmd'), "'-cmd");
+  assert.equal(sanitizeXlsxCellText('@SUM(A1)'), "'@SUM(A1)");
+  assert.equal(sanitizeXlsxCellText('  =CMD|calc'), "'  =CMD|calc");
+  assert.equal(sanitizeXlsxCellText('\n=1+1'), "'\n=1+1");
+  assert.equal(sanitizeXlsxCellText('  +1+2'), "'  +1+2");
+  assert.equal(sanitizeXlsxCellText('  -cmd'), "'  -cmd");
+  assert.equal(sanitizeXlsxCellText('  @SUM(A1)'), "'  @SUM(A1)");
+  assert.equal(sanitizeXlsxCellText('\t=1'), "'\t=1");
+  assert.equal(sanitizeXlsxCellText('\r=1'), "'\r=1");
+  assert.equal(sanitizeXlsxCellText('  #12345'), '  #12345');
+
+  // Verify no duplicate /api/manager/export/ route definitions exist in server/src/server.js (P1-301)
+  const serverSrcPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/server.js');
+  const serverSrc = fs.readFileSync(serverSrcPath, 'utf8');
+  for (const routePath of [
+    '/api/manager/export/stats.xlsx',
+    '/api/manager/export/pivot.xlsx',
+    '/api/manager/export/routes-data',
+    '/api/manager/export/map-report.html'
+  ]) {
+    const matches = serverSrc.match(new RegExp(`pathname === '${routePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`, 'g')) || [];
+    assert.equal(matches.length, 1, `Expected exactly 1 route handler for ${routePath}, found ${matches.length}`);
+  }
+
+  const simpleXlsx = buildXlsxWorkbook([{ name: 'Test', freezeRows: 1, rows: [{ cells: ['A', 'B'] }] }]);
+  assert.equal(simpleXlsx[0], 0x50);
+  assert.equal(simpleXlsx[1], 0x4b);
+  assert.equal(simpleXlsx[2], 0x03);
+  assert.equal(simpleXlsx[3], 0x04);
+
+  const secret = 'test-session-secret-0123456789abcdef';
+  const app = await startTestServer({ sessionSecret: secret });
+  try {
+    const nowMs = Date.now();
+    const pad2 = (v) => String(v).padStart(2, '0');
+    const toMskIso = (ms) => {
+      const d = new Date(ms + 180 * 60_000);
+      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    };
+    const todayIso = toMskIso(nowMs);
+    const yesterdayIso = toMskIso(nowMs - 24 * 60 * 60_000);
+
+    // Seed 2 engineers + 1 Stasyuk Pavel (must be blocked) + GPS tracks + formula-injection ticket name
+    app.server.db.upsertDirectoryEngineers([
+      {
+        login: 'eng_alpha',
+        fio: 'Альфа Алексей',
+        intraUserId: 101,
+        department: 'СЦ Москва',
+        tickets: [
+          {
+            id: 3001,
+            name: '=CMD|"/C calc"!A0',
+            statusName: 'В работе',
+            bucket: 'IN_WORK',
+            isOverdue: true,
+            serviceName: 'Ремонт МФУ',
+            customerName: 'ООО Ромашка',
+            createdAt: `${todayIso}T09:00:00+03:00`
+          },
+          {
+            id: 3002,
+            name: 'Замена термопленки',
+            statusName: 'Закрыта',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            serviceName: 'ТО',
+            customerName: 'ООО Лютик',
+            createdAt: `${yesterdayIso}T09:00:00+03:00`,
+            closedAt: `${todayIso}T12:00:00+03:00`
+          }
+        ]
+      },
+      {
+        login: 'eng_beta',
+        fio: 'Бета Борис',
+        intraUserId: 102,
+        department: 'Подрядчики',
+        tickets: [
+          {
+            id: 3003,
+            name: 'Ожидает акт',
+            statusName: 'Требуется документ',
+            bucket: 'COMPLETED',
+            isOverdue: false,
+            serviceName: 'Выезд',
+            createdAt: `${yesterdayIso}T10:00:00+03:00`,
+            changedAt: `${yesterdayIso}T11:00:00+03:00`
+          }
+        ]
+      },
+      {
+        login: 'p.stasyuk',
+        fio: 'Стасюк Павел',
+        intraUserId: 103,
+        department: 'СЦ Москва',
+        tickets: [{ id: 3004, name: 'Не должен попасть', statusName: 'В работе', bucket: 'IN_WORK' }]
+      }
+    ], nowMs, { pruneStale: false });
+
+    app.server.db.insertGeo({ login: 'eng_alpha', fio: 'Альфа Алексей', lat: 55.7558, lon: 37.6173, address: 'Москва, точка 1', timestampMs: nowMs - 3600_000 });
+    app.server.db.insertGeo({ login: 'eng_alpha', fio: 'Альфа Алексей', lat: 55.7658, lon: 37.6273, address: 'Москва, точка 2', timestampMs: nowMs - 1800_000 });
+    app.server.db.insertGeo({ login: 'eng_beta', fio: 'Бета Борис', lat: 59.9343, lon: 30.3351, address: 'СПб, точка 1', timestampMs: nowMs - 1200_000 });
+
+    // RBAC: anonymous -> 401, engineer -> 403
+    for (const ep of [
+      '/api/manager/export/stats.xlsx',
+      '/api/manager/export/pivot.xlsx',
+      '/api/manager/export/routes-data',
+      '/api/manager/export/map-report.html'
+    ]) {
+      assert.equal((await fetch(`${app.baseUrl}${ep}`)).status, 401);
+      const engTok = signSessionCookie({ username: 'eng_alpha', displayName: 'Альфа', role: 'engineer' }, secret);
+      assert.equal((await fetch(`${app.baseUrl}${ep}`, { headers: { Authorization: `Bearer ${engTok}` } })).status, 403);
+    }
+
+    const mgrAuth = await (await fetch(`${app.baseUrl}/api/app-auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'mgr_demo', password: 'ManagerPassword!1' })
+    })).json();
+    const mgrHdrs = { Authorization: `Bearer ${mgrAuth.token}` };
+
+    // Strict 400 validation
+    for (const bad of [
+      '/api/manager/export/stats.xlsx?day=2026-02-30',
+      '/api/manager/export/pivot.xlsx?groupBy=invalid',
+      '/api/manager/export/routes-data?scope=invalid',
+      '/api/manager/export/map-report.html?from=2026-12-20&to=2026-12-10'
+    ]) {
+      assert.equal((await fetch(`${app.baseUrl}${bad}`, { headers: mgrHdrs })).status, 400, `Expected 400 for ${bad}`);
+    }
+
+    // 1. GET /api/manager/export/stats.xlsx
+    const statsXlsxResp = await fetch(`${app.baseUrl}/api/manager/export/stats.xlsx?preset=7d&tzOffsetMinutes=180`, { headers: mgrHdrs });
+    assert.equal(statsXlsxResp.status, 200);
+    assert.equal(statsXlsxResp.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    assert.ok(statsXlsxResp.headers.get('content-disposition').includes('IntraService_Statistika_'));
+    const statsBuf = Buffer.from(await statsXlsxResp.arrayBuffer());
+    assert.equal(statsBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
+    const statsFiles = readZipEntries(statsBuf);
+    assert.ok(statsFiles.has('[Content_Types].xml'));
+    assert.ok(statsFiles.has('xl/workbook.xml'));
+    assert.ok(statsFiles.has('xl/styles.xml'));
+    assert.ok(statsFiles.has('xl/worksheets/sheet1.xml'));
+    assert.ok(statsFiles.has('xl/worksheets/sheet2.xml'));
+
+    const wbXml = statsFiles.get('xl/workbook.xml');
+    assert.ok(wbXml.includes('Сводка по инженерам'));
+    assert.ok(wbXml.includes('Детализация заявок'));
+
+    const stylesXml = statsFiles.get('xl/styles.xml');
+    assert.ok(stylesXml.includes('FFDCEBFF'));
+    assert.ok(stylesXml.includes('style="thin"'));
+    assert.ok(stylesXml.includes('horizontal="center"'));
+    assert.ok(stylesXml.includes('formatCode="0.0%"'));
+
+    const sheet1Xml = statsFiles.get('xl/worksheets/sheet1.xml');
+    assert.ok(sheet1Xml.includes('ySplit="4"'));
+    assert.ok(sheet1Xml.includes('state="frozen"'));
+    assert.ok(sheet1Xml.includes('<autoFilter ref="A4:J'));
+    assert.ok(sheet1Xml.includes('Альфа Алексей'));
+    assert.ok(!sheet1Xml.includes('Стасюк'));
+
+    const sheet2Xml = statsFiles.get('xl/worksheets/sheet2.xml');
+    assert.ok(sheet2Xml.includes('ySplit="3"'));
+    assert.ok(sheet2Xml.includes('&apos;=CMD|&quot;/C calc&quot;!A0'));
+
+    // 2. GET /api/manager/export/pivot.xlsx with multi-partner logins filter & department grouping
+    const pivotResp = await fetch(`${app.baseUrl}/api/manager/export/pivot.xlsx?preset=7d&logins=eng_alpha,eng_beta&groupBy=department&tzOffsetMinutes=180`, { headers: mgrHdrs });
+    assert.equal(pivotResp.status, 200);
+    assert.ok(pivotResp.headers.get('content-disposition').includes('IntraService_Svodnaya_'));
+    const pivotBuf = Buffer.from(await pivotResp.arrayBuffer());
+    const pivotFiles = readZipEntries(pivotBuf);
+    assert.ok(pivotFiles.has('xl/worksheets/sheet1.xml'));
+    assert.ok(pivotFiles.has('xl/worksheets/sheet2.xml'));
+    assert.ok(pivotFiles.has('xl/worksheets/sheet3.xml'));
+
+    const pWbXml = pivotFiles.get('xl/workbook.xml');
+    assert.ok(pWbXml.includes('Сводная по группам'));
+    assert.ok(pWbXml.includes('Матрица по дням'));
+    assert.ok(pWbXml.includes('Заявки по партнерам'));
+
+    const p1Xml = pivotFiles.get('xl/worksheets/sheet1.xml');
+    assert.ok(p1Xml.includes('summaryBelow="0"'));
+    assert.ok(p1Xml.includes('outlineLevel="1"'));
+    assert.ok(p1Xml.includes('СЦ Москва'));
+
+    const p2Xml = pivotFiles.get('xl/worksheets/sheet2.xml');
+    assert.ok(p2Xml.includes('xSplit="1" ySplit="4"'));
+    assert.ok(p2Xml.includes('state="frozen"'));
+
+    // 3. GET /api/manager/export/routes-data
+    const routesResp = await fetch(`${app.baseUrl}/api/manager/export/routes-data?preset=7d&logins=eng_alpha,eng_beta,p.stasyuk&tzOffsetMinutes=180`, { headers: mgrHdrs });
+    assert.equal(routesResp.status, 200);
+    const routesJson = await routesResp.json();
+    assert.equal(routesJson.ok, true);
+    assert.equal(routesJson.engineers.length, 2);
+    assert.equal(routesJson.summary.totalPoints, 3);
+    assert.ok(routesJson.summary.totalDistanceKm > 0.5);
+    const alphaRoute = routesJson.engineers.find((e) => e.login === 'eng_alpha');
+    assert.equal(alphaRoute.pointCount, 2);
+    assert.ok(alphaRoute.distanceKm > 0.5);
+    assert.ok(/^#[0-9a-f]{6}$/i.test(alphaRoute.color));
+
+    // 4. GET /api/manager/export/map-report.html
+    const htmlResp = await fetch(`${app.baseUrl}/api/manager/export/map-report.html?preset=7d&logins=eng_alpha,eng_beta&tzOffsetMinutes=180`, { headers: mgrHdrs });
+    assert.equal(htmlResp.status, 200);
+    assert.ok(htmlResp.headers.get('content-disposition').includes('IntraService_Karta_'));
+    const htmlText = await htmlResp.text();
+    assert.ok(htmlText.includes('<svg class="map-svg"'));
+    assert.ok(htmlText.includes('<polyline'));
+    assert.ok(htmlText.includes('Альфа Алексей'));
+    assert.ok(!htmlText.includes('Стасюк'));
+
+    // 5. Single login query fallback (P1-301) + non-mine explicit login not dropped when filterConfigured=true
+    const prefSetResp = await fetch(`${app.baseUrl}/api/manager/preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...mgrHdrs },
+      body: JSON.stringify({ filterConfigured: true, selectedLogins: ['eng_alpha'] })
+    });
+    assert.equal(prefSetResp.status, 200);
+    const singleLoginRoutes = await (await fetch(`${app.baseUrl}/api/manager/export/routes-data?preset=7d&login=eng_beta&tzOffsetMinutes=180`, { headers: mgrHdrs })).json();
+    assert.equal(singleLoginRoutes.ok, true);
+    assert.deepEqual(singleLoginRoutes.engineers.map((e) => e.login), ['eng_beta']);
+
+    // 6. Indented formula-like engineer name in pivot.xlsx is neutralized in worksheet XML
+    app.server.db.upsertDirectoryEngineers([
+      {
+        login: 'eng_formula',
+        fio: '=CMD|calc',
+        intraUserId: 109,
+        department: 'СЦ Тест',
+        tickets: [{ id: 3099, name: 'Тест', statusName: 'В работе', bucket: 'IN_WORK', createdAt: `${todayIso}T09:00:00+03:00` }]
+      }
+    ], nowMs, { pruneStale: false });
+    const formulaPivotResp = await fetch(`${app.baseUrl}/api/manager/export/pivot.xlsx?preset=7d&login=eng_formula&groupBy=department&tzOffsetMinutes=180`, { headers: mgrHdrs });
+    assert.equal(formulaPivotResp.status, 200);
+    const formulaPivotFiles = readZipEntries(Buffer.from(await formulaPivotResp.arrayBuffer()));
+    assert.ok(formulaPivotFiles.get('xl/worksheets/sheet1.xml').includes('&apos;  =CMD|calc'));
   } finally {
     await app.close();
   }

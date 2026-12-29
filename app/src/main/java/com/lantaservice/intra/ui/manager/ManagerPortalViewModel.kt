@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.lantaservice.intra.data.model.AdminDiagnosticLog
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
+import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.ManagerStatsCounts
 import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
 import com.lantaservice.intra.data.model.ManagerStatsPeriod
@@ -58,6 +59,7 @@ internal enum class ManagerTeamScope(val label: String) {
 
 internal data class ManagerPortalUiState(
     val selectedTab: ManagerPortalTab = ManagerPortalTab.ENGINEERS,
+    val tabBackStack: List<ManagerPortalTab> = emptyList(),
     val mapStyle: String = "yandex",
     val fitMapTrigger: Int = 0,
     val engineers: List<ManagerLiveEngineer> = emptyList(),
@@ -114,7 +116,17 @@ internal class ManagerPortalViewModel(
     val uiState: StateFlow<ManagerPortalUiState> = _uiState.asStateFlow()
 
     fun selectTab(tab: ManagerPortalTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
+        _uiState.update { cur -> pushTabTransition(cur, tab) }
+    }
+
+    fun popBackTab(): Boolean {
+        var popped = false
+        _uiState.update { cur ->
+            val (nextState, didPop) = popTabTransition(cur)
+            popped = didPop
+            nextState
+        }
+        return popped
     }
 
     fun setMapStyle(style: String) {
@@ -298,13 +310,21 @@ internal class ManagerPortalViewModel(
                 repository.portalClient.fetchLive(portalBaseUrl, portalToken)
             }.onSuccess { live ->
                 val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                val cleanEngineers = live.engineers.filterNot {
+                    ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+                }
+                val cleanPrefs = live.prefs.copy(
+                    selectedLogins = live.prefs.selectedLogins.filterNot {
+                        ManagerPortalHelper.isExcludedEngineerIdentity(it, "")
+                    }.toSet()
+                )
                 _uiState.update { cur ->
                     cur.copy(
-                        engineers = live.engineers,
-                        teamPrefs = live.prefs,
+                        engineers = cleanEngineers,
+                        teamPrefs = cleanPrefs,
                         canSyncDirectory = live.canSyncDirectory,
                         teamScope = cur.teamScope
-                            ?: if (live.prefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL,
+                            ?: if (cleanPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL,
                         lastUpdatedText = stamp,
                         isLiveLoading = false,
                         liveError = null
@@ -361,9 +381,26 @@ internal class ManagerPortalViewModel(
                     includeTickets = false
                 )
             }.onSuccess { res ->
+                val cleanRows = res.engineers.filterNot {
+                    ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+                }
+                val cleanTickets = res.tickets.filterNot {
+                    ManagerPortalHelper.isExcludedEngineerIdentity(it.login, "")
+                }
+                val cleanStats = res.copy(
+                    engineers = cleanRows,
+                    tickets = cleanTickets,
+                    summary = ManagerStatsSummary(
+                        engineerCount = cleanRows.size,
+                        totalCount = cleanRows.sumOf { it.totalCount },
+                        inProgressCount = cleanRows.sumOf { it.inProgressCount },
+                        completedCount = cleanRows.sumOf { it.completedCount },
+                        overdueCount = cleanRows.sumOf { it.overdueCount }
+                    )
+                )
                 _uiState.update {
                     it.copy(
-                        statsData = res,
+                        statsData = cleanStats,
                         isStatsLoading = false,
                         statsError = null
                     )
@@ -553,11 +590,14 @@ internal class ManagerPortalViewModel(
                     limit = 500
                 )
             }.onSuccess { list ->
+                val cleanList = list.filterNot {
+                    ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+                }
                 val scopedList = if (isMineOnly) {
                     if (allowedLogins.isEmpty()) emptyList()
-                    else list.filter { allowedLogins.contains(it.login.lowercase()) }
+                    else cleanList.filter { allowedLogins.contains(it.login.lowercase()) }
                 } else {
-                    list
+                    cleanList
                 }
                 _uiState.update {
                     it.copy(
@@ -624,6 +664,29 @@ internal class ManagerPortalViewModel(
     }
 
     companion object {
+        internal fun pushTabTransition(
+            cur: ManagerPortalUiState,
+            tab: ManagerPortalTab
+        ): ManagerPortalUiState {
+            if (cur.selectedTab == tab) return cur
+            val nextStack = if (cur.tabBackStack.lastOrNull() == cur.selectedTab) {
+                cur.tabBackStack
+            } else {
+                (cur.tabBackStack + cur.selectedTab).takeLast(20)
+            }
+            return cur.copy(selectedTab = tab, tabBackStack = nextStack)
+        }
+
+        internal fun popTabTransition(
+            cur: ManagerPortalUiState
+        ): Pair<ManagerPortalUiState, Boolean> {
+            val prev = cur.tabBackStack.lastOrNull() ?: return cur to false
+            return cur.copy(
+                selectedTab = prev,
+                tabBackStack = cur.tabBackStack.dropLast(1)
+            ) to true
+        }
+
         internal fun buildFallbackStatsFromLive(
             engineers: List<ManagerLiveEngineer>,
             prefs: ManagerTeamPrefs,
@@ -631,13 +694,16 @@ internal class ManagerPortalViewModel(
             periodLabel: String,
             includeTickets: Boolean = false
         ): ManagerStatsResponse {
+            val cleanEngineers = engineers.filterNot {
+                ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+            }
             val selected = prefs.selectedLogins
-            val mineCount = engineers.count { selected.contains(it.login.lowercase()) }
-            val hiddenCount = (engineers.size - mineCount).coerceAtLeast(0)
+            val mineCount = cleanEngineers.count { selected.contains(it.login.lowercase()) }
+            val hiddenCount = (cleanEngineers.size - mineCount).coerceAtLeast(0)
             val scoped = when (scope) {
-                ManagerTeamScope.MINE -> engineers.filter { selected.contains(it.login.lowercase()) }
-                ManagerTeamScope.HIDDEN -> engineers.filter { !selected.contains(it.login.lowercase()) }
-                ManagerTeamScope.ALL -> engineers
+                ManagerTeamScope.MINE -> cleanEngineers.filter { selected.contains(it.login.lowercase()) }
+                ManagerTeamScope.HIDDEN -> cleanEngineers.filter { !selected.contains(it.login.lowercase()) }
+                ManagerTeamScope.ALL -> cleanEngineers
             }
             val rows = scoped.map { e ->
                 val total = e.inWorkCount + e.completedCount
@@ -680,7 +746,7 @@ internal class ManagerPortalViewModel(
                 scope = scope.name.lowercase(),
                 filterConfigured = prefs.filterConfigured,
                 selectedLogins = selected,
-                counts = ManagerStatsCounts(mine = mineCount, hidden = hiddenCount, all = engineers.size),
+                counts = ManagerStatsCounts(mine = mineCount, hidden = hiddenCount, all = cleanEngineers.size),
                 summary = ManagerStatsSummary(
                     engineerCount = rows.size,
                     totalCount = rows.sumOf { it.totalCount },

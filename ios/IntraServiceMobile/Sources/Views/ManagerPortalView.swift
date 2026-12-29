@@ -49,6 +49,7 @@ struct ManagerPortalView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: IosManagerTab = .engineers
+    @State private var tabBackStack = TabNavigationHistory<IosManagerTab>()
     @State private var mapStyle: String = "yandex"
     @State private var fitMapTrigger: Int = 0
 
@@ -108,6 +109,8 @@ struct ManagerPortalView: View {
 
     @State private var showLogoutConfirm: Bool = false
     @State private var showPrivacySheet: Bool = false
+    @State private var showExportSheet: Bool = false
+    @State private var exportInitialTab: ManagerExportSheetTab = .statsXlsx
     @State private var switchErrorText: String?
 
     private var session: UserSession? { repository.currentSession }
@@ -123,30 +126,34 @@ struct ManagerPortalView: View {
         return teamPrefs.filterConfigured ? .mine : .all
     }
 
+    private var visibleAllEngineers: [ManagerLiveEngineer] {
+        engineers.filter { !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio) }
+    }
+
     private var myEngineersCount: Int {
-        engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }.count
+        visibleAllEngineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }.count
     }
 
     private var hiddenEngineersCount: Int {
-        max(0, engineers.count - myEngineersCount)
+        max(0, visibleAllEngineers.count - myEngineersCount)
     }
 
     private var mapBaseEngineers: [ManagerLiveEngineer] {
         if activeScope == .all {
-            return engineers
+            return visibleAllEngineers
         }
-        return engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+        return visibleAllEngineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
     }
 
     private var filteredEngineers: [ManagerLiveEngineer] {
         let q = liveSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base: [ManagerLiveEngineer]
         if isSelectMode || activeScope == .all {
-            base = engineers
+            base = visibleAllEngineers
         } else if activeScope == .mine {
-            base = engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            base = visibleAllEngineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
         } else {
-            base = engineers.filter { !teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            base = visibleAllEngineers.filter { !teamPrefs.selectedLogins.contains($0.login.lowercased()) }
         }
         let ignoreStatus = isSelectMode || activeScope == .hidden
         return base.filter { e in
@@ -186,7 +193,7 @@ struct ManagerPortalView: View {
             return "\(e.fio) \(e.login) \(e.department) \(e.lastAddress)".lowercased().contains(q)
         }
         if let sel = mapSelectedEngineerLogin, !res.contains(where: { $0.login == sel }),
-           let found = engineers.first(where: { $0.login == sel }) {
+           let found = visibleAllEngineers.first(where: { $0.login == sel }) {
             res.append(found)
         }
         return res
@@ -251,6 +258,26 @@ struct ManagerPortalView: View {
         .sheet(isPresented: $showPrivacySheet) {
             PrivacyAndAboutSheet(repository: repository)
         }
+        .sheet(isPresented: $showExportSheet) {
+            ManagerExportSheet(
+                initialTab: exportInitialTab,
+                portalBaseUrl: portalBaseUrl,
+                portalToken: portalToken,
+                portalClient: repository.portalClient,
+                engineers: visibleAllEngineers,
+                myLogins: teamPrefs.selectedLogins,
+                defaultScopeAll: activeScope == .all,
+                initialPreset: statsPreset,
+                initialSingleDay: statsSingleDay,
+                initialUseSingleDay: statsUseSingleDay,
+                initialCustomFrom: statsCustomFrom,
+                initialCustomTo: statsCustomTo,
+                onUnauthorized: {
+                    showExportSheet = false
+                    repository.forceLogout(reason: "Сессия менеджера истекла. Войдите повторно.")
+                }
+            )
+        }
         .sheet(item: $selectedEngineerForSheet) { eng in
             engineerLiveDetailSheet(eng)
         }
@@ -296,70 +323,99 @@ struct ManagerPortalView: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                if repository.currentSession?.isManagerRole == true {
-                    Button {
-                        Task { await handleSwitchToEngineer() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            HyperionIcon(icon: .roleSwitch, size: 14, onHeader: true)
-                            Text("Инженер")
-                                .font(.caption2.weight(.bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+            HStack(alignment: .top, spacing: 6) {
+                IntraFlowLayout(spacing: 6, lineSpacing: 6) {
+                    if tabBackStack.canGoBack {
+                        Button {
+                            stepBackTab()
+                        } label: {
+                            HStack(spacing: 4) {
+                                HyperionUtilityIcon(kind: .backArrow, size: 13, onHeader: true)
+                                Text("Назад")
+                                    .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                            .background(Color.white.opacity(0.20))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .frame(height: 32)
-                        .background(Color.white.opacity(0.20))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Вернуться на предыдущую вкладку")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Переключиться в режим инженера")
-                }
 
-                if isAdmin {
-                    Button {
-                        showAdminLogsSheet = true
-                        Task { await loadAdminLogs() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            HyperionIcon(icon: .logs, size: 14, onHeader: true)
-                            Text("Журнал")
-                                .font(.caption2.weight(.bold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+                    if repository.currentSession?.isManagerRole == true {
+                        Button {
+                            Task { await handleSwitchToEngineer() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                HyperionIcon(icon: .roleSwitch, size: 14, onHeader: true)
+                                Text("Инженер")
+                                    .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                            .background(Color.white.opacity(0.20))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .frame(height: 32)
-                        .background(Color.white.opacity(0.20))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Переключиться в режим инженера")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Открыть журнал диагностики администратора")
-                }
 
-                Spacer(minLength: 4)
+                    if isAdmin {
+                        Button {
+                            showAdminLogsSheet = true
+                            Task { await loadAdminLogs() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                HyperionIcon(icon: .logs, size: 14, onHeader: true)
+                                Text("Журнал")
+                                    .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                            .background(Color.white.opacity(0.20))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Открыть журнал диагностики администратора")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                headerIconButton(icon: .settings, label: "Настройки, тема, сервер и политика 152-ФЗ") {
-                    showPrivacySheet = true
-                }
-                headerIconButton(icon: .refresh, label: "Обновить данные") {
-                    Task { await refreshActiveTab() }
-                }
-                headerIconButton(icon: .logout, label: "Выйти из аккаунта") {
-                    showLogoutConfirm = true
+                HStack(spacing: 5) {
+                    headerIconButton(icon: .settings, label: "Настройки, тема, сервер и политика 152-ФЗ") {
+                        showPrivacySheet = true
+                    }
+                    headerIconButton(icon: .refresh, label: "Обновить данные") {
+                        Task { await refreshActiveTab() }
+                    }
+                    headerIconButton(icon: .logout, label: "Выйти из аккаунта") {
+                        showLogoutConfirm = true
+                    }
                 }
             }
 
@@ -371,7 +427,7 @@ struct ManagerPortalView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
@@ -379,7 +435,7 @@ struct ManagerPortalView: View {
     private func headerIconButton(icon: HyperionIconKind, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HyperionIcon(icon: icon, size: 16, onHeader: true)
-                .frame(width: 34, height: 32)
+                .frame(width: 32, height: 32)
                 .background(Color.white.opacity(0.18))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
@@ -390,6 +446,18 @@ struct ManagerPortalView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    private func selectTab(_ next: IosManagerTab) {
+        guard selectedTab != next else { return }
+        tabBackStack.push(from: selectedTab, to: next)
+        selectedTab = next
+    }
+
+    private func stepBackTab() {
+        if let prev = tabBackStack.pop(current: selectedTab) {
+            selectedTab = prev
+        }
     }
 
     // MARK: - Fixed 4-Tab Non-Scrolling Bottom Bar (<= 50pt)
@@ -410,7 +478,7 @@ struct ManagerPortalView: View {
     private func navTabButton(tab: IosManagerTab) -> some View {
         let active = selectedTab == tab
         return Button {
-            selectedTab = tab
+            selectTab(tab)
         } label: {
             VStack(spacing: 2) {
                 HyperionIcon(icon: tab.icon, size: 18)
@@ -479,9 +547,10 @@ struct ManagerPortalView: View {
                             Text(liveChip == .all ? "Статус" : liveChip.rawValue)
                                 .font(.caption2.bold())
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                         .foregroundColor((showLiveStatusFilters || liveChip != .all) ? IntraColors.textPrimary : IntraColors.textSecondary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 7)
                         .frame(height: 38)
                         .background((showLiveStatusFilters || liveChip != .all) ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -491,6 +560,8 @@ struct ManagerPortalView: View {
                         )
                     }
                     .buttonStyle(.plain)
+
+                    exportToolbarButton(mode: .pivotXlsx, height: 38)
                 }
 
                 if showLiveStatusFilters {
@@ -611,7 +682,7 @@ struct ManagerPortalView: View {
         HStack(spacing: 4) {
             scopeTabButton(.mine, title: "Мои (\(myEngineersCount))")
             scopeTabButton(.hidden, title: "Скрытые (\(hiddenEngineersCount))")
-            scopeTabButton(.all, title: "Все (\(engineers.count))")
+            scopeTabButton(.all, title: "Все (\(visibleAllEngineers.count))")
         }
         .padding(3)
         .background(IntraColors.surfaceMuted)
@@ -926,7 +997,7 @@ struct ManagerPortalView: View {
 
                             Button {
                                 geoFilterLogin = eng.login
-                                selectedTab = .routes
+                                selectTab(.routes)
                             } label: {
                                 Text("Маршрут")
                                     .font(.caption2.bold())
@@ -960,34 +1031,39 @@ struct ManagerPortalView: View {
             completedCount: mapBaseEngineers.reduce(0) { $0 + $1.completedCount },
             overdueCount: mapBaseEngineers.reduce(0) { $0 + $1.overdueCount }
         )
-        let statEngineers = statsResponse?.engineers ?? buildFallbackStatsEngineers()
+        let statEngineers = (statsResponse?.engineers ?? buildFallbackStatsEngineers()).filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
         let kpiCols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
 
         return VStack(spacing: 0) {
             VStack(spacing: 6) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     HStack(spacing: 4) {
                         HyperionIcon(icon: .calendar, size: 15)
                         Text(statsResponse?.period.label.isEmpty == false ? (statsResponse?.period.label ?? "") : (statsUseSingleDay ? ManagerPeriodFilterBar.formatRuDay(statsSingleDay) : statsPreset.label))
                             .font(.caption.bold())
                             .foregroundColor(IntraColors.textPrimary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
+                    exportToolbarButton(mode: .statsXlsx, height: 30)
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             showStatsFilters.toggle()
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(showStatsFilters ? "Скрыть период" : "Выбрать период")
+                            Text(showStatsFilters ? "Скрыть" : "Период")
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
                             Image(systemName: showStatsFilters ? "chevron.up" : "chevron.down")
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textSecondary)
                         }
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 8)
                         .frame(height: 30)
                         .background(IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -1059,13 +1135,14 @@ struct ManagerPortalView: View {
     }
 
     private func statsKpiCard(title: String, value: Int, icon: HyperionIconKind, tint: Color) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             HyperionIconWell(icon: icon, size: 28, glyphSize: 16, accentColor: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption2.weight(.semibold))
                     .foregroundColor(IntraColors.textSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.78)
                 Text("\(value)")
                     .font(.subheadline.bold().monospacedDigit())
                     .foregroundColor(IntraColors.textPrimary)
@@ -1136,17 +1213,20 @@ struct ManagerPortalView: View {
     private var routesTabBody: some View {
         let isMineScope = activeScope != .all
         let scopedGeoEngineers: [ManagerLiveEngineer] = isMineScope
-            ? engineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
-            : engineers
+            ? visibleAllEngineers.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+            : visibleAllEngineers
         let geoQuery = geoSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let visibleGeoPoints: [ManagerGeoPoint] = {
+            let cleanPoints = geoPoints.filter {
+                !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+            }
             let scoped: [ManagerGeoPoint]
             if !isMineScope {
-                scoped = geoPoints
+                scoped = cleanPoints
             } else if teamPrefs.selectedLogins.isEmpty {
                 scoped = []
             } else {
-                scoped = geoPoints.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
+                scoped = cleanPoints.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) }
             }
             guard !geoQuery.isEmpty else { return scoped }
             return scoped.filter { pt in
@@ -1172,7 +1252,7 @@ struct ManagerPortalView: View {
 
         return VStack(spacing: 0) {
             VStack(spacing: 6) {
-                HStack(spacing: 6) {
+                IntraFlowLayout(spacing: 5, lineSpacing: 5) {
                     HStack(spacing: 2) {
                         Button {
                             teamScope = .mine
@@ -1183,8 +1263,9 @@ struct ManagerPortalView: View {
                         } label: {
                             Text("Мои (\(myEngineersCount))")
                                 .font(.caption2.bold())
+                                .lineLimit(1)
                                 .foregroundColor(isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 5)
                                 .background(isMineScope ? IntraColors.activeSelectionFill : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -1199,10 +1280,11 @@ struct ManagerPortalView: View {
                             teamScope = .all
                             Task { await loadGeoHistory(scopeOverride: .all) }
                         } label: {
-                            Text("Все (\(engineers.count))")
+                            Text("Все (\(visibleAllEngineers.count))")
                                 .font(.caption2.bold())
+                                .lineLimit(1)
                                 .foregroundColor(!isMineScope ? IntraColors.textPrimary : IntraColors.textSecondary)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 5)
                                 .background(!isMineScope ? IntraColors.activeSelectionFill : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -1218,7 +1300,7 @@ struct ManagerPortalView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
 
-                    Spacer()
+                    exportToolbarButton(mode: .routesMap, height: 30)
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -1227,7 +1309,7 @@ struct ManagerPortalView: View {
                     } label: {
                         HStack(spacing: 4) {
                             HyperionIcon(icon: .map, size: 13)
-                            Text(isGeoMapExpanded ? "Скрыть карту" : "Карта")
+                            Text(isGeoMapExpanded ? "Скрыть" : "Карта")
                                 .font(.caption2.bold())
                                 .lineLimit(1)
                         }
@@ -1266,6 +1348,7 @@ struct ManagerPortalView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -1362,7 +1445,7 @@ struct ManagerPortalView: View {
                         .multilineTextAlignment(.center)
                     HStack(spacing: 8) {
                         Button("К инженерам") {
-                            selectedTab = .engineers
+                            selectTab(.engineers)
                         }
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 12)
@@ -1372,7 +1455,7 @@ struct ManagerPortalView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.brandPrimary))
 
-                        Button("Показать всех (\(engineers.count))") {
+                        Button("Показать всех (\(visibleAllEngineers.count))") {
                             teamScope = .all
                             Task { await loadGeoHistory(scopeOverride: .all) }
                         }
@@ -1572,7 +1655,7 @@ struct ManagerPortalView: View {
                         Button {
                             selectedEngineerForSheet = nil
                             geoFilterLogin = eng.login
-                            selectedTab = .routes
+                            selectTab(.routes)
                         } label: {
                             HStack(spacing: 6) {
                                 HyperionIcon(icon: .history, size: 15, onHeader: true)
@@ -1588,7 +1671,7 @@ struct ManagerPortalView: View {
 
                         Button {
                             selectedEngineerForSheet = nil
-                            selectedTab = .stats
+                            selectTab(.stats)
                             let statEng = ManagerStatsEngineer(
                                 login: eng.login,
                                 fio: eng.fio,
@@ -1748,7 +1831,7 @@ struct ManagerPortalView: View {
                         HStack {
                             Picker("Пользователь", selection: $logFilterLogin) {
                                 Text("Все пользователи").tag("")
-                                ForEach(engineers) { e in
+                                ForEach(visibleAllEngineers) { e in
                                     Text("\(e.fio.isEmpty ? e.login : e.fio) (\(e.login))").tag(e.login)
                                 }
                             }
@@ -1969,8 +2052,19 @@ struct ManagerPortalView: View {
         }
         do {
             let live = try await repository.portalClient.fetchLive(baseUrl: portalBaseUrl, token: portalToken)
-            engineers = live.engineers
-            teamPrefs = live.prefs
+            let filtered = live.engineers.filter {
+                !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+            }
+            let excludedLogins = Set(
+                live.engineers
+                    .filter { ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio) }
+                    .map { $0.login.lowercased() }
+            )
+            let cleanSelected = live.prefs.selectedLogins.filter {
+                !excludedLogins.contains($0) && !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0)
+            }
+            engineers = filtered
+            teamPrefs = ManagerTeamPrefs(filterConfigured: live.prefs.filterConfigured, selectedLogins: cleanSelected)
             canSyncDirectory = live.canSyncDirectory
             if teamScope == nil {
                 teamScope = live.prefs.filterConfigured ? .mine : .all
@@ -2180,9 +2274,12 @@ struct ManagerPortalView: View {
                 date: geoFilterDate,
                 scope: isMineOnly ? "mine" : "all"
             )
-            let scopedList: [ManagerGeoPoint] = isMineOnly
+            let scopedList: [ManagerGeoPoint] = (isMineOnly
                 ? (teamPrefs.selectedLogins.isEmpty ? [] : list.filter { teamPrefs.selectedLogins.contains($0.login.lowercased()) })
                 : list
+            ).filter {
+                !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+            }
             geoPoints = scopedList
             geoPlayIndex = scopedList.isEmpty ? 0 : scopedList.count - 1
             isGeoLoading = false
@@ -2283,6 +2380,37 @@ struct ManagerPortalView: View {
         }
     }
 
+    private func exportToolbarButton(mode: ManagerExportSheetTab, height: CGFloat) -> some View {
+        Button {
+            exportInitialTab = mode
+            showExportSheet = true
+        } label: {
+            HStack(spacing: 4) {
+                HyperionUtilityIcon(kind: .exportShare, size: 13)
+                Text("Выгрузка")
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .foregroundColor(IntraColors.textPrimary)
+            .padding(.horizontal, 8)
+            .frame(height: height)
+            .background(IntraColors.skyTint)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(IntraColors.brandPrimary.opacity(0.6), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Открыть выгрузку отчетов и маршрутов")
+    }
+
+    private func formatTimeHms(_ date: Date) -> String {
+        Self.formatTimeHms(date)
+    }
+
     private static func formatTimeHms(_ date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
@@ -2290,16 +2418,665 @@ struct ManagerPortalView: View {
     }
 }
 
+private enum ManagerExportSheetTab: String, CaseIterable, Identifiable {
+    case statsXlsx = "stats"
+    case pivotXlsx = "pivot"
+    case routesMap = "routes"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .statsXlsx: return "Отчет XLSX"
+        case .pivotXlsx: return "Сводная XLSX"
+        case .routesMap: return "Карта и пути"
+        }
+    }
+}
+
+private enum ManagerExportPivotGroupBy: String, CaseIterable, Identifiable {
+    case department = "department"
+    case partner = "partner"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .department: return "По подразделениям"
+        case .partner: return "По партнерам"
+        }
+    }
+}
+
+private enum ManagerExportMapFormat: String, CaseIterable, Identifiable {
+    case pngMap = "png"
+    case htmlReport = "html"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .pngMap: return "PNG-карта + статистика"
+        case .htmlReport: return "HTML-отчет"
+        }
+    }
+}
+
+private struct ExportShareItem: Identifiable, Sendable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ManagerExportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let portalBaseUrl: String
+    let portalToken: String
+    let portalClient: ManagerPortalClient
+    let engineers: [ManagerLiveEngineer]
+    let myLogins: Set<String>
+    let onUnauthorized: () -> Void
+
+    @State private var activeTab: ManagerExportSheetTab
+    @State private var preset: ManagerStatsPreset
+    @State private var singleDay: Date
+    @State private var useSingleDay: Bool
+    @State private var customFrom: Date
+    @State private var customTo: Date
+
+    @State private var statsScopeAll: Bool
+    @State private var statsSingleLogin: String = ""
+
+    @State private var pivotGroupBy: ManagerExportPivotGroupBy = .department
+    @State private var selectedPartnerLogins: Set<String>
+    @State private var partnerSearch: String = ""
+
+    @State private var mapFormat: ManagerExportMapFormat = .pngMap
+    @State private var selectedMapLogins: Set<String>
+    @State private var mapSearch: String = ""
+
+    @State private var isGenerating: Bool = false
+    @State private var errorMessage: String?
+    @State private var lastGeneratedFileName: String = ""
+    @State private var lastGeneratedUrl: URL?
+    @State private var shareItem: ExportShareItem?
+
+    init(
+        initialTab: ManagerExportSheetTab,
+        portalBaseUrl: String,
+        portalToken: String,
+        portalClient: ManagerPortalClient,
+        engineers: [ManagerLiveEngineer],
+        myLogins: Set<String>,
+        defaultScopeAll: Bool,
+        initialPreset: ManagerStatsPreset,
+        initialSingleDay: Date,
+        initialUseSingleDay: Bool,
+        initialCustomFrom: Date,
+        initialCustomTo: Date,
+        onUnauthorized: @escaping () -> Void
+    ) {
+        let visible = engineers.filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
+        let visibleLoginSet = Set(visible.map { $0.login.lowercased() })
+        let initialMine = myLogins.filter {
+            visibleLoginSet.contains($0.lowercased()) && !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0)
+        }
+        let initialSelection = initialMine.isEmpty ? visibleLoginSet : initialMine
+
+        self.portalBaseUrl = portalBaseUrl
+        self.portalToken = portalToken
+        self.portalClient = portalClient
+        self.engineers = visible
+        self.myLogins = initialMine
+        self.onUnauthorized = onUnauthorized
+
+        _activeTab = State(initialValue: initialTab)
+        _preset = State(initialValue: initialPreset)
+        _singleDay = State(initialValue: initialSingleDay)
+        _useSingleDay = State(initialValue: initialUseSingleDay)
+        _customFrom = State(initialValue: initialCustomFrom)
+        _customTo = State(initialValue: initialCustomTo)
+        _statsScopeAll = State(initialValue: defaultScopeAll)
+        _selectedPartnerLogins = State(initialValue: initialSelection)
+        _selectedMapLogins = State(initialValue: initialSelection)
+    }
+
+    private var filteredPivotEngineers: [ManagerLiveEngineer] {
+        filterEngineers(by: partnerSearch)
+    }
+
+    private var filteredMapEngineers: [ManagerLiveEngineer] {
+        filterEngineers(by: mapSearch)
+    }
+
+    private func filterEngineers(by query: String) -> [ManagerLiveEngineer] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return engineers }
+        return engineers.filter { e in
+            e.fio.lowercased().contains(q)
+                || e.login.lowercased().contains(q)
+                || e.department.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                tabSelectorBar
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        periodCard
+
+                        switch activeTab {
+                        case .statsXlsx:
+                            statsExportOptionsCard
+                        case .pivotXlsx:
+                            pivotExportOptionsCard
+                        case .routesMap:
+                            routesMapOptionsCard
+                        }
+
+                        if let errorMessage, !errorMessage.isEmpty {
+                            Text(errorMessage)
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(IntraColors.errorRed)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(IntraColors.errorTint)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(IntraColors.errorRed.opacity(0.45), lineWidth: 1)
+                                )
+                        }
+
+                        if let url = lastGeneratedUrl, !lastGeneratedFileName.isEmpty {
+                            HStack(spacing: 8) {
+                                HyperionIconWell(icon: .completed, size: 28, glyphSize: 15, accentColor: IntraColors.emeraldDeep)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Файл готов к отправке")
+                                        .font(.caption.bold())
+                                        .foregroundColor(IntraColors.textPrimary)
+                                    Text(lastGeneratedFileName)
+                                        .font(.caption2)
+                                        .foregroundColor(IntraColors.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Button("Открыть") {
+                                    shareItem = ExportShareItem(url: url)
+                                }
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .background(IntraColors.surfaceWhite)
+                                .foregroundColor(IntraColors.textPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+                            }
+                            .padding(10)
+                            .background(IntraColors.emeraldTint)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .padding(12)
+                }
+
+                pinnedActionFooter
+            }
+            .background(IntraColors.backgroundIce.ignoresSafeArea())
+            .navigationTitle("Выгрузка отчетов")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+            .sheet(item: $shareItem) { item in
+                ExportShareSheet(fileURL: item.url) {
+                    shareItem = nil
+                }
+            }
+        }
+    }
+
+    private var tabSelectorBar: some View {
+        HStack(spacing: 5) {
+            ForEach(ManagerExportSheetTab.allCases) { tab in
+                let active = activeTab == tab
+                Button {
+                    activeTab = tab
+                    errorMessage = nil
+                } label: {
+                    Text(tab.title)
+                        .font(.caption2.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+                        .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .padding(.horizontal, 4)
+                        .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(IntraColors.surfaceWhite)
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private var periodCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                HyperionIcon(icon: .calendar, size: 15)
+                Text("Период отчета")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+            }
+            ManagerPeriodFilterBar(
+                preset: $preset,
+                singleDay: $singleDay,
+                useSingleDayStepper: $useSingleDay,
+                customFrom: $customFrom,
+                customTo: $customTo,
+                showApplyButton: false,
+                onApply: {}
+            )
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var statsExportOptionsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HyperionUtilityIcon(kind: .spreadsheet, size: 17)
+                Text("Быстрая выгрузка таблицы Excel (.xlsx)")
+                    .font(.subheadline.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(2)
+            }
+
+            Text("Формирует книгу Excel с 2 листами: «Сводка по инженерам» и «Детализация заявок» с границами, фильтрами и закрепленной шапкой.")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            HStack(spacing: 6) {
+                exportOptionButton("Мои инженеры (\(myLogins.count))", active: !statsScopeAll) {
+                    statsScopeAll = false
+                }
+                exportOptionButton("Все инженеры (\(engineers.count))", active: statsScopeAll) {
+                    statsScopeAll = true
+                }
+            }
+
+            HStack {
+                Text("Инженер:")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textSecondary)
+                Picker("Инженер", selection: $statsSingleLogin) {
+                    Text("Все в выбранной области").tag("")
+                    ForEach(engineers) { e in
+                        Text(e.fio.isEmpty ? e.login : e.fio).tag(e.login)
+                    }
+                }
+                .pickerStyle(.menu)
+                Spacer()
+            }
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var pivotExportOptionsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HyperionUtilityIcon(kind: .spreadsheet, size: 17)
+                Text("Сводная таблица по партнерам (.xlsx)")
+                    .font(.subheadline.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(2)
+            }
+
+            Text("Группировки Excel, промежуточные итоги и матрица по дням. Выберите нужных инженеров/партнеров ниже:")
+                .font(.caption)
+                .foregroundColor(IntraColors.textSecondary)
+
+            HStack(spacing: 6) {
+                ForEach(ManagerExportPivotGroupBy.allCases) { grp in
+                    exportOptionButton(grp.title, active: pivotGroupBy == grp) {
+                        pivotGroupBy = grp
+                    }
+                }
+            }
+
+            multiEngineerPickerSection(
+                search: $partnerSearch,
+                selected: $selectedPartnerLogins,
+                filtered: filteredPivotEngineers
+            )
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private var routesMapOptionsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HyperionIcon(icon: .map, size: 17)
+                Text("Карта маршрутов и статистика за период")
+                    .font(.subheadline.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(ManagerExportMapFormat.allCases) { fmt in
+                    exportOptionButton(fmt.title, active: mapFormat == fmt) {
+                        mapFormat = fmt
+                    }
+                }
+            }
+
+            multiEngineerPickerSection(
+                search: $mapSearch,
+                selected: $selectedMapLogins,
+                filtered: filteredMapEngineers
+            )
+        }
+        .intraCard(cornerRadius: 8)
+    }
+
+    private func multiEngineerPickerSection(
+        search: Binding<String>,
+        selected: Binding<Set<String>>,
+        filtered: [ManagerLiveEngineer]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.textTertiary)
+                TextField("Поиск инженера или подразделения...", text: search)
+                    .font(.caption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !search.wrappedValue.isEmpty {
+                    Button {
+                        search.wrappedValue = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundColor(IntraColors.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 36)
+            .background(IntraColors.surfaceMuted)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+
+            HStack(spacing: 6) {
+                quickPickButton("Все (\(engineers.count))") {
+                    selected.wrappedValue = Set(engineers.map { $0.login.lowercased() })
+                }
+                quickPickButton("Мои (\(myLogins.count))") {
+                    selected.wrappedValue = myLogins
+                }
+                quickPickButton("Сбросить") {
+                    selected.wrappedValue = []
+                }
+                Spacer(minLength: 4)
+                Text("Выбрано: \(selected.wrappedValue.count)")
+                    .font(.caption2.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+            }
+
+            if filtered.isEmpty {
+                Text("Нет инженеров по фильтру.")
+                    .font(.caption)
+                    .foregroundColor(IntraColors.textSecondary)
+                    .padding(.vertical, 8)
+            } else {
+                LazyVStack(spacing: 5) {
+                    ForEach(filtered) { eng in
+                        let canon = eng.login.lowercased()
+                        let isChecked = selected.wrappedValue.contains(canon)
+                        Button {
+                            if isChecked {
+                                selected.wrappedValue.remove(canon)
+                            } else {
+                                selected.wrappedValue.insert(canon)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                    .foregroundColor(isChecked ? IntraColors.brandText : IntraColors.textTertiary)
+                                    .font(.subheadline)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(eng.fio.isEmpty ? eng.login : eng.fio)
+                                        .font(.caption.bold())
+                                        .foregroundColor(IntraColors.textPrimary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Text(eng.department.isEmpty ? eng.login : "\(eng.login) - \(eng.department)")
+                                        .font(.caption2)
+                                        .foregroundColor(IntraColors.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(isChecked ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(isChecked ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: isChecked ? 1.5 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func exportOptionButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+                .foregroundColor(active ? IntraColors.textPrimary : IntraColors.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(active ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(active ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: active ? 1.5 : 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickPickButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption2.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundColor(IntraColors.textPrimary)
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(IntraColors.surfaceMuted)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(IntraColors.subtleBorder))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pinnedActionFooter: some View {
+        VStack(spacing: 6) {
+            Button {
+                Task { await runExport() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isGenerating {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        HyperionUtilityIcon(kind: .exportShare, size: 16, onHeader: true)
+                    }
+                    Text(isGenerating ? "Формирование отчета..." : "Отправить (Telegram / MAX / Файлы)")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(IntraColors.buttonGradient)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isGenerating)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(IntraColors.surfaceWhite)
+        .overlay(Divider(), alignment: .top)
+    }
+
+    private func runExport() async {
+        guard !portalBaseUrl.isEmpty, !portalToken.isEmpty else {
+            errorMessage = "Не настроен адрес сервера VPS"
+            return
+        }
+        isGenerating = true
+        errorMessage = nil
+
+        let dayParam = useSingleDay ? ManagerPeriodFilterBar.formatIsoDay(singleDay) : ""
+        let fromParam = preset == .custom ? ManagerPeriodFilterBar.formatIsoDay(customFrom) : ""
+        let toParam = preset == .custom ? ManagerPeriodFilterBar.formatIsoDay(customTo) : ""
+        let dateSlug = !dayParam.isEmpty
+            ? dayParam
+            : (preset == .custom && !fromParam.isEmpty ? "\(fromParam)_\(toParam)" : preset.rawValue)
+
+        do {
+            ReportExportManager.cleanupStaleExports()
+            let exportedURL: URL
+            switch activeTab {
+            case .statsXlsx:
+                let cleanSingleLogin = statsSingleLogin.trimmingCharacters(in: .whitespacesAndNewlines)
+                let scopeStr = (!cleanSingleLogin.isEmpty || statsScopeAll) ? "all" : "mine"
+                guard let url = ManagerPortalHelper.buildExportStatsXlsxURL(
+                    baseUrl: portalBaseUrl,
+                    preset: preset.rawValue,
+                    day: dayParam,
+                    from: fromParam,
+                    to: toParam,
+                    scope: scopeStr,
+                    login: cleanSingleLogin
+                ) else {
+                    throw ManagerPortalError.server("Некорректный URL выгрузки XLSX")
+                }
+                let name = "intraservice-stats-\(dateSlug).xlsx"
+                exportedURL = try await portalClient.downloadExportFile(url: url, suggestedName: name, token: portalToken)
+
+            case .pivotXlsx:
+                let chosen = selectedPartnerLogins.sorted()
+                guard !chosen.isEmpty else {
+                    throw ManagerPortalError.server("Выберите хотя бы одного инженера для сводной таблицы")
+                }
+                let scopeStr = "all"
+                guard let url = ManagerPortalHelper.buildExportPivotXlsxURL(
+                    baseUrl: portalBaseUrl,
+                    preset: preset.rawValue,
+                    day: dayParam,
+                    from: fromParam,
+                    to: toParam,
+                    scope: scopeStr,
+                    logins: chosen,
+                    groupBy: pivotGroupBy.rawValue
+                ) else {
+                    throw ManagerPortalError.server("Некорректный URL сводной таблицы XLSX")
+                }
+                let name = "intraservice-pivot-\(dateSlug).xlsx"
+                exportedURL = try await portalClient.downloadExportFile(url: url, suggestedName: name, token: portalToken)
+
+            case .routesMap:
+                let chosen = selectedMapLogins.sorted()
+                guard !chosen.isEmpty else {
+                    throw ManagerPortalError.server("Выберите хотя бы одного инженера для карты маршрутов")
+                }
+                let scopeStr = "all"
+                switch mapFormat {
+                case .pngMap:
+                    let routesData = try await portalClient.fetchExportRoutesData(
+                        baseUrl: portalBaseUrl,
+                        token: portalToken,
+                        preset: preset.rawValue,
+                        day: dayParam,
+                        from: fromParam,
+                        to: toParam,
+                        scope: scopeStr,
+                        logins: chosen
+                    )
+                    let name = "intraservice-routes-\(dateSlug).png"
+                    exportedURL = try await ReportExportManager.renderRoutesMapPNG(data: routesData, fileName: name)
+
+                case .htmlReport:
+                    guard let url = ManagerPortalHelper.buildExportMapReportHtmlURL(
+                        baseUrl: portalBaseUrl,
+                        preset: preset.rawValue,
+                        day: dayParam,
+                        from: fromParam,
+                        to: toParam,
+                        scope: scopeStr,
+                        logins: chosen
+                    ) else {
+                        throw ManagerPortalError.server("Некорректный URL HTML-отчета карты")
+                    }
+                    let name = "intraservice-map-report-\(dateSlug).html"
+                    exportedURL = try await portalClient.downloadExportFile(url: url, suggestedName: name, token: portalToken)
+                }
+            }
+
+            lastGeneratedFileName = exportedURL.lastPathComponent
+            lastGeneratedUrl = exportedURL
+            isGenerating = false
+            shareItem = ExportShareItem(url: exportedURL)
+        } catch ManagerPortalError.unauthorized {
+            isGenerating = false
+            onUnauthorized()
+        } catch {
+            isGenerating = false
+            errorMessage = IntraDomainLogic.localizeNetworkError(error)
+        }
+    }
+}
+
 private struct ManagerActivityShareSheet: UIViewControllerRepresentable {
     let fileURL: URL
-    let onComplete: () -> Void
+    let onComplete: @MainActor @Sendable () -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let vc = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        let targetURL = fileURL
+        let completion = onComplete
         vc.completionWithItemsHandler = { _, _, _, _ in
-            try? FileManager.default.removeItem(at: fileURL)
-            DispatchQueue.main.async {
-                onComplete()
+            try? FileManager.default.removeItem(at: targetURL)
+            Task { @MainActor in
+                completion()
             }
         }
         return vc

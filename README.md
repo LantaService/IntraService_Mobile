@@ -1,29 +1,29 @@
-# IntraService Mobile (`2.17.0`)
+# IntraService Mobile (`2.18.0`)
 
 Кроссплатформенная система для выездных сервисных инженеров и руководителей **LantaService**, работающая поверх **IntraService** (`https://intra.lantaservice.com`) и корпоративного шлюза/портала (`https://intraservice-mobile.lantaservice.ru`).
 
 Проект объединяет **4 синхронизированные платформы** в едином монорепозитории:
 - **Android (`app/`)** - Kotlin `2.3.21`, Jetpack Compose `1.11.1`, Material 3, CameraX, ML Kit OCR/Barcode, WorkManager, OkHttp/Retrofit, AndroidKeyStore AES-256-GCM.
 - **iOS (`ios/`)** - Swift `5.9`, SwiftUI, Apple Vision / VisionKit, CoreLocation, Keychain (`ThisDeviceOnly`), `BGAppRefreshTask`, XcodeGen (`ios/project.yml`), 0 внешних SPM-зависимостей.
-- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.17.0`), IndexedDB v3, Leaflet `1.9.4`, локальный Tesseract.js / `@zxing/browser` без внешних CDN, 13 тем, 13 акцентов и 5 наборов из 16 многоцветных векторных иконок `STORM HYPERION 2026 (3.0.0)`.
-- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL), Nginx `1.27` (`nginx.common.inc` с общими правилами и `Content-Security-Policy`), Docker Compose, `deploy.py`, корпоративный веб-портал руководителя (`STORM HYPERION 2026`).
+- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.18.0`), IndexedDB v3, Leaflet `1.9.4`, локальный Tesseract.js / `@zxing/browser` без внешних CDN, 13 тем, 13 акцентов и 5 наборов из 16 многоцветных векторных иконок `STORM HYPERION 2026 (3.0.0)`.
+- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL, встроенный генератор `.xlsx` и HTML-отчётов), Nginx `1.27` (`nginx.common.inc` с общими правилами и `Content-Security-Policy`), Docker Compose, `deploy.py`, корпоративный веб-портал руководителя (`STORM HYPERION 2026`).
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.17.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.18.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
 - **Основной корпоративный сайт (PWA + шлюз `/intra-api/`)**: [https://intraservice-mobile.lantaservice.ru/](https://intraservice-mobile.lantaservice.ru/)
 - **Зеркало PWA на GitHub Pages**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 - **Правовые и лицензионные документы**: [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PRIVACY_POLICY.md](PRIVACY_POLICY.md)
-- **Инструкции пользователей (`2.17.0`)**: [Android PDF](docs/IntraService_Mobile_2.17.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.17.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.17.0_PWA_Инструкция.pdf)
+- **Инструкции пользователей (`2.18.0`)**: [Android PDF](docs/IntraService_Mobile_2.18.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.18.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.18.0_PWA_Инструкция.pdf)
 
 ---
 
 ## Быстрая установка
 
 ### Android (APK)
-1. Скачайте `IntraService-Mobile-2.17.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+1. Скачайте `IntraService-Mobile-2.18.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
 2. Приложение поддерживает автообновление из GitHub Releases с обязательной проверкой подписи сертификата, SHA-256 дайджеста APK и русскоязычным отображением списка изменений.
 
 ### iOS (`.ipa` через SideStore / AltStore / Ad Hoc / TestFlight)
-1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.17.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.18.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
 2. Облачная сборка выполняется через [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) (`signing_mode = unsigned / adhoc / appstore` при настроенных секретах `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID`).
 
 ### PWA (iPhone / Android / Desktop)
@@ -32,7 +32,7 @@
 
 ---
 
-## Основные возможности (`2.17.0`)
+## Основные возможности (`2.18.0`)
 
 ### 1. Авторизация, безопасность и приватность (152-ФЗ)
 - Вход по логину или корпоративному e-mail с поддержкой переключения ролей **Инженер / Руководитель**.
@@ -59,15 +59,27 @@
 
 ### 5. Отдел менеджера, статистика работы и единый дизайн STORM HYPERION 2026 (`3.0.0`)
 - На всех 4 платформах внедрен компактный стандарт **STORM HYPERION 2026 (`3.0.0`)**: 13 тем (`STORM DAY` .. `STORM CITY`), 13 цветовых акцентов, 5 наборов из 16 многоцветных векторных иконок (`--ico-*`), чистый контраст `#000000` / `#ffffff`, синхронизация `color-scheme`, шрифт `Century Gothic`, скругления `<= 6 px` для контролов и `<= 8 px` для панелей, мягкое полупрозрачное активное выделение `12%` с обводкой `1.5 px` и единое окно настроек.
-- На мобильных экранах (`390x844` / `430x932`) компактные шапки и сворачиваемые фильтры гарантируют `> 55%` высоты экрана под вертикальный список заявок (`DEF-017`) без горизонтальной прокрутки в нижней панели и без обрезки подписей.
+- На мобильных экранах (`390x844` / `430x932`) и компактных смартфонах (`320x568`..`360x640`) компактные шапки, сворачиваемые фильтры, значки нижней панели входа единой высоты `32 px/dp` и адаптивная верстка гарантируют `> 55%` высоты экрана под вертикальный список заявок (`DEF-017`) без горизонтальной прокрутки в нижней панели и без обрезки подписей.
+- Поддерживается стек истории вкладок для системной кнопки/жеста «Назад» (Android) и кнопки «Назад» браузера (PWA и веб-портал), возвращающий пользователя к предыдущей активной вкладке или экрану.
 - Фиксированная 4-вкладочная навигация Отдела менеджера на мобильных клиентах (**Инженеры**, **Карта**, **Статистика**, **Маршруты**), а в веб-портале (`/portal/`) - вкладки **Карта**, **Статистика**, **Маршруты**, **Журнал** (для администратора).
-- **Статистика работы за день / период (`GET /api/manager/stats`)**: агрегирование созданных, выполненных, закрытых, отклонённых, в работе и просроченных заявок за пресеты (`Сегодня`, `Вчера`, `7 дней`, `30 дней`, `Месяц`), конкретный день или произвольный период с детализацией по заявкам и историческим хранением в таблице `engineer_tickets` (`TICKET_RETENTION_DAYS`).
+- **Статистика работы за день / период (`GET /api/manager/stats`) и экспорт отчетов**: агрегирование созданных, выполненных, закрытых, отклонённых, в работе и просроченных заявок за пресеты (`Сегодня`, `Вчера`, `7 дней`, `30 дней`, `Месяц`), конкретный день или произвольный период с детализацией по заявкам и историческим хранением в таблице `engineer_tickets` (`TICKET_RETENTION_DAYS`). Доступны быстрая выгрузка таблицы статистики в `.xlsx` (`GET /api/manager/export/stats.xlsx` с закреплённой шапкой, жирными центрированными заголовками и границами всех ячеек), сводная выгрузка `.xlsx` по партнёрам и подразделениям с раскрываемыми группировками строк Excel (`GET /api/manager/export/pivot.xlsx`) и экспорт карты маршрутов нескольких инженеров за период в `PNG` и `HTML` с маршрутами и статистикой (`GET /api/manager/export/routes-data` и `GET /api/manager/export/map-report.html`).
+- **Прямая отправка отчётов в мессенджеры**: готовые файлы `.xlsx`, `.png` и `.html` можно сразу отправить в **Telegram** или **MAX** (`ru.oneme.app`) либо через системное меню «Поделиться».
 - Живая карта инженеров и история маршрутов (Яндекс Карты в корректной проекции `EPSG:3395`, OpenStreetMap `EPSG:3857`, автофолбэк на CARTO Voyager) с обязательной атрибуцией карт, фильтром команды (`Мои / Скрытые / Все`), серверным поиском по истории GPS (`?search=`) и вкладкой диагностических логов с фильтром по дате.
 - В веб-портале руководителя и PWA реализована полная матрица горячих клавиш по Закону 77 (`F11` полноэкранный режим с точным возвратом, стек `Escape`, `F1`/`?` карта клавиш, `Ctrl+K`/`Ctrl+F`, `Ctrl+,`, `Ctrl+B`, `Ctrl+1..4` с RU+EN паритетом через `e.code`), верхняя сводка KPI (`Всего`, `Онлайн`, `В работе`, `Просрочено`), изменяемая по ширине и сворачиваемая в режим «Только иконки» боковая панель (`.sidebar-resizer`, `224..420 px`) и карточный режим таблиц на мобильных экранах `390x844`.
 
 ---
 
-## История изменений (`2.17.0`)
+## История изменений (`2.18.0`)
+
+- **Выгрузка отчётов `.xlsx`, сводные таблицы по партнёрам, карта маршрутов и навигация (`2.18.0`)**:
+  - **Быстрый экспорт статистики `.xlsx` (`GET /api/manager/export/stats.xlsx`)**: генерация нативных книг Excel без внешних npm-зависимостей с закреплённой строкой заголовков, жирными центрированными шапками и полной сеткой границ таблицы.
+  - **Сводный `.xlsx` по партнёрам и подразделениям (`GET /api/manager/export/pivot.xlsx`)**: многопартнёрская сводная таблица с нативными группировками строк Excel (сворачивание/разворачивание по партнёру или подразделению) и выбором произвольного набора инженеров и периода.
+  - **Экспорт карты маршрутов за период (`GET /api/manager/export/routes-data` и `GET /api/manager/export/map-report.html`)**: выгрузка маршрутов сразу по нескольким инженерам в форматы `PNG` и `HTML` с путями перемещений, маркерами и сводной статистикой.
+  - **Прямая отправка в Telegram и MAX (`ru.oneme.app`)**: быстрая передача сформированных отчётов `.xlsx`, `.png` и `.html` в Telegram, MAX и системный шаринг на Android, iOS, PWA и веб-портале.
+  - **Стек истории вкладок для кнопки «Назад»**: системная кнопка/жест «Назад» (Android) и кнопка «Назад» браузера (PWA / портал) последовательно возвращают пользователя к предыдущим вкладкам и экранам.
+  - **Единая высота значков и адаптивность малых экранов (`320x568`..`360x640`)**: значки нижней панели экрана входа выровнены по единой высоте `32 px/dp`, а вёрстка всех экранов оптимизирована под узкие дисплеи без обрезки контролов и текста.
+
+### Предыдущий релиз (`2.17.0`)
 
 - **Отдел менеджера, Статистика и компактный STORM HYPERION 2026 (`2.17.0`)**:
   - **Статистика работы за день и период (`GET /api/manager/stats`)**: серверный расчёт KPI и отчётов по инженерам за день, пресет или диапазон дат с детализацией заявок (`includeTickets=1`), фильтрацией команды (`mine` / `hidden` / `all`), историческим хранением `engineer_tickets` (`TICKET_RETENTION_DAYS`, по умолчанию `180` дней) и строгой валидацией дат и параметров (`HTTP 400`).

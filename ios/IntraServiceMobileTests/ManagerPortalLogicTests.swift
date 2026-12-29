@@ -425,4 +425,228 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertEqual(IntraPartsFormatter.formatPartsCount(11), "11 позиций")
         XCTAssertEqual(IntraPartsFormatter.formatPartsCount(21), "21 позиция")
     }
+
+    func testExcludedEngineerIdentityPavelStasyukVariants() {
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "p.stasyuk", fio: "Стасюк Павел"))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "user1", fio: "Стасюк Павел Сергеевич"))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "user2", fio: "Стасюк П.С."))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "user3", fio: "Стасюк Павл"))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "STASYUK", fio: ""))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "other", fio: "", email: "p.stasyuk@lantaservice.com"))
+
+        XCTAssertFalse(ManagerPortalHelper.isExcludedEngineerIdentity(login: "i.ivanov", fio: "Иванов Иван Иванович", email: "i.ivanov@lantaservice.com"))
+        XCTAssertFalse(ManagerPortalHelper.isExcludedEngineerIdentity(login: "i.ivanov", fio: "Стасюк Иван"))
+        XCTAssertFalse(ManagerPortalHelper.isExcludedEngineerIdentity(login: "p.petrov", fio: "Петров Павел"))
+        XCTAssertTrue(ManagerPortalHelper.isExcludedEngineerIdentity(login: "i.stasyuk", fio: "Стасюк Иван"))
+    }
+
+    func testTabNavigationHistoryPushPopAndDedup() {
+        var history = TabNavigationHistory<TicketTab>()
+        XCTAssertFalse(history.canGoBack)
+        XCTAssertNil(history.pop(current: .inWork))
+
+        history.push(from: .inWork, to: .inWork)
+        XCTAssertFalse(history.canGoBack)
+
+        history.push(from: .inWork, to: .completed)
+        history.push(from: .completed, to: .requiresDocument)
+        XCTAssertTrue(history.canGoBack)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history.previousTab, .completed)
+
+        let prev1 = history.pop(current: .requiresDocument)
+        XCTAssertEqual(prev1, .completed)
+        let prev2 = history.pop(current: .completed)
+        XCTAssertEqual(prev2, .inWork)
+        XCTAssertFalse(history.canGoBack)
+        XCTAssertNil(history.pop(current: .inWork))
+    }
+
+    func testManagerPortalHelperExportURLBuilders() throws {
+        let statsUrl = try XCTUnwrap(ManagerPortalHelper.buildExportStatsXlsxURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: "7d",
+            scope: "mine",
+            login: "i.ivanov",
+            tzOffsetMinutes: 180
+        ))
+        let statsComps = try XCTUnwrap(URLComponents(url: statsUrl, resolvingAgainstBaseURL: false))
+        let statsMap = Dictionary(uniqueKeysWithValues: (statsComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(statsComps.path, "/api/manager/export/stats.xlsx")
+        XCTAssertEqual(statsMap["preset"], "7d")
+        XCTAssertEqual(statsMap["scope"], "all")
+        XCTAssertEqual(statsMap["logins"], "i.ivanov")
+        XCTAssertNil(statsMap["login"])
+        XCTAssertEqual(statsMap["tzOffsetMinutes"], "180")
+
+        let statsMultiUrl = try XCTUnwrap(ManagerPortalHelper.buildExportStatsXlsxURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: "today",
+            scope: "mine",
+            logins: ["i.ivanov", "p.stasyuk", "p.petrov", "i.ivanov"],
+            tzOffsetMinutes: 180
+        ))
+        let statsMultiComps = try XCTUnwrap(URLComponents(url: statsMultiUrl, resolvingAgainstBaseURL: false))
+        let statsMultiMap = Dictionary(uniqueKeysWithValues: (statsMultiComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(statsMultiComps.path, "/api/manager/export/stats.xlsx")
+        XCTAssertEqual(statsMultiMap["scope"], "all")
+        XCTAssertEqual(statsMultiMap["logins"], "i.ivanov,p.petrov")
+        XCTAssertNil(statsMultiMap["login"])
+
+        let statsMineUrl = try XCTUnwrap(ManagerPortalHelper.buildExportStatsXlsxURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru/",
+            preset: "today",
+            scope: "mine",
+            tzOffsetMinutes: 180
+        ))
+        let statsMineComps = try XCTUnwrap(URLComponents(url: statsMineUrl, resolvingAgainstBaseURL: false))
+        let statsMineMap = Dictionary(uniqueKeysWithValues: (statsMineComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(statsMineMap["scope"], "mine")
+        XCTAssertNil(statsMineMap["logins"])
+
+        let pivotUrl = try XCTUnwrap(ManagerPortalHelper.buildExportPivotXlsxURL(
+            baseUrl: "intraservice-mobile.lantaservice.ru",
+            from: "2026-12-01",
+            to: "2026-12-29",
+            scope: "mine",
+            logins: ["i.ivanov", "p.stasyuk", "p.petrov", "i.ivanov"],
+            groupBy: "partner",
+            tzOffsetMinutes: 180
+        ))
+        let pivotComps = try XCTUnwrap(URLComponents(url: pivotUrl, resolvingAgainstBaseURL: false))
+        let pivotMap = Dictionary(uniqueKeysWithValues: (pivotComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(pivotComps.path, "/api/manager/export/pivot.xlsx")
+        XCTAssertEqual(pivotMap["from"], "2026-12-01")
+        XCTAssertEqual(pivotMap["to"], "2026-12-29")
+        XCTAssertEqual(pivotMap["scope"], "all")
+        XCTAssertEqual(pivotMap["logins"], "i.ivanov,p.petrov")
+        XCTAssertEqual(pivotMap["groupBy"], "partner")
+
+        let routesDataUrl = try XCTUnwrap(ManagerPortalHelper.buildExportRoutesDataURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru",
+            day: "2026-12-29",
+            scope: "mine",
+            logins: ["i.ivanov", "p.stasyuk"],
+            tzOffsetMinutes: 180
+        ))
+        let routesComps = try XCTUnwrap(URLComponents(url: routesDataUrl, resolvingAgainstBaseURL: false))
+        let routesMap = Dictionary(uniqueKeysWithValues: (routesComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(routesComps.path, "/api/manager/export/routes-data")
+        XCTAssertEqual(routesMap["day"], "2026-12-29")
+        XCTAssertEqual(routesMap["scope"], "all")
+        XCTAssertEqual(routesMap["logins"], "i.ivanov")
+
+        let mapHtmlUrl = try XCTUnwrap(ManagerPortalHelper.buildExportMapReportHtmlURL(
+            baseUrl: "https://intraservice-mobile.lantaservice.ru",
+            preset: "30d",
+            scope: "mine",
+            logins: ["p.petrov"],
+            tzOffsetMinutes: 180
+        ))
+        let mapHtmlComps = try XCTUnwrap(URLComponents(url: mapHtmlUrl, resolvingAgainstBaseURL: false))
+        let mapHtmlMap = Dictionary(uniqueKeysWithValues: (mapHtmlComps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(mapHtmlComps.path, "/api/manager/export/map-report.html")
+        XCTAssertEqual(mapHtmlMap["preset"], "30d")
+        XCTAssertEqual(mapHtmlMap["scope"], "all")
+        XCTAssertEqual(mapHtmlMap["logins"], "p.petrov")
+    }
+
+    func testManagerRoutesExportResponseLiveServerJsonDecoding() throws {
+        let serverJson = """
+        {
+          "ok": true,
+          "generatedAt": "2026-12-29T10:15:00.000Z",
+          "period": {
+            "preset": "7d",
+            "from": "2026-12-23",
+            "to": "2026-12-29",
+            "startMs": 1703278800000,
+            "endMs": 1703883600000,
+            "tzOffsetMinutes": 180
+          },
+          "scope": "all",
+          "summary": {
+            "engineerCount": 1,
+            "totalCount": 12,
+            "inProgressCount": 3,
+            "completedCount": 8,
+            "overdueCount": 1,
+            "totalPoints": 2,
+            "totalDistanceKm": 1.45
+          },
+          "engineers": [
+            {
+              "login": "i.ivanov",
+              "fio": "Иванов Иван Иванович",
+              "department": "ОТС",
+              "color": "#1D4ED8",
+              "online": true,
+              "totalCount": 12,
+              "inProgressCount": 3,
+              "completedCount": 8,
+              "overdueCount": 1,
+              "pointCount": 2,
+              "distanceKm": 1.45,
+              "firstPointAt": "29.12.2026 09:00",
+              "lastPointAt": "29.12.2026 10:15",
+              "points": [
+                {
+                  "lat": 55.751244,
+                  "lon": 37.618423,
+                  "accuracy": 12.5,
+                  "address": "Москва, Кремль",
+                  "eventType": "GEO",
+                  "createdMs": 1703830800000,
+                  "createdText": "29.12.2026 09:00"
+                },
+                {
+                  "lat": 55.760186,
+                  "lon": 37.618711,
+                  "accuracy": 10.0,
+                  "address": "Москва, Театральная площадь",
+                  "eventType": "TICKET_UPDATE",
+                  "createdMs": 1703835300000,
+                  "createdText": "29.12.2026 10:15"
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(ManagerRoutesExportResponse.self, from: Data(serverJson.utf8))
+        XCTAssertTrue(decoded.ok)
+        XCTAssertEqual(decoded.scope, "all")
+        XCTAssertEqual(decoded.period.preset, "7d")
+        XCTAssertEqual(decoded.period.fromDate, "2026-12-23")
+        XCTAssertEqual(decoded.period.toDate, "2026-12-29")
+        XCTAssertEqual(decoded.period.label, "23.12.2026 - 29.12.2026")
+        XCTAssertEqual(decoded.period.fromMs, 1_703_278_800_000)
+        XCTAssertEqual(decoded.period.toMs, 1_703_883_600_000)
+        XCTAssertEqual(decoded.summary.engineerCount, 1)
+        XCTAssertEqual(decoded.summary.totalTickets, 12)
+        XCTAssertEqual(decoded.summary.inWorkCount, 3)
+        XCTAssertEqual(decoded.summary.completedCount, 8)
+        XCTAssertEqual(decoded.summary.overdueCount, 1)
+        XCTAssertEqual(decoded.summary.totalPoints, 2)
+        XCTAssertEqual(decoded.summary.totalDistanceKm, 1.45, accuracy: 0.001)
+        XCTAssertEqual(decoded.engineers.count, 1)
+        XCTAssertEqual(decoded.engineers[0].colorHex, "#1D4ED8")
+        XCTAssertEqual(decoded.engineers[0].inWorkCount, 3)
+        XCTAssertEqual(decoded.engineers[0].totalCount, 12)
+        XCTAssertEqual(decoded.engineers[0].points.count, 2)
+        XCTAssertEqual(decoded.engineers[0].points[0].createdAtMs, 1_703_830_800_000)
+        XCTAssertEqual(decoded.engineers[0].points[0].address, "Москва, Кремль")
+
+        let singleDayJson = """
+        {
+          "preset": "today",
+          "from": "2026-12-29",
+          "to": "2026-12-29"
+        }
+        """
+        let singleDay = try JSONDecoder().decode(ManagerStatsPeriod.self, from: Data(singleDayJson.utf8))
+        XCTAssertEqual(singleDay.fromDate, "2026-12-29")
+        XCTAssertEqual(singleDay.toDate, "2026-12-29")
+        XCTAssertEqual(singleDay.label, "29.12.2026")
+    }
 }

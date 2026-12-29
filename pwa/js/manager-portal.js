@@ -38,6 +38,94 @@ export function shortSurnameLabel(fio, login) {
   return parts[0].slice(0, 16);
 }
 
+export function isExcludedEngineerIdentity(item) {
+  if (!item) return false;
+  const rawLogin = typeof item === 'string'
+    ? item
+    : [item.login, item.username, item.engineerLogin, item.email].filter(Boolean).join(' ');
+  const normLogin = String(rawLogin || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .trim();
+  if (normLogin && normLogin.includes('stasyuk')) return true;
+
+  const rawFio = typeof item === 'string'
+    ? item
+    : [item.fio, item.displayName, item.name, item.engineerFio].filter(Boolean).join(' ');
+  const normFio = String(rawFio || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[.,;:!?()[\]{}"'`_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normFio) return false;
+  if (normFio.includes('stasyuk')) return true;
+  if (!normFio.includes('стасюк')) return false;
+  const words = normFio.split(' ').filter(Boolean);
+  return words.some((w) => w === 'павел' || w.startsWith('павл') || w === 'п');
+}
+
+function filterExcludedEngineers(list = []) {
+  return (Array.isArray(list) ? list : []).filter((item) => item && !isExcludedEngineerIdentity(item));
+}
+
+function sanitizeStatsPayload(data) {
+  if (!data || typeof data !== 'object') return data;
+  const rawEngineers = Array.isArray(data.engineers) ? data.engineers : [];
+  const cleanEngineers = filterExcludedEngineers(rawEngineers);
+  const rawTickets = Array.isArray(data.tickets) ? data.tickets : [];
+  const cleanTickets = rawTickets.filter((t) => t && !isExcludedEngineerIdentity({
+    fio: t.engineerFio || '',
+    login: t.engineerLogin || ''
+  }));
+  const changed = cleanEngineers.length !== rawEngineers.length || cleanTickets.length !== rawTickets.length;
+  if (!changed) return data;
+  const summary = cleanEngineers.reduce((acc, row) => ({
+    engineerCount: acc.engineerCount + 1,
+    totalCount: acc.totalCount + (Number(row.totalCount) || 0),
+    inProgressCount: acc.inProgressCount + (Number(row.inProgressCount) || 0),
+    completedCount: acc.completedCount + (Number(row.completedCount) || 0),
+    overdueCount: acc.overdueCount + (Number(row.overdueCount) || 0)
+  }), {
+    engineerCount: 0,
+    totalCount: 0,
+    inProgressCount: 0,
+    completedCount: 0,
+    overdueCount: 0
+  });
+  return {
+    ...data,
+    engineers: cleanEngineers,
+    tickets: cleanTickets,
+    summary
+  };
+}
+
+function sanitizeExportLogins(logins = []) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of (Array.isArray(logins) ? logins : [])) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    if (isExcludedEngineerIdentity({ login: clean })) continue;
+    const canon = clean.toLowerCase();
+    if (seen.has(canon)) continue;
+    seen.add(canon);
+    out.push(clean);
+  }
+  return out;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 export function toLocalIsoDate(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return '';
@@ -136,7 +224,7 @@ export function computeFallbackStatsFromLive(engineers = [], {
 } = {}) {
   const normScope = String(scope || 'all').toLowerCase();
   const normLogin = String(login || '').trim().toLowerCase();
-  const scoped = (engineers || []).filter((e) => {
+  const scoped = filterExcludedEngineers(engineers).filter((e) => {
     const canon = String(e?.login || '').toLowerCase();
     if (normLogin) return canon === normLogin;
     if (normScope === 'mine') return selectedSet.has(canon);
@@ -254,7 +342,7 @@ export const ManagerApiClient = {
     }
     if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
     return {
-      engineers: Array.isArray(res.data?.engineers) ? res.data.engineers : [],
+      engineers: filterExcludedEngineers(res.data?.engineers),
       managerPrefs: res.data?.managerPrefs || { filterConfigured: false, selectedLogins: [] },
       directoryMeta: res.data?.directoryMeta || null
     };
@@ -281,7 +369,7 @@ export const ManagerApiClient = {
       err.status = res.status;
       throw err;
     }
-    return res.data;
+    return sanitizeStatsPayload(res.data);
   },
 
   async savePreferences(baseUrl, token, payload) {
@@ -352,7 +440,162 @@ export const ManagerApiClient = {
       throw err;
     }
     if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
-    return res.data.items || [];
+    return filterExcludedEngineers(res.data.items || []);
+  },
+
+  _buildExportQuery(params = {}) {
+    const {
+      preset = 'today',
+      day = '',
+      from = '',
+      to = '',
+      scope = 'all',
+      login = '',
+      logins = [],
+      groupBy = '',
+      tzOffsetMinutes = null
+    } = params || {};
+    const safeLogin = isExcludedEngineerIdentity({ login }) ? '' : String(login || '').trim();
+    const cleanLogins = sanitizeExportLogins(logins);
+    const effectiveScope = cleanLogins.length > 0 ? 'all' : scope;
+    const qs = buildManagerStatsQueryParams({
+      preset,
+      day,
+      from,
+      to,
+      scope: effectiveScope,
+      login: safeLogin,
+      tzOffsetMinutes
+    });
+    if (cleanLogins.length > 0) {
+      qs.set('logins', cleanLogins.join(','));
+    }
+    if (groupBy) {
+      const normGroup = String(groupBy).trim().toLowerCase();
+      qs.set('groupBy', normGroup === 'partner' ? 'partner' : 'department');
+    }
+    return qs;
+  },
+
+  buildExportStatsXlsxUrl(baseUrl, params = {}) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    if (!base) return '';
+    const qs = this._buildExportQuery(params);
+    return `${base}/api/manager/export/stats.xlsx?${qs.toString()}`;
+  },
+
+  buildExportPivotXlsxUrl(baseUrl, params = {}) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    if (!base) return '';
+    const qs = this._buildExportQuery({
+      ...params,
+      groupBy: params?.groupBy || 'department'
+    });
+    return `${base}/api/manager/export/pivot.xlsx?${qs.toString()}`;
+  },
+
+  buildExportRoutesDataUrl(baseUrl, params = {}) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    if (!base) return '';
+    const qs = this._buildExportQuery(params);
+    return `${base}/api/manager/export/routes-data?${qs.toString()}`;
+  },
+
+  buildExportMapReportHtmlUrl(baseUrl, params = {}) {
+    const base = normalizePortalBaseUrl(baseUrl);
+    if (!base) return '';
+    const qs = this._buildExportQuery(params);
+    return `${base}/api/manager/export/map-report.html?${qs.toString()}`;
+  },
+
+  async downloadExportBlob(url, token, { timeoutMs = 25000 } = {}) {
+    if (!url) throw new Error('Не настроен адрес сервера для выгрузки');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller ? controller.signal : undefined
+      });
+      if (resp.status === 401) {
+        const err = new Error('Сессия менеджера истекла');
+        err.status = 401;
+        throw err;
+      }
+      if (!resp.ok) {
+        let msg = `Не удалось выполнить выгрузку (код ${resp.status})`;
+        try {
+          const errJson = await resp.json();
+          if (errJson?.error) msg = errJson.error;
+        } catch {}
+        const err = new Error(msg);
+        err.status = resp.status;
+        throw err;
+      }
+      const disp = String(resp.headers?.get?.('content-disposition') || '');
+      let filename = '';
+      const utfMatch = disp.match(/filename\*=UTF-8''([^;]+)/i);
+      if (utfMatch) {
+        try { filename = decodeURIComponent(utfMatch[1].trim()); } catch {}
+      }
+      if (!filename) {
+        const basicMatch = disp.match(/filename="?([^";]+)"?/i);
+        if (basicMatch) filename = basicMatch[1].trim();
+      }
+      const blob = await resp.blob();
+      return {
+        blob,
+        filename,
+        contentType: resp.headers?.get?.('content-type') || ''
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  },
+
+  async fetchExportRoutesData(baseUrl, token, params = {}) {
+    const url = this.buildExportRoutesDataUrl(baseUrl, params);
+    if (!url) throw new Error('Не настроен адрес сервера VPS');
+    const res = await fetchJsonWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` }
+      },
+      25000
+    );
+    if (res.status === 401) {
+      const err = new Error('Сессия менеджера истекла');
+      err.status = 401;
+      throw err;
+    }
+    if (!res.ok) {
+      const err = new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    const raw = res.data || {};
+    const sourceRoutes = Array.isArray(raw.routes) && raw.routes.length > 0
+      ? raw.routes
+      : (Array.isArray(raw.engineers) ? raw.engineers : []);
+    const routes = filterExcludedEngineers(sourceRoutes);
+    const stats = sanitizeStatsPayload(raw.stats || { engineers: routes, summary: raw.summary });
+    const summary = raw.summary ? {
+      ...raw.summary,
+      ...(stats?.summary || {}),
+      engineerCount: routes.length,
+      totalPoints: routes.reduce((acc, r) => acc + (Number(r.pointCount ?? (Array.isArray(r.points) ? r.points.length : 0)) || 0), 0),
+      totalDistanceKm: Number(routes.reduce((acc, r) => acc + (Number(r.distanceKm) || 0), 0).toFixed(2))
+    } : (stats?.summary || null);
+    return {
+      ...raw,
+      period: raw.period || null,
+      summary,
+      routes,
+      engineers: routes,
+      stats
+    };
   },
 
   async fetchAdminLogs(baseUrl, token, { login = '', search = '', level = '', date = '', limit = 500 } = {}) {
@@ -380,7 +623,7 @@ export const ManagerApiClient = {
       throw new Error('Доступ к скрытым логам разрешён только администратору');
     }
     if (!res.ok) throw new Error(res.data?.error || `Ошибка сервера (код ${res.status})`);
-    return res.data.items || [];
+    return filterExcludedEngineers(res.data.items || []);
   },
 
   async downloadAdminLogsCsv(baseUrl, token, { login = '', search = '', level = '', date = '', limit = 500 } = {}) {
@@ -466,13 +709,14 @@ function mountTileLayerWithCartoFallback(L, map, cfg) {
 }
 
 export class ManagerPortalController {
-  constructor({ onRequestRender, onLogout, onUnauthorized, onSwitchToEngineer, onOpenSettings, onToast }) {
+  constructor({ onRequestRender, onLogout, onUnauthorized, onSwitchToEngineer, onOpenSettings, onToast, onNavigationStep }) {
     this.onRequestRender = onRequestRender;
     this.onLogout = onLogout;
     this.onUnauthorized = onUnauthorized;
     this.onSwitchToEngineer = onSwitchToEngineer;
     this.onOpenSettings = onOpenSettings;
     this.onToast = onToast;
+    this.onNavigationStep = onNavigationStep;
 
     this.mapStyle = 'yandex'; // yandex | osm
     this._resetPortalState();
@@ -499,6 +743,7 @@ export class ManagerPortalController {
     const todayIso = toLocalIsoDate(new Date());
     this.session = null;
     this.tab = 'ENGINEERS'; // ENGINEERS | MAP | STATS | GEO_HISTORY | ADMIN_LOGS
+    this.tabBackStack = [];
     this.engineersFiltersOpen = false;
     this.historyMapCollapsed = false;
     this.historyFiltersOpen = false;
@@ -549,6 +794,25 @@ export class ManagerPortalController {
     this.logFilterSearch = '';
     this.logsLoading = false;
     this.expandedLogId = null;
+
+    this.exportModal = {
+      open: false,
+      tab: 'STATS_XLSX', // STATS_XLSX | PIVOT_XLSX | MAP_ROUTES
+      search: '',
+      selectedLogins: new Set(),
+      groupBy: 'department', // department | partner
+      mapFormat: 'png', // png | html
+      preset: 'today',
+      day: todayIso,
+      from: shiftIsoDateDays(todayIso, -6),
+      to: todayIso,
+      busy: false,
+      busyAction: '',
+      statusText: '',
+      errorText: '',
+      desktopShareUrl: '',
+      desktopShareLabel: ''
+    };
   }
 
   setSession(session) {
@@ -588,14 +852,61 @@ export class ManagerPortalController {
     this._resetPortalState();
   }
 
-  switchTab(nextTab) {
-    if (!nextTab) return;
-    if (nextTab === 'ADMIN_LOGS' && !isAdminRole(this.session)) return;
-    if (this.tab === nextTab) return;
+  switchTab(nextTab, { recordHistory = true, skipRefresh = false } = {}) {
+    if (!nextTab) return false;
+    if (nextTab === 'ADMIN_LOGS' && !isAdminRole(this.session)) return false;
+    if (this.tab === nextTab) return false;
+    if (recordHistory && this.tab) {
+      if (this.tabBackStack[this.tabBackStack.length - 1] !== this.tab) {
+        this.tabBackStack.push(this.tab);
+        if (this.tabBackStack.length > 20) this.tabBackStack.shift();
+      }
+    }
     this._destroyMaps();
     this.tab = nextTab;
+    this.onNavigationStep?.();
     this.onRequestRender?.();
-    this.refreshCurrentTab();
+    if (!skipRefresh) {
+      this.refreshCurrentTab();
+    }
+    return true;
+  }
+
+  popBackStep() {
+    if (this.exportModal?.open) {
+      this.closeExportModal();
+      return true;
+    }
+    if (this.selectMode) {
+      this.selectMode = false;
+      this._notifyUiUpdate();
+      return true;
+    }
+    if (this.tab === 'STATS' && this.selectedStatsEngineerLogin) {
+      this.selectedStatsEngineerLogin = '';
+      this.statsEngineerDetail = null;
+      this.onRequestRender?.();
+      return true;
+    }
+    if (this.tab === 'ENGINEERS' && this.selectedEngineerLogin) {
+      this.selectedEngineerLogin = '';
+      this.engDrawerStats = null;
+      this.onRequestRender?.();
+      return true;
+    }
+    if (this.tab === 'MAP' && this.mapSelectedLogin) {
+      this.mapSelectedLogin = '';
+      this._notifyUiUpdate();
+      return true;
+    }
+    while (this.tabBackStack.length > 0) {
+      const prevTab = this.tabBackStack.pop();
+      if (!prevTab || prevTab === this.tab) continue;
+      if (prevTab === 'ADMIN_LOGS' && !isAdminRole(this.session)) continue;
+      this.switchTab(prevTab, { recordHistory: false });
+      return true;
+    }
+    return false;
   }
 
   focusActiveSearch() {
@@ -717,7 +1028,7 @@ export class ManagerPortalController {
     }
     try {
       const live = await ManagerApiClient.fetchLive(this.session.portalBaseUrl, this.session.portalToken);
-      this.engineers = live.engineers || [];
+      this.engineers = filterExcludedEngineers(live.engineers || []);
       this.managerPrefs = live.managerPrefs || { filterConfigured: false, selectedLogins: [] };
       this.directoryMeta = live.directoryMeta || null;
       if (this.teamScope === 'AUTO') {
@@ -814,7 +1125,7 @@ export class ManagerPortalController {
     this._notifyUiUpdate();
     try {
       const data = await ManagerApiClient.fetchStats(this.session.portalBaseUrl, this.session.portalToken, queryParams);
-      this.statsData = data;
+      this.statsData = sanitizeStatsPayload(data);
       this.statsIsFallback = false;
       this.statsLoading = false;
       this.lastUpdated = this._formatNowHm();
@@ -913,9 +1224,10 @@ export class ManagerPortalController {
           limit: 500
         }
       );
+      const cleanItems = filterExcludedEngineers(items);
       const scoped = isMineOnly
-        ? items.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()))
-        : items;
+        ? cleanItems.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()))
+        : cleanItems;
       this.geoHistory = scoped;
       this.geoPlayIndex = scoped.length > 0 ? scoped.length - 1 : 0;
       this.geoLoading = false;
@@ -998,7 +1310,7 @@ export class ManagerPortalController {
   getScopedEngineers(scopeOverride = null) {
     const scope = scopeOverride || this.getActiveScope();
     const selSet = this.getSelectedSet();
-    const all = this.engineers || [];
+    const all = filterExcludedEngineers(this.engineers || []);
     if (this.selectMode || scope === 'ALL') return all;
     if (scope === 'MINE') {
       return all.filter((e) => selSet.has(String(e.login || '').toLowerCase()));
@@ -1017,24 +1329,25 @@ export class ManagerPortalController {
   getMapEngineers() {
     const scope = this.getActiveScope();
     const mapBase = scope === 'ALL'
-      ? (this.engineers || [])
+      ? filterExcludedEngineers(this.engineers || [])
       : this.getScopedEngineers('MINE');
     const list = mapBase.filter((e) => this._matchesSearchAndStatus(e));
     if (this.mapSelectedLogin && !list.some((e) => e.login === this.mapSelectedLogin)) {
-      const sel = (this.engineers || []).find((e) => e.login === this.mapSelectedLogin);
+      const sel = filterExcludedEngineers(this.engineers || []).find((e) => e.login === this.mapSelectedLogin);
       if (sel) list.push(sel);
     }
     return list;
   }
 
   getScopedHistoryEngineers() {
-    if (this.getActiveScope() === 'ALL') return this.engineers || [];
+    const cleanAll = filterExcludedEngineers(this.engineers || []);
+    if (this.getActiveScope() === 'ALL') return cleanAll;
     const selSet = this.getSelectedSet();
-    return (this.engineers || []).filter((e) => selSet.has(String(e.login || '').toLowerCase()));
+    return cleanAll.filter((e) => selSet.has(String(e.login || '').toLowerCase()));
   }
 
   getVisibleGeoHistory() {
-    const raw = this.geoHistory || [];
+    const raw = filterExcludedEngineers(this.geoHistory || []);
     if (this.getActiveScope() === 'ALL') return raw;
     const selSet = this.getSelectedSet();
     if (selSet.size === 0) return [];
@@ -1174,6 +1487,7 @@ export class ManagerPortalController {
             <span>Маршруты</span>
           </button>
         </nav>
+        <div id="mgr-export-modal-slot">${this._renderExportModalHtml()}</div>
       </div>
     `;
   }
@@ -1272,6 +1586,10 @@ export class ManagerPortalController {
             </div>
             <button type="button" class="mgr-filter-toggle-btn ${this.engineersFiltersOpen || this.filterChip !== 'ALL' ? 'active' : ''}" id="mgr-toggle-eng-filters-btn">
               <span>${this.engineersFiltersOpen ? 'Скрыть' : `Фильтры${activeFilterTag}`}</span>
+            </button>
+            <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-eng-btn" title="Выгрузить отчёт">
+              ${svgIcon('download', 14)}
+              <span>Выгрузка</span>
             </button>
           </div>
           <div id="mgr-team-toolbar-slot">${this._renderLiveTeamToolbarHtml(null)}</div>
@@ -1701,9 +2019,15 @@ export class ManagerPortalController {
             <div class="mgr-kpi-tile tone-red"><span class="mgr-kpi-lbl">Просрочено</span><strong class="mgr-kpi-val">${Number(summary.overdueCount) || 0}</strong></div>
           </div>
 
-          <div class="input-box" style="min-height:30px;">
-            <span class="input-ico">${svgIcon('search', 15)}</span>
-            <input id="mgr-stats-search-inp" type="text" placeholder="Поиск инженера в статистике..." value="${esc(this.statsSearch)}">
+          <div class="mgr-stats-search-row">
+            <div class="input-box" style="min-height:30px;flex:1;min-width:0;">
+              <span class="input-ico">${svgIcon('search', 15)}</span>
+              <input id="mgr-stats-search-inp" type="text" placeholder="Поиск инженера в статистике..." value="${esc(this.statsSearch)}">
+            </div>
+            <button type="button" class="mgr-export-trigger-btn" id="mgr-open-export-stats-btn" title="Выгрузить отчёт XLSX">
+              ${svgIcon('download', 14)}
+              <span>Выгрузка</span>
+            </button>
           </div>
 
           ${this.statsError ? `<div class="mgr-error-strip">${esc(this.statsError)}</div>` : ''}
@@ -1804,12 +2128,16 @@ export class ManagerPortalController {
             <button type="button" class="mgr-geo-scope-btn ${isMineScope ? 'active' : ''}" data-geo-scope="MINE">Мои (${myCount})</button>
             <button type="button" class="mgr-geo-scope-btn ${!isMineScope ? 'active' : ''}" data-geo-scope="ALL">Все (${totalCount})</button>
           </div>
-          <div style="display:flex;align-items:center;gap:5px;">
+          <div class="mgr-history-top-actions">
             <button type="button" class="mgr-geo-filter-pill" id="mgr-history-map-toggle-btn">
               <span>${this.historyMapCollapsed ? 'Показать карту' : 'Скрыть карту'}</span>
             </button>
             <button type="button" class="mgr-geo-filter-pill ${this.historyFiltersOpen || hasFilter ? 'active' : ''}" id="mgr-toggle-geo-filters-btn">
               <span>${this.historyFiltersOpen ? 'Скрыть' : (this.geoFilterDate || this.geoFilterSearch || 'Фильтр')}</span>
+            </button>
+            <button type="button" class="mgr-geo-filter-pill mgr-geo-export-pill" id="mgr-open-export-geo-btn" title="Выгрузить карту маршрутов и статистику">
+              ${svgIcon('download', 13)}
+              <span>Выгрузка</span>
             </button>
           </div>
         </div>
@@ -2046,6 +2374,9 @@ export class ManagerPortalController {
   }
 
   _bindLiveDynamicEvents() {
+    document.getElementById('mgr-open-export-eng-btn')?.addEventListener('click', () => {
+      this.openExportModal('STATS_XLSX');
+    });
     document.querySelectorAll('[data-mgr-chip]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.filterChip = btn.dataset.mgrChip;
@@ -2133,6 +2464,7 @@ export class ManagerPortalController {
       btn.addEventListener('click', () => {
         this.selectedEngineerLogin = btn.dataset.selectEng;
         this.engDrawerStats = null;
+        this.onNavigationStep?.();
         this.onRequestRender();
         this.loadEngineerDrawerStats(this.selectedEngineerLogin, this.engDrawerPeriod);
       });
@@ -2150,11 +2482,8 @@ export class ManagerPortalController {
     });
     document.getElementById('mgr-open-route-btn')?.addEventListener('click', (ev) => {
       const login = ev.currentTarget.dataset.routeLogin || '';
-      this._destroyMaps();
       this.geoFilterLogin = login;
-      this.tab = 'GEO_HISTORY';
-      this.onRequestRender();
-      this.loadGeoHistory();
+      this.switchTab('GEO_HISTORY');
     });
   }
 
@@ -2165,19 +2494,13 @@ export class ManagerPortalController {
     });
     document.getElementById('mgr-map-fc-route')?.addEventListener('click', (ev) => {
       const login = ev.currentTarget.dataset.routeLogin || '';
-      this._destroyMaps();
       this.geoFilterLogin = login;
-      this.tab = 'GEO_HISTORY';
-      this.onRequestRender();
-      this.loadGeoHistory();
+      this.switchTab('GEO_HISTORY');
     });
     document.getElementById('mgr-map-fc-stats')?.addEventListener('click', (ev) => {
       const login = ev.currentTarget.dataset.mapStatsLogin || '';
-      this._destroyMaps();
       this.selectedStatsEngineerLogin = login;
-      this.tab = 'STATS';
-      this.onRequestRender();
-      this.loadStats();
+      this.switchTab('STATS');
     });
   }
 
@@ -2186,6 +2509,7 @@ export class ManagerPortalController {
       btn.addEventListener('click', () => {
         const login = btn.dataset.statsEngLogin;
         if (!login) return;
+        this.onNavigationStep?.();
         this.loadStatsEngineerDrilldown(login);
       });
     });
@@ -2238,6 +2562,9 @@ export class ManagerPortalController {
   }
 
   _bindHistoryDynamicEvents() {
+    document.getElementById('mgr-open-export-geo-btn')?.addEventListener('click', () => {
+      this.openExportModal('MAP_ROUTES');
+    });
     document.querySelectorAll('[data-geo-scope]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextScope = btn.dataset.geoScope;
@@ -2364,6 +2691,7 @@ export class ManagerPortalController {
         this._notifyUiUpdate();
       });
       this._bindLiveDynamicEvents();
+      this._bindExportModalEvents();
     } else if (this.tab === 'MAP') {
       const searchInp = document.getElementById('mgr-live-search');
       searchInp?.addEventListener('input', (ev) => {
@@ -2382,7 +2710,11 @@ export class ManagerPortalController {
       });
       this._bindMapFloatingCardEvents();
       this._mountOrUpdateLiveMap();
+      this._bindExportModalEvents();
     } else if (this.tab === 'STATS') {
+      document.getElementById('mgr-open-export-stats-btn')?.addEventListener('click', () => {
+        this.openExportModal('STATS_XLSX');
+      });
       document.getElementById('mgr-stats-drill-back')?.addEventListener('click', () => {
         this.selectedStatsEngineerLogin = '';
         this.statsEngineerDetail = null;
@@ -2441,11 +2773,13 @@ export class ManagerPortalController {
         this._patchStatsTabInPlace();
       });
       this._bindStatsListEvents();
+      this._bindExportModalEvents();
     } else if (this.tab === 'GEO_HISTORY') {
       this._bindHistoryDynamicEvents();
       if (!this.historyMapCollapsed) {
         this._mountOrUpdateHistoryMap();
       }
+      this._bindExportModalEvents();
     } else if (this.tab === 'ADMIN_LOGS' && isAdminRole(this.session)) {
       document.getElementById('mgr-logs-back-btn')?.addEventListener('click', () => {
         this.switchTab('ENGINEERS');
@@ -2713,4 +3047,1063 @@ export class ManagerPortalController {
       }
     }
   }
+
+  _getExportableEngineers() {
+    const clean = filterExcludedEngineers(this.engineers || []);
+    return [...clean].sort((a, b) => String(a.fio || a.login || '').localeCompare(String(b.fio || b.login || ''), 'ru'));
+  }
+
+  openExportModal(defaultTab = null) {
+    const tabKey = defaultTab || (this.tab === 'GEO_HISTORY' ? 'MAP_ROUTES' : 'STATS_XLSX');
+    const allEngineers = this._getExportableEngineers();
+    const selSet = this.getSelectedSet();
+    const isMineScope = this.getActiveScope() !== 'ALL';
+    const initialLogins = new Set();
+    if (tabKey === 'MAP_ROUTES' && this.geoFilterLogin && !isExcludedEngineerIdentity({ login: this.geoFilterLogin })) {
+      initialLogins.add(String(this.geoFilterLogin).toLowerCase());
+    } else if (isMineScope && selSet.size > 0) {
+      for (const e of allEngineers) {
+        const canon = String(e.login || '').toLowerCase();
+        if (canon && selSet.has(canon)) initialLogins.add(canon);
+      }
+    } else {
+      for (const e of allEngineers) {
+        const canon = String(e.login || '').toLowerCase();
+        if (canon) initialLogins.add(canon);
+      }
+    }
+
+    this.exportModal = {
+      ...this.exportModal,
+      open: true,
+      tab: tabKey,
+      search: '',
+      selectedLogins: initialLogins,
+      preset: this.statsPreset || 'today',
+      day: this.statsDay || toLocalIsoDate(new Date()),
+      from: this.statsFrom || shiftIsoDateDays(toLocalIsoDate(new Date()), -6),
+      to: this.statsTo || toLocalIsoDate(new Date()),
+      busy: false,
+      busyAction: '',
+      statusText: '',
+      errorText: '',
+      desktopShareUrl: '',
+      desktopShareLabel: ''
+    };
+    this.onNavigationStep?.();
+    this._patchExportModalSlot();
+  }
+
+  closeExportModal() {
+    if (!this.exportModal?.open) return;
+    this.exportModal.open = false;
+    this.exportModal.busy = false;
+    this.exportModal.busyAction = '';
+    this.exportModal.errorText = '';
+    this.exportModal.statusText = '';
+    this._patchExportModalSlot();
+  }
+
+  _patchExportModalSlot() {
+    if (typeof document === 'undefined') {
+      this.onRequestRender?.();
+      return;
+    }
+    const slot = document.getElementById('mgr-export-modal-slot');
+    if (slot) {
+      const bodyScroll = slot.querySelector('.mgr-export-body')?.scrollTop || 0;
+      const listScroll = slot.querySelector('.mgr-export-checklist')?.scrollTop || 0;
+      slot.innerHTML = this._renderExportModalHtml();
+      const nextBody = slot.querySelector('.mgr-export-body');
+      if (nextBody && bodyScroll > 0) nextBody.scrollTop = bodyScroll;
+      const nextList = slot.querySelector('.mgr-export-checklist');
+      if (nextList && listScroll > 0) nextList.scrollTop = listScroll;
+      this._bindExportModalEvents();
+      return;
+    }
+    this.onRequestRender?.();
+  }
+
+  _getExportPeriodLabel(em) {
+    if (em.preset === 'day') return formatIsoToRuDate(em.day);
+    if (em.preset === 'custom') return `${formatIsoToRuDate(em.from)} - ${formatIsoToRuDate(em.to)}`;
+    const r = getStatsDateRangeForPreset(em.preset);
+    if (r.from === r.to) return `${r.label} (${formatIsoToRuDate(r.from)})`;
+    return `${r.label} (${formatIsoToRuDate(r.from)} - ${formatIsoToRuDate(r.to)})`;
+  }
+
+  _renderExportModalHtml() {
+    const em = this.exportModal;
+    if (!em?.open) return '';
+
+    const allEngineers = this._getExportableEngineers();
+    const selSet = this.getSelectedSet();
+    const q = String(em.search || '').trim().toLowerCase();
+    const visiblePickers = !q
+      ? allEngineers
+      : allEngineers.filter((e) => `${e.fio || ''} ${e.login || ''} ${e.department || ''}`.toLowerCase().includes(q));
+    const selectedCount = Array.from(em.selectedLogins || []).filter((l) => !isExcludedEngineerIdentity({ login: l })).length;
+    const scopeLabel = this.getActiveScope() === 'ALL' ? 'Все инженеры' : 'Мои инженеры';
+    const presets = [
+      { id: 'today', label: 'Сегодня' },
+      { id: 'yesterday', label: 'Вчера' },
+      { id: '7d', label: '7 дней' },
+      { id: '30d', label: '30 дней' },
+      { id: 'custom', label: 'Свой период' }
+    ];
+
+    return `
+      <div class="modal-backdrop" id="mgr-export-backdrop">
+        <div class="modal-sheet modal-sheet-wide mgr-export-sheet" role="dialog" aria-modal="true" aria-labelledby="mgr-export-title">
+          <div class="modal-head-row mgr-export-head">
+            <strong id="mgr-export-title" class="mgr-export-title">Выгрузка отчётов</strong>
+            <button type="button" class="icon-btn-close" id="mgr-export-close-btn" aria-label="Закрыть">${svgIcon('close', 18)}</button>
+          </div>
+
+          <div class="mgr-export-tabs" role="tablist" aria-label="Тип выгрузки">
+            <button type="button" role="tab" aria-selected="${em.tab === 'STATS_XLSX' ? 'true' : 'false'}" class="mgr-export-tab ${em.tab === 'STATS_XLSX' ? 'active' : ''}" data-export-tab="STATS_XLSX">Отчёт XLSX</button>
+            <button type="button" role="tab" aria-selected="${em.tab === 'PIVOT_XLSX' ? 'true' : 'false'}" class="mgr-export-tab ${em.tab === 'PIVOT_XLSX' ? 'active' : ''}" data-export-tab="PIVOT_XLSX">Сводная XLSX</button>
+            <button type="button" role="tab" aria-selected="${em.tab === 'MAP_ROUTES' ? 'true' : 'false'}" class="mgr-export-tab ${em.tab === 'MAP_ROUTES' ? 'active' : ''}" data-export-tab="MAP_ROUTES">Карта и пути</button>
+          </div>
+
+          <div class="mgr-export-body">
+            <div class="mgr-export-section">
+              <div class="mgr-export-sec-label">Период выгрузки</div>
+              <div class="mgr-stats-presets-grid">
+                ${presets.map((p) => `
+                  <button type="button" class="mgr-stats-preset-btn ${em.preset === p.id ? 'active' : ''}" data-export-preset="${p.id}">
+                    <span>${esc(p.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+              ${em.preset === 'custom' ? `
+                <div class="mgr-stats-range-row" style="margin-top:4px;">
+                  <label class="mgr-range-lbl">С <input id="mgr-export-from-inp" type="date" value="${esc(em.from)}" class="mgr-input"></label>
+                  <label class="mgr-range-lbl">По <input id="mgr-export-to-inp" type="date" value="${esc(em.to)}" class="mgr-input"></label>
+                </div>
+              ` : ''}
+            </div>
+
+            ${em.tab === 'STATS_XLSX' ? `
+              <div class="mgr-export-info-card">
+                <div><strong>Быстрый отчёт Excel (.xlsx)</strong></div>
+                <div class="mgr-export-info-row">Период: <strong>${esc(this._getExportPeriodLabel(em))}</strong></div>
+                <div class="mgr-export-info-row">Охват: <strong>${esc(scopeLabel)}</strong></div>
+                <div class="mgr-export-info-sub">2 листа с закреплённой шапкой, границами таблиц и автофильтром: «Сводка по инженерам» и «Детализация заявок».</div>
+              </div>
+            ` : ''}
+
+            ${em.tab === 'PIVOT_XLSX' ? `
+              <div class="mgr-export-section">
+                <div class="mgr-export-sec-label">Группировка в сводной таблице</div>
+                <div class="hyp-option-grid">
+                  <button type="button" class="hyp-option-btn ${em.groupBy === 'department' ? 'active' : ''}" data-export-groupby="department">
+                    <span>По подразделениям</span>
+                  </button>
+                  <button type="button" class="hyp-option-btn ${em.groupBy === 'partner' ? 'active' : ''}" data-export-groupby="partner">
+                    <span>По партнёрам</span>
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${em.tab === 'MAP_ROUTES' ? `
+              <div class="mgr-export-section">
+                <div class="mgr-export-sec-label">Формат карты маршрутов</div>
+                <div class="hyp-option-grid">
+                  <button type="button" class="hyp-option-btn ${em.mapFormat === 'png' ? 'active' : ''}" data-export-mapformat="png">
+                    <span>PNG-карта + статистика</span>
+                  </button>
+                  <button type="button" class="hyp-option-btn ${em.mapFormat === 'html' ? 'active' : ''}" data-export-mapformat="html">
+                    <span>HTML-отчёт</span>
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${(em.tab === 'PIVOT_XLSX' || em.tab === 'MAP_ROUTES') ? `
+              <div class="mgr-export-section">
+                <div class="mgr-export-picker-head">
+                  <span class="mgr-export-sec-label">${em.tab === 'PIVOT_XLSX' ? 'Партнёры и инженеры' : 'Инженеры на карте'}</span>
+                  <span class="mgr-export-count-badge">Выбрано: ${selectedCount}</span>
+                </div>
+                <div class="mgr-export-picker-tools">
+                  <div class="input-box" style="min-height:30px;flex:1;min-width:0;">
+                    <span class="input-ico">${svgIcon('search', 14)}</span>
+                    <input id="mgr-export-search-inp" type="text" placeholder="Поиск по ФИО, логину, СЦ..." value="${esc(em.search)}">
+                  </div>
+                </div>
+                <div class="mgr-export-picker-btns">
+                  <button type="button" class="mgr-team-btn" id="mgr-export-pick-all">Все (${allEngineers.length})</button>
+                  <button type="button" class="mgr-team-btn" id="mgr-export-pick-mine">Мои (${allEngineers.filter((e) => selSet.has(String(e.login || '').toLowerCase())).length})</button>
+                  <button type="button" class="mgr-team-btn subtle" id="mgr-export-pick-none">Сбросить</button>
+                </div>
+                <div class="mgr-export-checklist">
+                  ${visiblePickers.length === 0
+                    ? '<div class="mgr-empty-state" style="padding:12px;">Подходящие инженеры не найдены.</div>'
+                    : visiblePickers.map((e) => {
+                      const canon = String(e.login || '').toLowerCase();
+                      const checked = em.selectedLogins.has(canon);
+                      return `
+                        <label class="mgr-export-check-row ${checked ? 'checked' : ''}">
+                          <input type="checkbox" data-export-eng-chk="${esc(canon)}" ${checked ? 'checked' : ''}>
+                          <div class="mgr-export-check-meta">
+                            <div class="mgr-export-check-name">${esc(e.fio || e.login)}</div>
+                            <div class="mgr-export-check-sub">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+                          </div>
+                        </label>
+                      `;
+                    }).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${em.statusText ? `<div class="banner banner-sky" style="padding:8px 10px;font-size:12px;">${esc(em.statusText)}</div>` : ''}
+            ${em.desktopShareUrl ? `
+              <div class="banner banner-emerald" style="padding:8px 10px;font-size:12px;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+                <span>Файл сохранён на устройство</span>
+                <a href="${esc(em.desktopShareUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">${esc(em.desktopShareLabel || 'Открыть веб-версию')}</a>
+              </div>
+            ` : ''}
+            ${em.errorText ? `<div class="banner banner-error" style="padding:8px 10px;font-size:12px;">${esc(em.errorText)}</div>` : ''}
+          </div>
+
+          <div class="mgr-export-footer">
+            <button type="button" class="btn btn-primary btn-sm mgr-export-act-btn" id="mgr-export-download-btn" ${em.busy ? 'disabled' : ''}>
+              ${svgIcon(em.busy && em.busyAction === 'download' ? 'refresh' : 'download', 15, em.busy && em.busyAction === 'download' ? 'spin-ico' : '')}
+              <span>Скачать</span>
+            </button>
+            <button type="button" class="btn btn-outline btn-sm mgr-export-act-btn" id="mgr-export-telegram-btn" ${em.busy ? 'disabled' : ''}>
+              ${svgIcon(em.busy && em.busyAction === 'telegram' ? 'refresh' : 'telegram', 15, em.busy && em.busyAction === 'telegram' ? 'spin-ico' : '')}
+              <span>Telegram</span>
+            </button>
+            <button type="button" class="btn btn-outline btn-sm mgr-export-act-btn" id="mgr-export-max-btn" ${em.busy ? 'disabled' : ''}>
+              ${svgIcon(em.busy && em.busyAction === 'max' ? 'refresh' : 'max', 15, em.busy && em.busyAction === 'max' ? 'spin-ico' : '')}
+              <span>MAX</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  _bindExportModalEvents() {
+    if (!this.exportModal?.open) return;
+    const backdrop = document.getElementById('mgr-export-backdrop');
+    if (backdrop) {
+      backdrop.addEventListener('click', (ev) => {
+        if (ev.target === backdrop && !this.exportModal.busy) {
+          this.closeExportModal();
+        }
+      });
+    }
+    document.getElementById('mgr-export-close-btn')?.addEventListener('click', () => {
+      if (!this.exportModal.busy) this.closeExportModal();
+    });
+    document.querySelectorAll('[data-export-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.exportModal.busy) return;
+        this.exportModal.tab = btn.dataset.exportTab;
+        this.exportModal.errorText = '';
+        this.exportModal.statusText = '';
+        this.exportModal.desktopShareUrl = '';
+        this._patchExportModalSlot();
+      });
+    });
+    document.querySelectorAll('[data-export-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.exportModal.busy) return;
+        const p = btn.dataset.exportPreset || 'today';
+        this.exportModal.preset = p;
+        if (p === 'today') this.exportModal.day = toLocalIsoDate(new Date());
+        else if (p === 'yesterday') this.exportModal.day = shiftIsoDateDays(toLocalIsoDate(new Date()), -1);
+        this.exportModal.errorText = '';
+        this._patchExportModalSlot();
+      });
+    });
+    document.getElementById('mgr-export-from-inp')?.addEventListener('change', (ev) => {
+      if (ev.target.value) this.exportModal.from = ev.target.value;
+    });
+    document.getElementById('mgr-export-to-inp')?.addEventListener('change', (ev) => {
+      if (ev.target.value) this.exportModal.to = ev.target.value;
+    });
+    document.querySelectorAll('[data-export-groupby]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.exportModal.groupBy = btn.dataset.exportGroupby === 'partner' ? 'partner' : 'department';
+        this._patchExportModalSlot();
+      });
+    });
+    document.querySelectorAll('[data-export-mapformat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.exportModal.mapFormat = btn.dataset.exportMapformat === 'html' ? 'html' : 'png';
+        this._patchExportModalSlot();
+      });
+    });
+    document.getElementById('mgr-export-search-inp')?.addEventListener('input', (ev) => {
+      this.exportModal.search = ev.target.value;
+      const listEl = document.querySelector('.mgr-export-checklist');
+      if (listEl) {
+        const allEngineers = this._getExportableEngineers();
+        const q = String(this.exportModal.search || '').trim().toLowerCase();
+        const visiblePickers = !q
+          ? allEngineers
+          : allEngineers.filter((e) => `${e.fio || ''} ${e.login || ''} ${e.department || ''}`.toLowerCase().includes(q));
+        listEl.innerHTML = visiblePickers.length === 0
+          ? '<div class="mgr-empty-state" style="padding:12px;">Подходящие инженеры не найдены.</div>'
+          : visiblePickers.map((e) => {
+            const canon = String(e.login || '').toLowerCase();
+            const checked = this.exportModal.selectedLogins.has(canon);
+            return `
+              <label class="mgr-export-check-row ${checked ? 'checked' : ''}">
+                <input type="checkbox" data-export-eng-chk="${esc(canon)}" ${checked ? 'checked' : ''}>
+                <div class="mgr-export-check-meta">
+                  <div class="mgr-export-check-name">${esc(e.fio || e.login)}</div>
+                  <div class="mgr-export-check-sub">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</div>
+                </div>
+              </label>
+            `;
+          }).join('');
+        this._bindExportCheckboxEvents();
+      }
+    });
+    document.getElementById('mgr-export-pick-all')?.addEventListener('click', () => {
+      const all = this._getExportableEngineers();
+      this.exportModal.selectedLogins = new Set(all.map((e) => String(e.login || '').toLowerCase()).filter(Boolean));
+      this._patchExportModalSlot();
+    });
+    document.getElementById('mgr-export-pick-mine')?.addEventListener('click', () => {
+      const selSet = this.getSelectedSet();
+      const all = this._getExportableEngineers();
+      this.exportModal.selectedLogins = new Set(
+        all.map((e) => String(e.login || '').toLowerCase()).filter((l) => l && selSet.has(l))
+      );
+      this._patchExportModalSlot();
+    });
+    document.getElementById('mgr-export-pick-none')?.addEventListener('click', () => {
+      this.exportModal.selectedLogins = new Set();
+      this._patchExportModalSlot();
+    });
+    this._bindExportCheckboxEvents();
+
+    document.getElementById('mgr-export-download-btn')?.addEventListener('click', () => this._runExportAction('download'));
+    document.getElementById('mgr-export-telegram-btn')?.addEventListener('click', () => this._runExportAction('telegram'));
+    document.getElementById('mgr-export-max-btn')?.addEventListener('click', () => this._runExportAction('max'));
+  }
+
+  _bindExportCheckboxEvents() {
+    document.querySelectorAll('[data-export-eng-chk]').forEach((chk) => {
+      chk.addEventListener('change', (ev) => {
+        const login = String(ev.target.dataset.exportEngChk || '').toLowerCase();
+        if (!login) return;
+        if (ev.target.checked) this.exportModal.selectedLogins.add(login);
+        else this.exportModal.selectedLogins.delete(login);
+        const row = ev.target.closest('.mgr-export-check-row');
+        if (row) row.classList.toggle('checked', ev.target.checked);
+        const badge = document.querySelector('.mgr-export-count-badge');
+        if (badge) {
+          const count = Array.from(this.exportModal.selectedLogins).filter((l) => !isExcludedEngineerIdentity({ login: l })).length;
+          badge.textContent = `Выбрано: ${count}`;
+        }
+      });
+    });
+  }
+
+  _buildFallbackRoutesPayload(selectedLogins = []) {
+    const selSet = new Set((selectedLogins || []).map((x) => String(x || '').toLowerCase()));
+    const engineers = this._getExportableEngineers().filter((e) => (
+      selSet.size === 0 || selSet.has(String(e.login || '').toLowerCase())
+    ));
+    const rawPts = filterExcludedEngineers(this.geoHistory || []);
+    const ptsByLogin = new Map();
+    for (const pt of rawPts) {
+      const key = String(pt.login || '').toLowerCase();
+      if (!key) continue;
+      if (selSet.size > 0 && !selSet.has(key)) continue;
+      if (!hasValidCoords(pt.lat, pt.lon)) continue;
+      if (!ptsByLogin.has(key)) ptsByLogin.set(key, []);
+      ptsByLogin.get(key).push(pt);
+    }
+    const routes = engineers.map((e) => {
+      const key = String(e.login || '').toLowerCase();
+      const pts = [...(ptsByLogin.get(key) || [])].reverse();
+      if (pts.length === 0 && hasValidCoords(e.lastLat, e.lastLon)) {
+        pts.push({
+          login: e.login,
+          fio: e.fio || e.login,
+          lat: Number(e.lastLat),
+          lon: Number(e.lastLon),
+          address: e.lastAddress || '',
+          createdText: e.lastGeoText || ''
+        });
+      }
+      let distKm = 0;
+      for (let i = 1; i < pts.length; i += 1) {
+        distKm += haversineKm(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon);
+      }
+      return {
+        login: e.login,
+        fio: e.fio || e.login,
+        department: e.department || '',
+        points: pts,
+        pointCount: pts.length,
+        distanceKm: Number(distKm.toFixed(2)),
+        totalCount: Number(e.totalCount ?? ((Number(e.inWorkCount) || 0) + (Number(e.completedCount) || 0))) || 0,
+        inProgressCount: Number(e.inWorkCount) || 0,
+        completedCount: Number(e.completedCount) || 0,
+        overdueCount: Number(e.overdueCount) || 0
+      };
+    });
+    const stats = sanitizeStatsPayload(this.statsData || computeFallbackStatsFromLive(engineers, { scope: 'all' }));
+    return { routes, engineers: stats.engineers || engineers, stats };
+  }
+
+  async _renderRoutesMapCanvasPngBlob(routesPayload, periodLabel) {
+    if (typeof document === 'undefined') {
+      throw new Error('Отрисовка карты доступна только в браузере');
+    }
+    const palette = ['#1A6FB5', '#0D9488', '#7C3AED', '#EA580C', '#DC2626', '#0284C7', '#16A34A', '#D97706'];
+    const sourceRoutes = Array.isArray(routesPayload?.routes) && routesPayload.routes.length > 0
+      ? routesPayload.routes
+      : (Array.isArray(routesPayload?.engineers) ? routesPayload.engineers : []);
+    const rawRoutes = filterExcludedEngineers(sourceRoutes);
+    const statsRows = filterExcludedEngineers(routesPayload?.stats?.engineers || routesPayload?.engineers || []);
+    const statsByLogin = new Map(statsRows.map((r) => [String(r.login || '').toLowerCase(), r]));
+    const pickRouteColor = (rawColor, idx) => (
+      typeof rawColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(rawColor.trim())
+        ? rawColor.trim()
+        : palette[idx % palette.length]
+    );
+
+    const normalizedRoutes = rawRoutes.map((r, idx) => {
+      const key = String(r.login || '').toLowerCase();
+      const st = statsByLogin.get(key) || {};
+      const pts = (Array.isArray(r.points) ? r.points : []).filter((p) => hasValidCoords(p.lat, p.lon));
+      let distKm = Number(r.distanceKm);
+      if (!Number.isFinite(distKm)) {
+        distKm = 0;
+        for (let i = 1; i < pts.length; i += 1) {
+          distKm += haversineKm(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon);
+        }
+      }
+      const parsedPointCount = Number(r.pointCount);
+      return {
+        login: r.login || '',
+        fio: r.fio || st.fio || r.login || 'Инженер',
+        department: r.department || st.department || '',
+        color: pickRouteColor(r.color, idx),
+        points: pts,
+        pointCount: Number.isFinite(parsedPointCount) ? parsedPointCount : pts.length,
+        distanceKm: Number(distKm.toFixed(2)),
+        totalCount: Number(r.totalCount ?? st.totalCount ?? ((Number(st.inProgressCount) || 0) + (Number(st.completedCount) || 0))) || 0,
+        inProgressCount: Number(r.inProgressCount ?? st.inProgressCount) || 0,
+        completedCount: Number(r.completedCount ?? st.completedCount) || 0,
+        overdueCount: Number(r.overdueCount ?? st.overdueCount) || 0
+      };
+    });
+
+    const tableRows = normalizedRoutes.length > 0
+      ? normalizedRoutes
+      : statsRows.map((st, idx) => ({
+        login: st.login || '',
+        fio: st.fio || st.login || 'Инженер',
+        department: st.department || '',
+        color: pickRouteColor(st.color, idx),
+        points: [],
+        pointCount: 0,
+        distanceKm: 0,
+        totalCount: Number(st.totalCount) || 0,
+        inProgressCount: Number(st.inProgressCount) || 0,
+        completedCount: Number(st.completedCount) || 0,
+        overdueCount: Number(st.overdueCount) || 0
+      }));
+
+    const shownRows = tableRows.slice(0, 24);
+    const width = 1200;
+    const headerH = 86;
+    const mapX = 30;
+    const mapY = headerH + 16;
+    const mapW = width - 60;
+    const mapH = 540;
+    const rowH = 30;
+    const tableTop = mapY + mapH + 28;
+    const tableHeight = (shownRows.length + 2) * rowH + 36;
+    const height = Math.max(760, tableTop + tableHeight + 28);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Не удалось создать графический контекст Canvas');
+
+    const allPts = [];
+    for (const r of normalizedRoutes) {
+      for (const p of r.points) allPts.push([Number(p.lat), Number(p.lon)]);
+    }
+
+    let minLat = 55.65;
+    let maxLat = 55.86;
+    let minLon = 37.45;
+    let maxLon = 37.78;
+    if (allPts.length > 0) {
+      minLat = Math.min(...allPts.map((p) => p[0]));
+      maxLat = Math.max(...allPts.map((p) => p[0]));
+      minLon = Math.min(...allPts.map((p) => p[1]));
+      maxLon = Math.max(...allPts.map((p) => p[1]));
+      const latPad = Math.max(0.008, (maxLat - minLat) * 0.16);
+      const lonPad = Math.max(0.012, (maxLon - minLon) * 0.16);
+      minLat -= latPad;
+      maxLat += latPad;
+      minLon -= lonPad;
+      maxLon += lonPad;
+    }
+
+    const latToWorldY = (lat, zoom) => {
+      const sin = Math.sin((lat * Math.PI) / 180);
+      const clamped = Math.min(Math.max(sin, -0.9999), 0.9999);
+      const n = 256 * (2 ** zoom);
+      return (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * n;
+    };
+    const lonToWorldX = (lon, zoom) => ((lon + 180) / 360) * 256 * (2 ** zoom);
+
+    let zoom = 11;
+    for (let z = 16; z >= 5; z -= 1) {
+      const dx = Math.abs(lonToWorldX(maxLon, z) - lonToWorldX(minLon, z));
+      const dy = Math.abs(latToWorldY(minLat, z) - latToWorldY(maxLat, z));
+      if (dx <= mapW * 0.88 && dy <= mapH * 0.88) {
+        zoom = z;
+        break;
+      }
+    }
+
+    const centerLat = (minLat + maxLat) / 2;
+    const centerLon = (minLon + maxLon) / 2;
+    const centerWx = lonToWorldX(centerLon, zoom);
+    const centerWy = latToWorldY(centerLat, zoom);
+    const project = (lat, lon) => ({
+      x: mapX + mapW / 2 + (lonToWorldX(lon, zoom) - centerWx),
+      y: mapY + mapH / 2 + (latToWorldY(lat, zoom) - centerWy)
+    });
+
+    const loadTile = (tx, ty) => new Promise((resolve) => {
+      if (typeof Image === 'undefined') { resolve(null); return; }
+      const nTiles = 2 ** zoom;
+      const wrappedX = ((tx % nTiles) + nTiles) % nTiles;
+      if (ty < 0 || ty >= nTiles) { resolve(null); return; }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        resolve(res);
+      };
+      const tm = setTimeout(() => finish(null), 2400);
+      img.onload = () => finish(img);
+      img.onerror = () => finish(null);
+      img.src = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`;
+    });
+
+    const worldLeft = centerWx - mapW / 2;
+    const worldTop = centerWy - mapH / 2;
+    const txMin = Math.floor(worldLeft / 256);
+    const txMax = Math.floor((worldLeft + mapW) / 256);
+    const tyMin = Math.floor(worldTop / 256);
+    const tyMax = Math.floor((worldTop + mapH) / 256);
+    const tileJobs = [];
+    for (let tx = txMin; tx <= txMax && tileJobs.length < 24; tx += 1) {
+      for (let ty = tyMin; ty <= tyMax && tileJobs.length < 24; ty += 1) {
+        tileJobs.push(loadTile(tx, ty).then((img) => ({ tx, ty, img })));
+      }
+    }
+    const loadedTiles = await Promise.all(tileJobs);
+
+    const drawReport = (allowTiles) => {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+
+      const grad = ctx.createLinearGradient(0, 0, width, headerH);
+      grad.addColorStop(0, '#1A6FB5');
+      grad.addColorStop(0.6, '#2894D1');
+      grad.addColorStop(1, '#38B3DF');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, headerH);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 24px "Segoe UI", sans-serif';
+      ctx.fillText('IntraService Mobile - Карта маршрутов и статистика', 30, 38);
+      ctx.font = '500 14px "Segoe UI", sans-serif';
+      ctx.fillText(`Период: ${periodLabel} | Инженеров: ${tableRows.length} | Сформировано: ${new Date().toLocaleString('ru-RU')}`, 30, 64);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(mapX, mapY, mapW, mapH);
+      ctx.clip();
+
+      ctx.fillStyle = '#EEF5FB';
+      ctx.fillRect(mapX, mapY, mapW, mapH);
+
+      // Offline coordinate grid fallback
+      ctx.strokeStyle = 'rgba(26, 111, 181, 0.12)';
+      ctx.lineWidth = 1;
+      for (let gx = mapX; gx <= mapX + mapW; gx += 60) {
+        ctx.beginPath();
+        ctx.moveTo(gx, mapY);
+        ctx.lineTo(gx, mapY + mapH);
+        ctx.stroke();
+      }
+      for (let gy = mapY; gy <= mapY + mapH; gy += 60) {
+        ctx.beginPath();
+        ctx.moveTo(mapX, gy);
+        ctx.lineTo(mapX + mapW, gy);
+        ctx.stroke();
+      }
+
+      if (allowTiles) {
+        for (const t of loadedTiles) {
+          if (!t.img) continue;
+          const dx = mapX + (t.tx * 256 - worldLeft);
+          const dy = mapY + (t.ty * 256 - worldTop);
+          try {
+            ctx.drawImage(t.img, dx, dy, 256, 256);
+          } catch {}
+        }
+      }
+
+      // Routes + markers
+      for (const r of normalizedRoutes) {
+        if (r.points.length === 0) continue;
+        const ptsPx = r.points.map((p) => project(Number(p.lat), Number(p.lon)));
+        if (ptsPx.length > 1) {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 7;
+          ctx.beginPath();
+          ctx.moveTo(ptsPx[0].x, ptsPx[0].y);
+          for (let i = 1; i < ptsPx.length; i += 1) ctx.lineTo(ptsPx[i].x, ptsPx[i].y);
+          ctx.stroke();
+
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(ptsPx[0].x, ptsPx[0].y);
+          for (let i = 1; i < ptsPx.length; i += 1) ctx.lineTo(ptsPx[i].x, ptsPx[i].y);
+          ctx.stroke();
+        }
+        ptsPx.forEach((pt, i) => {
+          const isLast = i === ptsPx.length - 1;
+          ctx.fillStyle = isLast ? r.color : '#FFFFFF';
+          ctx.strokeStyle = isLast ? '#FFFFFF' : r.color;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isLast ? 7 : 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+        const endPt = ptsPx[ptsPx.length - 1];
+        const label = `${shortSurnameLabel(r.fio, r.login)} (${r.distanceKm} км)`;
+        ctx.font = '700 12px "Segoe UI", sans-serif';
+        const tw = ctx.measureText(label).width;
+        const lx = Math.min(Math.max(mapX + 6, endPt.x + 10), mapX + mapW - tw - 16);
+        const ly = Math.min(Math.max(mapY + 20, endPt.y - 8), mapY + mapH - 12);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(lx - 5, ly - 13, tw + 10, 18);
+        ctx.strokeRect(lx - 5, ly - 13, tw + 10, 18);
+        ctx.fillStyle = '#0F172A';
+        ctx.fillText(label, lx, ly);
+      }
+
+      if (allPts.length === 0) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.font = '700 16px "Segoe UI", sans-serif';
+        ctx.fillText('GPS-координаты за выбранный период отсутствуют', mapX + 24, mapY + 42);
+      }
+
+      // Map legend box
+      const legendItems = normalizedRoutes.slice(0, 8);
+      if (legendItems.length > 0) {
+        const legW = 310;
+        const legH = 26 + legendItems.length * 20;
+        const legX = mapX + 12;
+        const legY = mapY + mapH - legH - 12;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 1;
+        ctx.fillRect(legX, legY, legW, legH);
+        ctx.strokeRect(legX, legY, legW, legH);
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '700 12px "Segoe UI", sans-serif';
+        ctx.fillText('Легенда маршрутов:', legX + 10, legY + 17);
+        legendItems.forEach((item, i) => {
+          const ry = legY + 34 + i * 20;
+          ctx.fillStyle = item.color;
+          ctx.fillRect(legX + 10, ry - 9, 12, 10);
+          ctx.fillStyle = '#000000';
+          ctx.font = '600 11.5px "Segoe UI", sans-serif';
+          const txt = `${shortSurnameLabel(item.fio, item.login)} - ${item.pointCount} т., ${item.distanceKm} км`;
+          ctx.fillText(txt.slice(0, 38), legX + 28, ry);
+        });
+      }
+
+      ctx.restore();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(mapX, mapY, mapW, mapH);
+
+      // Statistics table below map
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 16px "Segoe UI", sans-serif';
+      ctx.fillText('Сводная статистика по инженерам', mapX, tableTop - 8);
+
+      const cols = [
+        { label: 'Инженер', w: 290, align: 'left' },
+        { label: 'Подразделение', w: 210, align: 'left' },
+        { label: 'Всего', w: 95, align: 'right' },
+        { label: 'В работе', w: 105, align: 'right' },
+        { label: 'Выполнено', w: 115, align: 'right' },
+        { label: 'Просрочено', w: 115, align: 'right' },
+        { label: 'Точек GPS', w: 105, align: 'right' },
+        { label: 'Пробег (км)', w: 105, align: 'right' }
+      ];
+
+      const drawRow = (y, vals, { isHeader = false, isTotal = false, zebra = false, color = '' } = {}) => {
+        ctx.fillStyle = isHeader ? '#E2E8F0' : (isTotal ? '#E7F3FC' : (zebra ? '#F8FAFC' : '#FFFFFF'));
+        ctx.fillRect(mapX, y, mapW, rowH);
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(mapX, y, mapW, rowH);
+
+        let cx = mapX;
+        cols.forEach((col, ci) => {
+          if (ci > 0) {
+            ctx.beginPath();
+            ctx.moveTo(cx, y);
+            ctx.lineTo(cx, y + rowH);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#000000';
+          ctx.font = (isHeader || isTotal) ? '700 12px "Segoe UI", sans-serif' : '500 12px "Segoe UI", sans-serif';
+          let text = String(vals[ci] ?? '');
+          if (ci === 0 && color && !isHeader && !isTotal) {
+            ctx.fillStyle = color;
+            ctx.fillRect(cx + 8, y + 9, 10, 12);
+            ctx.fillStyle = '#000000';
+            ctx.fillText(text.slice(0, 34), cx + 24, y + 19);
+          } else if (col.align === 'right' && !isHeader) {
+            const w = ctx.measureText(text).width;
+            ctx.fillText(text, cx + col.w - w - 10, y + 19);
+          } else if (isHeader) {
+            const w = ctx.measureText(text).width;
+            ctx.fillText(text, cx + Math.max(8, (col.w - w) / 2), y + 19);
+          } else {
+            ctx.fillText(text.slice(0, 28), cx + 8, y + 19);
+          }
+          cx += col.w;
+        });
+      };
+
+      drawRow(tableTop, cols.map((c) => c.label), { isHeader: true });
+      const totals = { total: 0, inProg: 0, done: 0, overdue: 0, pts: 0, km: 0 };
+      shownRows.forEach((r, idx) => {
+        totals.total += r.totalCount;
+        totals.inProg += r.inProgressCount;
+        totals.done += r.completedCount;
+        totals.overdue += r.overdueCount;
+        totals.pts += r.pointCount;
+        totals.km += r.distanceKm;
+        drawRow(tableTop + rowH * (idx + 1), [
+          r.fio,
+          r.department || '-',
+          r.totalCount,
+          r.inProgressCount,
+          r.completedCount,
+          r.overdueCount,
+          r.pointCount,
+          r.distanceKm.toFixed(1)
+        ], { zebra: idx % 2 === 1, color: r.color });
+      });
+      drawRow(tableTop + rowH * (shownRows.length + 1), [
+        `Итого (${shownRows.length})`,
+        '',
+        totals.total,
+        totals.inProg,
+        totals.done,
+        totals.overdue,
+        totals.pts,
+        totals.km.toFixed(1)
+      ], { isTotal: true });
+    };
+
+    const toBlobAsync = () => new Promise((resolve, reject) => {
+      canvas.toBlob((b) => {
+        if (b) resolve(b);
+        else reject(new Error('Не удалось сформировать PNG-изображение'));
+      }, 'image/png');
+    });
+
+    drawReport(true);
+    try {
+      return await toBlobAsync();
+    } catch {
+      drawReport(false);
+      return await toBlobAsync();
+    }
+  }
+
+  _triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 6000);
+  }
+
+  async _deliverExportFile({ blob, filename, mimeType, title, target }) {
+    if (target === 'telegram' || target === 'max') {
+      const targetName = target === 'telegram' ? 'Telegram' : 'MAX';
+      const canUseFileShare = typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        typeof File !== 'undefined';
+      if (canUseFileShare) {
+        try {
+          const file = new File([blob], filename, { type: mimeType || blob.type || 'application/octet-stream' });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title,
+              text: `${title} (${filename})`
+            });
+            this.onToast?.(`Файл отправлен через меню «Поделиться» (${targetName})`);
+            return { sharedNatively: true };
+          }
+        } catch (err) {
+          if (err?.name === 'AbortError') {
+            return { cancelled: true };
+          }
+        }
+      }
+      this._triggerBlobDownload(blob, filename);
+      this.onToast?.(`Файл «${filename}» скачан - прикрепите его в ${targetName}`);
+      return {
+        sharedNatively: false,
+        webUrl: target === 'telegram' ? 'https://web.telegram.org/' : 'https://web.max.ru/',
+        webLabel: target === 'telegram' ? 'Открыть Telegram Web' : 'Открыть MAX Web'
+      };
+    }
+
+    this._triggerBlobDownload(blob, filename);
+    this.onToast?.(`Файл «${filename}» сохранён`);
+    return { downloaded: true };
+  }
+
+  async _runExportAction(target = 'download') {
+    const em = this.exportModal;
+    if (!em?.open || em.busy) return;
+
+    const baseUrl = this.session?.portalBaseUrl;
+    const token = this.session?.portalToken;
+    if (!baseUrl || !token) {
+      em.errorText = 'Не настроен адрес сервера VPS или отсутствует сессия менеджера';
+      this._patchExportModalSlot();
+      return;
+    }
+
+    const selectedLogins = sanitizeExportLogins(Array.from(em.selectedLogins || []));
+    if ((em.tab === 'PIVOT_XLSX' || em.tab === 'MAP_ROUTES') && selectedLogins.length === 0) {
+      em.errorText = 'Выберите хотя бы одного инженера или партнёра для выгрузки';
+      this._patchExportModalSlot();
+      return;
+    }
+
+    const activeScope = this.getActiveScope() === 'ALL' ? 'all' : 'mine';
+    const effectiveScope = selectedLogins.length > 0 ? 'all' : activeScope;
+    const dateTag = em.preset === 'custom'
+      ? `${em.from}_${em.to}`
+      : (em.preset === 'day' ? em.day : toLocalIsoDate(new Date()));
+    const periodLabel = this._getExportPeriodLabel(em);
+    const commonParams = {
+      preset: em.preset,
+      day: em.day,
+      from: em.from,
+      to: em.to,
+      scope: effectiveScope,
+      logins: selectedLogins
+    };
+
+    em.busy = true;
+    em.busyAction = target;
+    em.errorText = '';
+    em.statusText = 'Формирование файла отчёта...';
+    em.desktopShareUrl = '';
+    em.desktopShareLabel = '';
+    this._patchExportModalSlot();
+
+    try {
+      let blob;
+      let filename;
+      let mimeType;
+      let title;
+
+      if (em.tab === 'STATS_XLSX') {
+        const url = ManagerApiClient.buildExportStatsXlsxUrl(baseUrl, {
+          preset: em.preset,
+          day: em.day,
+          from: em.from,
+          to: em.to,
+          scope: activeScope
+        });
+        const dl = await ManagerApiClient.downloadExportBlob(url, token);
+        blob = dl.blob;
+        filename = dl.filename || `intraservice-stats-${dateTag}.xlsx`;
+        mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        title = `Отчёт IntraService (${periodLabel})`;
+      } else if (em.tab === 'PIVOT_XLSX') {
+        const url = ManagerApiClient.buildExportPivotXlsxUrl(baseUrl, {
+          ...commonParams,
+          groupBy: em.groupBy
+        });
+        const dl = await ManagerApiClient.downloadExportBlob(url, token);
+        blob = dl.blob;
+        filename = dl.filename || `intraservice-pivot-${dateTag}.xlsx`;
+        mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        title = `Сводная таблица IntraService (${periodLabel})`;
+      } else if (em.mapFormat === 'html') {
+        const url = ManagerApiClient.buildExportMapReportHtmlUrl(baseUrl, commonParams);
+        const dl = await ManagerApiClient.downloadExportBlob(url, token);
+        blob = dl.blob;
+        filename = dl.filename || `intraservice-routes-map-${dateTag}.html`;
+        mimeType = 'text/html';
+        title = `Карта маршрутов IntraService (${periodLabel})`;
+      } else {
+        let routesPayload = null;
+        try {
+          routesPayload = await ManagerApiClient.fetchExportRoutesData(baseUrl, token, commonParams);
+        } catch (err) {
+          if (err?.status === 401) throw err;
+          routesPayload = this._buildFallbackRoutesPayload(selectedLogins);
+        }
+        blob = await this._renderRoutesMapCanvasPngBlob(routesPayload, periodLabel);
+        filename = `intraservice-routes-map-${dateTag}.png`;
+        mimeType = 'image/png';
+        title = `Карта маршрутов и статистика (${periodLabel})`;
+      }
+
+      const delivery = await this._deliverExportFile({ blob, filename, mimeType, title, target });
+      em.busy = false;
+      em.busyAction = '';
+      em.statusText = delivery.cancelled ? 'Отправка отменена' : `Готово: ${filename}`;
+      if (delivery.webUrl) {
+        em.desktopShareUrl = delivery.webUrl;
+        em.desktopShareLabel = delivery.webLabel;
+      }
+      this._patchExportModalSlot();
+    } catch (err) {
+      em.busy = false;
+      em.busyAction = '';
+      em.statusText = '';
+      if (err?.status === 401) {
+        this.destroy();
+        this.onUnauthorized?.();
+        return;
+      }
+      em.errorText = err?.message || 'Не удалось выполнить выгрузку';
+      this._patchExportModalSlot();
+      this.onToast?.(em.errorText, true);
+    }
+  }
+}
+
+export function executeBackNavigationStep({
+  state,
+  managerPortal = null,
+  closeActiveModal = null,
+  onClearTooltip = null,
+  onExitDetail = null,
+  onSwitchListTab = null,
+  onSwitchWorkspace = null,
+  onRootHint = null
+} = {}) {
+  if (!state) return { handled: false, reason: 'NO_STATE' };
+
+  if (state.modal) {
+    closeActiveModal?.();
+    return { handled: true, reason: 'MODAL' };
+  }
+
+  if (state.activeStatusTooltip) {
+    state.activeStatusTooltip = null;
+    onClearTooltip?.();
+    return { handled: true, reason: 'TOOLTIP' };
+  }
+
+  if (state.screen === 'MANAGER_PORTAL' && managerPortal) {
+    if (managerPortal.exportModal?.open) {
+      managerPortal.closeExportModal();
+      return { handled: true, reason: 'EXPORT_MODAL' };
+    }
+    if (
+      managerPortal.selectMode ||
+      managerPortal.selectedStatsEngineerLogin ||
+      managerPortal.selectedEngineerLogin ||
+      managerPortal.mapSelectedLogin
+    ) {
+      if (managerPortal.popBackStep()) {
+        return { handled: true, reason: 'MANAGER_DRAWER' };
+      }
+    }
+  }
+
+  if (state.screen === 'DETAIL') {
+    onExitDetail?.();
+    return { handled: true, reason: 'DETAIL_TO_LIST' };
+  }
+
+  if (state.screen === 'MANAGER_PORTAL' && managerPortal) {
+    if (Array.isArray(managerPortal.tabBackStack) && managerPortal.tabBackStack.length > 0) {
+      if (managerPortal.popBackStep()) {
+        return { handled: true, reason: 'MANAGER_TAB' };
+      }
+    }
+  }
+
+  if (state.screen === 'LIST' && Array.isArray(state.listTabBackStack)) {
+    while (state.listTabBackStack.length > 0) {
+      const prevTab = state.listTabBackStack.pop();
+      if (prevTab && prevTab !== state.selectedTab) {
+        onSwitchListTab?.(prevTab);
+        return { handled: true, reason: 'LIST_TAB' };
+      }
+    }
+  }
+
+  if (
+    state.previousWorkspaceScreen &&
+    state.previousWorkspaceScreen !== state.screen &&
+    (state.screen === 'MANAGER_PORTAL' || state.screen === 'LIST')
+  ) {
+    const targetScreen = state.previousWorkspaceScreen;
+    state.previousWorkspaceScreen = null;
+    onSwitchWorkspace?.(targetScreen);
+    return { handled: true, reason: 'WORKSPACE_MODE' };
+  }
+
+  onRootHint?.('Вы на главном экране. Для выхода нажмите «Выйти»');
+  return { handled: false, reason: 'ROOT' };
+}
+
+export function pushListTabBackHistory(state, nextTab) {
+  if (!state || !nextTab || nextTab === state.selectedTab) return false;
+  if (!Array.isArray(state.listTabBackStack)) state.listTabBackStack = [];
+  if (state.listTabBackStack[state.listTabBackStack.length - 1] !== state.selectedTab) {
+    state.listTabBackStack.push(state.selectedTab);
+    if (state.listTabBackStack.length > 20) state.listTabBackStack.shift();
+  }
+  return true;
 }

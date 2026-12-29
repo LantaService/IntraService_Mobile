@@ -4,7 +4,7 @@ enum IntraConfig {
     static let fixedBaseURL = "https://intra.lantaservice.com"
     static let defaultPortalBaseURL = "https://intraservice-mobile.lantaservice.ru"
     static let serverDisplayHost = "intra.lantaservice.com"
-    static let fallbackAppVersion = "2.17.0"
+    static let fallbackAppVersion = "2.18.0"
     static let appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? fallbackAppVersion
     static let allowedListStatusNames: Set<String> = [
         "доведена до сп",
@@ -967,3 +967,44 @@ struct TicketSaveResult {
     let statusChanged: Bool
     let deferred: Bool
 }
+
+struct TabNavigationHistory<Tab: Equatable>: Equatable {
+    private(set) var stack: [Tab]
+    let maxDepth: Int
+
+    init(stack: [Tab] = [], maxDepth: Int = 24) {
+        self.stack = stack
+        self.maxDepth = max(1, maxDepth)
+    }
+
+    var canGoBack: Bool { !stack.isEmpty }
+    var previousTab: Tab? { stack.last }
+    var count: Int { stack.count }
+
+    mutating func push(from current: Tab, to next: Tab) {
+        guard current != next else { return }
+        if stack.last != current {
+            stack.append(current)
+            if stack.count > maxDepth {
+                stack.removeFirst(stack.count - maxDepth)
+            }
+        }
+    }
+
+    @discardableResult
+    mutating func pop(current: Tab? = nil) -> Tab? {
+        while let last = stack.popLast() {
+            if let current, last == current {
+                continue
+            }
+            return last
+        }
+        return nil
+    }
+
+    mutating func clear() {
+        stack.removeAll()
+    }
+}
+
+extension TabNavigationHistory: Sendable where Tab: Sendable {}

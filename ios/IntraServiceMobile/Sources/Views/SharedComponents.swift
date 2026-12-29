@@ -265,6 +265,7 @@ struct ManagerPeriodFilterBar: View {
     @Binding var useSingleDayStepper: Bool
     @Binding var customFrom: Date
     @Binding var customTo: Date
+    var showApplyButton: Bool = true
     let onApply: () -> Void
 
     private static let ruDayFormatter: DateFormatter = {
@@ -400,42 +401,45 @@ struct ManagerPeriodFilterBar: View {
                     .accessibilityLabel("Следующий день")
                 }
             } else {
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("С")
-                            .font(.caption2.bold())
-                            .foregroundColor(IntraColors.textSecondary)
-                        DatePicker("С", selection: $customFrom, in: ...customTo, displayedComponents: .date)
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
-                            .environment(\.locale, Locale(identifier: "ru_RU"))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("С")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                            DatePicker("С", selection: $customFrom, in: ...customTo, displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+                                .environment(\.locale, Locale(identifier: "ru_RU"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("По")
-                            .font(.caption2.bold())
-                            .foregroundColor(IntraColors.textSecondary)
-                        DatePicker("По", selection: $customTo, in: customFrom...Date(), displayedComponents: .date)
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
-                            .environment(\.locale, Locale(identifier: "ru_RU"))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("По")
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textSecondary)
+                            DatePicker("По", selection: $customTo, in: customFrom...Date(), displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+                                .environment(\.locale, Locale(identifier: "ru_RU"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Button {
-                        useSingleDayStepper = false
-                        onApply()
-                    } label: {
-                        Text("Показать")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 34)
-                            .background(IntraColors.buttonGradient)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    if showApplyButton {
+                        Button {
+                            useSingleDayStepper = false
+                            onApply()
+                        } label: {
+                            Text("Показать")
+                                .font(.caption.bold())
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(IntraColors.buttonGradient)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -445,6 +449,7 @@ struct ManagerPeriodFilterBar: View {
 struct IntraFlowLayout: Layout {
     var spacing: CGFloat = 5
     var lineSpacing: CGFloat = 5
+    var alignment: HorizontalAlignment = .leading
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -471,24 +476,49 @@ struct IntraFlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var lineHeight: CGFloat = 0
+        var rows: [[(subview: LayoutSubview, size: CGSize)]] = []
+        var currentRow: [(subview: LayoutSubview, size: CGSize)] = []
+        var currentWidth: CGFloat = 0
 
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
-                currentX = bounds.minX
-                currentY += lineHeight + lineSpacing
-                lineHeight = 0
+            let nextWidth = currentRow.isEmpty ? size.width : currentWidth + spacing + size.width
+            if !currentRow.isEmpty && nextWidth > bounds.width {
+                rows.append(currentRow)
+                currentRow = [(subview, size)]
+                currentWidth = size.width
+            } else {
+                currentRow.append((subview, size))
+                currentWidth = nextWidth
             }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(size)
-            )
-            currentX += size.width + spacing
-            lineHeight = max(lineHeight, size.height)
+        }
+        if !currentRow.isEmpty {
+            rows.append(currentRow)
+        }
+
+        var currentY = bounds.minY
+        for row in rows {
+            let rowWidth = row.reduce(CGFloat(0)) { $0 + $1.size.width } + spacing * CGFloat(max(0, row.count - 1))
+            let rowHeight = row.map(\.size.height).max() ?? 0
+            let startX: CGFloat
+            if alignment == .center {
+                startX = bounds.minX + max(0, (bounds.width - rowWidth) / 2.0)
+            } else if alignment == .trailing {
+                startX = bounds.maxX - rowWidth
+            } else {
+                startX = bounds.minX
+            }
+            var currentX = startX
+            for item in row {
+                let itemY = currentY + (rowHeight - item.size.height) / 2.0
+                item.subview.place(
+                    at: CGPoint(x: currentX, y: itemY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(item.size)
+                )
+                currentX += item.size.width + spacing
+            }
+            currentY += rowHeight + lineSpacing
         }
     }
 }

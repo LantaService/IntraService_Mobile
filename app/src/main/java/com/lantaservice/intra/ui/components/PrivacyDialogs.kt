@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +113,8 @@ fun PrivacyConsentRow(
 fun PrivacySummaryDialog(
     onDismiss: () -> Unit
 ) {
+    val config = LocalConfiguration.current
+    val maxBodyH = (config.screenHeightDp * 0.54f).dp.coerceIn(200.dp, 360.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(8.dp),
@@ -137,7 +140,7 @@ fun PrivacySummaryDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = maxBodyH)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -191,6 +194,9 @@ fun AboutAndPrivacyDialog(
     val activeTheme = StormThemeRegistry.resolveTheme(themeMode)
     val activeAccent = StormThemeRegistry.resolveAccent(accentHex)
     val activePack = StormIconPack.fromId(iconPack.ifBlank { LocalStormIconPack.current.id })
+    val config = LocalConfiguration.current
+    val isNarrow = config.screenWidthDp <= 360
+    val maxBodyH = (config.screenHeightDp * 0.56f).dp.coerceIn(220.dp, 460.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -218,7 +224,7 @@ fun AboutAndPrivacyDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = maxBodyH)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -329,7 +335,7 @@ fun AboutAndPrivacyDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val cols = 5
+                        val cols = if (isNarrow) 4 else 5
                         StormThemeRegistry.accents.chunked(cols).forEach { rowAccents ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

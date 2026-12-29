@@ -27,8 +27,10 @@ struct LoginView: View {
                         .shadow(color: IntraColors.brandBlueDeep.opacity(0.22), radius: 10, y: 4)
 
                     Text("IntraService Mobile")
-                        .font(.title.bold())
+                        .font(.title2.bold())
                         .foregroundColor(IntraColors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
                     IntraPill(
                         text: "Мобильное рабочее место инженера",
@@ -37,7 +39,7 @@ struct LoginView: View {
                         borderColor: IntraColors.brandPrimary.opacity(0.45)
                     )
                 }
-                .padding(.top, 14)
+                .padding(.top, 10)
 
                 if let update = repository.availableUpdate, update.hasUpdate {
                     AppUpdateNoticeBanner(update: update) {
@@ -226,12 +228,10 @@ struct LoginView: View {
                 }
                 .intraCard(cornerRadius: 8)
 
-                HStack(spacing: 8) {
-                    IntraPill(text: IntraConfig.serverDisplayHost, fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
-                    IntraPill(text: "Версия \(IntraConfig.appVersion)", fg: IntraColors.textSecondary, bg: IntraColors.surfaceWhite)
-                }
+                footerBadgesBar
             }
-            .padding(16)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 14)
         }
         .background(IntraColors.backgroundIce.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
@@ -253,6 +253,60 @@ struct LoginView: View {
                 rememberMe = true
             }
         }
+    }
+
+    private var footerBadgesBar: some View {
+        IntraFlowLayout(spacing: 8, lineSpacing: 8, alignment: .center) {
+            loginFooterBadge(
+                icon: AnyView(HyperionUtilityIcon(kind: .serverGlobe, size: 14, onHeader: true)),
+                text: IntraConfig.serverDisplayHost
+            )
+
+            Button {
+                showPrivacySheet = true
+            } label: {
+                loginFooterBadge(
+                    icon: AnyView(HyperionIcon(icon: .settings, size: 14, onHeader: true)),
+                    text: "Настройки"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("login_footer_settings_button")
+            .accessibilityLabel("Открыть настройки приложения")
+
+            loginFooterBadge(
+                icon: AnyView(HyperionUtilityIcon(kind: .versionTag, size: 14, onHeader: true)),
+                text: "Версия \(IntraConfig.appVersion)"
+            )
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .background(IntraColors.headerGradient)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.white.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private func loginFooterBadge(icon: AnyView, text: String) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            icon
+            Text(text)
+                .font(.caption2.bold())
+                .foregroundColor(.white.opacity(0.96))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32, alignment: .center)
+        .background(Color.white.opacity(0.18))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.white.opacity(0.32), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
     }
 
     private func submitLogin() {

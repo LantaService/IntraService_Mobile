@@ -10,7 +10,9 @@ import {
 import {
   ManagerApiClient,
   ManagerPortalController,
+  executeBackNavigationStep,
   isManagerRole,
+  pushListTabBackHistory,
   shouldOpenManagerPortal
 } from './manager-portal.js';
 import {
@@ -109,6 +111,8 @@ const state = {
   listLoading: false,
   listRefreshing: false,
   selectedTab: 'IN_WORK',
+  listTabBackStack: [],
+  previousWorkspaceScreen: null,
   searchQuery: '',
   searchScopedToTab: false,
   lastUpdatedTime: '',
@@ -190,8 +194,10 @@ function renderSwUpdateBanner() {
   let banner = document.getElementById('sw-update-banner');
   if (!state.swUpdateWaiting) {
     if (banner) banner.remove();
+    document.body?.classList?.remove('has-sw-update-banner');
     return;
   }
+  document.body?.classList?.add('has-sw-update-banner');
   if (banner) return;
   banner = document.createElement('div');
   banner.id = 'sw-update-banner';
@@ -204,7 +210,7 @@ function renderSwUpdateBanner() {
       <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Обновить сейчас</button>
     </div>
   `;
-  document.body.appendChild(banner);
+  document.body.prepend(banner);
   banner.querySelector('#sw-update-dismiss-btn')?.addEventListener('click', () => {
     state.swUpdateWaiting = false;
     state.swUpdateDismissed = true;
@@ -511,19 +517,25 @@ class LRUMap extends Map {
     }
     return this;
   }
+
+  clear() {
+    if (typeof this.onEvict === 'function') {
+      for (const [k, v] of super.entries()) {
+        try { this.onEvict(v, k); } catch {}
+      }
+    }
+    super.clear();
+  }
 }
 
-const serverImageThumbCache = new LRUMap(24, (val) => {
-  if (typeof val === 'string' && val.startsWith('blob:')) {
-    try { URL.revokeObjectURL(val); } catch {}
-  }
-});
-const serverOcrResultCache = new LRUMap(30, (cached) => {
-  const url = cached?.cropTarget?.url;
+function revokeBlobUrl(url) {
   if (typeof url === 'string' && url.startsWith('blob:')) {
     try { URL.revokeObjectURL(url); } catch {}
   }
-});
+}
+
+const serverImageThumbCache = new LRUMap(24, (val) => revokeBlobUrl(val));
+const serverOcrResultCache = new LRUMap(30, (cached) => revokeBlobUrl(cached?.cropTarget?.url));
 const ocrTemplatesModelCache = new Map();
 
 function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
@@ -545,27 +557,14 @@ function updateSerialWithTicketCheck(rawSerial, sourceLabel = '') {
 
 function cleanupRuntimeCaches() {
   runtimeCacheEpoch += 1;
-  if (typeof managerPortal !== 'undefined') {
-    managerPortal.destroy();
-  }
+  if (typeof managerPortal !== 'undefined') managerPortal.destroy();
+  state.listTabBackStack = [];
+  state.previousWorkspaceScreen = null;
   state.passwordInput = '';
   state.showPassword = false;
-  for (const val of serverImageThumbCache.values()) {
-    if (typeof val === 'string' && val.startsWith('blob:')) {
-      try { URL.revokeObjectURL(val); } catch {}
-    }
-  }
   serverImageThumbCache.clear();
-  for (const cached of serverOcrResultCache.values()) {
-    const url = cached?.cropTarget?.url;
-    if (typeof url === 'string' && url.startsWith('blob:')) {
-      try { URL.revokeObjectURL(url); } catch {}
-    }
-  }
   serverOcrResultCache.clear();
-  if (state.serverOcrCropTarget?.url && String(state.serverOcrCropTarget.url).startsWith('blob:')) {
-    try { URL.revokeObjectURL(state.serverOcrCropTarget.url); } catch {}
-  }
+  revokeBlobUrl(state.serverOcrCropTarget?.url);
   state.serverOcrCropTarget = null;
   ocrTemplatesModelCache.clear();
   revokePendingUrls();
@@ -668,9 +667,11 @@ async function switchAdminToEngineerMode() {
     }
     const updated = await repo.ensureIntraSessionForAdmin();
     repo.updateWorkspaceMode('engineer');
+    state.previousWorkspaceScreen = 'MANAGER_PORTAL';
     state.screen = 'LIST';
     state.buckets = emptyBucketsFromCache();
     state.tickets = state.buckets[state.selectedTab] || [];
+    ensureHistoryGuard();
     render();
     loadTickets(false);
     showToast(`Режим инженера (${updated.displayName})`, 'success');
@@ -687,6 +688,7 @@ const managerPortal = new ManagerPortalController({
   onRequestRender: () => {
     if (state.screen === 'MANAGER_PORTAL') render();
   },
+  onNavigationStep: () => ensureHistoryGuard(),
   onLogout: () => {
     state.modal = { kind: 'LOGOUT_CONFIRM' };
     renderModal();
@@ -721,6 +723,29 @@ async function verifyLocationGate() {
   }
 }
 
+function reportGeoCaptured(snap) {
+  if (!snap) return;
+  TelemetryClient.logEvent({
+    eventType: 'GEO_CAPTURED',
+    login: state.loginInput || repo.session?.login || '',
+    fio: repo.session?.displayName || '',
+    message: snap.fullAddress || 'Геолокация получена',
+    details: { lat: snap.latitude, lon: snap.longitude, accuracyMeters: snap.accuracyMeters, jammerSuspected: Boolean(snap.jammerSuspected) }
+  });
+  if (!isManagerRole(repo.session) && (state.loginInput || repo.session?.login) && !snap.jammerSuspected && !snap.coordinatesWithheld && snap.latitude != null) {
+    TelemetryClient.recordGeo({
+      login: repo.session?.login || state.loginInput,
+      fio: repo.session?.displayName || '',
+      role: repo.session?.role || '',
+      lat: snap.latitude,
+      lon: snap.longitude,
+      accuracy: snap.accuracyMeters,
+      address: snap.fullAddress,
+      eventType: 'LOGIN_GEO'
+    });
+  }
+}
+
 async function requestGeoOnLogin() {
   try {
     state.geoSnapshot = await captureFreshGeoSnapshot({
@@ -729,74 +754,14 @@ async function requestGeoOnLogin() {
       onAddressResolved: (enriched) => {
         if (!enriched) return;
         state.geoSnapshot = enriched;
-        if (state.screen === 'DETAIL') {
-          patchDetailGeoInPlace();
-        }
-        TelemetryClient.logEvent({
-          eventType: 'GEO_CAPTURED',
-          login: state.loginInput || repo.session?.login || '',
-          fio: repo.session?.displayName || '',
-          message: enriched.fullAddress || 'Геолокация получена',
-          details: {
-            lat: enriched.latitude,
-            lon: enriched.longitude,
-            accuracyMeters: enriched.accuracyMeters,
-            jammerSuspected: Boolean(enriched.jammerSuspected)
-          }
-        });
-        if (
-          !isManagerRole(repo.session) &&
-          (state.loginInput || repo.session?.login) &&
-          !enriched.jammerSuspected &&
-          !enriched.coordinatesWithheld &&
-          enriched.latitude != null
-        ) {
-          TelemetryClient.recordGeo({
-            login: repo.session?.login || state.loginInput,
-            fio: repo.session?.displayName || '',
-            role: repo.session?.role || '',
-            lat: enriched.latitude,
-            lon: enriched.longitude,
-            accuracy: enriched.accuracyMeters,
-            address: enriched.fullAddress,
-            eventType: 'LOGIN_GEO'
-          });
-        }
+        if (state.screen === 'DETAIL') patchDetailGeoInPlace();
+        reportGeoCaptured(enriched);
       }
     });
     state.locationStatus = 'READY';
     state.loginError = null;
     state.loginDiagnostic = null;
-    if (
-      state.geoSnapshot?.addressResolved &&
-      !state.geoSnapshot?.jammerSuspected &&
-      !state.geoSnapshot?.coordinatesWithheld &&
-      state.geoSnapshot?.latitude != null
-    ) {
-      TelemetryClient.logEvent({
-        eventType: 'GEO_CAPTURED',
-        login: state.loginInput || repo.session?.login || '',
-        fio: repo.session?.displayName || '',
-        message: state.geoSnapshot?.fullAddress || 'Геолокация получена',
-        details: {
-          lat: state.geoSnapshot?.latitude,
-          lon: state.geoSnapshot?.longitude,
-          accuracyMeters: state.geoSnapshot?.accuracyMeters
-        }
-      });
-      if (!isManagerRole(repo.session) && (state.loginInput || repo.session?.login)) {
-        TelemetryClient.recordGeo({
-          login: repo.session?.login || state.loginInput,
-          fio: repo.session?.displayName || '',
-          role: repo.session?.role || '',
-          lat: state.geoSnapshot?.latitude,
-          lon: state.geoSnapshot?.longitude,
-          accuracy: state.geoSnapshot?.accuracyMeters,
-          address: state.geoSnapshot?.fullAddress,
-          eventType: 'LOGIN_GEO'
-        });
-      }
-    }
+    if (state.geoSnapshot?.addressResolved) reportGeoCaptured(state.geoSnapshot);
   } catch (err) {
     state.locationStatus = 'DENIED';
     state.loginError = err.message;
@@ -1088,12 +1053,10 @@ function restoreDraftFromOutbox(queued) {
   }
 }
 
-async function cancelDeferredSend() {
-  if (!repo.session || !state.currentTaskId) return;
-  await StorageService.removeOutboxEntry(repo.session.userId, state.currentTaskId);
-  await refreshOutboxState();
-  revokePendingUrls();
+function resetDetailDraftState() {
+  state.markAsRepaired = false;
   state.commentText = '';
+  state.pendingPhotos = [];
   state.counterValue = '';
   state.counterSourceLabel = '';
   state.colorCounterValue = '';
@@ -1102,21 +1065,25 @@ async function cancelDeferredSend() {
   state.colorCounterEditedByUser = false;
   state.serialEditedByUser = false;
   updateSerialWithTicketCheck('', '');
-  state.pendingPhotos = [];
-  state.postponeDeadline = false;
-  state.markAsRepaired = false;
+  state.ocrSnapshotsByKey = {};
+  state.ocrAttemptedNoCounter = false;
   state.noAccess = false;
+  state.postponeDeadline = false;
   state.partItems = [{ partNumber: '', ut: '', quantity: '' }];
   state.partsEdited = false;
   state.selectedWarehouseOption = null;
-  state.warehouseManualOverride = false;
   state.warehouseAutoSelected = false;
-  state.ocrSnapshotsByKey = {};
-  state.ocrAttemptedNoCounter = false;
+  state.warehouseManualOverride = false;
   state.saveActionMessage = null;
-  if (state.detail) {
-    syncCustomFieldsStateFromDetail(state.detail);
-  }
+}
+
+async function cancelDeferredSend() {
+  if (!repo.session || !state.currentTaskId) return;
+  await StorageService.removeOutboxEntry(repo.session.userId, state.currentTaskId);
+  await refreshOutboxState();
+  revokePendingUrls();
+  resetDetailDraftState();
+  if (state.detail) syncCustomFieldsStateFromDetail(state.detail);
   showToast('Отложенная отправка отменена, черновик очищен', 'info');
   render();
 }
@@ -1131,51 +1098,29 @@ async function openTicketDetail(taskId) {
     details: { taskId }
   });
   const cachedPreview = repo.getCachedDetailPreview(taskId);
+  ensureHistoryGuard();
   state.screen = 'DETAIL';
   state.currentTaskId = taskId;
   state.detailLoading = cachedPreview == null;
   state.detailError = null;
   state.detail = cachedPreview;
-  state.markAsRepaired = false;
+  resetDetailDraftState();
   state.isTransitioningStatus = false;
-  state.commentText = '';
-  state.pendingPhotos = [];
-  state.counterValue = '';
-  state.counterSourceLabel = '';
-  state.colorCounterValue = '';
-  state.showColorCounter = false;
-  state.serialNumber = '';
-  state.serialSourceLabel = '';
-  state.serialMatchesTicket = null;
-  state.serialMatchNote = '';
-  state.counterEditedByUser = false;
-  state.colorCounterEditedByUser = false;
-  state.serialEditedByUser = false;
   state.serverOcrSignature = '';
   state.serverOcrRunning = false;
   state.serverOcrCropTarget = null;
-  state.ocrSnapshotsByKey = {};
   state.ocrTemplates = [];
-  state.ocrAttemptedNoCounter = false;
   state.lastManualCrop = null;
-  state.noAccess = false;
-  state.postponeDeadline = false;
   state.isInfoExpanded = true;
   state.isDocsExpanded = true;
   state.isHistoryExpanded = false;
   state.historyShowAll = false;
   state.isGeoExpanded = false;
-  state.partItems = [{ partNumber: '', ut: '', quantity: '' }];
   state.isPartsExpanded = false;
-  state.partsEdited = false;
   state.isWarehouseExpanded = true;
   state.otherWarehouse = false;
-  state.selectedWarehouseOption = null;
   state.warehouseSelectionState = null;
-  state.warehouseAutoSelected = false;
-  state.warehouseManualOverride = false;
   state.savingStage = '';
-  state.saveActionMessage = null;
   state.activeStatusTooltip = null;
 
   const queued = state.outboxByTaskId.get(taskId);
@@ -2149,6 +2094,7 @@ function closeActiveModal() {
 }
 
 function renderModal() {
+  if (state.modal) ensureHistoryGuard();
   renderModalView({
     state,
     modalRoot,
@@ -2234,8 +2180,10 @@ function bindEvents() {
     document.getElementById('switch-to-mgr-btn')?.addEventListener('click', () => {
       if (!isManagerRole(repo.session)) return;
       repo.updateWorkspaceMode('manager');
+      state.previousWorkspaceScreen = 'LIST';
       state.screen = 'MANAGER_PORTAL';
       managerPortal.setSession(repo.session);
+      ensureHistoryGuard();
       render();
       managerPortal.activate(repo.session);
     });
@@ -2265,6 +2213,7 @@ function bindEvents() {
     document.querySelectorAll('[data-tab]').forEach((b) => {
       b.addEventListener('click', () => {
         const nextTab = b.dataset.tab;
+        if (pushListTabBackHistory(state, nextTab)) ensureHistoryGuard();
         state.selectedTab = nextTab;
         if (state.searchQuery.trim()) {
           state.searchScopedToTab = true;
@@ -2289,13 +2238,7 @@ function bindEvents() {
   }
 
   if (state.screen === 'DETAIL') {
-    document.getElementById('detail-back-btn')?.addEventListener('click', () => {
-      revokePendingUrls();
-      terminateOcrWorker();
-      state.screen = 'LIST';
-      state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
-      render();
-    });
+    document.getElementById('detail-back-btn')?.addEventListener('click', exitDetailToList);
     document.getElementById('open-settings-detail-btn')?.addEventListener('click', () => {
       state.modal = { kind: 'SETTINGS', section: 'appearance' };
       renderModal();
@@ -2571,13 +2514,70 @@ function render() {
   restoreFocusAndScroll(snap);
 }
 
+function ensureHistoryGuard() {
+  try {
+    if (typeof window !== 'undefined' && window.history?.pushState && window.history.state?.intraGuard !== 'active') {
+      window.history.pushState({ intraGuard: 'active' }, '');
+    }
+  } catch {}
+}
+
+function exitDetailToList() {
+  revokePendingUrls();
+  terminateOcrWorker();
+  state.screen = 'LIST';
+  state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
+  render();
+}
+
+function handleBrowserPopstate() {
+  const result = executeBackNavigationStep({
+    state,
+    managerPortal,
+    closeActiveModal,
+    onClearTooltip: render,
+    onExitDetail: exitDetailToList,
+    onSwitchListTab: (prevTab) => {
+      state.selectedTab = prevTab;
+      state.tickets = state.buckets[prevTab] || [];
+      if (!patchListUiInPlace()) render();
+    },
+    onSwitchWorkspace: (targetScreen) => {
+      if (targetScreen === 'MANAGER_PORTAL' && isManagerRole(repo.session)) {
+        repo.updateWorkspaceMode('manager');
+        state.screen = 'MANAGER_PORTAL';
+        managerPortal.setSession(repo.session);
+        render();
+        managerPortal.activate(repo.session);
+      } else if (targetScreen === 'LIST' && isManagerRole(repo.session)) {
+        managerPortal.destroy();
+        switchAdminToEngineerMode();
+      }
+    },
+    onRootHint: (msg) => showToast(msg, 'info')
+  });
+  if (state.screen !== 'LOGIN' || result.handled) ensureHistoryGuard();
+}
+
 let lastVisibilityReloadMs = 0;
 
 async function bootstrap() {
   applyThemeToDocument(loadThemePrefs());
   loadPrinterCatalog().catch(() => {});
   bootstrapPortalUrlFromQuery();
+  if (typeof window !== 'undefined' && window.history?.replaceState && window.history?.pushState) {
+    try {
+      window.history.replaceState({ intraGuard: 'root' }, '');
+      window.history.pushState({ intraGuard: 'active' }, '');
+    } catch {}
+    window.addEventListener('popstate', handleBrowserPopstate);
+  }
   document.addEventListener('keydown', (ev) => {
+    if ((ev.code === 'Escape' || ev.key === 'Escape') && !state.modal && state.screen === 'MANAGER_PORTAL' && managerPortal.exportModal?.open) {
+      ev.preventDefault();
+      managerPortal.closeExportModal();
+      return;
+    }
     dispatchGlobalHotkey(ev, {
       state,
       managerPortal,
@@ -2589,17 +2589,13 @@ async function bootstrap() {
         else if (state.screen === 'LIST') loadTickets(true);
         else if (state.screen === 'DETAIL') reloadDetailPreservingEdits({ forceRefresh: true });
       },
-      onBackFromDetail: () => {
-        revokePendingUrls();
-        terminateOcrWorker();
-        state.screen = 'LIST';
-        state.tickets = state.buckets[state.selectedTab] || repo.getCachedTickets();
-        render();
-      },
+      onBackFromDetail: exitDetailToList,
       onSwitchListTab: (idx) => {
         const tabs = visibleTabsForUser(isManagerRole(repo.session));
         if (tabs[idx]) {
-          state.selectedTab = tabs[idx].key;
+          const nextTab = tabs[idx].key;
+          pushListTabBackHistory(state, nextTab);
+          state.selectedTab = nextTab;
           state.tickets = state.buckets[state.selectedTab] || [];
           if (!patchListUiInPlace()) render();
         }

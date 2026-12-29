@@ -598,8 +598,44 @@ input[type="password"]::-ms-clear {
 .footer-pills {
   display: flex;
   justify-content: center;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.footer-pills .pill-frosted,
+.login-footer-pill {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(15, 23, 42, 0.24);
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  --ico-sky: #FFFFFF;
+  --ico-cyan: #7DD3FC;
+  --ico-indigo: #FFFFFF;
+  --ico-emerald: #6EE7B7;
+  --ico-teal: #FFFFFF;
+  --ico-cutout: #0B4F9A;
+}
+
+.footer-pills .pill-frosted .svg-ico,
+.login-footer-pill .svg-ico,
+.login-footer-pill .svg-ico[class*="ico-pack-"] {
+  flex-shrink: 0;
+  filter: none;
+  opacity: 1;
 }
 
 /* Task List Controls */
@@ -4169,26 +4205,59 @@ body:not(.theme-day):not(.theme-dream):not(.theme-elements):not(.theme-city) {
   font-size: 13px;
 }
 
-/* Safe Russian SW Update Banner (P0-106 / P1-117) */
+/* Safe Russian SW Update Banner (P0-106 / P1-117 / P0-001) - normal flow top dock above #app so 0px of login hero or footer is occluded */
+body.has-sw-update-banner,
+body:has(#sw-update-banner) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+body.has-sw-update-banner .app-root,
+body:has(#sw-update-banner) .app-root {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+body.has-sw-update-banner .wave-bg,
+body:has(#sw-update-banner) .wave-bg {
+  min-height: 100%;
+  flex: 1 1 auto;
+}
+
+body.has-sw-update-banner:has(.mgr-shell),
+body:has(#sw-update-banner):has(.mgr-shell) {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+body.has-sw-update-banner .mgr-shell,
+body:has(#sw-update-banner) .mgr-shell {
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
 .sw-update-banner {
-  position: fixed;
-  left: 12px;
-  right: 12px;
-  top: calc(var(--safe-top) + 12px);
+  position: relative;
   z-index: 9600;
-  max-width: 560px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--safe-top) + 8px) max(12px, calc((100% - 760px) / 2)) 8px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  border-radius: 8px;
+  gap: 8px 10px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1.5px solid var(--accent);
   background: var(--surface-solid);
   color: var(--text-primary);
-  border: 1.5px solid var(--accent);
-  box-shadow: 0 12px 28px var(--s-shadow);
+  box-shadow: 0 4px 14px var(--s-shadow);
 }
 
 .sw-update-text {
@@ -4740,6 +4809,466 @@ table:not(.hv-plain) td {
   font-size: 12px;
   color: var(--text-primary);
   text-align: right;
+}
+
+/* ================= 2.18.0 Manager Export Modal & Small-Screen Polish ================= */
+.mgr-stats-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mgr-export-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mgr-history-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mgr-geo-export-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
+  color: var(--text-primary);
+}
+
+.mgr-export-sheet {
+  max-height: 90dvh;
+  overflow: hidden;
+  padding: 14px;
+  gap: 10px;
+}
+
+.mgr-export-head {
+  flex-shrink: 0;
+}
+
+.mgr-export-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.mgr-export-tabs {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--subtle-border);
+}
+
+.mgr-export-tab {
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-export-tab.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-solid));
+  border: 1.5px solid var(--accent);
+  color: var(--text-primary);
+}
+
+.mgr-export-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mgr-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mgr-export-sec-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mgr-export-info-card {
+  border-radius: 8px;
+  border: 1px solid var(--subtle-border);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.mgr-export-info-row {
+  color: var(--text-primary);
+}
+
+.mgr-export-info-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.mgr-export-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mgr-export-count-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mgr-export-picker-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mgr-export-picker-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mgr-export-checklist {
+  max-height: 185px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px;
+  border: 1px solid var(--subtle-border);
+  border-radius: 8px;
+  background: var(--bg-ice);
+}
+
+.mgr-export-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--subtle-border);
+  background: var(--surface-solid);
+  cursor: pointer;
+}
+
+.mgr-export-check-row.checked {
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
+}
+
+.mgr-export-check-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.mgr-export-check-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-export-check-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-export-footer {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--subtle-border);
+}
+
+.mgr-export-act-btn {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 6px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.mgr-export-act-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .wave-bg {
+    padding: calc(var(--safe-top) + 12px) 10px calc(var(--safe-bottom) + 14px);
+  }
+  .login-wrap {
+    gap: 10px;
+  }
+  .login-hero-logo {
+    width: 52px;
+    height: 52px;
+  }
+  .login-hero-title {
+    margin: 6px 0 4px;
+    font-size: 23px;
+  }
+  .login-card {
+    padding: 14px 12px;
+  }
+  .footer-pills {
+    gap: 5px;
+  }
+  .footer-pills .pill-frosted,
+  .login-footer-pill {
+    padding: 0 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .sw-update-banner {
+    padding: calc(var(--safe-top) + 6px) 10px 6px;
+    gap: 6px 8px;
+  }
+  .sw-update-text {
+    font-size: 12px;
+  }
+
+  .list-compact-header,
+  .mgr-header {
+    padding: calc(4px + var(--safe-top)) 8px 5px;
+  }
+  .list-fio-full,
+  .mgr-header-fio {
+    font-size: 13px;
+    line-height: 1.18;
+  }
+  .list-role-badge,
+  .mgr-role-badge {
+    font-size: 10.5px;
+    padding: 2px 6px;
+  }
+  .hyp-hdr-btn {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .hyp-hdr-btn.icon-only {
+    width: 28px;
+  }
+  .list-header-actions,
+  .mgr-header-actions {
+    gap: 4px;
+  }
+
+  .controls-panel.list-controls-compact {
+    padding: 5px 8px;
+  }
+  .controls-inner {
+    gap: 4px;
+  }
+  .tabs-grid-3.tabs-grid-full {
+    gap: 3px;
+    padding: 3px;
+  }
+  .tabs-grid-full .tab-btn.tab-icon-btn {
+    min-height: 36px;
+    height: 38px;
+    padding: 2px 2px;
+  }
+  .tabs-grid-full .tab-btn-label {
+    font-size: 9.5px;
+  }
+  .tabs-grid-full .tab-count-val {
+    font-size: 11.5px;
+  }
+  .page-list {
+    padding: 8px 8px calc(var(--safe-bottom) + 56px);
+    gap: 8px;
+  }
+  .ticket-card {
+    padding: 11px;
+  }
+
+  .detail-scroll {
+    padding: 10px 8px calc(180px + var(--safe-bottom));
+    gap: 10px;
+  }
+  .kv-row {
+    gap: 8px;
+    font-size: 12.5px;
+    padding: 6px 0;
+  }
+  .kv-key {
+    width: 114px;
+    flex-shrink: 0;
+  }
+  .doc-buttons-grid {
+    gap: 6px;
+  }
+  .doc-buttons-grid .btn {
+    font-size: 12px;
+    padding: 8px 6px;
+  }
+
+  .mgr-eng-controls,
+  .mgr-stats-controls {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .mgr-export-trigger-btn {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .mgr-filter-toggle-btn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .mgr-bottom-nav {
+    padding: 3px 4px calc(3px + var(--safe-bottom));
+    gap: 2px;
+  }
+  .mgr-nav-item {
+    min-height: 38px;
+    padding: 3px 2px;
+    font-size: 10px;
+  }
+  .mgr-stats-preset-btn {
+    height: 24px;
+    font-size: 10.5px;
+    padding: 0 4px;
+  }
+  .mgr-kpi-tile {
+    padding: 3px 7px;
+  }
+  .mgr-kpi-lbl {
+    font-size: 10px;
+  }
+  .mgr-kpi-val {
+    font-size: 12.5px;
+  }
+  .mgr-history-top-strip {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .mgr-geo-scope-btn,
+  .mgr-geo-filter-pill {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+
+  .modal-backdrop {
+    padding: 6px;
+  }
+  .modal-sheet {
+    padding: 12px;
+    gap: 9px;
+    max-height: 94dvh;
+  }
+  .mgr-export-sheet {
+    padding: 10px;
+    gap: 8px;
+  }
+  .mgr-export-tab {
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .mgr-export-act-btn {
+    font-size: 11px;
+    height: 34px;
+    min-height: 34px;
+    gap: 4px;
+  }
+  .hyp-option-btn {
+    font-size: 11px;
+    padding: 5px 6px;
+  }
+}
+
+@media (max-height: 660px) {
+  .mgr-stats-controls {
+    padding: 4px 8px;
+    gap: 3px;
+  }
+  .mgr-stats-preset-btn {
+    height: 22px;
+    font-size: 10.5px;
+  }
+  .mgr-day-picker-wrap {
+    height: 22px;
+    font-size: 11px;
+  }
+  .mgr-kpi-tile {
+    padding: 2px 6px;
+  }
+  .mgr-kpi-val {
+    font-size: 12px;
+  }
+  .mgr-history-map-pane {
+    flex: 0 0 120px;
+    min-height: 105px;
+    max-height: 130px;
+  }
+  .mgr-export-checklist {
+    max-height: 135px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -13,6 +13,28 @@ object ManagerPortalHelper {
 
     fun normalizePortalBaseUrl(raw: String?): String = UrlNormalizer.normalizeBaseUrl(raw)
 
+    fun isExcludedEngineerIdentity(login: String?, fio: String?, email: String? = null): Boolean {
+        val normLogin = login.orEmpty().trim().lowercase().replace('ё', 'е')
+        val normEmail = email.orEmpty().trim().lowercase().replace('ё', 'е')
+        if (normLogin.contains("stasyuk") || normEmail.contains("stasyuk") ||
+            normLogin.contains("стасюк") || normEmail.contains("стасюк")
+        ) {
+            return true
+        }
+        val normFio = fio.orEmpty().trim().lowercase().replace('ё', 'е')
+        if (normFio.isEmpty()) return false
+        val tokens = normFio.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        val hasStasyuk = tokens.any { tok ->
+            tok == "стасюк" || tok.startsWith("стасюк") ||
+                tok == "stasyuk" || tok.startsWith("stasyuk")
+        }
+        if (!hasStasyuk) return false
+        return tokens.any { tok ->
+            tok == "павел" || tok.startsWith("павл") || tok == "п" ||
+                tok == "pavel" || tok.startsWith("pavl") || tok == "p"
+        }
+    }
+
     fun shortSurnameLabel(fio: String?, login: String?): String {
         val clean = fio.orEmpty().trim()
         if (clean.isEmpty()) return login.orEmpty().ifBlank { "Инженер" }.take(14)
@@ -211,4 +233,45 @@ data class ManagerStatsResponse(
     val engineers: List<ManagerStatsEngineerRow> = emptyList(),
     val tickets: List<ManagerStatsTicketRow> = emptyList(),
     val isFallbackFromLive: Boolean = false
+)
+
+@Immutable
+@Serializable
+data class ManagerRoutesExportPoint(
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val address: String = "",
+    val eventType: String = "",
+    val ticketId: Int? = null,
+    val createdText: String = "",
+    val createdAtMs: Long = 0L
+)
+
+@Immutable
+@Serializable
+data class ManagerRoutesExportEngineer(
+    val login: String = "",
+    val fio: String = "",
+    val department: String = "",
+    val totalCount: Int = 0,
+    val inProgressCount: Int = 0,
+    val completedCount: Int = 0,
+    val overdueCount: Int = 0,
+    val pointCount: Int = 0,
+    val distanceKm: Double = 0.0,
+    val colorHex: String = "",
+    val points: List<ManagerRoutesExportPoint> = emptyList()
+)
+
+@Immutable
+data class ManagerRoutesExportResponse(
+    val periodLabel: String = "",
+    val generatedAt: String = "",
+    val engineers: List<ManagerRoutesExportEngineer> = emptyList(),
+    val totalTickets: Int = 0,
+    val totalInProgress: Int = 0,
+    val totalCompleted: Int = 0,
+    val totalOverdue: Int = 0,
+    val totalPoints: Int = 0,
+    val totalDistanceKm: Double = 0.0
 )

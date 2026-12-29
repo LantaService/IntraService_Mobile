@@ -44,6 +44,7 @@ struct TaskListView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: TicketTab = .inWork
+    @State private var tabBackStack = TabNavigationHistory<TicketTab>()
     @State private var searchQuery: String = ""
     @State private var searchScopedToTab: Bool = false
     @State private var isLoading: Bool = false
@@ -84,7 +85,7 @@ struct TaskListView: View {
                         locationService: locationService,
                         onSavedSwitchToCompleted: { movedToRepaired in
                             if movedToRepaired {
-                                selectedTab = .completed
+                                selectTab(.completed)
                             }
                             refresh()
                         }
@@ -188,13 +189,41 @@ struct TaskListView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.white.opacity(0.95))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
 
                 if showGps {
                     gpsStatusBadge
                 }
 
                 Spacer(minLength: 4)
+            }
+
+            HStack(spacing: 6) {
+                if tabBackStack.canGoBack {
+                    Button {
+                        stepBackTab()
+                    } label: {
+                        HStack(spacing: 4) {
+                            HyperionUtilityIcon(kind: .backArrow, size: 13, onHeader: true)
+                            Text("Назад")
+                                .font(.caption2.bold())
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 32)
+                        .background(Color.white.opacity(0.20))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color.white.opacity(0.34), lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Вернуться на предыдущую вкладку")
+                }
 
                 if user?.isManagerRole == true {
                     Button {
@@ -224,6 +253,8 @@ struct TaskListView: View {
                     .accessibilityLabel("Перейти в Отдел менеджера")
                 }
 
+                Spacer(minLength: 4)
+
                 headerActionButton(icon: .settings, label: "Настройки, тема, сервер и политика 152-ФЗ") {
                     showPrivacySheet = true
                 }
@@ -235,7 +266,7 @@ struct TaskListView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(IntraColors.headerGradient.ignoresSafeArea(edges: .top))
     }
@@ -243,7 +274,7 @@ struct TaskListView: View {
     private func headerActionButton(icon: HyperionIconKind, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HyperionIcon(icon: icon, size: 16, onHeader: true)
-                .frame(width: 34, height: 32)
+                .frame(width: 32, height: 32)
                 .background(Color.white.opacity(0.18))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
@@ -342,10 +373,22 @@ struct TaskListView: View {
             .font(.caption2)
             .foregroundColor(IntraColors.textTertiary)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(IntraColors.surfaceWhite)
         .overlay(Divider(), alignment: .bottom)
+    }
+
+    private func selectTab(_ next: TicketTab) {
+        guard selectedTab != next else { return }
+        tabBackStack.push(from: selectedTab, to: next)
+        selectedTab = next
+    }
+
+    private func stepBackTab() {
+        if let prev = tabBackStack.pop(current: selectedTab) {
+            selectedTab = prev
+        }
     }
 
     private static let visibleEngineerTabs: [TicketTab] = [.inWork, .completed, .requiresDocument]
@@ -371,7 +414,7 @@ struct TaskListView: View {
         let title = TaskListHeaderPolicy.tabDisplayLabel(for: tab)
         let iconKind = TaskListHeaderPolicy.tabHyperionIcon(for: tab)
         return Button {
-            selectedTab = tab
+            selectTab(tab)
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchScopedToTab = true
             }
@@ -508,7 +551,8 @@ struct TaskListView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
         }
         .refreshable {
             await reloadAsync()

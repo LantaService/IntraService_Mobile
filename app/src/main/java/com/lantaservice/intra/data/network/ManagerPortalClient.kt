@@ -8,6 +8,9 @@ import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
 import com.lantaservice.intra.data.model.ManagerLiveResponse
 import com.lantaservice.intra.data.model.ManagerPortalHelper
+import com.lantaservice.intra.data.model.ManagerRoutesExportEngineer
+import com.lantaservice.intra.data.model.ManagerRoutesExportPoint
+import com.lantaservice.intra.data.model.ManagerRoutesExportResponse
 import com.lantaservice.intra.data.model.ManagerStatsCounts
 import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
 import com.lantaservice.intra.data.model.ManagerStatsPeriod
@@ -46,10 +49,18 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class ManagerPortalClient(
     private val json: Json,
@@ -200,12 +211,15 @@ class ManagerPortalClient(
                 filterConfigured = prefsObj?.boolVal("filterConfigured") ?: false,
                 selectedLogins = (prefsObj?.get("selectedLogins") as? JsonArray).orEmpty()
                     .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase() }
-                    .filter { it.isNotEmpty() }
+                    .filter { it.isNotEmpty() && !ManagerPortalHelper.isExcludedEngineerIdentity(it, "") }
                     .toSet()
             )
             val metaObj = root["directoryMeta"] as? JsonObject
             val canSync = metaObj?.boolVal("canSyncDirectory") ?: false
-            ManagerLiveResponse(engineers = engineers, prefs = prefs, canSyncDirectory = canSync)
+            val filteredEngineers = engineers.filterNot {
+                ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+            }
+            ManagerLiveResponse(engineers = filteredEngineers, prefs = prefs, canSyncDirectory = canSync)
         }
     }
 
@@ -311,7 +325,7 @@ class ManagerPortalClient(
                     createdText = o.str("createdText"),
                     createdAtMs = parseTimestampMs(o)
                 )
-            }
+            }.filterNot { ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio) }
         }
     }
 
@@ -547,10 +561,10 @@ class ManagerPortalClient(
         val summaryObj = root["summary"] as? JsonObject
         val selectedLogins = (root["selectedLogins"] as? JsonArray).orEmpty()
             .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && !ManagerPortalHelper.isExcludedEngineerIdentity(it, "") }
             .toSet()
 
-        val engineers = (root["engineers"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val rawEngineers = (root["engineers"] as? JsonArray).orEmpty().mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val inProg = o.intValOrNull("inProgressCount") ?: o.intVal("inWorkCount")
             val comp = o.intVal("completedCount")
@@ -570,6 +584,10 @@ class ManagerPortalClient(
                 overdueCount = over
             )
         }
+        val engineers = rawEngineers.filterNot {
+            ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+        }
+        val hadExcludedEngineers = rawEngineers.size != engineers.size
 
         val tickets = (root["tickets"] as? JsonArray).orEmpty().mapNotNull { el ->
             val t = el as? JsonObject ?: return@mapNotNull null
@@ -588,7 +606,7 @@ class ManagerPortalClient(
                 isClosed = t.boolVal("isClosed"),
                 address = t.str("address")
             )
-        }
+        }.filterNot { ManagerPortalHelper.isExcludedEngineerIdentity(it.login, "") }
 
         val period = ManagerStatsPeriod(
             preset = periodObj?.str("preset").orEmpty(),
@@ -597,18 +615,38 @@ class ManagerPortalClient(
             to = periodObj?.str("to").orEmpty(),
             label = periodObj?.str("label").orEmpty()
         )
-        val counts = ManagerStatsCounts(
-            mine = countsObj?.intVal("mine") ?: 0,
-            hidden = countsObj?.intVal("hidden") ?: 0,
-            all = countsObj?.intVal("all") ?: engineers.size
-        )
-        val summary = ManagerStatsSummary(
-            engineerCount = summaryObj?.intValOrNull("engineerCount") ?: engineers.size,
-            totalCount = summaryObj?.intValOrNull("totalCount") ?: engineers.sumOf { it.totalCount },
-            inProgressCount = summaryObj?.intValOrNull("inProgressCount") ?: engineers.sumOf { it.inProgressCount },
-            completedCount = summaryObj?.intValOrNull("completedCount") ?: engineers.sumOf { it.completedCount },
-            overdueCount = summaryObj?.intValOrNull("overdueCount") ?: engineers.sumOf { it.overdueCount }
-        )
+        val mineFilteredCount = engineers.count { it.isSelected }
+        val hiddenFilteredCount = (engineers.size - mineFilteredCount).coerceAtLeast(0)
+        val counts = if (hadExcludedEngineers) {
+            ManagerStatsCounts(
+                mine = mineFilteredCount,
+                hidden = hiddenFilteredCount,
+                all = engineers.size
+            )
+        } else {
+            ManagerStatsCounts(
+                mine = countsObj?.intVal("mine") ?: mineFilteredCount,
+                hidden = countsObj?.intVal("hidden") ?: hiddenFilteredCount,
+                all = countsObj?.intVal("all") ?: engineers.size
+            )
+        }
+        val summary = if (hadExcludedEngineers) {
+            ManagerStatsSummary(
+                engineerCount = engineers.size,
+                totalCount = engineers.sumOf { it.totalCount },
+                inProgressCount = engineers.sumOf { it.inProgressCount },
+                completedCount = engineers.sumOf { it.completedCount },
+                overdueCount = engineers.sumOf { it.overdueCount }
+            )
+        } else {
+            ManagerStatsSummary(
+                engineerCount = summaryObj?.intValOrNull("engineerCount") ?: engineers.size,
+                totalCount = summaryObj?.intValOrNull("totalCount") ?: engineers.sumOf { it.totalCount },
+                inProgressCount = summaryObj?.intValOrNull("inProgressCount") ?: engineers.sumOf { it.inProgressCount },
+                completedCount = summaryObj?.intValOrNull("completedCount") ?: engineers.sumOf { it.completedCount },
+                overdueCount = summaryObj?.intValOrNull("overdueCount") ?: engineers.sumOf { it.overdueCount }
+            )
+        }
 
         return ManagerStatsResponse(
             generatedAt = root.str("generatedAt"),
@@ -621,6 +659,328 @@ class ManagerPortalClient(
             engineers = engineers,
             tickets = tickets
         )
+    }
+
+    internal fun buildExportStatsXlsxUrl(
+        baseUrl: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "all",
+        logins: Collection<String> = emptyList(),
+        tzOffsetMinutes: Int = 180
+    ): String = buildExportEndpointUrl(
+        baseUrl = baseUrl,
+        path = "/api/manager/export/stats.xlsx",
+        preset = preset,
+        day = day,
+        from = from,
+        to = to,
+        scope = scope,
+        logins = logins,
+        groupBy = "",
+        tzOffsetMinutes = tzOffsetMinutes
+    )
+
+    internal fun buildExportPivotXlsxUrl(
+        baseUrl: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "all",
+        logins: Collection<String> = emptyList(),
+        groupBy: String = "department",
+        tzOffsetMinutes: Int = 180
+    ): String = buildExportEndpointUrl(
+        baseUrl = baseUrl,
+        path = "/api/manager/export/pivot.xlsx",
+        preset = preset,
+        day = day,
+        from = from,
+        to = to,
+        scope = scope,
+        logins = logins,
+        groupBy = groupBy.ifBlank { "department" },
+        tzOffsetMinutes = tzOffsetMinutes
+    )
+
+    internal fun buildExportRoutesDataUrl(
+        baseUrl: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "all",
+        logins: Collection<String> = emptyList(),
+        tzOffsetMinutes: Int = 180
+    ): String = buildExportEndpointUrl(
+        baseUrl = baseUrl,
+        path = "/api/manager/export/routes-data",
+        preset = preset,
+        day = day,
+        from = from,
+        to = to,
+        scope = scope,
+        logins = logins,
+        groupBy = "",
+        tzOffsetMinutes = tzOffsetMinutes
+    )
+
+    internal fun buildExportMapReportHtmlUrl(
+        baseUrl: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "all",
+        logins: Collection<String> = emptyList(),
+        tzOffsetMinutes: Int = 180
+    ): String = buildExportEndpointUrl(
+        baseUrl = baseUrl,
+        path = "/api/manager/export/map-report.html",
+        preset = preset,
+        day = day,
+        from = from,
+        to = to,
+        scope = scope,
+        logins = logins,
+        groupBy = "",
+        tzOffsetMinutes = tzOffsetMinutes
+    )
+
+    private fun buildExportEndpointUrl(
+        baseUrl: String,
+        path: String,
+        preset: String,
+        day: String,
+        from: String,
+        to: String,
+        scope: String,
+        logins: Collection<String>,
+        groupBy: String,
+        tzOffsetMinutes: Int
+    ): String {
+        val base = ManagerPortalHelper.normalizePortalBaseUrl(baseUrl)
+        val urlBuilder = "$base$path".toHttpUrlOrNull()?.newBuilder()
+            ?: throw IllegalStateException("Некорректный адрес сервера VPS")
+        if (day.isNotBlank()) {
+            urlBuilder.addQueryParameter("day", day.trim())
+        } else if (from.isNotBlank() && to.isNotBlank()) {
+            urlBuilder.addQueryParameter("from", from.trim())
+            urlBuilder.addQueryParameter("to", to.trim())
+        } else if (preset.isNotBlank()) {
+            urlBuilder.addQueryParameter("preset", preset.trim().lowercase())
+        }
+        val cleanLogins = logins
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && !ManagerPortalHelper.isExcludedEngineerIdentity(it, "") }
+            .distinct()
+        // Explicit logins must always query scope=all so server never intersects active scope AND logins
+        val effectiveScope = if (cleanLogins.isNotEmpty()) "all" else scope.trim().lowercase()
+        if (effectiveScope.isNotBlank()) {
+            urlBuilder.addQueryParameter("scope", effectiveScope)
+        }
+        if (cleanLogins.isNotEmpty()) {
+            urlBuilder.addQueryParameter("logins", cleanLogins.joinToString(","))
+        }
+        if (groupBy.isNotBlank()) {
+            urlBuilder.addQueryParameter("groupBy", groupBy.trim().lowercase())
+        }
+        urlBuilder.addQueryParameter("tzOffsetMinutes", tzOffsetMinutes.toString())
+        return urlBuilder.build().toString()
+    }
+
+    suspend fun downloadBinaryExport(
+        url: String,
+        token: String,
+        fileName: String,
+        cacheDir: File
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(url.isNotBlank()) { "Пустой адрес выгрузки" }
+            require(token.isNotBlank()) { "Отсутствует токен авторизации менеджера" }
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "report.bin" }
+            val exportDir = File(cacheDir, "exports").apply { mkdirs() }
+            val outFile = File(exportDir, safeName)
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401) {
+                    throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
+                }
+                if (!resp.isSuccessful) {
+                    val errRaw = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                    throw IllegalStateException(
+                        if (errRaw.isNotBlank()) extractError(errRaw, resp.code) else "Ошибка выгрузки (HTTP ${resp.code})"
+                    )
+                }
+                val body = resp.body ?: throw IllegalStateException("Пустой ответ сервера")
+                BufferedInputStream(body.byteStream()).use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
+                }
+            }
+            if (!outFile.exists() || outFile.length() <= 100L) {
+                runCatching { outFile.delete() }
+                throw IllegalStateException("Сервер вернул пустой файл отчёта")
+            }
+            outFile
+        }
+    }
+
+    suspend fun fetchExportRoutesData(
+        baseUrl: String,
+        token: String,
+        preset: String = "",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "all",
+        logins: Collection<String> = emptyList(),
+        tzOffsetMinutes: Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+    ): ManagerRoutesExportResponse = withContext(Dispatchers.IO) {
+        val url = buildExportRoutesDataUrl(
+            baseUrl = baseUrl,
+            preset = preset,
+            day = day,
+            from = from,
+            to = to,
+            scope = scope,
+            logins = logins,
+            tzOffsetMinutes = tzOffsetMinutes
+        )
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw PortalAuthRejectedException(401, "Сессия менеджера истекла")
+            if (!resp.isSuccessful) throw IllegalStateException(extractError(raw, resp.code))
+            parseExportRoutesDataResponse(raw)
+        }
+    }
+
+    private fun formatIsoDateToRu(iso: String): String {
+        val clean = iso.trim()
+        val match = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").matchEntire(clean) ?: return clean
+        val (y, m, d) = match.destructured
+        return "$d.$m.$y"
+    }
+
+    private fun resolveRoutesPeriodLabel(root: JsonObject, periodObj: JsonObject?): String {
+        val explicit = root.str("periodLabel").ifBlank { periodObj?.str("label").orEmpty() }
+        if (explicit.isNotBlank()) return explicit
+        val fromRaw = periodObj?.str("from").orEmpty().trim()
+        val toRaw = periodObj?.str("to").orEmpty().trim()
+        val fromRu = formatIsoDateToRu(fromRaw)
+        val toRu = formatIsoDateToRu(toRaw)
+        return when {
+            fromRu.isNotBlank() && toRu.isNotBlank() ->
+                if (fromRaw == toRaw || fromRu == toRu) fromRu else "$fromRu - $toRu"
+            fromRu.isNotBlank() -> fromRu
+            toRu.isNotBlank() -> toRu
+            else -> ""
+        }
+    }
+
+    internal fun parseExportRoutesDataResponse(raw: String): ManagerRoutesExportResponse {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val periodObj = root["period"] as? JsonObject
+        val periodLabel = resolveRoutesPeriodLabel(root, periodObj)
+        val rawEngineers = (root["engineers"] as? JsonArray).orEmpty()
+        var excludedAny = false
+        val engineers = rawEngineers.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val login = o.str("login")
+            val fio = o.str("fio")
+            if (ManagerPortalHelper.isExcludedEngineerIdentity(login, fio)) {
+                excludedAny = true
+                return@mapNotNull null
+            }
+            val pts = (o["points"] as? JsonArray).orEmpty().mapNotNull { pEl ->
+                val p = pEl as? JsonObject ?: return@mapNotNull null
+                val lat = p.doubleValOrNull("lat") ?: return@mapNotNull null
+                val lon = p.doubleValOrNull("lon") ?: return@mapNotNull null
+                if (!lat.isFinite() || !lon.isFinite()) return@mapNotNull null
+                ManagerRoutesExportPoint(
+                    lat = lat,
+                    lon = lon,
+                    address = p.str("address"),
+                    eventType = p.str("eventType"),
+                    ticketId = p.intValOrNull("ticketId"),
+                    createdText = p.str("createdText"),
+                    createdAtMs = parseTimestampMs(p)
+                )
+            }
+            val inProg = o.intValOrNull("inProgressCount") ?: o.intVal("inWorkCount")
+            val comp = o.intVal("completedCount")
+            val over = o.intVal("overdueCount")
+            val total = o.intValOrNull("totalCount") ?: (inProg + comp)
+            val dist = o.doubleValOrNull("distanceKm") ?: computeHaversineKm(pts)
+            ManagerRoutesExportEngineer(
+                login = login,
+                fio = fio,
+                department = o.str("department"),
+                totalCount = total,
+                inProgressCount = inProg,
+                completedCount = comp,
+                overdueCount = over,
+                pointCount = o.intValOrNull("pointCount") ?: pts.size,
+                distanceKm = dist,
+                colorHex = o.str("colorHex").ifBlank { o.str("color") },
+                points = pts
+            )
+        }
+        val summaryObj = root["summary"] as? JsonObject
+        val sumTickets = engineers.sumOf { it.totalCount }
+        val sumInProgress = engineers.sumOf { it.inProgressCount }
+        val sumCompleted = engineers.sumOf { it.completedCount }
+        val sumOverdue = engineers.sumOf { it.overdueCount }
+        val sumPoints = engineers.sumOf { it.pointCount }
+        val sumDistanceKm = engineers.sumOf { it.distanceKm }
+        val useSummaryFallback = !excludedAny && summaryObj != null
+        return ManagerRoutesExportResponse(
+            periodLabel = periodLabel,
+            generatedAt = root.str("generatedAt"),
+            engineers = engineers,
+            totalTickets = if (useSummaryFallback && sumTickets == 0) (summaryObj.intValOrNull("totalCount") ?: 0) else sumTickets,
+            totalInProgress = if (useSummaryFallback && sumInProgress == 0) (summaryObj.intValOrNull("inProgressCount") ?: 0) else sumInProgress,
+            totalCompleted = if (useSummaryFallback && sumCompleted == 0) (summaryObj.intValOrNull("completedCount") ?: 0) else sumCompleted,
+            totalOverdue = if (useSummaryFallback && sumOverdue == 0) (summaryObj.intValOrNull("overdueCount") ?: 0) else sumOverdue,
+            totalPoints = if (useSummaryFallback && sumPoints == 0) (summaryObj.intValOrNull("totalPoints") ?: 0) else sumPoints,
+            totalDistanceKm = if (useSummaryFallback && sumDistanceKm == 0.0) (summaryObj.doubleValOrNull("totalDistanceKm") ?: 0.0) else sumDistanceKm
+        )
+    }
+
+    private fun computeHaversineKm(points: List<ManagerRoutesExportPoint>): Double {
+        if (points.size < 2) return 0.0
+        var sum = 0.0
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            val dLat = Math.toRadians(b.lat - a.lat)
+            val dLon = Math.toRadians(b.lon - a.lon)
+            val sinLat = sin(dLat / 2.0).pow(2.0)
+            val sinLon = sin(dLon / 2.0).pow(2.0)
+            val h = sinLat + cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sinLon
+            val c = 2.0 * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
+            sum += 6371.0 * c
+        }
+        return sum
     }
 
     suspend fun sendTicketsSnapshot(

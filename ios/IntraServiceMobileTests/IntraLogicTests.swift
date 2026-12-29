@@ -972,7 +972,7 @@ final class IntraLogicTests: XCTestCase {
     }
 
     func testIntraConfigAppVersionFallback() {
-        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.17.0")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.18.0")
         XCTAssertFalse(IntraConfig.appVersion.isEmpty)
     }
 

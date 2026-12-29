@@ -1,7 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { canonicalizeLogin } from './auth.js';
+import { canonicalizeLogin, isExcludedEngineerIdentity } from './auth.js';
+
+const ROUTE_PALETTE = [
+  '#2563eb', '#059669', '#7c3aed', '#ea580c',
+  '#dc2626', '#0891b2', '#db2777', '#4f46e5',
+  '#0d9488', '#b45309', '#1d4ed8', '#15803d'
+];
+
+export function haversineKm(lat1, lon1, lat2, lon2) {
+  const a1 = Number(lat1);
+  const o1 = Number(lon1);
+  const a2 = Number(lat2);
+  const o2 = Number(lon2);
+  if (![a1, o1, a2, o2].every(Number.isFinite)) return 0;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(a2 - a1);
+  const dLon = toRad(o2 - o1);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const h = sinLat * sinLat + Math.cos(toRad(a1)) * Math.cos(toRad(a2)) * sinLon * sinLon;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 
 const SECRET_KEY_RE = /(pass|secret|token|cookie|auth|basic|session|api[_-]?key|telemetry[_-]?key|private[_-]?key|access[_-]?key|(?:^|[_-])(?:pwd|sid|key)(?:$|[_-])|(?:Pwd|Sid)$)/i;
 
@@ -338,6 +359,7 @@ export class PortalDb {
     this.db.exec('PRAGMA journal_size_limit = 67108864;');
     this._initSchema();
     this._initStatements();
+    this.purgeExcludedEngineers();
   }
 
   _initStatements() {
@@ -764,6 +786,101 @@ export class PortalDb {
     }
   }
 
+  purgeExcludedEngineers(extraCfg = null) {
+    const excludedLogins = new Set();
+    const rawEngRows = this.db.prepare('SELECT login, fio, email FROM engineers').all();
+    for (const r of rawEngRows) {
+      if (isExcludedEngineerIdentity({ login: r.login, fio: r.fio, email: r.email }, extraCfg)) {
+        excludedLogins.add(r.login);
+        const canon = canonicalizeLogin(r.login);
+        if (canon) excludedLogins.add(canon);
+      }
+    }
+    const geoIdentRows = this.db.prepare('SELECT DISTINCT login, fio FROM geo_history').all();
+    const excludedGeoLogins = new Set();
+    for (const r of geoIdentRows) {
+      if (
+        excludedLogins.has(r.login) ||
+        excludedLogins.has(canonicalizeLogin(r.login)) ||
+        isExcludedEngineerIdentity({ login: r.login, fio: r.fio }, extraCfg)
+      ) {
+        if (r.login) excludedGeoLogins.add(r.login);
+      }
+    }
+    const ticketLoginRows = this.db.prepare('SELECT DISTINCT login FROM engineer_tickets').all();
+    const excludedTicketLogins = new Set();
+    for (const r of ticketLoginRows) {
+      if (
+        excludedLogins.has(r.login) ||
+        excludedLogins.has(canonicalizeLogin(r.login)) ||
+        isExcludedEngineerIdentity({ login: r.login }, extraCfg)
+      ) {
+        if (r.login) excludedTicketLogins.add(r.login);
+      }
+    }
+    const prefRows = this.db.prepare('SELECT DISTINCT engineer_login FROM manager_engineer_prefs').all();
+    const excludedPrefLogins = new Set();
+    for (const r of prefRows) {
+      if (
+        excludedLogins.has(r.engineer_login) ||
+        excludedLogins.has(canonicalizeLogin(r.engineer_login)) ||
+        isExcludedEngineerIdentity({ login: r.engineer_login }, extraCfg)
+      ) {
+        if (r.engineer_login) excludedPrefLogins.add(r.engineer_login);
+      }
+    }
+
+    const delEng = this.stmts.deleteEngineer;
+    const delTix = this.stmts.deleteEngineerTickets;
+    const delPref = this.stmts.deletePrefByEngineer;
+    const delGeoByLogin = this.db.prepare('DELETE FROM geo_history WHERE login = ?');
+    const delGeoRowIds = [];
+    for (const r of geoIdentRows) {
+      if (isExcludedEngineerIdentity({ login: r.login, fio: r.fio }, extraCfg) && r.fio) {
+        delGeoRowIds.push({ login: r.login, fio: r.fio });
+      }
+    }
+
+    const hasGpsLocations = Boolean(
+      this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gps_locations'").get()
+    );
+
+    let removed = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const l of excludedLogins) {
+        removed += Number(delEng.run(l).changes || 0);
+        delTix.run(l);
+        delPref.run(canonicalizeLogin(l));
+      }
+      for (const l of excludedTicketLogins) {
+        removed += Number(delTix.run(l).changes || 0);
+      }
+      for (const l of excludedGeoLogins) {
+        removed += Number(delGeoByLogin.run(l).changes || 0);
+      }
+      for (const pair of delGeoRowIds) {
+        removed += Number(this.db.prepare('DELETE FROM geo_history WHERE login = ? AND fio = ?').run(pair.login, pair.fio).changes || 0);
+      }
+      for (const l of excludedPrefLogins) {
+        delPref.run(l);
+      }
+      if (hasGpsLocations) {
+        const gpsRows = this.db.prepare('SELECT DISTINCT login, fio FROM gps_locations').all();
+        for (const r of gpsRows) {
+          if (excludedLogins.has(r.login) || isExcludedEngineerIdentity({ login: r.login, fio: r.fio }, extraCfg)) {
+            removed += Number(this.db.prepare('DELETE FROM gps_locations WHERE login = ?').run(r.login).changes || 0);
+          }
+        }
+      }
+      this.db.exec('COMMIT');
+      return removed;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   removeEngineersByLogins(loginsIterable) {
     const logins = Array.from(loginsIterable || []).map((x) => canonicalizeLogin(x)).filter(Boolean);
     if (!logins.length) return 0;
@@ -840,7 +957,9 @@ export class PortalDb {
   }) {
     const cleanLogin = canonicalizeLogin(login);
     if (!cleanLogin) return;
+    if (isExcludedEngineerIdentity({ login: cleanLogin, fio, email })) return;
     const existing = this.stmts.selectEngineerByLogin.get(cleanLogin);
+    if (existing && isExcludedEngineerIdentity({ login: existing.login, fio: existing.fio, email: existing.email })) return;
     const cleanFio = String(fio || '').trim() || (existing ? existing.fio : '');
     const cleanPlat = String(platform || '').trim() || (existing ? existing.platform : '');
     const cleanVer = String(appVersion || '').trim() || (existing ? existing.app_version : '');
@@ -918,7 +1037,7 @@ export class PortalDb {
     try {
       for (const eng of engineersList) {
         const cleanLogin = canonicalizeLogin(eng?.login);
-        if (!cleanLogin) continue;
+        if (!cleanLogin || isExcludedEngineerIdentity(eng)) continue;
         syncedLogins.add(cleanLogin);
         this._upsertEngineer({
           login: cleanLogin,
@@ -992,8 +1111,9 @@ export class PortalDb {
     const cleanFio = String(entry.fio || '').trim().slice(0, 160);
     const cleanDetails = sanitizeDetails(entry.details);
     const detailsJson = cleanDetails != null ? JSON.stringify(cleanDetails) : '';
+    const isExcluded = isExcludedEngineerIdentity({ login: cleanLogin, fio: cleanFio });
 
-    if (!skipEngineerUpsert && cleanLogin) {
+    if (!skipEngineerUpsert && !isExcluded && cleanLogin) {
       this._upsertEngineer({
         login: cleanLogin,
         fio: cleanFio,
@@ -1046,6 +1166,9 @@ export class PortalDb {
     const createdText = formatRuDateTime(nowMs, this.tzOffsetMinutes);
     const cleanLogin = canonicalizeLogin(entry.login).slice(0, 120);
     const cleanFio = String(entry.fio || '').trim().slice(0, 160);
+    if (isExcludedEngineerIdentity({ login: cleanLogin, fio: cleanFio })) {
+      return { id: 0, createdText, skipped: true };
+    }
     const accuracy = Number.isFinite(Number(entry.accuracy)) ? Number(entry.accuracy) : null;
     const address = String(entry.address || '').trim().slice(0, 260);
     const ticketId = entry.ticketId != null && Number.isFinite(Number(entry.ticketId)) ? Number(entry.ticketId) : null;
@@ -1094,7 +1217,7 @@ export class PortalDb {
     { inTransaction = false } = {}
   ) {
     const cleanLogin = canonicalizeLogin(login).slice(0, 120);
-    if (!cleanLogin) return 0;
+    if (!cleanLogin || isExcludedEngineerIdentity({ login: cleanLogin, fio })) return 0;
     const nowMs = Number(timestampMs) || Date.now();
     this._upsertEngineer({
       login: cleanLogin,
@@ -1201,10 +1324,11 @@ export class PortalDb {
       position: r.position || '',
       source: r.source || 'telemetry'
     }));
+    const baseFiltered = mapped.filter((e) => !isExcludedEngineerIdentity(e));
     if (excludedLogins && excludedLogins.size > 0) {
-      return mapped.filter((e) => !excludedLogins.has(canonicalizeLogin(e.login)));
+      return baseFiltered.filter((e) => !excludedLogins.has(canonicalizeLogin(e.login)));
     }
-    return mapped;
+    return baseFiltered;
   }
 
   getManagerPrefs(managerLogin) {
@@ -1600,6 +1724,446 @@ export class PortalDb {
     };
   }
 
+  _resolveScopedEngineers({
+    excludedLogins = null,
+    selectedLogins = null,
+    filterConfigured = null,
+    managerLogin = '',
+    scope = 'all',
+    logins = null
+  } = {}) {
+    const cleanScope = String(scope || 'all').trim().toLowerCase() || 'all';
+    if (!['mine', 'hidden', 'all'].includes(cleanScope)) {
+      const err = new Error('Некорректный фильтр области инженеров');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const prefs = (Array.isArray(selectedLogins) && typeof filterConfigured === 'boolean')
+      ? { filterConfigured, selectedLogins: selectedLogins.map((l) => canonicalizeLogin(l)).filter(Boolean) }
+      : (managerLogin ? this.getManagerPrefs(managerLogin) : { filterConfigured: false, selectedLogins: [] });
+    const selectedSet = new Set(prefs.selectedLogins);
+
+    const loginFilterSet = Array.isArray(logins) && logins.length > 0
+      ? new Set(logins.map((l) => canonicalizeLogin(l)).filter(Boolean))
+      : null;
+
+    const allEngineers = this.listEngineers({ excludedLogins });
+    const scoped = allEngineers.filter((eng) => {
+      const cLogin = canonicalizeLogin(eng.login);
+      const isSelected = selectedSet.has(cLogin);
+      if (cleanScope === 'mine' && !isSelected) return false;
+      if (cleanScope === 'hidden' && isSelected) return false;
+      if (loginFilterSet && !loginFilterSet.has(cLogin)) return false;
+      return true;
+    });
+
+    return { cleanScope, prefs, selectedSet, scopedEngineers: scoped };
+  }
+
+  queryPeriodTicketsForExport({
+    excludedLogins = null,
+    selectedLogins = null,
+    filterConfigured = null,
+    managerLogin = '',
+    scope = 'all',
+    logins = null,
+    day = '',
+    fromDate = '',
+    toDate = '',
+    preset = 'today',
+    tzOffsetMinutes = this.tzOffsetMinutes,
+    nowMs = Date.now()
+  } = {}) {
+    const periodRes = resolveStatsPeriod({
+      preset,
+      day,
+      fromDate,
+      toDate,
+      tzOffsetMinutes,
+      nowMs
+    });
+    if (!periodRes.ok) {
+      const err = new Error(periodRes.error || 'Некорректный период статистики');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const { cleanScope, scopedEngineers } = this._resolveScopedEngineers({
+      excludedLogins,
+      selectedLogins,
+      filterConfigured,
+      managerLogin,
+      scope,
+      logins
+    });
+
+    const engByLogin = new Map();
+    const targetLogins = [];
+    for (const eng of scopedEngineers) {
+      const cLogin = canonicalizeLogin(eng.login);
+      if (!cLogin || isExcludedEngineerIdentity(eng)) continue;
+      targetLogins.push(cLogin);
+      engByLogin.set(cLogin, eng);
+    }
+
+    const includesToday = periodRes.startMs <= periodRes.todayEndMs && periodRes.endMs > periodRes.todayStartMs ? 1 : 0;
+    const todayIso = formatRuDateIso(nowMs, periodRes.tzOffsetMinutes);
+
+    const statsByLogin = new Map();
+    const ticketItems = [];
+
+    if (targetLogins.length > 0) {
+      const rows = this.db.prepare(`
+        SELECT login, ticket_id, name, status_id, status_name, bucket,
+               is_completed, is_closed, is_rejected, is_final,
+               deadline_text, is_overdue, service_name, customer_name, address,
+               created_ms, changed_ms, closed_ms, deadline_ms, updated_ms
+        FROM engineer_tickets
+        WHERE login IN (SELECT value FROM json_each(?))
+          AND (
+            (created_ms >= ? AND created_ms < ?)
+            OR (closed_ms >= ? AND closed_ms < ?)
+            OR (changed_ms >= ? AND changed_ms < ?)
+            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
+            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
+          )
+        ORDER BY login ASC, is_overdue DESC, changed_ms DESC, updated_ms DESC, ticket_id DESC
+      `).all(
+        JSON.stringify(targetLogins),
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        includesToday
+      );
+
+      for (const row of rows) {
+        const cLogin = canonicalizeLogin(row.login);
+        const eng = engByLogin.get(cLogin);
+        if (!eng || isExcludedEngineerIdentity({ login: cLogin, fio: eng.fio, email: eng.email })) continue;
+        const cls = classifyTicketStatus(row);
+
+        let st = statsByLogin.get(cLogin);
+        if (!st) {
+          st = {
+            totalCount: 0,
+            inProgressCount: 0,
+            completedCount: 0,
+            overdueCount: 0,
+            reqDocCount: 0
+          };
+          statsByLogin.set(cLogin, st);
+        }
+
+        if (!cls.isRejected) {
+          st.totalCount += 1;
+          if (cls.isInProgress) st.inProgressCount += 1;
+          else if (cls.isCompleted || cls.isClosed) st.completedCount += 1;
+          if (row.is_overdue) st.overdueCount += 1;
+          if (cls.isReqDoc) st.reqDocCount += 1;
+        }
+
+        const candIsos = [
+          row.closed_ms ? formatRuDateIso(row.closed_ms, periodRes.tzOffsetMinutes) : '',
+          row.created_ms ? formatRuDateIso(row.created_ms, periodRes.tzOffsetMinutes) : '',
+          row.changed_ms ? formatRuDateIso(row.changed_ms, periodRes.tzOffsetMinutes) : '',
+          row.updated_ms ? formatRuDateIso(row.updated_ms, periodRes.tzOffsetMinutes) : ''
+        ];
+        const inRangeIso = candIsos.find((d) => d && d >= periodRes.from && d <= periodRes.to)
+          || (includesToday ? todayIso : periodRes.to);
+
+        ticketItems.push({
+          login: eng.login,
+          fio: eng.fio || eng.login,
+          department: eng.department || '',
+          id: row.ticket_id,
+          name: row.name || '',
+          customerName: row.customer_name || '',
+          serviceName: row.service_name || '',
+          statusName: row.status_name || (cls.isFinal ? 'Выполнена' : 'В работе'),
+          bucket: cls.bucket,
+          isCompleted: cls.isCompleted,
+          isClosed: cls.isClosed,
+          isRejected: cls.isRejected,
+          isFinal: cls.isFinal,
+          isReqDoc: cls.isReqDoc,
+          isOverdue: Boolean(row.is_overdue) && !cls.isRejected,
+          deadlineText: row.deadline_text || formatRuDateTime(row.deadline_ms, periodRes.tzOffsetMinutes),
+          createdMs: Number(row.created_ms || 0),
+          createdText: formatRuDateTime(row.created_ms, periodRes.tzOffsetMinutes),
+          closedMs: Number(row.closed_ms || 0),
+          closedText: formatRuDateTime(row.closed_ms, periodRes.tzOffsetMinutes),
+          changedMs: Number(row.changed_ms || 0),
+          changedText: formatRuDateTime(row.changed_ms, periodRes.tzOffsetMinutes),
+          eventIsoDate: inRangeIso
+        });
+      }
+    }
+
+    let summaryTotal = 0;
+    let summaryInProgress = 0;
+    let summaryCompleted = 0;
+    let summaryOverdue = 0;
+    let summaryReqDoc = 0;
+
+    const engineerItems = scopedEngineers.map((eng) => {
+      const cLogin = canonicalizeLogin(eng.login);
+      const ageMs = eng.lastSeenMs ? (nowMs - eng.lastSeenMs) : Number.POSITIVE_INFINITY;
+      const online = ageMs <= 15 * 60_000;
+      const st = statsByLogin.get(cLogin) || {
+        totalCount: 0,
+        inProgressCount: 0,
+        completedCount: 0,
+        overdueCount: 0,
+        reqDocCount: 0
+      };
+      summaryTotal += st.totalCount;
+      summaryInProgress += st.inProgressCount;
+      summaryCompleted += st.completedCount;
+      summaryOverdue += st.overdueCount;
+      summaryReqDoc += st.reqDocCount;
+      const completionRate = st.totalCount > 0 ? st.completedCount / st.totalCount : 0;
+      return {
+        login: eng.login,
+        fio: eng.fio || eng.login,
+        intraUserId: Number(eng.intraUserId || 0),
+        department: eng.department || '',
+        online,
+        totalCount: st.totalCount,
+        inProgressCount: st.inProgressCount,
+        completedCount: st.completedCount,
+        overdueCount: st.overdueCount,
+        reqDocCount: st.reqDocCount,
+        completionRate
+      };
+    });
+
+    engineerItems.sort((a, b) => (
+      (b.totalCount - a.totalCount) ||
+      (b.overdueCount - a.overdueCount) ||
+      String(a.fio || a.login).localeCompare(String(b.fio || b.login), 'ru')
+    ));
+
+    return {
+      ok: true,
+      generatedAt: new Date(nowMs).toISOString(),
+      period: {
+        preset: periodRes.preset,
+        from: periodRes.from,
+        to: periodRes.to,
+        startMs: periodRes.startMs,
+        endMs: periodRes.endMs,
+        tzOffsetMinutes: periodRes.tzOffsetMinutes
+      },
+      scope: cleanScope,
+      summary: {
+        engineerCount: engineerItems.length,
+        totalCount: summaryTotal,
+        inProgressCount: summaryInProgress,
+        completedCount: summaryCompleted,
+        overdueCount: summaryOverdue,
+        reqDocCount: summaryReqDoc
+      },
+      engineers: engineerItems,
+      tickets: ticketItems
+    };
+  }
+
+  queryRoutesData({
+    excludedLogins = null,
+    selectedLogins = null,
+    filterConfigured = null,
+    managerLogin = '',
+    scope = 'all',
+    logins = null,
+    day = '',
+    fromDate = '',
+    toDate = '',
+    preset = 'today',
+    tzOffsetMinutes = this.tzOffsetMinutes,
+    nowMs = Date.now()
+  } = {}) {
+    const periodRes = resolveStatsPeriod({
+      preset,
+      day,
+      fromDate,
+      toDate,
+      tzOffsetMinutes,
+      nowMs
+    });
+    if (!periodRes.ok) {
+      const err = new Error(periodRes.error || 'Некорректный период статистики');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const { cleanScope, scopedEngineers } = this._resolveScopedEngineers({
+      excludedLogins,
+      selectedLogins,
+      filterConfigured,
+      managerLogin,
+      scope,
+      logins
+    });
+
+    const targetLogins = scopedEngineers
+      .filter((e) => !isExcludedEngineerIdentity(e))
+      .map((e) => canonicalizeLogin(e.login))
+      .filter(Boolean);
+
+    const includesToday = periodRes.startMs <= periodRes.todayEndMs && periodRes.endMs > periodRes.todayStartMs ? 1 : 0;
+    const statsByLogin = new Map();
+    const pointsByLogin = new Map();
+
+    if (targetLogins.length > 0) {
+      const targetJson = JSON.stringify(targetLogins);
+
+      const aggRows = this.db.prepare(`
+        SELECT
+          login,
+          SUM(CASE WHEN is_rejected = 0 THEN 1 ELSE 0 END) AS total_count,
+          SUM(CASE WHEN is_rejected = 0 AND is_completed = 0 AND is_closed = 0 AND is_final = 0 THEN 1 ELSE 0 END) AS in_progress_count,
+          SUM(CASE WHEN is_rejected = 0 AND (is_completed = 1 OR is_closed = 1) THEN 1 ELSE 0 END) AS completed_count,
+          SUM(CASE WHEN is_rejected = 0 AND is_overdue = 1 THEN 1 ELSE 0 END) AS overdue_count
+        FROM engineer_tickets
+        WHERE login IN (SELECT value FROM json_each(?))
+          AND (
+            (created_ms >= ? AND created_ms < ?)
+            OR (closed_ms >= ? AND closed_ms < ?)
+            OR (changed_ms >= ? AND changed_ms < ?)
+            OR (created_ms = 0 AND closed_ms = 0 AND changed_ms = 0 AND updated_ms >= ? AND updated_ms < ?)
+            OR (? = 1 AND is_completed = 0 AND is_closed = 0 AND is_rejected = 0 AND is_final = 0)
+          )
+        GROUP BY login
+      `).all(
+        targetJson,
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        periodRes.startMs, periodRes.endMs,
+        includesToday
+      );
+      for (const r of aggRows) {
+        statsByLogin.set(canonicalizeLogin(r.login), {
+          totalCount: Number(r.total_count || 0),
+          inProgressCount: Number(r.in_progress_count || 0),
+          completedCount: Number(r.completed_count || 0),
+          overdueCount: Number(r.overdue_count || 0)
+        });
+      }
+
+      const geoRows = this.db.prepare(`
+        SELECT id, login, fio, lat, lon, accuracy, address, event_type, created_ms, created_text
+        FROM geo_history
+        WHERE login IN (SELECT value FROM json_each(?))
+          AND created_ms >= ? AND created_ms < ?
+        ORDER BY login ASC, created_ms ASC, id ASC
+        LIMIT 8000
+      `).all(targetJson, periodRes.startMs, periodRes.endMs);
+
+      for (const g of geoRows) {
+        const cLogin = canonicalizeLogin(g.login);
+        if (isExcludedEngineerIdentity({ login: cLogin, fio: g.fio })) continue;
+        const lat = Number(g.lat);
+        const lon = Number(g.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+        if (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001) continue;
+        let list = pointsByLogin.get(cLogin);
+        if (!list) {
+          list = [];
+          pointsByLogin.set(cLogin, list);
+        }
+        list.push({
+          lat,
+          lon,
+          accuracy: g.accuracy != null && Number.isFinite(Number(g.accuracy)) ? Number(g.accuracy) : null,
+          address: g.address || '',
+          eventType: g.event_type || 'GEO',
+          createdMs: Number(g.created_ms || 0),
+          createdText: g.created_text || formatRuDateTime(g.created_ms, periodRes.tzOffsetMinutes)
+        });
+      }
+    }
+
+    let summaryTotal = 0;
+    let summaryInProgress = 0;
+    let summaryCompleted = 0;
+    let summaryOverdue = 0;
+    let totalPoints = 0;
+    let totalDistanceKm = 0;
+
+    const engineers = scopedEngineers
+      .filter((e) => !isExcludedEngineerIdentity(e))
+      .map((eng, idx) => {
+        const cLogin = canonicalizeLogin(eng.login);
+        const ageMs = eng.lastSeenMs ? (nowMs - eng.lastSeenMs) : Number.POSITIVE_INFINITY;
+        const online = ageMs <= 15 * 60_000;
+        const st = statsByLogin.get(cLogin) || {
+          totalCount: 0,
+          inProgressCount: 0,
+          completedCount: 0,
+          overdueCount: 0
+        };
+        const points = pointsByLogin.get(cLogin) || [];
+        let distKm = 0;
+        for (let i = 1; i < points.length; i++) {
+          const seg = haversineKm(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon);
+          if (Number.isFinite(seg) && seg >= 0.001) distKm += seg;
+        }
+        const roundedKm = Math.round(distKm * 100) / 100;
+
+        summaryTotal += st.totalCount;
+        summaryInProgress += st.inProgressCount;
+        summaryCompleted += st.completedCount;
+        summaryOverdue += st.overdueCount;
+        totalPoints += points.length;
+        totalDistanceKm += roundedKm;
+
+        return {
+          login: eng.login,
+          fio: eng.fio || eng.login,
+          department: eng.department || '',
+          color: ROUTE_PALETTE[idx % ROUTE_PALETTE.length],
+          online,
+          totalCount: st.totalCount,
+          inProgressCount: st.inProgressCount,
+          completedCount: st.completedCount,
+          overdueCount: st.overdueCount,
+          pointCount: points.length,
+          distanceKm: roundedKm,
+          firstPointAt: points.length > 0 ? points[0].createdText : '',
+          lastPointAt: points.length > 0 ? points[points.length - 1].createdText : '',
+          points
+        };
+      });
+
+    return {
+      ok: true,
+      generatedAt: new Date(nowMs).toISOString(),
+      period: {
+        preset: periodRes.preset,
+        from: periodRes.from,
+        to: periodRes.to,
+        startMs: periodRes.startMs,
+        endMs: periodRes.endMs,
+        tzOffsetMinutes: periodRes.tzOffsetMinutes
+      },
+      scope: cleanScope,
+      summary: {
+        engineerCount: engineers.length,
+        totalCount: summaryTotal,
+        inProgressCount: summaryInProgress,
+        completedCount: summaryCompleted,
+        overdueCount: summaryOverdue,
+        totalPoints,
+        totalDistanceKm: Math.round(totalDistanceKm * 100) / 100
+      },
+      engineers
+    };
+  }
+
   queryGeoHistory({ login = '', search = '', date = '', limit = 500, excludedLogins = null, allowedLogins = null } = {}) {
     const clauses = [];
     const params = [];
@@ -1667,9 +2231,10 @@ export class PortalDb {
       createdText: r.created_text,
       isoDate: formatRuDateIso(r.created_ms, this.tzOffsetMinutes)
     }));
-    let filtered = (excludedLogins && excludedLogins.size > 0)
-      ? mapped.filter((r) => !excludedLogins.has(canonicalizeLogin(r.login)))
-      : mapped;
+    let filtered = mapped.filter((r) => !isExcludedEngineerIdentity(r));
+    if (excludedLogins && excludedLogins.size > 0) {
+      filtered = filtered.filter((r) => !excludedLogins.has(canonicalizeLogin(r.login)));
+    }
     if (allowedSet) {
       filtered = filtered.filter((r) => allowedSet.has(canonicalizeLogin(r.login)));
     }

@@ -121,6 +121,7 @@ fun IntraAppRoot(
     val forcedLogoutNotice by repository.forcedLogoutNotice.collectAsStateWithLifecycle()
     val hasActiveDetailDraft by repository.hasActiveDetailDraft.collectAsStateWithLifecycle()
     var iconPack by remember { mutableStateOf(StormIconPack.fromId(sessionStorage.loadIconPack()).id) }
+    var lastWorkspaceBeforeSwitch by remember { mutableStateOf<String?>(null) }
     val onIconPackChange: (String) -> Unit = { next ->
         val norm = StormIconPack.fromId(next).id
         iconPack = norm
@@ -200,6 +201,12 @@ fun IntraAppRoot(
                 st.session.isManagerRole || locationStatus == LocationAccessStatus.READY || hasActiveDetailDraft -> RootGate.READY
                 else -> RootGate.UNAUTHENTICATED
             }
+        }
+    }
+
+    LaunchedEffect(gate) {
+        if (gate == RootGate.UNAUTHENTICATED) {
+            lastWorkspaceBeforeSwitch = null
         }
     }
 
@@ -298,9 +305,11 @@ fun IntraAppRoot(
                             if (locationStatus != LocationAccessStatus.READY && locationStatus != LocationAccessStatus.SERVICE_DISABLED) {
                                 onRequestLocationAgain()
                             }
+                            lastWorkspaceBeforeSwitch = "MANAGER_PORTAL"
                             scope.launch {
                                 try {
                                     repository.switchAdminWorkspaceMode(toEngineer = true).onFailure { err ->
+                                        lastWorkspaceBeforeSwitch = null
                                         Toast.makeText(
                                             rootContext,
                                             err.message ?: "Не удалось перейти в режим инженера",
@@ -312,7 +321,15 @@ fun IntraAppRoot(
                                 }
                             }
                         },
+                        canReturnToPreviousMode = lastWorkspaceBeforeSwitch == "READY",
+                        onReturnToPreviousMode = {
+                            lastWorkspaceBeforeSwitch = null
+                            scope.launch {
+                                repository.switchAdminWorkspaceMode(toEngineer = true)
+                            }
+                        },
                         onLogout = {
+                            lastWorkspaceBeforeSwitch = null
                             repository.clearInMemorySession()
                         }
                     )
@@ -378,7 +395,10 @@ fun IntraAppRoot(
                                     navController.navigate("task/$taskId")
                                 },
                                 canSwitchToManager = session.isManagerRole,
+                                canReturnToManagerOnBack = lastWorkspaceBeforeSwitch == "MANAGER_PORTAL" && session.isManagerRole,
                                 onSwitchToManager = {
+                                    val returningToManager = lastWorkspaceBeforeSwitch == "MANAGER_PORTAL"
+                                    lastWorkspaceBeforeSwitch = if (returningToManager) null else "READY"
                                     scope.launch {
                                         repository.switchAdminWorkspaceMode(toEngineer = false)
                                     }

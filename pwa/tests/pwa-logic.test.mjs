@@ -292,9 +292,9 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
   assert.ok(indexHtml.includes('content="light dark"'));
-  assert.ok(indexHtml.includes('?v=2.17.0'));
+  assert.ok(indexHtml.includes('?v=2.18.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.17.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.18.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1762,9 +1762,9 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
 
-  assert.equal(APP_VERSION, '2.17.0');
-  assert.equal(APP_BUILD, 58);
-  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.17.0';"));
+  assert.equal(APP_VERSION, '2.18.0');
+  assert.equal(APP_BUILD, 59);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.18.0';"));
   assert.ok(swJs.includes("const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';"));
   assert.ok(swJs.includes('./js/modals.js'));
   assert.ok(swJs.includes('./js/listAndDetailViews.js'));
@@ -1773,12 +1773,12 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   assert.ok(swJs.includes('cacheFirstOcr'));
   assert.ok(indexHtml.includes('Content-Security-Policy'));
   assert.ok(!indexHtml.includes('user-scalable=no'));
-  assert.ok(indexHtml.includes('app.js?v=2.17.0'));
-  assert.equal(sideStore.apps[0].versions[0].version, '2.17.0');
-  assert.equal(sideStore.apps[0].versions[0].buildVersion, '58');
+  assert.ok(indexHtml.includes('app.js?v=2.18.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.18.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '59');
   assert.equal(
     sideStore.apps[0].versions[0].downloadURL,
-    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.17.0/IntraService-Mobile-iOS-2.17.0.ipa'
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.18.0/IntraService-Mobile-iOS-2.18.0.ipa'
   );
   for (const v of sideStore.apps[0].versions) {
     assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -2658,4 +2658,398 @@ test('2.17.0 Team 125 & Team 106 remediation: toast bottom placement, 2-line mic
   assert.equal(built.length, 1);
   assert.equal(built[0].createdRaw, '2026-12-20T08:15:30');
   assert.equal(built[0].closedRaw, '2026-12-29T00:10:00');
+});
+
+test('2.18.0 P1-312 isExcludedEngineerIdentity excludes Pavel Stasyuk across live, map, stats, routes, and export', async () => {
+  const {
+    isExcludedEngineerIdentity,
+    computeFallbackStatsFromLive,
+    ManagerPortalController
+  } = await import('../js/manager-portal.js');
+
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Павел', login: 'pavel' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Павел Николаевич', login: 'u1' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Павел Стасюк', login: 'u2' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк П.', login: 'u3' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Павл.', login: 'u4' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Иванов Иван', login: 'p.stasyuk@lantaservice.com' }), true);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Стасюк Андрей', login: 'a.st' }), false);
+  assert.equal(isExcludedEngineerIdentity({ fio: 'Петров Павел', login: 'petrov' }), false);
+  assert.equal(isExcludedEngineerIdentity(null), false);
+
+  const rawEngineers = [
+    { login: 'ivanov', fio: 'Иванов Иван', online: true, inWorkCount: 3, completedCount: 2, overdueCount: 1, lastLat: 55.75, lastLon: 37.61 },
+    { login: 'stasyuk_p', fio: 'Стасюк Павел', online: true, inWorkCount: 5, completedCount: 4, overdueCount: 2, lastLat: 55.76, lastLon: 37.62 },
+    { login: 'petrov', fio: 'Петров Петр', online: false, inWorkCount: 1, completedCount: 3, overdueCount: 0 }
+  ];
+
+  const stats = computeFallbackStatsFromLive(rawEngineers, { scope: 'all' });
+  assert.equal(stats.engineers.length, 2);
+  assert.equal(stats.engineers.some((e) => e.login === 'stasyuk_p'), false);
+  assert.equal(stats.summary.totalCount, 9);
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.engineers = rawEngineers;
+  ctrl.geoHistory = [
+    { id: 1, login: 'ivanov', fio: 'Иванов Иван', lat: 55.75, lon: 37.61 },
+    { id: 2, login: 'stasyuk_p', fio: 'Стасюк Павел', lat: 55.76, lon: 37.62 }
+  ];
+  assert.equal(ctrl.getScopedEngineers('ALL').length, 2);
+  assert.equal(ctrl.getMapEngineers().some((e) => e.login === 'stasyuk_p'), false);
+  assert.equal(ctrl.getVisibleGeoHistory().length, 1);
+  assert.equal(ctrl.getVisibleGeoHistory()[0].login, 'ivanov');
+  assert.equal(ctrl._getExportableEngineers().some((e) => e.login === 'stasyuk_p'), false);
+});
+
+test('2.18.0 P1-309 tabBackStack, executeBackNavigationStep, and History API guard', async () => {
+  const {
+    ManagerPortalController,
+    executeBackNavigationStep
+  } = await import('../js/manager-portal.js');
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+  assert.ok(appJs.includes('window.history.pushState'));
+  assert.ok(appJs.includes("window.addEventListener('popstate'"));
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'manager', login: 'mgr' };
+  ctrl.engineers = [{ login: 'eng1', fio: 'Инженер Один' }];
+
+  ctrl.switchTab('MAP', { skipRefresh: true });
+  ctrl.switchTab('STATS', { skipRefresh: true });
+  ctrl.switchTab('GEO_HISTORY', { skipRefresh: true });
+  assert.deepEqual(ctrl.tabBackStack, ['ENGINEERS', 'MAP', 'STATS']);
+
+  ctrl.openExportModal('MAP_ROUTES');
+  assert.equal(ctrl.exportModal.open, true);
+
+  const state = {
+    screen: 'MANAGER_PORTAL',
+    selectedTab: 'IN_WORK',
+    listTabBackStack: ['COMPLETED', 'REQUIRES_DOCUMENT'],
+    previousWorkspaceScreen: 'LIST',
+    modal: { kind: 'SETTINGS' },
+    activeStatusTooltip: null
+  };
+
+  let modalClosed = false;
+  let detailExited = false;
+  let workspaceTarget = '';
+  let rootHintMsg = '';
+
+  // 1a. Active modal closes first
+  const r1 = executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    closeActiveModal: () => { modalClosed = true; state.modal = null; }
+  });
+  assert.equal(r1.reason, 'MODAL');
+  assert.equal(modalClosed, true);
+
+  // 1b. Open Export modal closes next
+  const r2 = executeBackNavigationStep({ state, managerPortal: ctrl });
+  assert.equal(r2.reason, 'EXPORT_MODAL');
+  assert.equal(ctrl.exportModal.open, false);
+
+  // 2. DETAIL -> LIST
+  state.screen = 'DETAIL';
+  const r3 = executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    onExitDetail: () => { detailExited = true; state.screen = 'LIST'; }
+  });
+  assert.equal(r3.reason, 'DETAIL_TO_LIST');
+  assert.equal(detailExited, true);
+  assert.equal(state.screen, 'LIST');
+
+  // 3a. List tab back stack pops
+  const r4 = executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    onSwitchListTab: (tab) => { state.selectedTab = tab; }
+  });
+  assert.equal(r4.reason, 'LIST_TAB');
+  assert.equal(state.selectedTab, 'REQUIRES_DOCUMENT');
+
+  // 3b. Manager tab back stack pops
+  state.screen = 'MANAGER_PORTAL';
+  assert.equal(ctrl.tab, 'GEO_HISTORY');
+  const r5 = executeBackNavigationStep({ state, managerPortal: ctrl });
+  assert.equal(r5.reason, 'MANAGER_TAB');
+  assert.equal(ctrl.tab, 'STATS');
+
+  // Drain remaining manager tabs
+  assert.equal(executeBackNavigationStep({ state, managerPortal: ctrl }).reason, 'MANAGER_TAB');
+  assert.equal(ctrl.tab, 'MAP');
+  assert.equal(executeBackNavigationStep({ state, managerPortal: ctrl }).reason, 'MANAGER_TAB');
+  assert.equal(ctrl.tab, 'ENGINEERS');
+
+  // 4. Workspace mode switch back (MANAGER_PORTAL -> LIST)
+  const r6 = executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    onSwitchWorkspace: (t) => { workspaceTarget = t; state.screen = t; }
+  });
+  assert.equal(r6.reason, 'WORKSPACE_MODE');
+  assert.equal(workspaceTarget, 'LIST');
+
+  // Drain remaining list tab & reach root toast
+  assert.equal(executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    onSwitchListTab: (tab) => { state.selectedTab = tab; }
+  }).reason, 'LIST_TAB');
+  assert.equal(state.selectedTab, 'COMPLETED');
+
+  const rRoot = executeBackNavigationStep({
+    state,
+    managerPortal: ctrl,
+    onRootHint: (msg) => { rootHintMsg = msg; }
+  });
+  assert.equal(rRoot.handled, false);
+  assert.equal(rRoot.reason, 'ROOT');
+  assert.equal(rootHintMsg, 'Вы на главном экране. Для выхода нажмите «Выйти»');
+});
+
+test('2.18.0 P1-310 export URL builders, ManagerPortal Export Modal, and Telegram/MAX share hooks', async () => {
+  const { ManagerApiClient, ManagerPortalController } = await import('../js/manager-portal.js');
+  const base = 'https://intraservice-mobile.lantaservice.ru';
+
+  const statsUrl = ManagerApiClient.buildExportStatsXlsxUrl(base, {
+    preset: '7d',
+    scope: 'mine',
+    tzOffsetMinutes: 180
+  });
+  assert.ok(statsUrl.startsWith(`${base}/api/manager/export/stats.xlsx?`));
+  assert.ok(statsUrl.includes('preset=7d'));
+  assert.ok(statsUrl.includes('scope=mine'));
+
+  const pivotUrl = ManagerApiClient.buildExportPivotXlsxUrl(base, {
+    preset: 'custom',
+    from: '2026-12-01',
+    to: '2026-12-29',
+    logins: ['ivanov', 'stasyuk_p', 'petrov'],
+    groupBy: 'partner',
+    tzOffsetMinutes: 180
+  });
+  assert.ok(pivotUrl.startsWith(`${base}/api/manager/export/pivot.xlsx?`));
+  assert.ok(pivotUrl.includes('from=2026-12-01'));
+  assert.ok(pivotUrl.includes('to=2026-12-29'));
+  assert.ok(pivotUrl.includes('groupBy=partner'));
+  assert.ok(pivotUrl.includes('logins=ivanov%2Cpetrov'));
+  assert.equal(pivotUrl.includes('stasyuk_p'), false);
+
+  const routesDataUrl = ManagerApiClient.buildExportRoutesDataUrl(base, {
+    preset: 'today',
+    logins: ['ivanov', 'petrov'],
+    tzOffsetMinutes: 180
+  });
+  assert.ok(routesDataUrl.startsWith(`${base}/api/manager/export/routes-data?`));
+  assert.ok(routesDataUrl.includes('logins=ivanov%2Cpetrov'));
+
+  const mapHtmlUrl = ManagerApiClient.buildExportMapReportHtmlUrl(base, {
+    preset: '30d',
+    logins: ['ivanov'],
+    tzOffsetMinutes: 180
+  });
+  assert.ok(mapHtmlUrl.startsWith(`${base}/api/manager/export/map-report.html?`));
+  assert.ok(mapHtmlUrl.includes('preset=30d'));
+  assert.ok(mapHtmlUrl.includes('logins=ivanov'));
+
+  assert.equal(typeof ManagerApiClient.downloadExportBlob, 'function');
+  assert.equal(typeof ManagerApiClient.fetchExportRoutesData, 'function');
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'manager', login: 'mgr', displayName: 'Менеджер' };
+  ctrl.engineers = [
+    { login: 'ivanov', fio: 'Иванов Иван', department: 'СЦ Москва' },
+    { login: 'stasyuk', fio: 'Стасюк Павел', department: 'СЦ' }
+  ];
+  ctrl.openExportModal('PIVOT_XLSX');
+  const exportHtml = ctrl._renderExportModalHtml();
+  assert.ok(exportHtml.includes('Отчёт XLSX'));
+  assert.ok(exportHtml.includes('Сводная XLSX'));
+  assert.ok(exportHtml.includes('Карта и пути'));
+  assert.ok(exportHtml.includes('По подразделениям'));
+  assert.ok(exportHtml.includes('По партнёрам'));
+  assert.ok(exportHtml.includes('Telegram'));
+  assert.ok(exportHtml.includes('MAX'));
+  assert.ok(exportHtml.includes('Скачать'));
+  assert.ok(exportHtml.includes('Иванов Иван'));
+  assert.equal(exportHtml.includes('Стасюк Павел'), false);
+
+  ctrl.exportModal.tab = 'MAP_ROUTES';
+  const mapExportHtml = ctrl._renderExportModalHtml();
+  assert.ok(mapExportHtml.includes('PNG-карта + статистика'));
+  assert.ok(mapExportHtml.includes('HTML-отчёт'));
+
+  const portalHtml = ctrl.renderHtml();
+  assert.ok(portalHtml.includes('id="mgr-open-export-eng-btn"'));
+});
+
+test('2.18.0 P2-305 & P1-310 fetchExportRoutesData normalizes live engineers key, enforces scope=all for explicit logins, zero duplicates, distinct telegram/max icons', async () => {
+  const { ManagerApiClient, ManagerPortalController } = await import('../js/manager-portal.js');
+  const base = 'https://intraservice-mobile.lantaservice.ru';
+  const prevFetch = globalThis.fetch;
+  let capturedUrl = '';
+
+  const liveServerPayload = {
+    ok: true,
+    period: { from: '2026-12-29', to: '2026-12-29' },
+    summary: { engineerCount: 2, totalCount: 5, totalPoints: 2, totalDistanceKm: 1.5 },
+    engineers: [
+      {
+        login: 'ivanov',
+        fio: 'Иванов И.И.',
+        color: '#2563EB',
+        pointCount: 2,
+        distanceKm: 1.5,
+        points: [
+          { lat: 55.75, lon: 37.61 },
+          { lat: 55.76, lon: 37.62 }
+        ]
+      },
+      {
+        login: 'p.stasyuk',
+        fio: 'Стасюк Павел',
+        points: [{ lat: 55.7, lon: 37.6 }]
+      }
+    ]
+  };
+
+  try {
+    globalThis.fetch = async (url) => {
+      capturedUrl = String(url);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => liveServerPayload,
+        text: async () => JSON.stringify(liveServerPayload)
+      };
+    };
+
+    const result = await ManagerApiClient.fetchExportRoutesData(base, 'tok-mgr', {
+      preset: 'today',
+      scope: 'mine',
+      logins: ['ivanov', 'partner_non_mine', 'p.stasyuk']
+    });
+
+    assert.ok(capturedUrl.includes('scope=all'), 'Explicit logins selection must force scope=all so non-Мои partners are never dropped');
+    assert.equal(capturedUrl.includes('p.stasyuk'), false);
+    assert.deepEqual(result.period, { from: '2026-12-29', to: '2026-12-29' });
+    assert.equal(result.routes.length, 1);
+    assert.equal(result.engineers.length, 1);
+    assert.equal(result.routes[0].login, 'ivanov');
+    assert.equal(result.routes[0].points.length, 2);
+    assert.equal(result.routes[0].pointCount, 2);
+    assert.equal(result.routes[0].distanceKm, 1.5);
+    assert.equal(result.routes[0].color, '#2563EB');
+    assert.equal(result.routes.some((r) => r.login === 'p.stasyuk'), false);
+    assert.equal(result.engineers.some((r) => r.login === 'p.stasyuk'), false);
+    assert.equal(result.summary.engineerCount, 1);
+    assert.equal(result.summary.totalPoints, 2);
+    assert.equal(result.summary.totalDistanceKm, 1.5);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Zero duplicate method definitions in ManagerApiClient
+  const mgrSrc = fs.readFileSync(path.join(pwaDir, 'js', 'manager-portal.js'), 'utf8');
+  assert.equal((mgrSrc.match(/^\s*async\s+fetchExportRoutesData\s*\(/gm) || []).length, 1);
+  assert.equal((mgrSrc.match(/^\s*_buildExportQuery\s*\(/gm) || []).length, 1);
+  assert.equal((mgrSrc.match(/^\s*async\s+downloadExportBlob\s*\(/gm) || []).length, 1);
+
+  // Distinct multicolor telegram and max icons (P2-001)
+  const tgSvg = svgIcon('telegram', 15);
+  const maxSvg = svgIcon('max', 15);
+  const chatSvg = svgIcon('chat', 15);
+  assert.notEqual(tgSvg, maxSvg);
+  assert.notEqual(tgSvg, chatSvg);
+  assert.notEqual(maxSvg, chatSvg);
+  assert.ok(tgSvg.includes('var(--ico-sky)') && tgSvg.includes('var(--ico-cyan)'));
+  assert.ok(maxSvg.includes('var(--ico-violet)') && maxSvg.includes('var(--ico-indigo)'));
+
+  const ctrl = new ManagerPortalController({
+    onRequestRender: () => {},
+    onLogout: () => {},
+    onUnauthorized: () => {},
+    onSwitchToEngineer: () => {},
+    onOpenSettings: () => {},
+    onToast: () => {}
+  });
+  ctrl.session = { role: 'manager', login: 'mgr', displayName: 'Менеджер' };
+  ctrl.engineers = [{ login: 'ivanov', fio: 'Иванов Иван', department: 'СЦ' }];
+  ctrl.openExportModal('STATS_XLSX');
+  const html = ctrl._renderExportModalHtml();
+  assert.ok(html.includes('id="mgr-export-telegram-btn"') && html.includes('ico-sky'));
+  assert.ok(html.includes('id="mgr-export-max-btn"') && html.includes('ico-violet'));
+  assert.equal(html.includes('Отчет XLSX'), false);
+  assert.equal(html.includes('HTML-отчет'), false);
+});
+
+test('2.18.0 P0-001 & P1-001 non-occluding normal-flow SW update banner and crisp login footer icons', () => {
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
+
+  // P0-001: .sw-update-banner docked in normal flow above #app, never position:fixed over login hero
+  const swRule = appCss.match(/\.sw-update-banner\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(swRule.includes('position: relative;'), '.sw-update-banner must sit in normal document flow');
+  assert.equal(swRule.includes('position: fixed;'), false, '.sw-update-banner must not use fixed positioning over hero');
+  assert.ok(appJs.includes('document.body.prepend(banner);'), 'SW banner must prepend before #app');
+
+  // P1-001: crisp stroked info, hollow evenodd settings, stroked shield https icons
+  const infoSvg = svgIcon('info', 14);
+  const settingsSvg = svgIcon('settings', 14);
+  const httpsSvg = svgIcon('https', 14);
+  assert.ok(infoSvg.includes('fill="none"') && infoSvg.includes('stroke="var(--ico-sky)"'));
+  assert.ok(settingsSvg.includes('fill-rule="evenodd"') && settingsSvg.includes('fill="none"'));
+  assert.ok(httpsSvg.includes('fill="none"') && httpsSvg.includes('stroke="var(--ico-emerald)"'));
+});
+
+test('2.18.0 P0-310 equal-height 32px login footer badges and small-screen 320x568 CSS rules', async () => {
+  const { renderLoginHtml } = await import('../js/listAndDetailViews.js');
+  const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
+
+  const loginHtml = renderLoginHtml({
+    locationStatus: 'READY',
+    loginInput: '',
+    passwordInput: '',
+    rememberMe: true,
+    showPassword: false,
+    loginLoading: false
+  });
+  const pillMatches = loginHtml.match(/class="pill-frosted login-footer-pill"/g) || [];
+  assert.equal(pillMatches.length, 3, 'All 3 login footer badges must share login-footer-pill class');
+  assert.ok(loginHtml.includes(`id="login-version-pill"`));
+  assert.match(loginHtml, /id="login-version-pill"[\s\S]*<svg[\s\S]*Версия 2\.18\.0/);
+
+  const pillRule = appCss.match(/\.footer-pills \.pill-frosted,\s*\.login-footer-pill\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(pillRule.includes('height: 32px;'));
+  assert.ok(pillRule.includes('display: inline-flex;'));
+  assert.ok(pillRule.includes('align-items: center;'));
+  assert.ok(pillRule.includes('justify-content: center;'));
+  assert.ok(pillRule.includes('box-sizing: border-box;'));
+
+  assert.ok(appCss.includes('@media (max-width: 380px)'));
+  assert.ok(appCss.includes('@media (max-height: 660px)'));
 });

@@ -12,6 +12,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,11 +39,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -65,6 +67,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -77,6 +80,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +93,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -96,10 +101,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -109,6 +117,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lantaservice.intra.data.model.ManagerGeoPoint
 import com.lantaservice.intra.data.model.ManagerLiveEngineer
+import com.lantaservice.intra.data.model.ManagerPortalHelper
 import com.lantaservice.intra.data.model.ManagerStatsEngineerRow
 import com.lantaservice.intra.data.model.ManagerStatsResponse
 import com.lantaservice.intra.data.model.ManagerStatsTicketRow
@@ -120,6 +129,8 @@ import com.lantaservice.intra.data.repository.IntraRepository
 import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.HyperionBadgeChip
 import com.lantaservice.intra.ui.components.HyperionHeaderPill
+import com.lantaservice.intra.ui.theme.HyperionActionIcon
+import com.lantaservice.intra.ui.theme.HyperionActionIconType
 import com.lantaservice.intra.ui.theme.HyperionIcon
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.HyperionIconWell
@@ -127,6 +138,8 @@ import com.lantaservice.intra.ui.theme.IntraColors
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.IntraJson
+import com.lantaservice.intra.util.ReportExportHelper
+import com.lantaservice.intra.util.ShareTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -138,6 +151,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 private enum class StatsDatePickerTarget {
@@ -145,6 +159,17 @@ private enum class StatsDatePickerTarget {
     RANGE_FROM,
     RANGE_TO,
     GEO_DAY
+}
+
+private enum class ExportReportMode(val label: String) {
+    REPORT_XLSX("Отчет XLSX"),
+    PIVOT_XLSX("Сводная"),
+    MAP_ROUTES("Карта")
+}
+
+private enum class ExportMapFormat(val label: String) {
+    PNG("PNG-карта + статистика"),
+    HTML("HTML-отчет")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,9 +187,14 @@ fun ManagerPortalScreen(
     onOpenUpdateDialog: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     onSwitchToEngineerMode: (onComplete: () -> Unit) -> Unit,
+    canReturnToPreviousMode: Boolean = false,
+    onReturnToPreviousMode: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isNarrowPhone = configuration.screenWidthDp <= 360
+    val maxDialogBodyH = (configuration.screenHeightDp * 0.54f).dp.coerceIn(220.dp, 420.dp)
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val isAdmin = session.isAdminRole
@@ -218,9 +248,39 @@ fun ManagerPortalScreen(
 
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportInitialMode by remember { mutableStateOf(ExportReportMode.REPORT_XLSX) }
     var isSwitchingToEngineer by remember { mutableStateOf(false) }
     var detailSheetEngineerLogin by remember { mutableStateOf<String?>(null) }
     var activeDatePicker by remember { mutableStateOf<StatsDatePickerTarget?>(null) }
+    var lastBackToastMs by remember { mutableLongStateOf(0L) }
+
+    BackHandler(enabled = true) {
+        when {
+            activeDatePicker != null -> activeDatePicker = null
+            showExportDialog -> showExportDialog = false
+            showSettingsDialog -> showSettingsDialog = false
+            showLogoutDialog -> showLogoutDialog = false
+            uiState.statsDetailLogin != null -> portalViewModel.closeStatsDetail()
+            detailSheetEngineerLogin != null -> detailSheetEngineerLogin = null
+            isSelectMode -> portalViewModel.setSelectMode(false)
+            selectedTab == ManagerPortalTab.MAP && selectedEngineerLogin != null ->
+                portalViewModel.setSelectedEngineerLogin(null)
+            portalViewModel.popBackTab() -> Unit
+            canReturnToPreviousMode -> onReturnToPreviousMode()
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackToastMs >= 2000L) {
+                    lastBackToastMs = now
+                    Toast.makeText(
+                        context,
+                        "Вы на главном экране. Для выхода нажмите кнопку «Выйти»",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     fun handleUnauthorized(err: Throwable) {
         if (err is PortalAuthRejectedException && err.httpCode == 401) {
@@ -432,6 +492,7 @@ fun ManagerPortalScreen(
     if (sheetEngineer != null) {
         EngineerLiveDetailDialog(
             engineer = sheetEngineer,
+            maxBodyHeight = maxDialogBodyH,
             onDismiss = { detailSheetEngineerLogin = null },
             onOpenRoute = {
                 detailSheetEngineerLogin = null
@@ -452,6 +513,7 @@ fun ManagerPortalScreen(
             liveEngineer = engineers.firstOrNull { it.login.equals(statsDetailLogin, ignoreCase = true) },
             statsData = uiState.statsDetailData,
             isLoading = uiState.isStatsDetailLoading,
+            maxBodyHeight = maxDialogBodyH,
             onDismiss = portalViewModel::closeStatsDetail,
             onOpenRoute = {
                 portalViewModel.closeStatsDetail()
@@ -462,11 +524,32 @@ fun ManagerPortalScreen(
     }
 
     val resolvedTeamScope = teamScope ?: if (teamPrefs.filterConfigured) ManagerTeamScope.MINE else ManagerTeamScope.ALL
+
+    if (showExportDialog) {
+        ManagerExportDialog(
+            uiState = uiState,
+            engineers = engineers,
+            teamPrefs = teamPrefs,
+            resolvedTeamScope = resolvedTeamScope,
+            initialMode = exportInitialMode,
+            repository = repository,
+            portalBaseUrl = portalBaseUrl,
+            portalToken = portalToken,
+            onSelectPreset = { preset -> portalViewModel.selectStatsPreset(preset) },
+            onPickRangeFrom = { activeDatePicker = StatsDatePickerTarget.RANGE_FROM },
+            onPickRangeTo = { activeDatePicker = StatsDatePickerTarget.RANGE_TO },
+            onUnauthorized = ::handleUnauthorized,
+            onDismiss = { showExportDialog = false }
+        )
+    }
+
     val roleLabel = if (isAdmin) "Администратор" else "Менеджер"
 
     Scaffold(
         containerColor = IntraColors.BackgroundIce,
         topBar = {
+            val topWellSize = if (isNarrowPhone) 28.dp else 32.dp
+            val topGlyphSize = if (isNarrowPhone) 14.dp else 16.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -476,7 +559,7 @@ fun ManagerPortalScreen(
                         )
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = if (isNarrowPhone) 8.dp else 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
@@ -527,7 +610,7 @@ fun ManagerPortalScreen(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowPhone) 4.dp else 5.dp)
                     ) {
                         if (session.isManagerRole) {
                             Surface(
@@ -535,7 +618,7 @@ fun ManagerPortalScreen(
                                 color = Color.White.copy(alpha = 0.20f),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .height(topWellSize)
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(enabled = !isSwitchingToEngineer) {
                                         isSwitchingToEngineer = true
@@ -545,7 +628,7 @@ fun ManagerPortalScreen(
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    modifier = Modifier.padding(horizontal = if (isNarrowPhone) 6.dp else 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -558,14 +641,14 @@ fun ManagerPortalScreen(
                                     } else {
                                         HyperionIcon(
                                             icon = HyperionIconType.ROLE_SWITCH,
-                                            size = 14.dp,
+                                            size = 13.dp,
                                             onDarkHeader = true
                                         )
                                     }
                                     Text(
                                         text = "Инженер",
                                         color = Color.White,
-                                        fontSize = 11.sp,
+                                        fontSize = if (isNarrowPhone) 10.sp else 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false
@@ -583,7 +666,7 @@ fun ManagerPortalScreen(
                                     if (logsActive) Color.White else Color.White.copy(alpha = 0.34f)
                                 ),
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .height(topWellSize)
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
                                         portalViewModel.selectTab(
@@ -592,19 +675,19 @@ fun ManagerPortalScreen(
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp),
+                                    modifier = Modifier.padding(horizontal = if (isNarrowPhone) 5.dp else 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     HyperionIcon(
                                         icon = HyperionIconType.LOGS,
-                                        size = 14.dp,
+                                        size = 13.dp,
                                         onDarkHeader = true
                                     )
                                     Text(
                                         text = "Журнал",
                                         color = Color.White,
-                                        fontSize = 11.sp,
+                                        fontSize = if (isNarrowPhone) 10.sp else 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false
@@ -614,16 +697,16 @@ fun ManagerPortalScreen(
                         }
                         HyperionIconWell(
                             icon = HyperionIconType.SETTINGS,
-                            size = 32.dp,
-                            glyphSize = 16.dp,
+                            size = topWellSize,
+                            glyphSize = topGlyphSize,
                             onDarkHeader = true,
                             onClick = { showSettingsDialog = true },
                             contentDescription = "Настройки"
                         )
                         HyperionIconWell(
                             icon = HyperionIconType.REFRESH,
-                            size = 32.dp,
-                            glyphSize = 16.dp,
+                            size = topWellSize,
+                            glyphSize = topGlyphSize,
                             onDarkHeader = true,
                             onClick = {
                                 when (selectedTab) {
@@ -637,8 +720,8 @@ fun ManagerPortalScreen(
                         )
                         HyperionIconWell(
                             icon = HyperionIconType.LOGOUT,
-                            size = 32.dp,
-                            glyphSize = 16.dp,
+                            size = topWellSize,
+                            glyphSize = topGlyphSize,
                             onDarkHeader = true,
                             onClick = { showLogoutDialog = true },
                             contentDescription = "Выйти"
@@ -822,58 +905,49 @@ fun ManagerPortalScreen(
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (!isSelectMode) {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(IntraColors.SurfaceMuted)
-                                                .padding(2.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            listOf(
-                                                ManagerTeamScope.MINE to "Мои ($myCount)",
-                                                ManagerTeamScope.HIDDEN to "Скрытые ($hiddenCount)",
-                                                ManagerTeamScope.ALL to "Все (${engineers.size})"
-                                            ).forEach { (sc, title) ->
-                                                val isSel = activeScope == sc
-                                                Surface(
-                                                    onClick = { portalViewModel.setTeamScope(sc) },
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = if (isSel) IntraColors.ActiveSelectionBg else Color.Transparent,
-                                                    border = if (isSel) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(30.dp)
+                                val renderScopeTabs: @Composable (Modifier) -> Unit = { tabsModifier ->
+                                    Row(
+                                        modifier = tabsModifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(IntraColors.SurfaceMuted)
+                                            .padding(2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        listOf(
+                                            ManagerTeamScope.MINE to "Мои ($myCount)",
+                                            ManagerTeamScope.HIDDEN to "Скрытые ($hiddenCount)",
+                                            ManagerTeamScope.ALL to "Все (${engineers.size})"
+                                        ).forEach { (sc, title) ->
+                                            val isSel = activeScope == sc
+                                            Surface(
+                                                onClick = { portalViewModel.setTeamScope(sc) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (isSel) IntraColors.ActiveSelectionBg else Color.Transparent,
+                                                border = if (isSel) BorderStroke(1.5.dp, IntraColors.BrandPrimary) else null,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(30.dp)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            text = title,
-                                                            fontSize = 10.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = title,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSel) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                             }
                                         }
-                                    } else {
-                                        Text(
-                                            text = "Выбор своих (${draftSelectedLogins.size})",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = IntraColors.TextPrimary,
-                                            modifier = Modifier.weight(1f)
-                                        )
                                     }
+                                }
 
+                                val renderSelectBtn: @Composable (Modifier) -> Unit = { btnModifier ->
                                     Surface(
                                         onClick = {
                                             if (!isSelectMode) {
@@ -889,7 +963,7 @@ fun ManagerPortalScreen(
                                             if (isSelectMode) 1.5.dp else 1.dp,
                                             if (isSelectMode) IntraColors.BrandPrimary else IntraColors.SubtleBorder
                                         ),
-                                        modifier = Modifier.height(34.dp)
+                                        modifier = btnModifier.height(34.dp)
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
@@ -901,31 +975,113 @@ fun ManagerPortalScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isSelectMode) IntraColors.TextPrimary else IntraColors.SkyText,
                                                 maxLines = 1,
-                                                softWrap = false
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
+                                }
 
-                                    if (canSyncDirectory && !isSelectMode) {
-                                        Surface(
-                                            onClick = { if (!isSyncingDir) syncDirectoryNow() },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = IntraColors.SurfaceMuted,
-                                            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
-                                            modifier = Modifier.size(34.dp)
+                                val renderExportBtn: @Composable () -> Unit = {
+                                    Surface(
+                                        onClick = {
+                                            exportInitialMode = ExportReportMode.REPORT_XLSX
+                                            showExportDialog = true
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = IntraColors.SkyTint,
+                                        border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                if (isSyncingDir) {
-                                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                                } else {
-                                                    Icon(
-                                                        Icons.Rounded.Sync,
-                                                        contentDescription = "Синхронизировать справочник",
-                                                        tint = IntraColors.BrandPrimary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
+                                            HyperionActionIcon(
+                                                icon = HyperionActionIconType.EXPORT,
+                                                size = 14.dp,
+                                                contentDescription = "Выгрузка"
+                                            )
+                                            Text(
+                                                text = "Выгрузка",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.SkyText,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val renderSyncBtn: @Composable () -> Unit = {
+                                    Surface(
+                                        onClick = { if (!isSyncingDir) syncDirectoryNow() },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = IntraColors.SurfaceMuted,
+                                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (isSyncingDir) {
+                                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                            } else {
+                                                Icon(
+                                                    Icons.Rounded.Sync,
+                                                    contentDescription = "Синхронизировать справочник",
+                                                    tint = IntraColors.BrandPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
+                                        }
+                                    }
+                                }
+
+                                if (isNarrowPhone && !isSelectMode) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        renderScopeTabs(Modifier.fillMaxWidth())
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            renderSelectBtn(Modifier.weight(1f))
+                                            renderExportBtn()
+                                            if (canSyncDirectory) {
+                                                renderSyncBtn()
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!isSelectMode) {
+                                            renderScopeTabs(Modifier.weight(1f))
+                                        } else {
+                                            Text(
+                                                text = "Выбор своих (${draftSelectedLogins.size})",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IntraColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        renderSelectBtn(Modifier)
+                                        if (!isSelectMode) {
+                                            renderExportBtn()
+                                        }
+                                        if (canSyncDirectory && !isSelectMode) {
+                                            renderSyncBtn()
                                         }
                                     }
                                 }
@@ -1322,6 +1478,10 @@ fun ManagerPortalScreen(
                             onPickRangeFrom = { activeDatePicker = StatsDatePickerTarget.RANGE_FROM },
                             onPickRangeTo = { activeDatePicker = StatsDatePickerTarget.RANGE_TO },
                             onRetry = { loadStats() },
+                            onOpenExport = {
+                                exportInitialMode = ExportReportMode.REPORT_XLSX
+                                showExportDialog = true
+                            },
                             onSelectEngineer = { row ->
                                 portalViewModel.openEngineerStatsDetail(row.login, ::handleUnauthorized)
                             }
@@ -1440,6 +1600,35 @@ fun ManagerPortalScreen(
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                exportInitialMode = ExportReportMode.MAP_ROUTES
+                                                showExportDialog = true
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = IntraColors.SkyTint,
+                                            border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = if (isNarrowPhone) 6.dp else 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                HyperionActionIcon(icon = HyperionActionIconType.EXPORT, size = 14.dp)
+                                                if (!isNarrowPhone) {
+                                                    Text(
+                                                        text = "Выгрузка",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = IntraColors.SkyText,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -2157,9 +2346,11 @@ private fun ManagerStatsTabContent(
     onPickRangeFrom: () -> Unit,
     onPickRangeTo: () -> Unit,
     onRetry: () -> Unit,
+    onOpenExport: () -> Unit,
     onSelectEngineer: (ManagerStatsEngineerRow) -> Unit
 ) {
     val stats = uiState.statsData
+    val isNarrowPhone = LocalConfiguration.current.screenWidthDp <= 360
     val query = uiState.statsSearch.trim().lowercase()
     val filteredEngineers = remember(stats, query) {
         val list = stats?.engineers.orEmpty()
@@ -2215,6 +2406,40 @@ private fun ManagerStatsTabContent(
                     placeholder = "Инженер, отдел...",
                     modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    onClick = onOpenExport,
+                    shape = RoundedCornerShape(6.dp),
+                    color = IntraColors.SkyTint,
+                    border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.55f)),
+                    modifier = if (isNarrowPhone) Modifier.size(34.dp) else Modifier.height(38.dp)
+                ) {
+                    if (isNarrowPhone) {
+                        Box(contentAlignment = Alignment.Center) {
+                            HyperionActionIcon(
+                                icon = HyperionActionIconType.EXPORT,
+                                size = 15.dp,
+                                contentDescription = "Выгрузка"
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            HyperionActionIcon(icon = HyperionActionIconType.EXPORT, size = 15.dp)
+                            Text(
+                                text = "Выгрузка",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.SkyText,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2662,6 +2887,7 @@ private fun StatsMiniCell(
 @Composable
 private fun EngineerLiveDetailDialog(
     engineer: ManagerLiveEngineer,
+    maxBodyHeight: Dp = 420.dp,
     onDismiss: () -> Unit,
     onOpenRoute: () -> Unit,
     onOpenPeriodStats: () -> Unit
@@ -2694,7 +2920,7 @@ private fun EngineerLiveDetailDialog(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = maxBodyHeight),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
@@ -2818,6 +3044,7 @@ private fun EngineerPeriodStatsDialog(
     liveEngineer: ManagerLiveEngineer?,
     statsData: ManagerStatsResponse?,
     isLoading: Boolean,
+    maxBodyHeight: Dp = 420.dp,
     onDismiss: () -> Unit,
     onOpenRoute: () -> Unit
 ) {
@@ -2858,7 +3085,7 @@ private fun EngineerPeriodStatsDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp),
+                        .heightIn(max = maxBodyHeight),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {
@@ -3716,4 +3943,826 @@ private fun LeafletHistoryMapWebView(
             }
         }
     )
+}
+
+@Composable
+private fun ManagerExportDialog(
+    uiState: ManagerPortalUiState,
+    engineers: List<ManagerLiveEngineer>,
+    teamPrefs: com.lantaservice.intra.data.model.ManagerTeamPrefs,
+    resolvedTeamScope: ManagerTeamScope,
+    initialMode: ExportReportMode,
+    repository: IntraRepository,
+    portalBaseUrl: String,
+    portalToken: String,
+    onSelectPreset: (StatsPeriodPreset) -> Unit,
+    onPickRangeFrom: () -> Unit,
+    onPickRangeTo: () -> Unit,
+    onUnauthorized: (Throwable) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isNarrow = configuration.screenWidthDp <= 360
+    val maxDialogHeight = (configuration.screenHeightDp * 0.88f).dp.coerceIn(360.dp, 620.dp)
+    val scope = rememberCoroutineScope()
+
+    val cleanEngineers = remember(engineers) {
+        engineers.filterNot {
+            ManagerPortalHelper.isExcludedEngineerIdentity(it.login, it.fio)
+        }
+    }
+
+    var mode by remember { mutableStateOf(initialMode) }
+    var partnerSearch by remember { mutableStateOf("") }
+    var pivotGroupBy by remember { mutableStateOf("department") }
+    var mapFormat by remember { mutableStateOf(ExportMapFormat.PNG) }
+    var isExporting by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val defaultLogins = remember(cleanEngineers, teamPrefs, resolvedTeamScope) {
+        val mine = cleanEngineers
+            .filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+            .map { it.login.lowercase() }
+            .toSet()
+        if (resolvedTeamScope != ManagerTeamScope.ALL && mine.isNotEmpty()) {
+            mine
+        } else {
+            cleanEngineers.map { it.login.lowercase() }.toSet()
+        }
+    }
+    // Initialize selection once when dialog opens; never wipe user checkboxes on 15s live polls
+    var selectedLogins by remember { mutableStateOf(defaultLogins) }
+    var hasInitializedSelection by remember { mutableStateOf(cleanEngineers.isNotEmpty()) }
+    LaunchedEffect(cleanEngineers) {
+        val validLogins = cleanEngineers.map { it.login.lowercase() }.toSet()
+        if (!hasInitializedSelection && validLogins.isNotEmpty()) {
+            selectedLogins = defaultLogins
+            hasInitializedSelection = true
+        } else if (validLogins.isNotEmpty()) {
+            val pruned = selectedLogins.intersect(validLogins)
+            if (pruned.size != selectedLogins.size) {
+                selectedLogins = pruned
+            }
+        }
+    }
+
+    val filteredPartners = remember(cleanEngineers, partnerSearch) {
+        val q = partnerSearch.trim().lowercase()
+        if (q.isEmpty()) cleanEngineers
+        else cleanEngineers.filter { e ->
+            e.fio.lowercase().contains(q) ||
+                e.login.lowercase().contains(q) ||
+                e.department.lowercase().contains(q)
+        }
+    }
+
+    val useDay = uiState.statsPreset == StatsPeriodPreset.TODAY ||
+        uiState.statsPreset == StatsPeriodPreset.YESTERDAY ||
+        (uiState.statsPreset == StatsPeriodPreset.CUSTOM && uiState.statsDay.isNotBlank() && uiState.statsFrom == uiState.statsTo)
+    val dayArg = if (useDay) uiState.statsDay else ""
+    val fromArg = if (!useDay && uiState.statsPreset == StatsPeriodPreset.CUSTOM) uiState.statsFrom else ""
+    val toArg = if (!useDay && uiState.statsPreset == StatsPeriodPreset.CUSTOM) uiState.statsTo else ""
+    val presetArg = if (uiState.statsPreset != StatsPeriodPreset.CUSTOM) uiState.statsPreset.apiKey else ""
+    val periodDisplay = when {
+        useDay -> formatIsoToRu(uiState.statsDay)
+        uiState.statsPreset == StatsPeriodPreset.CUSTOM -> "${formatIsoToRu(uiState.statsFrom)} - ${formatIsoToRu(uiState.statsTo)}"
+        else -> uiState.statsPreset.label
+    }
+    val scopeParam = when (resolvedTeamScope) {
+        ManagerTeamScope.MINE -> "mine"
+        ManagerTeamScope.HIDDEN -> "hidden"
+        ManagerTeamScope.ALL -> "all"
+    }
+
+    fun startExport(target: ShareTarget) {
+        if (isExporting) return
+        if (portalBaseUrl.isBlank() || portalToken.isBlank()) {
+            errorText = "Не настроен адрес сервера VPS или отсутствует токен"
+            return
+        }
+        val activeLogins = selectedLogins
+            .filterNot { ManagerPortalHelper.isExcludedEngineerIdentity(it, "") }
+            .toSet()
+        if (mode != ExportReportMode.REPORT_XLSX && activeLogins.isEmpty()) {
+            errorText = "Выберите хотя бы одного инженера из списка"
+            return
+        }
+        errorText = null
+        isExporting = true
+        val tzOffset = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+        val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+
+        scope.launch {
+            try {
+                when (mode) {
+                    ExportReportMode.REPORT_XLSX -> {
+                        statusText = "Загрузка отчёта XLSX..."
+                        val url = repository.portalClient.buildExportStatsXlsxUrl(
+                            baseUrl = portalBaseUrl,
+                            preset = presetArg,
+                            day = dayArg,
+                            from = fromArg,
+                            to = toArg,
+                            scope = scopeParam,
+                            tzOffsetMinutes = tzOffset
+                        )
+                        val file = repository.portalClient.downloadBinaryExport(
+                            url = url,
+                            token = portalToken,
+                            fileName = "intraservice_report_$stamp.xlsx",
+                            cacheDir = context.cacheDir
+                        ).getOrThrow()
+                        statusText = "Готово к отправке"
+                        ReportExportHelper.shareExportFile(
+                            context = context,
+                            file = file,
+                            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            caption = "Отчет IntraService ($periodDisplay)",
+                            target = target
+                        )
+                    }
+
+                    ExportReportMode.PIVOT_XLSX -> {
+                        statusText = "Формирование сводной таблицы XLSX..."
+                        val url = repository.portalClient.buildExportPivotXlsxUrl(
+                            baseUrl = portalBaseUrl,
+                            preset = presetArg,
+                            day = dayArg,
+                            from = fromArg,
+                            to = toArg,
+                            scope = "all",
+                            logins = activeLogins,
+                            groupBy = pivotGroupBy,
+                            tzOffsetMinutes = tzOffset
+                        )
+                        val file = repository.portalClient.downloadBinaryExport(
+                            url = url,
+                            token = portalToken,
+                            fileName = "intraservice_pivot_$stamp.xlsx",
+                            cacheDir = context.cacheDir
+                        ).getOrThrow()
+                        statusText = "Готово к отправке"
+                        ReportExportHelper.shareExportFile(
+                            context = context,
+                            file = file,
+                            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            caption = "Сводная таблица IntraService ($periodDisplay)",
+                            target = target
+                        )
+                    }
+
+                    ExportReportMode.MAP_ROUTES -> {
+                        if (mapFormat == ExportMapFormat.PNG) {
+                            statusText = "Загрузка маршрутов и отрисовка PNG-карты..."
+                            val routesData = repository.portalClient.fetchExportRoutesData(
+                                baseUrl = portalBaseUrl,
+                                token = portalToken,
+                                preset = presetArg,
+                                day = dayArg,
+                                from = fromArg,
+                                to = toArg,
+                                scope = "all",
+                                logins = activeLogins,
+                                tzOffsetMinutes = tzOffset
+                            )
+                            val pngFile = ReportExportHelper.renderRoutesMapPng(
+                                context = context,
+                                data = routesData,
+                                fileName = "intraservice_routes_$stamp.png"
+                            )
+                            statusText = "PNG-карта сформирована"
+                            ReportExportHelper.shareExportFile(
+                                context = context,
+                                file = pngFile,
+                                mimeType = "image/png",
+                                caption = "Карта маршрутов и статистика ($periodDisplay)",
+                                target = target
+                            )
+                        } else {
+                            statusText = "Загрузка HTML-отчёта карты..."
+                            val url = repository.portalClient.buildExportMapReportHtmlUrl(
+                                baseUrl = portalBaseUrl,
+                                preset = presetArg,
+                                day = dayArg,
+                                from = fromArg,
+                                to = toArg,
+                                scope = "all",
+                                logins = activeLogins,
+                                tzOffsetMinutes = tzOffset
+                            )
+                            val htmlFile = repository.portalClient.downloadBinaryExport(
+                                url = url,
+                                token = portalToken,
+                                fileName = "intraservice_map_report_$stamp.html",
+                                cacheDir = context.cacheDir
+                            ).getOrThrow()
+                            statusText = "HTML-отчёт готов"
+                            ReportExportHelper.shareExportFile(
+                                context = context,
+                                file = htmlFile,
+                                mimeType = "text/html",
+                                caption = "Карта маршрутов HTML ($periodDisplay)",
+                                target = target
+                            )
+                        }
+                    }
+                }
+            } catch (err: Throwable) {
+                if (err is PortalAuthRejectedException && err.httpCode == 401) {
+                    onDismiss()
+                    onUnauthorized(err)
+                } else {
+                    val msg = err.message ?: "Не удалось сформировать отчёт"
+                    errorText = msg
+                    statusText = ""
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                isExporting = false
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isExporting) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = IntraColors.SurfaceWhite,
+            border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .heightIn(max = maxDialogHeight)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Pinned top title bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(IntraColors.BackgroundIce)
+                        .padding(horizontal = if (isNarrow) 10.dp else 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HyperionActionIcon(icon = HyperionActionIconType.EXPORT, size = 18.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Выгрузка и отправка отчётов",
+                            fontSize = if (isNarrow) 13.5.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Период: $periodDisplay",
+                            fontSize = 11.sp,
+                            color = IntraColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = IntraColors.SurfaceWhite,
+                        border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isExporting) { onDismiss() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Закрыть",
+                                tint = IntraColors.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+                // Pinned 3 mode tabs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    ExportReportMode.entries.forEach { tabMode ->
+                        val active = mode == tabMode
+                        Surface(
+                            onClick = { if (!isExporting) mode = tabMode },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                            border = BorderStroke(
+                                if (active) 1.5.dp else 1.dp,
+                                if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = tabMode.label,
+                                    fontSize = if (isNarrow) 10.5.sp else 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Scrollable middle body
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Период выгрузки",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = IntraColors.TextPrimary
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        StatsPeriodPreset.entries.forEach { preset ->
+                            val active = uiState.statsPreset == preset
+                            Surface(
+                                onClick = { if (!isExporting) onSelectPreset(preset) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                border = BorderStroke(
+                                    if (active) 1.5.dp else 1.dp,
+                                    if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                ),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.statsPreset == StatsPeriodPreset.CUSTOM) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = { if (!isExporting) onPickRangeFrom() },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                                    Text(
+                                        text = "С: ${formatIsoToRu(uiState.statsFrom)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { if (!isExporting) onPickRangeTo() },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    HyperionIcon(icon = HyperionIconType.CALENDAR, size = 13.dp)
+                                    Text(
+                                        text = "По: ${formatIsoToRu(uiState.statsTo)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = IntraColors.TextPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (mode == ExportReportMode.REPORT_XLSX) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = IntraColors.SkyTint,
+                            border = BorderStroke(1.dp, IntraColors.BrandPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Быстрый отчёт XLSX включает 2 листа: «Сводка по инженерам» и «Детализация заявок» с границами таблиц и закреплёнными заголовками.",
+                                fontSize = 11.5.sp,
+                                color = IntraColors.TextPrimary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    if (mode == ExportReportMode.PIVOT_XLSX) {
+                        Text(
+                            text = "Группировка сводной таблицы",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "department" to "По подразделениям",
+                                "partner" to "По партнерам"
+                            ).forEach { (key, label) ->
+                                val active = pivotGroupBy == key
+                                Surface(
+                                    onClick = { if (!isExporting) pivotGroupBy = key },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                    border = BorderStroke(
+                                        if (active) 1.5.dp else 1.dp,
+                                        if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (mode == ExportReportMode.MAP_ROUTES) {
+                        Text(
+                            text = "Формат выгрузки карты",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = IntraColors.TextPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ExportMapFormat.entries.forEach { fmt ->
+                                val active = mapFormat == fmt
+                                Surface(
+                                    onClick = { if (!isExporting) mapFormat = fmt },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (active) IntraColors.ActiveSelectionBg else IntraColors.SurfaceMuted,
+                                    border = BorderStroke(
+                                        if (active) 1.5.dp else 1.dp,
+                                        if (active) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = fmt.label,
+                                            fontSize = if (isNarrow) 10.sp else 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) IntraColors.TextPrimary else IntraColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (mode == ExportReportMode.PIVOT_XLSX || mode == ExportReportMode.MAP_ROUTES) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Партнёры / инженеры (${selectedLogins.size} из ${cleanEngineers.size})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IntraColors.TextPrimary
+                            )
+                        }
+                        CompactSearchInput(
+                            value = partnerSearch,
+                            onValueChange = { partnerSearch = it },
+                            placeholder = "Поиск партнёра, отдела...",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (!isExporting) {
+                                        selectedLogins = cleanEngineers.map { it.login.lowercase() }.toSet()
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier.weight(1f).height(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("Все", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.TextPrimary)
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    if (!isExporting) {
+                                        selectedLogins = cleanEngineers
+                                            .filter { teamPrefs.selectedLogins.contains(it.login.lowercase()) }
+                                            .map { it.login.lowercase() }
+                                            .toSet()
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier.weight(1f).height(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("Мои", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.SkyText)
+                                }
+                            }
+                            Surface(
+                                onClick = { if (!isExporting) selectedLogins = emptySet() },
+                                shape = RoundedCornerShape(6.dp),
+                                color = IntraColors.SurfaceMuted,
+                                border = BorderStroke(1.dp, IntraColors.SubtleBorder),
+                                modifier = Modifier.weight(1f).height(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("Сбросить", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IntraColors.ErrorRed)
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            filteredPartners.forEach { eng ->
+                                val canon = eng.login.lowercase()
+                                val checked = selectedLogins.contains(canon)
+                                Surface(
+                                    onClick = {
+                                        if (!isExporting) {
+                                            selectedLogins = if (checked) selectedLogins - canon else selectedLogins + canon
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (checked) IntraColors.ActiveSelectionBg else IntraColors.SurfaceWhite,
+                                    border = BorderStroke(
+                                        if (checked) 1.5.dp else 1.dp,
+                                        if (checked) IntraColors.BrandPrimary else IntraColors.SubtleBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(36.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { isChk ->
+                                                if (!isExporting) {
+                                                    selectedLogins = if (isChk) selectedLogins + canon else selectedLogins - canon
+                                                }
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Text(
+                                            text = eng.fio.ifBlank { eng.login },
+                                            fontSize = 12.sp,
+                                            fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
+                                            color = IntraColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (eng.department.isNotBlank()) {
+                                            Text(
+                                                text = eng.department,
+                                                fontSize = 10.sp,
+                                                color = IntraColors.TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isExporting) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = IntraColors.BrandPrimary,
+                                trackColor = IntraColors.SubtleBorder
+                            )
+                            if (statusText.isNotBlank()) {
+                                Text(
+                                    text = statusText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = IntraColors.SkyText
+                                )
+                            }
+                        }
+                    }
+
+                    if (!errorText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = IntraColors.ErrorTint,
+                            border = BorderStroke(1.dp, IntraColors.ErrorRed.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorText.orEmpty(),
+                                fontSize = 11.5.sp,
+                                color = IntraColors.ErrorRed,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = IntraColors.SubtleBorder, thickness = 1.dp)
+
+                // Pinned bottom share action bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(IntraColors.BackgroundIce)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        onClick = { startExport(ShareTarget.TELEGRAM) },
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0284C7),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        HyperionActionIcon(
+                            icon = HyperionActionIconType.TELEGRAM,
+                            size = 15.dp,
+                            onDarkHeader = true
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Telegram",
+                            fontSize = if (isNarrow) 10.5.sp else 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { startExport(ShareTarget.MAX) },
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF4F46E5),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        HyperionActionIcon(
+                            icon = HyperionActionIconType.MAX,
+                            size = 15.dp,
+                            onDarkHeader = true
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "MAX",
+                            fontSize = if (isNarrow) 10.5.sp else 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { startExport(ShareTarget.SYSTEM) },
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF059669),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        HyperionActionIcon(
+                            icon = HyperionActionIconType.SHARE,
+                            size = 15.dp,
+                            onDarkHeader = true
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Поделиться",
+                            fontSize = if (isNarrow) 10.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

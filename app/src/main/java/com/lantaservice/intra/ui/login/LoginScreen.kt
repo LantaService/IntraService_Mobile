@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,7 +43,6 @@ import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
@@ -72,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -95,6 +97,8 @@ import com.lantaservice.intra.ui.components.AboutAndPrivacyDialog
 import com.lantaservice.intra.ui.components.IntraWaveBackground
 import com.lantaservice.intra.ui.components.PrivacyConsentRow
 import com.lantaservice.intra.ui.components.PrivacySummaryDialog
+import com.lantaservice.intra.ui.theme.HyperionActionIcon
+import com.lantaservice.intra.ui.theme.HyperionActionIconType
 import com.lantaservice.intra.ui.theme.HyperionIcon
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.IntraColors
@@ -120,6 +124,9 @@ fun LoginScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isNarrowPhone = configuration.screenWidthDp <= 360
+    val isShortPhone = configuration.screenHeightDp <= 640
     val lifecycleOwner = LocalLifecycleOwner.current
     var passwordVisible by remember { mutableStateOf(false) }
     var privacyAccepted by remember {
@@ -176,7 +183,10 @@ fun LoginScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 24.dp),
+                .padding(
+                    horizontal = if (isNarrowPhone) 12.dp else 22.dp,
+                    vertical = if (isShortPhone) 14.dp else 24.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -188,14 +198,14 @@ fun LoginScreen(
                     painter = painterResource(id = R.drawable.ic_app_logo_mark),
                     contentDescription = "IntraService Mobile",
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(if (isShortPhone) 54.dp else 64.dp)
                         .clip(RoundedCornerShape(8.dp))
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(if (isShortPhone) 8.dp else 10.dp))
                 Text(
                     text = "IntraService Mobile",
                     color = Color.White,
-                    fontSize = 30.sp,
+                    fontSize = if (isNarrowPhone) 25.sp else 30.sp,
                     fontWeight = FontWeight.Light,
                     letterSpacing = (-0.4).sp,
                     textAlign = TextAlign.Center
@@ -215,7 +225,7 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(if (isShortPhone) 14.dp else 22.dp))
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -225,8 +235,8 @@ fun LoginScreen(
                 shadowElevation = 14.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(if (isNarrowPhone) 14.dp else 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isNarrowPhone) 10.dp else 14.dp)
                 ) {
                     Text(
                         text = "Авторизация",
@@ -552,28 +562,36 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.16f)
+                    color = Color.White.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier.height(32.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Https,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.9f),
+                            tint = Color.White.copy(alpha = 0.96f),
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = state.serverHost,
-                            color = Color.White.copy(alpha = 0.92f),
-                            style = MaterialTheme.typography.labelMedium
+                            color = Color.White.copy(alpha = 0.96f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -586,11 +604,19 @@ fun LoginScreen(
                 var vpsStatusNote by remember { mutableStateOf<String?>(null) }
 
                 if (showVpsDialog) {
+                    val maxBodyHeight = (configuration.screenHeightDp * 0.52f).dp.coerceIn(200.dp, 360.dp)
                     AlertDialog(
                         onDismissRequest = { showVpsDialog = false },
+                        shape = RoundedCornerShape(8.dp),
                         title = { Text("Сервер Отдела менеджера (VPS)") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = maxBodyHeight)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Text(
                                     text = "Адрес сервера Отдела менеджера, карты GPS и скрытых логов (по умолчанию https://intraservice-mobile.lantaservice.ru).",
                                     style = MaterialTheme.typography.bodySmall,
@@ -621,19 +647,10 @@ fun LoginScreen(
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = {
-                                vpsStatusNote = "Проверка подключения..."
-                                viewModel.savePortalConfig(draftVpsUrl, draftTelemetryKey) { ok, msg ->
-                                    vpsStatusNote = msg
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    if (ok) showVpsDialog = false
-                                }
-                            }) {
-                                Text("Проверить и сохранить")
-                            }
-                        },
-                        dismissButton = {
-                            Row {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 TextButton(onClick = {
                                     draftVpsUrl = BuildConfig.DEFAULT_PORTAL_BASE_URL
                                     draftTelemetryKey = ""
@@ -647,6 +664,16 @@ fun LoginScreen(
                                 TextButton(onClick = { showVpsDialog = false }) {
                                     Text("Закрыть")
                                 }
+                                TextButton(onClick = {
+                                    vpsStatusNote = "Проверка подключения..."
+                                    viewModel.savePortalConfig(draftVpsUrl, draftTelemetryKey) { ok, msg ->
+                                        vpsStatusNote = msg
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        if (ok) showVpsDialog = false
+                                    }
+                                }) {
+                                    Text("Сохранить", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     )
@@ -654,11 +681,17 @@ fun LoginScreen(
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    modifier = Modifier.clickable { showSettingsDialog = true }
+                    color = Color.White.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showSettingsDialog = true }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         HyperionIcon(
@@ -671,31 +704,52 @@ fun LoginScreen(
                             text = "Настройки",
                             color = Color.White.copy(alpha = 0.96f),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.16f),
-                    modifier = Modifier.clickable {
-                        val now = System.currentTimeMillis()
-                        versionTapCount = if (now - lastTapMs <= 3000L) versionTapCount + 1 else 1
-                        lastTapMs = now
-                        if (versionTapCount >= 5) {
-                            versionTapCount = 0
-                            vpsStatusNote = null
-                            showVpsDialog = true
+                    color = Color.White.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            versionTapCount = if (now - lastTapMs <= 3000L) versionTapCount + 1 else 1
+                            lastTapMs = now
+                            if (versionTapCount >= 5) {
+                                versionTapCount = 0
+                                vpsStatusNote = null
+                                showVpsDialog = true
+                            }
                         }
-                    }
                 ) {
-                    Text(
-                        text = "Версия ${BuildConfig.VERSION_NAME}",
-                        color = Color.White.copy(alpha = 0.92f),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HyperionActionIcon(
+                            icon = HyperionActionIconType.VERSION_TAG,
+                            size = 14.dp,
+                            onDarkHeader = true
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Версия ${BuildConfig.VERSION_NAME}",
+                            color = Color.White.copy(alpha = 0.96f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

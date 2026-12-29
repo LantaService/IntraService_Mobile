@@ -17,10 +17,13 @@ import com.lantaservice.intra.ui.tasks.TicketTab
 import com.lantaservice.intra.ui.tasks.cleanTicketDescriptionPreview
 import com.lantaservice.intra.ui.tasks.fullTabLabelForGrid
 import com.lantaservice.intra.ui.tasks.shouldShowEngineerGpsBadge
+import com.lantaservice.intra.ui.theme.HyperionActionIconType
 import com.lantaservice.intra.ui.theme.HyperionIconColors
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.StormIconPack
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
+import com.lantaservice.intra.util.ReportExportHelper
+import com.lantaservice.intra.util.ShareTarget
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -421,5 +424,328 @@ class ManagerPortalLogicTest {
         assertEquals(1, res.counts.mine)
         assertEquals(1, res.counts.hidden)
         assertEquals(2, res.counts.all)
+    }
+
+    @Test
+    fun isExcludedEngineerIdentity_excludesPavelStasyukAndKeepsNormalEngineers() {
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("p.stasyuk", "Стасюк Павел"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user1", "Стасюк Павел Юрьевич"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user2", "Павел Стасюк"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user3", "Стасюк П."))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user4", "Стасюк П.А."))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user5", "Pavel Stasyuk"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user6", "Stasyuk Pavel"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user7", "Stasyuk P."))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("user8", "Stasyuk P.A."))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("stasyuk_p", "Сервис"))
+        assertTrue(ManagerPortalHelper.isExcludedEngineerIdentity("ivan", "Иван", "p.stasyuk@lantaservice.com"))
+
+        assertFalse(ManagerPortalHelper.isExcludedEngineerIdentity("p.petrov", "Петров Павел"))
+        assertFalse(ManagerPortalHelper.isExcludedEngineerIdentity("p.petrov2", "Pavel Petrov"))
+        assertFalse(ManagerPortalHelper.isExcludedEngineerIdentity("s.ivan", "Стасюк Иван"))
+        assertFalse(ManagerPortalHelper.isExcludedEngineerIdentity("s.ivan2", "Ivan Stasyuk"))
+        assertFalse(ManagerPortalHelper.isExcludedEngineerIdentity("ivanov", "Иванов Сергей"))
+
+        val fallback = ManagerPortalViewModel.buildFallbackStatsFromLive(
+            engineers = listOf(
+                ManagerLiveEngineer(login = "ivanov", fio = "Иванов Сергей", inWorkCount = 2),
+                ManagerLiveEngineer(login = "p.stasyuk", fio = "Стасюк Павел", inWorkCount = 9)
+            ),
+            prefs = ManagerTeamPrefs(filterConfigured = false),
+            scope = ManagerTeamScope.ALL,
+            periodLabel = "Сегодня"
+        )
+        assertEquals(1, fallback.engineers.size)
+        assertEquals("ivanov", fallback.engineers.single().login)
+    }
+
+    @Test
+    fun tabBackStack_pushesDedupsAndPopsInLifoOrder() {
+        var state = ManagerPortalUiState(selectedTab = ManagerPortalTab.ENGINEERS)
+        // Selecting same tab does not push
+        state = ManagerPortalViewModel.pushTabTransition(state, ManagerPortalTab.ENGINEERS)
+        assertTrue(state.tabBackStack.isEmpty())
+
+        // Navigate ENGINEERS -> MAP -> STATS -> GEO_HISTORY
+        state = ManagerPortalViewModel.pushTabTransition(state, ManagerPortalTab.MAP)
+        state = ManagerPortalViewModel.pushTabTransition(state, ManagerPortalTab.STATS)
+        state = ManagerPortalViewModel.pushTabTransition(state, ManagerPortalTab.GEO_HISTORY)
+        assertEquals(ManagerPortalTab.GEO_HISTORY, state.selectedTab)
+        assertEquals(
+            listOf(ManagerPortalTab.ENGINEERS, ManagerPortalTab.MAP, ManagerPortalTab.STATS),
+            state.tabBackStack
+        )
+
+        val (afterPop1, popped1) = ManagerPortalViewModel.popTabTransition(state)
+        assertTrue(popped1)
+        assertEquals(ManagerPortalTab.STATS, afterPop1.selectedTab)
+
+        val (afterPop2, popped2) = ManagerPortalViewModel.popTabTransition(afterPop1)
+        assertTrue(popped2)
+        assertEquals(ManagerPortalTab.MAP, afterPop2.selectedTab)
+
+        val (afterPop3, popped3) = ManagerPortalViewModel.popTabTransition(afterPop2)
+        assertTrue(popped3)
+        assertEquals(ManagerPortalTab.ENGINEERS, afterPop3.selectedTab)
+        assertTrue(afterPop3.tabBackStack.isEmpty())
+
+        val (afterEmpty, poppedEmpty) = ManagerPortalViewModel.popTabTransition(afterPop3)
+        assertFalse(poppedEmpty)
+        assertEquals(ManagerPortalTab.ENGINEERS, afterEmpty.selectedTab)
+    }
+
+    @Test
+    fun managerPortalClient_exportUrlBuildersAndRoutesParserWorkAndExcludeStasyuk() {
+        val client = ManagerPortalClient(Json { ignoreUnknownKeys = true })
+
+        val statsXlsx = client.buildExportStatsXlsxUrl(
+            baseUrl = "https://portal.example.com/",
+            preset = "7d",
+            scope = "mine",
+            tzOffsetMinutes = 180
+        )
+        assertTrue(statsXlsx.startsWith("https://portal.example.com/api/manager/export/stats.xlsx?"))
+        assertTrue(statsXlsx.contains("preset=7d"))
+        assertTrue(statsXlsx.contains("scope=mine"))
+
+        val pivotXlsx = client.buildExportPivotXlsxUrl(
+            baseUrl = "https://portal.example.com",
+            from = "2026-12-01",
+            to = "2026-12-29",
+            scope = "all",
+            logins = listOf("ivanov", "p.stasyuk", "petrov"),
+            groupBy = "partner",
+            tzOffsetMinutes = 180
+        )
+        assertTrue(pivotXlsx.startsWith("https://portal.example.com/api/manager/export/pivot.xlsx?"))
+        assertTrue(pivotXlsx.contains("from=2026-12-01"))
+        assertTrue(pivotXlsx.contains("to=2026-12-29"))
+        assertTrue(pivotXlsx.contains("groupBy=partner"))
+        assertTrue(pivotXlsx.contains("ivanov%2Cpetrov") || pivotXlsx.contains("ivanov,petrov"))
+        assertFalse(pivotXlsx.contains("stasyuk"))
+
+        val routesDataUrl = client.buildExportRoutesDataUrl(
+            baseUrl = "https://portal.example.com",
+            day = "2026-12-29",
+            logins = listOf("ivanov"),
+            tzOffsetMinutes = 180
+        )
+        assertTrue(routesDataUrl.startsWith("https://portal.example.com/api/manager/export/routes-data?"))
+        assertTrue(routesDataUrl.contains("day=2026-12-29"))
+
+        val mapHtmlUrl = client.buildExportMapReportHtmlUrl(
+            baseUrl = "https://portal.example.com",
+            preset = "today",
+            logins = listOf("ivanov", "petrov"),
+            tzOffsetMinutes = 180
+        )
+        assertTrue(mapHtmlUrl.startsWith("https://portal.example.com/api/manager/export/map-report.html?"))
+        assertTrue(mapHtmlUrl.contains("preset=today"))
+
+        val sampleRoutesJson = """
+            {
+              "period": { "label": "29.12.2026" },
+              "engineers": [
+                {
+                  "login": "p.stasyuk",
+                  "fio": "Стасюк Павел",
+                  "totalCount": 5,
+                  "points": [{ "lat": 55.75, "lon": 37.61 }]
+                },
+                {
+                  "login": "ivanov",
+                  "fio": "Иванов Сергей",
+                  "department": "Сервис",
+                  "totalCount": 4,
+                  "inProgressCount": 1,
+                  "completedCount": 3,
+                  "overdueCount": 0,
+                  "points": [
+                    { "lat": 55.7558, "lon": 37.6173, "createdText": "09:00" },
+                    { "lat": 55.7658, "lon": 37.6273, "createdText": "10:00" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedRoutes = client.parseExportRoutesDataResponse(sampleRoutesJson)
+        assertEquals("29.12.2026", parsedRoutes.periodLabel)
+        assertEquals(1, parsedRoutes.engineers.size)
+        assertEquals("ivanov", parsedRoutes.engineers[0].login)
+        assertEquals(2, parsedRoutes.engineers[0].pointCount)
+        assertTrue(parsedRoutes.engineers[0].distanceKm > 0.5)
+
+        // P0-307-A: explicit logins must force scope=all even when caller passes mine/hidden
+        val pivotMineWithLogins = client.buildExportPivotXlsxUrl(
+            baseUrl = "https://portal.example.com",
+            preset = "today",
+            scope = "mine",
+            logins = listOf("ivanov", "petrov"),
+            groupBy = "department",
+            tzOffsetMinutes = 180
+        )
+        assertTrue(pivotMineWithLogins.contains("scope=all"))
+        assertFalse(pivotMineWithLogins.contains("scope=mine"))
+
+        val routesHiddenWithLogins = client.buildExportRoutesDataUrl(
+            baseUrl = "https://portal.example.com",
+            preset = "today",
+            scope = "hidden",
+            logins = listOf("ivanov"),
+            tzOffsetMinutes = 180
+        )
+        assertTrue(routesHiddenWithLogins.contains("scope=all"))
+        assertFalse(routesHiddenWithLogins.contains("scope=hidden"))
+
+        val singleEngineerStats = client.buildExportStatsXlsxUrl(
+            baseUrl = "https://portal.example.com",
+            preset = "today",
+            scope = "mine",
+            logins = listOf("ivanov"),
+            tzOffsetMinutes = 180
+        )
+        assertTrue(singleEngineerStats.contains("scope=all"))
+
+        // P0-307-B: real server JSON (period.from/period.to without label, eng.color, summary.totalCount, Latin Stasyuk)
+        val realServerRangeJson = """
+            {
+              "ok": true,
+              "generatedAt": "2026-12-29T10:15:00.000Z",
+              "period": {
+                "preset": "7d",
+                "from": "2026-12-22",
+                "to": "2026-12-29",
+                "tzOffsetMinutes": 180
+              },
+              "scope": "all",
+              "summary": {
+                "engineerCount": 1,
+                "totalCount": 7,
+                "inProgressCount": 2,
+                "completedCount": 5,
+                "overdueCount": 1,
+                "totalPoints": 2,
+                "totalDistanceKm": 1.42
+              },
+              "engineers": [
+                {
+                  "login": "external_eng",
+                  "fio": "Pavel Stasyuk",
+                  "color": "#DC2626",
+                  "totalCount": 9,
+                  "points": [{ "lat": 55.75, "lon": 37.61 }]
+                },
+                {
+                  "login": "ivanov",
+                  "fio": "Иванов Сергей",
+                  "department": "Сервис",
+                  "color": "#059669",
+                  "totalCount": 7,
+                  "inProgressCount": 2,
+                  "completedCount": 5,
+                  "overdueCount": 1,
+                  "pointCount": 2,
+                  "distanceKm": 1.42,
+                  "points": [
+                    { "lat": 55.7558, "lon": 37.6173, "createdText": "09:00" },
+                    { "lat": 55.7658, "lon": 37.6273, "createdText": "10:00" }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedRealRange = client.parseExportRoutesDataResponse(realServerRangeJson)
+        assertEquals("22.12.2026 - 29.12.2026", parsedRealRange.periodLabel)
+        assertEquals(1, parsedRealRange.engineers.size)
+        assertEquals("#059669", parsedRealRange.engineers[0].colorHex)
+        assertEquals(7, parsedRealRange.totalTickets)
+        assertEquals(2, parsedRealRange.totalInProgress)
+        assertEquals(5, parsedRealRange.totalCompleted)
+        assertEquals(1, parsedRealRange.totalOverdue)
+        assertEquals(2, parsedRealRange.totalPoints)
+
+        val realServerSingleDayJson = """
+            {
+              "ok": true,
+              "period": { "preset": "today", "from": "2026-12-29", "to": "2026-12-29" },
+              "summary": { "engineerCount": 0, "totalCount": 3, "inProgressCount": 1, "completedCount": 2, "overdueCount": 0, "totalPoints": 0, "totalDistanceKm": 0.0 },
+              "engineers": []
+            }
+        """.trimIndent()
+        val parsedSingleDay = client.parseExportRoutesDataResponse(realServerSingleDayJson)
+        assertEquals("29.12.2026", parsedSingleDay.periodLabel)
+        assertEquals(3, parsedSingleDay.totalTickets)
+    }
+
+    @Test
+    fun exportHelpers_useBackgroundIoAndProvideShareTargetsAndActionIcons() {
+        assertEquals(setOf(ShareTarget.TELEGRAM, ShareTarget.MAX, ShareTarget.SYSTEM), ShareTarget.entries.toSet())
+        assertEquals(
+            setOf(
+                HyperionActionIconType.EXPORT,
+                HyperionActionIconType.SHARE,
+                HyperionActionIconType.TELEGRAM,
+                HyperionActionIconType.MAX,
+                HyperionActionIconType.VERSION_TAG
+            ),
+            HyperionActionIconType.entries.toSet()
+        )
+        assertEquals(androidx.compose.ui.graphics.Color.White, HyperionIconColors.OnDarkHeader.indigo)
+
+        val helperCandidates = listOf(
+            File("src/main/java/com/lantaservice/intra/util/ReportExportHelper.kt"),
+            File("app/src/main/java/com/lantaservice/intra/util/ReportExportHelper.kt")
+        )
+        val helperText = helperCandidates.first { it.isFile }.readText(Charsets.UTF_8)
+        assertTrue(helperText.contains("withContext(Dispatchers.IO)"))
+        assertTrue(helperText.contains("coroutineScope"))
+        assertTrue(helperText.contains("async(Dispatchers.IO)"))
+        assertTrue(helperText.contains("withTimeoutOrNull(OSM_BATCH_TIMEOUT_MS)"))
+        assertTrue(helperText.contains("ru.oneme.app"))
+        assertTrue(helperText.contains("org.telegram.messenger"))
+
+        // P0-307-C: computed OSM tiles must cover the entire 1440x720 viewport with zero side/vertical gaps
+        val zoom = 14
+        val width = 1440
+        val height = 720
+        val samples = listOf(
+            9904.10 * 256.0 to 5126.05 * 256.0,
+            9904.50 * 256.0 to 5126.50 * 256.0,
+            9904.92 * 256.0 to 5126.95 * 256.0
+        )
+        samples.forEach { (cx, cy) ->
+            val keys = ReportExportHelper.computeOsmTileKeys(cx, cy, width, height, zoom)
+            assertTrue("Expected at least 18 tiles for 1440x720, got ${keys.size}", keys.size >= 18)
+            assertTrue("Expected capped <= 28 tiles, got ${keys.size}", keys.size <= 28)
+            val minLeft = keys.minOf { width / 2.0 + (it.tx * 256.0 - cx) }
+            val maxRight = keys.maxOf { width / 2.0 + ((it.tx + 1) * 256.0 - cx) }
+            val minTop = keys.minOf { height / 2.0 + (it.ty * 256.0 - cy) }
+            val maxBottom = keys.maxOf { height / 2.0 + ((it.ty + 1) * 256.0 - cy) }
+            assertTrue("Left margin must be covered: minLeft=$minLeft", minLeft <= 0.0)
+            assertTrue("Right margin must be covered: maxRight=$maxRight", maxRight >= width.toDouble())
+            assertTrue("Top margin must be covered: minTop=$minTop", minTop <= 0.0)
+            assertTrue("Bottom margin must be covered: maxBottom=$maxBottom", maxBottom >= height.toDouble())
+        }
+
+        // P0-307-D: ManagerExportDialog must not reset selectedLogins on cleanEngineers poll
+        val screenCandidates = listOf(
+            File("src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt"),
+            File("app/src/main/java/com/lantaservice/intra/ui/manager/ManagerPortalScreen.kt")
+        )
+        val screenText = screenCandidates.first { it.isFile }.readText(Charsets.UTF_8)
+        assertFalse(screenText.contains("var selectedLogins by remember(cleanEngineers)"))
+        assertTrue(screenText.contains("var selectedLogins by remember { mutableStateOf(defaultLogins) }"))
+
+        // P2-002: LoginScreen footer badges unify FontWeight.SemiBold
+        val loginCandidates = listOf(
+            File("src/main/java/com/lantaservice/intra/ui/login/LoginScreen.kt"),
+            File("app/src/main/java/com/lantaservice/intra/ui/login/LoginScreen.kt")
+        )
+        val loginText = loginCandidates.first { it.isFile }.readText(Charsets.UTF_8)
+        val settingsIdx = loginText.indexOf("text = \"Настройки\"")
+        assertTrue(settingsIdx >= 0)
+        val settingsSnippet = loginText.substring(settingsIdx, (settingsIdx + 260).coerceAtMost(loginText.length))
+        assertTrue(settingsSnippet.contains("FontWeight.SemiBold"))
+        assertFalse(settingsSnippet.contains("FontWeight.Bold"))
     }
 }

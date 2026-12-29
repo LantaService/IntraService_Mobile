@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { canonicalizeLogin } from './auth.js';
+import { canonicalizeLogin, isExcludedEngineerIdentity } from './auth.js';
 import { classifyTicketStatus, formatRuDateIso, parseTimestampMs } from './db.js';
 
 export function parseIntraDateMs(raw, tzOffsetMinutes = 180) {
@@ -390,6 +390,7 @@ export function isLikelyInternalEngineer(
 
   const login = canonicalizeLogin(rawLogin || email);
   if (isTestOrDummyAccount(login, fio, { extraSystemLogins })) return null;
+  if (isExcludedEngineerIdentity({ login, fio, email })) return null;
   if (excludedLogins.has(login)) return null;
 
   // Gather company hierarchy names
@@ -978,7 +979,7 @@ export async function syncIntraServiceDirectory({
       userIdToGroupNames,
       hasTargetDirectoryStructure
     });
-    if (!eng) continue;
+    if (!eng || isExcludedEngineerIdentity(eng)) continue;
     const prev = engineersByLogin.get(eng.login);
     if (!prev || (eng.fio && eng.fio !== eng.login && (!prev.fio || prev.fio === prev.login))) {
       engineersByLogin.set(eng.login, {

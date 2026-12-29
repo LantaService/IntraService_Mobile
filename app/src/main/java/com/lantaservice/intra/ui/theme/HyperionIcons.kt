@@ -115,6 +115,20 @@ object HyperionIconColors {
         inkOutline = Color(0xFFFFFFFF)
     )
 
+    val OnDarkHeader = HyperionIconPalette(
+        sky = Color(0xFFE0F2FE),
+        cyan = Color(0xFF67E8F9),
+        indigo = Color(0xFFFFFFFF),
+        emerald = Color(0xFF6EE7B7),
+        teal = Color(0xFF5EEAD4),
+        amber = Color(0xFFFDE047),
+        orange = Color(0xFFFDBA74),
+        rose = Color(0xFFFCA5A5),
+        violet = Color(0xFFDDD6FE),
+        slate = Color(0xFFF8FAFC),
+        inkOutline = Color(0xFFFFFFFF)
+    )
+
     fun paletteFor(isDark: Boolean): HyperionIconPalette = if (isDark) Dark else Light
 
     fun semanticColorsFor(icon: HyperionIconType, isDark: Boolean): Pair<Color, Color> {
@@ -153,8 +167,11 @@ fun HyperionIcon(
     onDarkHeader: Boolean = false,
     contentDescription: String? = null
 ) {
-    val effectiveDark = isDark || onDarkHeader
-    val palette = HyperionIconColors.paletteFor(effectiveDark)
+    val palette = if (onDarkHeader) {
+        HyperionIconColors.OnDarkHeader
+    } else {
+        HyperionIconColors.paletteFor(isDark)
+    }
     val semanticsModifier = if (!contentDescription.isNullOrBlank()) {
         modifier.semantics { this.contentDescription = contentDescription }
     } else {
@@ -743,15 +760,19 @@ private fun DrawScope.drawHyperionIcon(
             }
 
             HyperionIconType.SETTINGS -> {
+                val toothColor = if (onDarkHeader) palette.cyan else palette.indigo
+                val ringColor = if (onDarkHeader) Color.White else palette.indigo
+                val coreColor = if (onDarkHeader) palette.sky else palette.cyan.copy(alpha = secondaryAlpha)
+                val centerDot = if (onDarkHeader) Color(0xFF0B4F9A) else Color.White
                 for (step in 0 until 6) {
                     val angle = (step * 60.0) * PI / 180.0
                     val cx = 12f + (cos(angle) * 7.8).toFloat()
                     val cy = 12f + (sin(angle) * 7.8).toFloat()
-                    fillCircle(pass, pt(cx, cy), px(2.2f), palette.indigo)
+                    fillCircle(pass, pt(cx, cy), px(2.2f), toothColor)
                 }
-                fillCircle(pass, pt(12.0f, 12.0f), px(6.8f), palette.indigo)
-                fillCircle(pass, pt(12.0f, 12.0f), px(3.8f), palette.cyan.copy(alpha = secondaryAlpha))
-                fillCircle(pass, pt(12.0f, 12.0f), px(1.6f), Color.White, structural = false)
+                fillCircle(pass, pt(12.0f, 12.0f), px(6.8f), ringColor)
+                fillCircle(pass, pt(12.0f, 12.0f), px(3.8f), coreColor)
+                fillCircle(pass, pt(12.0f, 12.0f), px(1.6f), centerDot, structural = false)
             }
 
             HyperionIconType.REFRESH -> {
@@ -873,5 +894,152 @@ private fun DrawScope.drawHyperionIcon(
     }
     if (pack == StormIconPack.VECTOR_INK) {
         renderIcon(IconRenderPass.INK_OVER)
+    }
+}
+
+enum class HyperionActionIconType {
+    EXPORT,
+    SHARE,
+    TELEGRAM,
+    MAX,
+    VERSION_TAG
+}
+
+@Composable
+fun HyperionActionIcon(
+    icon: HyperionActionIconType,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+    isDark: Boolean = LocalIntraDarkTheme.current,
+    onDarkHeader: Boolean = false,
+    contentDescription: String? = null
+) {
+    val palette = if (onDarkHeader) {
+        HyperionIconColors.OnDarkHeader
+    } else {
+        HyperionIconColors.paletteFor(isDark)
+    }
+    val semanticsModifier = if (!contentDescription.isNullOrBlank()) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+
+    Canvas(modifier = semanticsModifier.size(size)) {
+        val unit = this.size.minDimension / 24f
+        fun px(v: Float): Float = v * unit
+        fun pt(x: Float, y: Float): Offset = Offset(px(x), px(y))
+
+        when (icon) {
+            HyperionActionIconType.EXPORT -> {
+                val tray = Path().apply {
+                    moveTo(px(4.0f), px(14.5f))
+                    lineTo(px(4.0f), px(19.5f))
+                    lineTo(px(20.0f), px(19.5f))
+                    lineTo(px(20.0f), px(14.5f))
+                }
+                drawPath(
+                    tray,
+                    color = palette.sky,
+                    style = Stroke(width = px(2.3f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawLine(
+                    color = palette.emerald,
+                    start = pt(12.0f, 15.0f),
+                    end = pt(12.0f, 4.2f),
+                    strokeWidth = px(2.4f),
+                    cap = StrokeCap.Round
+                )
+                val arrow = Path().apply {
+                    moveTo(px(7.6f), px(8.4f))
+                    lineTo(px(12.0f), px(4.0f))
+                    lineTo(px(16.4f), px(8.4f))
+                }
+                drawPath(
+                    arrow,
+                    color = palette.emerald,
+                    style = Stroke(width = px(2.4f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            HyperionActionIconType.SHARE -> {
+                val cTop = pt(17.5f, 5.5f)
+                val cLeft = pt(6.0f, 12.0f)
+                val cBot = pt(17.5f, 18.5f)
+                drawLine(color = palette.cyan, start = cLeft, end = cTop, strokeWidth = px(2.1f), cap = StrokeCap.Round)
+                drawLine(color = palette.cyan, start = cLeft, end = cBot, strokeWidth = px(2.1f), cap = StrokeCap.Round)
+                drawCircle(color = palette.emerald, radius = px(3.0f), center = cTop)
+                drawCircle(color = palette.sky, radius = px(3.0f), center = cLeft)
+                drawCircle(color = palette.indigo, radius = px(3.0f), center = cBot)
+            }
+
+            HyperionActionIconType.TELEGRAM -> {
+                val plane = Path().apply {
+                    moveTo(px(21.2f), px(4.2f))
+                    lineTo(px(2.8f), px(11.4f))
+                    lineTo(px(9.4f), px(13.8f))
+                    lineTo(px(17.8f), px(7.6f))
+                    lineTo(px(11.6f), px(15.2f))
+                    lineTo(px(17.2f), px(19.6f))
+                    close()
+                }
+                drawPath(plane, color = if (onDarkHeader) Color.White else palette.sky)
+                drawLine(
+                    color = if (onDarkHeader) Color(0xFFBAE6FD) else Color.White,
+                    start = pt(9.4f, 13.8f),
+                    end = pt(11.6f, 19.2f),
+                    strokeWidth = px(1.9f),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            HyperionActionIconType.MAX -> {
+                val bubble = Path().apply {
+                    moveTo(px(12.0f), px(3.2f))
+                    cubicTo(px(17.4f), px(3.2f), px(21.2f), px(6.8f), px(21.2f), px(11.6f))
+                    cubicTo(px(21.2f), px(16.4f), px(17.4f), px(19.8f), px(12.0f), px(19.8f))
+                    cubicTo(px(10.2f), px(19.8f), px(8.5f), px(19.3f), px(7.0f), px(18.5f))
+                    lineTo(px(3.4f), px(20.6f))
+                    lineTo(px(4.7f), px(16.6f))
+                    cubicTo(px(3.5f), px(15.2f), px(2.8f), px(13.5f), px(2.8f), px(11.6f))
+                    cubicTo(px(2.8f), px(6.8f), px(6.6f), px(3.2f), px(12.0f), px(3.2f))
+                    close()
+                }
+                drawPath(bubble, color = if (onDarkHeader) Color.White else palette.violet)
+                val wave = Path().apply {
+                    moveTo(px(7.4f), px(14.5f))
+                    lineTo(px(9.4f), px(8.8f))
+                    lineTo(px(12.0f), px(13.0f))
+                    lineTo(px(14.6f), px(8.8f))
+                    lineTo(px(16.6f), px(14.5f))
+                }
+                drawPath(
+                    wave,
+                    color = if (onDarkHeader) Color(0xFF4F46E5) else Color.White,
+                    style = Stroke(width = px(2.1f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            HyperionActionIconType.VERSION_TAG -> {
+                val tag = Path().apply {
+                    moveTo(px(11.6f), px(3.4f))
+                    lineTo(px(19.8f), px(3.4f))
+                    lineTo(px(19.8f), px(11.6f))
+                    lineTo(px(11.0f), px(20.4f))
+                    lineTo(px(3.6f), px(13.0f))
+                    close()
+                }
+                drawPath(
+                    tag,
+                    color = if (onDarkHeader) Color.White.copy(alpha = 0.94f) else palette.sky,
+                    style = Stroke(width = px(2.0f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawCircle(
+                    color = if (onDarkHeader) Color(0xFF67E8F9) else palette.emerald,
+                    radius = px(1.8f),
+                    center = pt(15.6f, 7.6f)
+                )
+            }
+        }
     }
 }

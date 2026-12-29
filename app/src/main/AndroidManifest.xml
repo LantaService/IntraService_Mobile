@@ -14,6 +14,13 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <queries>
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="ru.oneme.app" />
+    </queries>
+
     <application
         android:name=".IntraApplication"
         android:allowBackup="false"

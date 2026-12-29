@@ -58,6 +58,205 @@ enum ManagerPortalHelper {
         comps.queryItems = query
         return comps.url
     }
+
+    static func isExcludedEngineerIdentity(
+        login: String? = nil,
+        fio: String? = nil,
+        email: String? = nil
+    ) -> Bool {
+        let normLogin = (login ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normEmail = (email ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normLogin.contains("stasyuk") || normEmail.contains("stasyuk") {
+            return true
+        }
+        let normFio = (fio ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+        if normFio.isEmpty {
+            return false
+        }
+        let fioWords = normFio
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        let hasStasyuk = normFio.contains("стасюк")
+        let hasPavel = normFio.contains("павел") || normFio.contains("павл") || fioWords.contains("п")
+        if hasStasyuk && hasPavel {
+            return true
+        }
+        if normFio.contains("stasyuk") && (normFio.contains("pavel") || fioWords.contains("p")) {
+            return true
+        }
+        return false
+    }
+
+    private static func appendPeriodQueryItems(
+        to query: inout [URLQueryItem],
+        preset: String,
+        day: String,
+        from: String,
+        to: String
+    ) {
+        let cleanDay = day.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFrom = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTo = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPreset = preset.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanDay.isEmpty {
+            query.append(URLQueryItem(name: "day", value: cleanDay))
+        } else if !cleanFrom.isEmpty || !cleanTo.isEmpty {
+            if !cleanFrom.isEmpty { query.append(URLQueryItem(name: "from", value: cleanFrom)) }
+            if !cleanTo.isEmpty { query.append(URLQueryItem(name: "to", value: cleanTo)) }
+        } else if !cleanPreset.isEmpty {
+            query.append(URLQueryItem(name: "preset", value: cleanPreset))
+        }
+    }
+
+    private static func sanitizedExportLogins(_ logins: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in logins {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !clean.isEmpty, !isExcludedEngineerIdentity(login: clean) else { continue }
+            if seen.insert(clean).inserted {
+                result.append(clean)
+            }
+        }
+        return result
+    }
+
+    static func buildExportStatsXlsxURL(
+        baseUrl: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        login: String = "",
+        logins: [String] = [],
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) -> URL? {
+        let base = normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/manager/export/stats.xlsx") else {
+            return nil
+        }
+        var query: [URLQueryItem] = []
+        appendPeriodQueryItems(to: &query, preset: preset, day: day, from: from, to: to)
+        var requestedLogins = logins
+        if !login.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requestedLogins.append(login)
+        }
+        let cleanLogins = sanitizedExportLogins(requestedLogins)
+        let cleanScope = !cleanLogins.isEmpty
+            ? "all"
+            : scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanScope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: cleanScope))
+        }
+        if !cleanLogins.isEmpty {
+            query.append(URLQueryItem(name: "logins", value: cleanLogins.joined(separator: ",")))
+        }
+        query.append(URLQueryItem(name: "tzOffsetMinutes", value: String(tzOffsetMinutes)))
+        comps.queryItems = query
+        return comps.url
+    }
+
+    static func buildExportPivotXlsxURL(
+        baseUrl: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        logins: [String] = [],
+        groupBy: String = "department",
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) -> URL? {
+        let base = normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/manager/export/pivot.xlsx") else {
+            return nil
+        }
+        var query: [URLQueryItem] = []
+        appendPeriodQueryItems(to: &query, preset: preset, day: day, from: from, to: to)
+        let cleanLogins = sanitizedExportLogins(logins)
+        let cleanScope = !cleanLogins.isEmpty
+            ? "all"
+            : scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanScope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: cleanScope))
+        }
+        if !cleanLogins.isEmpty {
+            query.append(URLQueryItem(name: "logins", value: cleanLogins.joined(separator: ",")))
+        }
+        let cleanGroup = groupBy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanGroup.isEmpty {
+            query.append(URLQueryItem(name: "groupBy", value: cleanGroup))
+        }
+        query.append(URLQueryItem(name: "tzOffsetMinutes", value: String(tzOffsetMinutes)))
+        comps.queryItems = query
+        return comps.url
+    }
+
+    static func buildExportRoutesDataURL(
+        baseUrl: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        logins: [String] = [],
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) -> URL? {
+        let base = normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/manager/export/routes-data") else {
+            return nil
+        }
+        var query: [URLQueryItem] = []
+        appendPeriodQueryItems(to: &query, preset: preset, day: day, from: from, to: to)
+        let cleanLogins = sanitizedExportLogins(logins)
+        let cleanScope = !cleanLogins.isEmpty
+            ? "all"
+            : scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanScope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: cleanScope))
+        }
+        if !cleanLogins.isEmpty {
+            query.append(URLQueryItem(name: "logins", value: cleanLogins.joined(separator: ",")))
+        }
+        query.append(URLQueryItem(name: "tzOffsetMinutes", value: String(tzOffsetMinutes)))
+        comps.queryItems = query
+        return comps.url
+    }
+
+    static func buildExportMapReportHtmlURL(
+        baseUrl: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        logins: [String] = [],
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) -> URL? {
+        let base = normalizePortalBaseUrl(baseUrl)
+        guard !base.isEmpty, var comps = URLComponents(string: "\(base)/api/manager/export/map-report.html") else {
+            return nil
+        }
+        var query: [URLQueryItem] = []
+        appendPeriodQueryItems(to: &query, preset: preset, day: day, from: from, to: to)
+        let cleanLogins = sanitizedExportLogins(logins)
+        let cleanScope = !cleanLogins.isEmpty
+            ? "all"
+            : scope.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cleanScope.isEmpty {
+            query.append(URLQueryItem(name: "scope", value: cleanScope))
+        }
+        if !cleanLogins.isEmpty {
+            query.append(URLQueryItem(name: "logins", value: cleanLogins.joined(separator: ",")))
+        }
+        query.append(URLQueryItem(name: "tzOffsetMinutes", value: String(tzOffsetMinutes)))
+        comps.queryItems = query
+        return comps.url
+    }
 }
 
 struct ManagerEngineerTicket: Codable, Identifiable, Equatable {
@@ -296,6 +495,14 @@ struct ManagerStatsPeriod: Codable, Equatable, Sendable {
     let fromMs: Int64
     let toMs: Int64
 
+    enum CodingKeys: String, CodingKey {
+        case preset, label, fromDate, toDate, fromMs, toMs
+    }
+
+    private enum FallbackCodingKeys: String, CodingKey {
+        case from, to, startMs, endMs
+    }
+
     init(
         preset: String = "today",
         label: String = "Сегодня",
@@ -314,12 +521,56 @@ struct ManagerStatsPeriod: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = try decoder.container(keyedBy: FallbackCodingKeys.self)
         preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? ""
-        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
-        fromDate = try c.decodeIfPresent(String.self, forKey: .fromDate) ?? ""
-        toDate = try c.decodeIfPresent(String.self, forKey: .toDate) ?? ""
-        fromMs = try c.decodeIfPresent(Int64.self, forKey: .fromMs) ?? 0
-        toMs = try c.decodeIfPresent(Int64.self, forKey: .toMs) ?? 0
+
+        let primaryFrom = (try c.decodeIfPresent(String.self, forKey: .fromDate) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let altFrom = (try fallback.decodeIfPresent(String.self, forKey: .from) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedFrom = primaryFrom.isEmpty ? altFrom : primaryFrom
+        fromDate = resolvedFrom
+
+        let primaryTo = (try c.decodeIfPresent(String.self, forKey: .toDate) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let altTo = (try fallback.decodeIfPresent(String.self, forKey: .to) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTo = primaryTo.isEmpty ? altTo : primaryTo
+        toDate = resolvedTo
+
+        let rawLabel = (try c.decodeIfPresent(String.self, forKey: .label) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawLabel.isEmpty {
+            label = rawLabel
+        } else {
+            label = Self.synthesizePeriodLabel(fromDate: resolvedFrom, toDate: resolvedTo)
+        }
+
+        fromMs = (try c.decodeIfPresent(Int64.self, forKey: .fromMs))
+            ?? (try fallback.decodeIfPresent(Int64.self, forKey: .startMs))
+            ?? 0
+        toMs = (try c.decodeIfPresent(Int64.self, forKey: .toMs))
+            ?? (try fallback.decodeIfPresent(Int64.self, forKey: .endMs))
+            ?? 0
+    }
+
+    private static func formatIsoToRuDate(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix10 = trimmed.count >= 10 ? String(trimmed.prefix(10)) : trimmed
+        let parts = prefix10.split(separator: "-")
+        if parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2 {
+            return "\(parts[2]).\(parts[1]).\(parts[0])"
+        }
+        return trimmed
+    }
+
+    private static func synthesizePeriodLabel(fromDate: String, toDate: String) -> String {
+        let ruFrom = formatIsoToRuDate(fromDate)
+        let ruTo = formatIsoToRuDate(toDate)
+        if !ruFrom.isEmpty && !ruTo.isEmpty {
+            return ruFrom == ruTo ? ruFrom : "\(ruFrom) - \(ruTo)"
+        }
+        return !ruFrom.isEmpty ? ruFrom : ruTo
     }
 }
 
@@ -559,6 +810,241 @@ struct ManagerStatsResponse: Codable, Equatable, Sendable {
     }
 }
 
+struct ManagerRoutesExportPoint: Codable, Equatable, Sendable {
+    let lat: Double
+    let lon: Double
+    let address: String
+    let eventType: String
+    let ticketId: Int?
+    let createdText: String
+    let createdAtMs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case lat, lon, address, eventType, ticketId, createdText, createdAtMs
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case createdMs
+    }
+
+    init(
+        lat: Double = 0,
+        lon: Double = 0,
+        address: String = "",
+        eventType: String = "",
+        ticketId: Int? = nil,
+        createdText: String = "",
+        createdAtMs: Int64 = 0
+    ) {
+        self.lat = lat
+        self.lon = lon
+        self.address = address
+        self.eventType = eventType
+        self.ticketId = ticketId
+        self.createdText = createdText
+        self.createdAtMs = createdAtMs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+        lat = try c.decodeIfPresent(Double.self, forKey: .lat) ?? 0
+        lon = try c.decodeIfPresent(Double.self, forKey: .lon) ?? 0
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+        eventType = try c.decodeIfPresent(String.self, forKey: .eventType) ?? ""
+        ticketId = try c.decodeIfPresent(Int.self, forKey: .ticketId)
+        createdText = try c.decodeIfPresent(String.self, forKey: .createdText) ?? ""
+        createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs)
+            ?? (try legacy.decodeIfPresent(Int64.self, forKey: .createdMs))
+            ?? 0
+    }
+}
+
+struct ManagerRoutesExportEngineer: Codable, Identifiable, Equatable, Sendable {
+    var id: String { login }
+    let login: String
+    let fio: String
+    let department: String
+    let colorHex: String
+    let pointCount: Int
+    let distanceKm: Double
+    let inWorkCount: Int
+    let completedCount: Int
+    let overdueCount: Int
+    let totalCount: Int
+    let points: [ManagerRoutesExportPoint]
+
+    enum CodingKeys: String, CodingKey {
+        case login, fio, department, colorHex, color, pointCount, pointsCount
+        case distanceKm, distance, inWorkCount, inProgressCount
+        case completedCount, overdueCount, totalCount, points
+    }
+
+    init(
+        login: String = "",
+        fio: String = "",
+        department: String = "",
+        colorHex: String = "",
+        pointCount: Int = 0,
+        distanceKm: Double = 0,
+        inWorkCount: Int = 0,
+        completedCount: Int = 0,
+        overdueCount: Int = 0,
+        totalCount: Int = 0,
+        points: [ManagerRoutesExportPoint] = []
+    ) {
+        self.login = login
+        self.fio = fio
+        self.department = department
+        self.colorHex = colorHex
+        self.pointCount = pointCount
+        self.distanceKm = distanceKm
+        self.inWorkCount = inWorkCount
+        self.completedCount = completedCount
+        self.overdueCount = overdueCount
+        self.totalCount = totalCount
+        self.points = points
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        fio = try c.decodeIfPresent(String.self, forKey: .fio) ?? ""
+        department = try c.decodeIfPresent(String.self, forKey: .department) ?? ""
+        let hex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        let altColor = try c.decodeIfPresent(String.self, forKey: .color)
+        colorHex = hex ?? altColor ?? ""
+        let pts = try c.decodeIfPresent([ManagerRoutesExportPoint].self, forKey: .points) ?? []
+        points = pts
+        let pCount = try c.decodeIfPresent(Int.self, forKey: .pointCount)
+            ?? (try c.decodeIfPresent(Int.self, forKey: .pointsCount))
+        pointCount = pCount ?? pts.count
+        distanceKm = try c.decodeIfPresent(Double.self, forKey: .distanceKm)
+            ?? (try c.decodeIfPresent(Double.self, forKey: .distance))
+            ?? 0
+        inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
+            ?? (try c.decodeIfPresent(Int.self, forKey: .inProgressCount))
+            ?? 0
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
+        let tot = try c.decodeIfPresent(Int.self, forKey: .totalCount)
+        totalCount = tot ?? (inWorkCount + completedCount)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(login, forKey: .login)
+        try c.encode(fio, forKey: .fio)
+        try c.encode(department, forKey: .department)
+        try c.encode(colorHex, forKey: .colorHex)
+        try c.encode(pointCount, forKey: .pointCount)
+        try c.encode(distanceKm, forKey: .distanceKm)
+        try c.encode(inWorkCount, forKey: .inWorkCount)
+        try c.encode(completedCount, forKey: .completedCount)
+        try c.encode(overdueCount, forKey: .overdueCount)
+        try c.encode(totalCount, forKey: .totalCount)
+        try c.encode(points, forKey: .points)
+    }
+}
+
+struct ManagerRoutesExportSummary: Codable, Equatable, Sendable {
+    let engineerCount: Int
+    let totalPoints: Int
+    let totalDistanceKm: Double
+    let totalTickets: Int
+    let inWorkCount: Int
+    let completedCount: Int
+    let overdueCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case engineerCount, totalPoints, totalDistanceKm, totalTickets, totalCount
+        case inWorkCount, inProgressCount, completedCount, overdueCount
+    }
+
+    init(
+        engineerCount: Int = 0,
+        totalPoints: Int = 0,
+        totalDistanceKm: Double = 0,
+        totalTickets: Int = 0,
+        inWorkCount: Int = 0,
+        completedCount: Int = 0,
+        overdueCount: Int = 0
+    ) {
+        self.engineerCount = engineerCount
+        self.totalPoints = totalPoints
+        self.totalDistanceKm = totalDistanceKm
+        self.totalTickets = totalTickets
+        self.inWorkCount = inWorkCount
+        self.completedCount = completedCount
+        self.overdueCount = overdueCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        engineerCount = try c.decodeIfPresent(Int.self, forKey: .engineerCount) ?? 0
+        totalPoints = try c.decodeIfPresent(Int.self, forKey: .totalPoints) ?? 0
+        totalDistanceKm = try c.decodeIfPresent(Double.self, forKey: .totalDistanceKm) ?? 0
+        totalTickets = (try c.decodeIfPresent(Int.self, forKey: .totalTickets))
+            ?? (try c.decodeIfPresent(Int.self, forKey: .totalCount))
+            ?? 0
+        inWorkCount = try c.decodeIfPresent(Int.self, forKey: .inWorkCount)
+            ?? (try c.decodeIfPresent(Int.self, forKey: .inProgressCount))
+            ?? 0
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        overdueCount = try c.decodeIfPresent(Int.self, forKey: .overdueCount) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(engineerCount, forKey: .engineerCount)
+        try c.encode(totalPoints, forKey: .totalPoints)
+        try c.encode(totalDistanceKm, forKey: .totalDistanceKm)
+        try c.encode(totalTickets, forKey: .totalTickets)
+        try c.encode(inWorkCount, forKey: .inWorkCount)
+        try c.encode(completedCount, forKey: .completedCount)
+        try c.encode(overdueCount, forKey: .overdueCount)
+    }
+}
+
+struct ManagerRoutesExportResponse: Codable, Equatable, Sendable {
+    let ok: Bool
+    let generatedAt: String
+    let period: ManagerStatsPeriod
+    let scope: String
+    let selectedLogins: [String]
+    let summary: ManagerRoutesExportSummary
+    let engineers: [ManagerRoutesExportEngineer]
+
+    init(
+        ok: Bool = true,
+        generatedAt: String = "",
+        period: ManagerStatsPeriod = ManagerStatsPeriod(),
+        scope: String = "mine",
+        selectedLogins: [String] = [],
+        summary: ManagerRoutesExportSummary = ManagerRoutesExportSummary(),
+        engineers: [ManagerRoutesExportEngineer] = []
+    ) {
+        self.ok = ok
+        self.generatedAt = generatedAt
+        self.period = period
+        self.scope = scope
+        self.selectedLogins = selectedLogins
+        self.summary = summary
+        self.engineers = engineers
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        generatedAt = try c.decodeIfPresent(String.self, forKey: .generatedAt) ?? ""
+        period = try c.decodeIfPresent(ManagerStatsPeriod.self, forKey: .period) ?? ManagerStatsPeriod()
+        scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "mine"
+        selectedLogins = try c.decodeIfPresent([String].self, forKey: .selectedLogins) ?? []
+        summary = try c.decodeIfPresent(ManagerRoutesExportSummary.self, forKey: .summary) ?? ManagerRoutesExportSummary()
+        engineers = try c.decodeIfPresent([ManagerRoutesExportEngineer].self, forKey: .engineers) ?? []
+    }
+}
+
 struct PrivacyDeleteResult: Decodable, Equatable {
     let ok: Bool
     let geoDeleted: Int
@@ -757,13 +1243,30 @@ final class ManagerPortalClient: @unchecked Sendable {
         let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(LiveResp.self, from: data)
-        let sel = Set((decoded.managerPrefs?.selectedLogins ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let rawEngineers = decoded.engineers ?? []
+        let excludedLogins = Set(
+            rawEngineers
+                .filter { ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio) }
+                .map { $0.login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let visibleEngineers = rawEngineers.filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
+        let sel = Set(
+            (decoded.managerPrefs?.selectedLogins ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter {
+                    !$0.isEmpty
+                        && !excludedLogins.contains($0)
+                        && !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0)
+                }
+        )
         let prefs = ManagerTeamPrefs(
             filterConfigured: decoded.managerPrefs?.filterConfigured ?? false,
             selectedLogins: sel
         )
         return ManagerLivePayload(
-            engineers: decoded.engineers ?? [],
+            engineers: visibleEngineers,
             prefs: prefs,
             canSyncDirectory: decoded.directoryMeta?.canSyncDirectory ?? false
         )
@@ -846,7 +1349,136 @@ final class ManagerPortalClient: @unchecked Sendable {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
-        return try JSONDecoder().decode(ManagerStatsResponse.self, from: data)
+        let decoded = try JSONDecoder().decode(ManagerStatsResponse.self, from: data)
+        let excludedLogins = Set(
+            decoded.engineers
+                .filter { ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio) }
+                .map { $0.login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let filteredEngineers = decoded.engineers.filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
+        let filteredTickets = decoded.tickets.filter {
+            let norm = $0.login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !excludedLogins.contains(norm)
+                && !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
+        let filteredSelected = decoded.selectedLogins.filter {
+            let norm = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !excludedLogins.contains(norm) && !ManagerPortalHelper.isExcludedEngineerIdentity(login: norm)
+        }
+        let summary: ManagerStatsSummary
+        if filteredEngineers.count != decoded.engineers.count {
+            summary = ManagerStatsSummary(
+                engineerCount: filteredEngineers.count,
+                totalCount: filteredEngineers.reduce(0) { $0 + $1.totalCount },
+                inProgressCount: filteredEngineers.reduce(0) { $0 + $1.inProgressCount },
+                completedCount: filteredEngineers.reduce(0) { $0 + $1.completedCount },
+                overdueCount: filteredEngineers.reduce(0) { $0 + $1.overdueCount }
+            )
+        } else {
+            summary = decoded.summary
+        }
+        return ManagerStatsResponse(
+            ok: decoded.ok,
+            generatedAt: decoded.generatedAt,
+            period: decoded.period,
+            scope: decoded.scope,
+            filterConfigured: decoded.filterConfigured,
+            selectedLogins: filteredSelected,
+            summary: summary,
+            engineers: filteredEngineers,
+            tickets: filteredTickets
+        )
+    }
+
+    func fetchExportRoutesData(
+        baseUrl: String,
+        token: String,
+        preset: String = "today",
+        day: String = "",
+        from: String = "",
+        to: String = "",
+        scope: String = "mine",
+        logins: [String] = [],
+        tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60
+    ) async throws -> ManagerRoutesExportResponse {
+        guard let url = ManagerPortalHelper.buildExportRoutesDataURL(
+            baseUrl: baseUrl,
+            preset: preset,
+            day: day,
+            from: from,
+            to: to,
+            scope: scope,
+            logins: logins,
+            tzOffsetMinutes: tzOffsetMinutes
+        ) else {
+            throw ManagerPortalError.server("Некорректный URL выгрузки маршрутов")
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await perform(req)
+        try validatePortalResponse(data: data, resp: resp)
+        let decoded = try JSONDecoder().decode(ManagerRoutesExportResponse.self, from: data)
+        let excludedLogins = Set(
+            decoded.engineers
+                .filter { ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio) }
+                .map { $0.login.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let filteredEngineers = decoded.engineers.filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
+        let filteredSelected = decoded.selectedLogins.filter {
+            let norm = $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !excludedLogins.contains(norm) && !ManagerPortalHelper.isExcludedEngineerIdentity(login: norm)
+        }
+        let summary: ManagerRoutesExportSummary
+        if filteredEngineers.count != decoded.engineers.count {
+            summary = ManagerRoutesExportSummary(
+                engineerCount: filteredEngineers.count,
+                totalPoints: filteredEngineers.reduce(0) { $0 + $1.pointCount },
+                totalDistanceKm: filteredEngineers.reduce(0.0) { $0 + $1.distanceKm },
+                totalTickets: filteredEngineers.reduce(0) { $0 + $1.totalCount },
+                inWorkCount: filteredEngineers.reduce(0) { $0 + $1.inWorkCount },
+                completedCount: filteredEngineers.reduce(0) { $0 + $1.completedCount },
+                overdueCount: filteredEngineers.reduce(0) { $0 + $1.overdueCount }
+            )
+        } else {
+            summary = decoded.summary
+        }
+        return ManagerRoutesExportResponse(
+            ok: decoded.ok,
+            generatedAt: decoded.generatedAt,
+            period: decoded.period,
+            scope: decoded.scope,
+            selectedLogins: filteredSelected,
+            summary: summary,
+            engineers: filteredEngineers
+        )
+    }
+
+    func downloadExportFile(url: URL, suggestedName: String, token: String = "") async throws -> URL {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanToken.isEmpty {
+            req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, resp) = try await perform(req)
+        try validatePortalResponse(data: data, resp: resp)
+
+        let rawLeaf = URL(fileURLWithPath: suggestedName).lastPathComponent
+        let sanitizedLeaf = rawLeaf
+            .replacingOccurrences(of: "..", with: "_")
+            .map { ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? String($0) : "_" }
+            .joined()
+        let finalName = sanitizedLeaf.isEmpty ? "export-report.dat" : sanitizedLeaf
+
+        let exportsDir = FileManager.default.temporaryDirectory.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportsDir, withIntermediateDirectories: true)
+        let fileUrl = exportsDir.appendingPathComponent(finalName)
+        try data.write(to: fileUrl, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return fileUrl
     }
 
     func fetchGeoHistory(baseUrl: String, token: String, login: String = "", search: String = "", date: String = "", scope: String = "", limit: Int = 500) async throws -> [ManagerGeoPoint] {
@@ -875,7 +1507,9 @@ final class ManagerPortalClient: @unchecked Sendable {
         let (data, resp) = try await perform(req)
         try validatePortalResponse(data: data, resp: resp)
         let decoded = try JSONDecoder().decode(GeoHistResp.self, from: data)
-        return decoded.items ?? []
+        return (decoded.items ?? []).filter {
+            !ManagerPortalHelper.isExcludedEngineerIdentity(login: $0.login, fio: $0.fio)
+        }
     }
 
     func fetchAdminLogs(baseUrl: String, token: String, login: String = "", search: String = "", level: String = "", date: String = "", limit: Int = 500) async throws -> [AdminDiagnosticLog] {

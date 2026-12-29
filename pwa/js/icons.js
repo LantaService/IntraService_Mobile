@@ -32,7 +32,7 @@ const ICON_DEFS = {
   https: {
     tone: 'emerald',
     accent: 'teal',
-    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-teal)" d="M12 2L5 5v6c0 5 3.4 9.4 7 11 3.6-1.6 7-6 7-11V5l-7-3z"/><path fill="var(--ico-emerald)" d="M15 11h-.5V9.5a2.5 2.5 0 0 0-5 0V11H9a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1zm-4-1.5a1.5 1.5 0 0 1 3 0V11h-3V9.5z"/></svg>'
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="var(--ico-emerald)" stroke-width="1.9" stroke-linejoin="round" d="M12 2.4L5 5.4v5.8c0 4.6 3.1 8.8 7 10.4 3.9-1.6 7-5.8 7-10.4V5.4l-7-3z"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.6" stroke-linecap="round" d="M9.6 11.4V9.8a2.4 2.4 0 0 1 4.8 0v1.6"/><rect x="8.3" y="11.2" width="7.4" height="5.4" rx="1.2" fill="var(--ico-teal)" stroke="none"/></svg>'
   },
   eye: {
     tone: 'sky',
@@ -167,7 +167,7 @@ const ICON_DEFS = {
   info: {
     tone: 'sky',
     accent: 'cyan',
-    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="var(--ico-sky)"/><path fill="#ffffff" d="M11 11h2v6h-2z"/><circle cx="12" cy="8" r="1.2" fill="var(--ico-cyan)"/></svg>'
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="var(--ico-sky)" stroke-width="2.1"/><line x1="12" y1="11.4" x2="12" y2="16.8" stroke="var(--ico-cyan)" stroke-width="2.3" stroke-linecap="round"/><circle cx="12" cy="7.4" r="1.35" fill="var(--ico-cyan)" stroke="none"/></svg>'
   },
   vpn: {
     tone: 'amber',
@@ -239,6 +239,16 @@ const ICON_DEFS = {
     accent: 'cyan',
     body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-sky)" d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/><path fill="var(--ico-cyan)" d="M7 8h10v2H7zm0 3h7v2H7z"/></svg>'
   },
+  telegram: {
+    tone: 'sky',
+    accent: 'cyan',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-sky)" d="M21.4 3.6a1 1 0 0 0-1.02-.17L2.8 10.6a1 1 0 0 0 .06 1.88l4.74 1.62 1.84 5.52a1 1 0 0 0 1.72.32l2.62-3.04 4.74 3.44a1 1 0 0 0 1.56-.59l2.58-15.1a1 1 0 0 0-.26-.85z"/><path fill="var(--ico-cyan)" d="M18.4 6.8L8.9 13.7l.7 4.4 1.9-3.1 6.9-8.2z"/></svg>'
+  },
+  max: {
+    tone: 'violet',
+    accent: 'indigo',
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-violet)" d="M12 2.5C6.75 2.5 2.5 6.45 2.5 11.4c0 2.15.82 4.12 2.18 5.66L3.6 21.2a.75.75 0 0 0 .97.9l4.4-1.58c.96.28 1.98.43 3.03.43 5.25 0 9.5-3.95 9.5-8.95S17.25 2.5 12 2.5z"/><path fill="var(--ico-indigo)" d="M12 5.4a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4z" opacity="0.32"/><path fill="#ffffff" d="M12 6.8l1.35 3.15 3.15 1.35-3.15 1.35L12 15.8l-1.35-3.15L7.5 11.3l3.15-1.35L12 6.8z"/></svg>'
+  },
   terminal: {
     tone: 'violet',
     accent: 'lime',
@@ -262,7 +272,7 @@ const ICON_DEFS = {
   settings: {
     tone: 'indigo',
     accent: 'cyan',
-    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-indigo)" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.44.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58z"/><circle cx="12" cy="12" r="3.4" fill="var(--ico-cyan)"/></svg>'
+    body: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--ico-indigo)" fill-rule="evenodd" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.44.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.57 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58zM12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z"/><circle cx="12" cy="12" r="4" fill="none" stroke="var(--ico-cyan)" stroke-width="1.5"/></svg>'
   },
   users: {
     tone: 'indigo',

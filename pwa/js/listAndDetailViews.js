@@ -186,9 +186,9 @@ export function renderLoginHtml(state) {
         ` : ''}
 
         <div class="footer-pills">
-          <span class="pill-frosted">${svgIcon('https', 14)} ${esc(SERVER_HOST_DISPLAY)}</span>
-          <button type="button" class="pill-frosted" id="open-settings-login-btn" title="Настройки" aria-label="Настройки">${svgIcon('settings', 14)} Настройки</button>
-          <span class="pill-frosted" id="login-version-pill" style="cursor:pointer;">Версия ${esc(APP_VERSION)}</span>
+          <span class="pill-frosted login-footer-pill">${svgIcon('https', 14)}<span>${esc(SERVER_HOST_DISPLAY)}</span></span>
+          <button type="button" class="pill-frosted login-footer-pill" id="open-settings-login-btn" title="Настройки" aria-label="Настройки">${svgIcon('settings', 14)}<span>Настройки</span></button>
+          <span class="pill-frosted login-footer-pill" id="login-version-pill" role="button" tabindex="0" style="cursor:pointer;" title="Версия приложения">${svgIcon('info', 14)}<span>Версия ${esc(APP_VERSION)}</span></span>
         </div>
       </div>
     </div>

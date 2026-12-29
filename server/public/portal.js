@@ -198,6 +198,25 @@ const state = {
   syncingDirectory: false,
   showSettingsModal: false,
   showHotkeyModal: false,
+  showExportModal: false,
+  exportTab: 'STATS_XLSX',
+  exportPreset: 'today',
+  exportDay: todayInitIso,
+  exportFrom: todayInitIso,
+  exportTo: todayInitIso,
+  exportScope: 'ALL',
+  exportGroupBy: 'department',
+  exportSelectedLogins: [],
+  exportSelectionTouched: false,
+  exportPartnerSearch: '',
+  exportLoading: false,
+  exportStatus: '',
+  exportStatusType: 'success',
+  exportRoutesData: null,
+  exportMapPngUrl: '',
+  exportMapPngBlob: null,
+  tabBackStack: [],
+  historyGuardSeeded: false,
   isFullscreen: Boolean(document.fullscreenElement),
   preFullscreenScroll: null,
   privacyStatus: ''
@@ -245,7 +264,7 @@ function esc(str) {
 const ICON_PATHS = {
   brand: `<path fill="var(--ico-sky)" d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path fill="var(--ico-cyan)" d="M12 4.5L5.5 8.1v7.8L12 19.5l6.5-3.6V8.1L12 4.5z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.5" fill="var(--ico-amber)"/>`,
   users: `<circle cx="9.2" cy="8.2" r="3.4" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M3.5 18.5c0-2.6 2.5-4.2 5.7-4.2s5.7 1.6 5.7 4.2V20H3.5v-1.5z"/><circle cx="16.8" cy="9.4" r="2.6" fill="var(--ico-teal)"/><path fill="var(--ico-cyan)" d="M15.8 14.8c2.6.3 4.7 1.6 4.7 3.7V20h-4.7v-5.2z"/>`,
-  map: `<path fill="var(--ico-teal)" d="M20.5 3l-5.4 2.1L9 3 3.5 5v15.5l5.5-2 6 2.1 5.5-1.9V3z"/><path fill="var(--ico-emerald)" d="M15 19.1l-6-2.1V5l6 2.1v12z"/><circle cx="12" cy="10" r="2.2" fill="var(--ico-amber)"/>`,
+  map: `<path fill="none" stroke="var(--ico-teal)" stroke-width="1.85" stroke-linejoin="round" d="M3.5 5.4L9 3.4l6 2.1 5.5-2v15.1L15 20.6l-6-2.1-5.5 2V5.4z"/><path fill="none" stroke="var(--ico-emerald)" stroke-width="1.65" d="M9 3.4v15.1M15 5.5v15.1"/><circle cx="12" cy="11.8" r="1.9" fill="var(--ico-amber)" stroke="none"/>`,
   chart: `<rect x="3.5" y="12" width="4" height="8" rx="1.2" fill="var(--ico-sky)"/><rect x="10" y="7" width="4" height="13" rx="1.2" fill="var(--ico-indigo)"/><rect x="16.5" y="4" width="4" height="16" rx="1.2" fill="var(--ico-emerald)"/><path fill="var(--ico-amber)" d="M4 8.5l6-3.5 4.2 2.2 5.5-4 1.1 1.6-6.4 4.6-4.3-2.2-5 2.9z"/>`,
   history: `<path fill="var(--ico-sky)" d="M12 3a9 9 0 1 0 9 9h-2.2A6.8 6.8 0 1 1 12 5.2V8l4.2-3.6L12 .8V3z"/><path fill="var(--ico-violet)" d="M11.2 7.5v5.1l4.1 2.4.9-1.5-3.2-1.9V7.5h-1.8z"/>`,
   logs: `<path fill="var(--ico-violet)" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/><rect x="5" y="7" width="14" height="12" rx="1.2" fill="var(--ico-indigo)" opacity="0.35"/><path fill="var(--ico-lime)" d="M7.2 15.8l3.2-3.2-3.2-3.2 1.4-1.4 4.6 4.6-4.6 4.6z"/><rect x="12.5" y="15" width="5" height="2" rx="0.8" fill="var(--ico-cyan)"/>`,
@@ -266,14 +285,19 @@ const ICON_PATHS = {
   plus: `<rect x="4" y="4" width="16" height="16" rx="3" fill="var(--ico-emerald)"/><path fill="var(--ico-lime)" d="M11 7.5h2v9h-2z"/><path fill="var(--ico-teal)" d="M7.5 11h9v2h-9z"/>`,
   hide: `<path fill="var(--ico-amber)" d="M12 5C7.2 5 3.1 7.9 1.5 12c1.6 4.1 5.7 7 10.5 7s8.9-2.9 10.5-7C20.9 7.9 16.8 5 12 5z"/><circle cx="12" cy="12" r="3.2" fill="var(--ico-violet)"/><path fill="var(--ico-rose)" d="M4.2 3.2L20.8 19.8l-1.4 1.4L2.8 4.6z"/>`,
   close: `<rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="var(--ico-rose)"/><path fill="var(--ico-amber)" d="M8.4 7L12 10.6 15.6 7 17 8.4 13.4 12 17 15.6 15.6 17 12 13.4 8.4 17 7 15.6 10.6 12 7 8.4z"/>`,
-  export: `<rect x="4" y="15.5" width="16" height="4.5" rx="1.5" fill="var(--ico-indigo)"/><path fill="var(--ico-sky)" d="M12 3.5l5 5h-3.2v5.8h-3.6V8.5H7l5-5z"/>`,
+  export: `<path fill="none" stroke="var(--ico-indigo)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M4 15.2v3.3a1.8 1.8 0 0 0 1.8 1.8h12.4a1.8 1.8 0 0 0 1.8-1.8v-3.3"/><path fill="none" stroke="var(--ico-sky)" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" d="M12 14.8V4.2M7.6 8.4L12 4l4.4 4.4"/>`,
   trash: `<path fill="var(--ico-rose)" d="M6 7h12l-1 13.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 20.5L6 7z"/><path fill="var(--ico-orange)" d="M9 3.5h6l1 1.8h3.5v1.8h-15V5.3H8l1-1.8z"/>`,
-  filter: `<path fill="var(--ico-sky)" d="M3.5 5h17l-6.4 7.4v6.1l-4.2 2v-8.1L3.5 5z"/><circle cx="17.5" cy="17.5" r="3" fill="var(--ico-amber)"/>`,
+  filter: `<path fill="none" stroke="var(--ico-sky)" stroke-width="1.85" stroke-linejoin="round" d="M3.5 5h17l-6.4 7.3v6.2l-4.2 1.9v-8.1L3.5 5z"/><circle cx="18" cy="17.5" r="2.4" fill="var(--ico-amber)" stroke="none"/>`,
   collapse: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-indigo)"/><path fill="var(--ico-sky)" d="M15.8 7.2L11 12l4.8 4.8 1.5-1.5L14 12l3.3-3.3z"/>`,
   expand: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-teal)"/><path fill="var(--ico-sky)" d="M13.2 7.2L18 12l-4.8 4.8-1.5-1.5L15 12l-3.3-3.3z"/>`,
   shield: `<path fill="var(--ico-teal)" d="M12 2.5L4.5 5.6v5.7c0 4.9 3.2 9.1 7.5 10.4 4.3-1.3 7.5-5.5 7.5-10.4V5.6L12 2.5z"/><path fill="var(--ico-emerald)" d="M10.4 15.2l-3-3 1.4-1.4 1.6 1.6 4.4-4.5 1.4 1.4z"/>`,
   keyboard: `<rect x="2.5" y="5.5" width="19" height="13" rx="2.5" fill="var(--ico-indigo)"/><path fill="var(--ico-cyan)" d="M5.5 8.5h2.5v2H5.5zm4 0H12v2H9.5zm4 0H16v2h-2.5zm4 0h2v2h-2zM5.5 12h3v2h-3zm4.5 0h4v2h-4zm5.5 0h3v2h-3z"/><rect x="7" y="15.2" width="10" height="1.8" rx="0.8" fill="var(--ico-amber)"/>`,
-  fullscreen: `<path fill="var(--ico-sky)" d="M4 9V4h5v2.2H6.2V9H4zm11-5h5v5h-2.2V6.2H15V4zM6.2 15H4v5h5v-2.2H6.2V15zm11.6 0H20v5h-5v-2.2h2.8V15z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="var(--ico-amber)"/>`
+  fullscreen: `<path fill="var(--ico-sky)" d="M4 9V4h5v2.2H6.2V9H4zm11-5h5v5h-2.2V6.2H15V4zM6.2 15H4v5h5v-2.2H6.2V15zm11.6 0H20v5h-5v-2.2h2.8V15z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="var(--ico-amber)"/>`,
+  xlsx: `<rect x="3.5" y="3" width="17" height="18" rx="2.2" fill="none" stroke="var(--ico-emerald)" stroke-width="1.85" stroke-linejoin="round"/><path fill="none" stroke="var(--ico-emerald)" stroke-width="1.7" d="M3.5 8.2h17"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.55" d="M12.6 8.2V21"/><path fill="none" stroke="var(--ico-lime)" stroke-width="1.8" stroke-linecap="round" d="M6.4 11.8l3.6 5.4M10 11.8l-3.6 5.4"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.7" stroke-linecap="round" d="M15 12.6h3M15 16.4h3"/>`,
+  pivot: `<rect x="3" y="3.5" width="18" height="17" rx="2.3" fill="none" stroke="var(--ico-indigo)" stroke-width="1.85" stroke-linejoin="round"/><path fill="none" stroke="var(--ico-indigo)" stroke-width="1.7" d="M3 9h18M9.5 3.5v17"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.75" stroke-linecap="round" d="M12.3 6.3h5.2M5.6 12.6h1.6M5.6 16.6h1.6"/><path fill="none" stroke="var(--ico-amber)" stroke-width="1.85" stroke-linecap="round" d="M12.3 12.6h5.7M12.3 16.6h3.6"/>`,
+  telegram: `<circle cx="12" cy="12" r="9.5" fill="var(--ico-sky)"/><path fill="var(--ico-cyan)" d="M6.4 11.8l10.8-4.2c.5-.2.9.1.7.8l-1.8 8.6c-.1.6-.5.7-1.1.5l-3-2.2-1.5 1.4c-.2.2-.3.3-.7.3l.2-3.1 5.6-5.1c.2-.2-.1-.3-.4-.1l-6.9 4.4-3-.9c-.6-.2-.6-.6.1-.9z"/>`,
+  max: `<rect x="3" y="3.5" width="18" height="15" rx="4" fill="var(--ico-violet)"/><path fill="var(--ico-pink)" d="M7 18.5l2.8-2.5h4.2c3 0 5-1.9 5-4.5S17 7 14 7h-4C7 7 5 8.9 5 11.5c0 1.8.8 3.2 2 4v3z"/><circle cx="10" cy="11.5" r="1.2" fill="var(--ico-amber)"/><circle cx="14" cy="11.5" r="1.2" fill="var(--ico-cyan)"/>`,
+  globe: `<circle cx="12" cy="12" r="9" fill="var(--ico-sky)"/><path fill="var(--ico-emerald)" d="M12 3a9 9 0 0 0-3 17.5c-.6-2-.9-4.5-.9-8.5s.3-6.5.9-8.5A9 9 0 0 0 12 3zm0 0c2.2 0 4 4 4 9s-1.8 9-4 9c2.2 0 4.8-4 4.8-9S14.2 3 12 3z"/><path fill="var(--ico-cyan)" d="M3.6 9.5h16.8v1.6H3.6zm0 3.4h16.8v1.6H3.6z"/>`
 };
 
 function portalIcon(key, size = 16) {
@@ -336,6 +360,8 @@ function handleUnauthorized(msg = 'Сессия истекла. Выполнит
   stopLivePolling();
   destroyMaps();
   state.user = null;
+  state.historyGuardSeeded = false;
+  state.tabBackStack = [];
   state.bannerMessage = '';
   state.loginError = msg;
   render();
@@ -381,6 +407,7 @@ async function bootstrap() {
     const sess = await apiJson('/auth/session');
     if (sess?.authenticated && sess.user) {
       state.user = sess.user;
+      seedPortalHistoryGuard();
       await loadLiveSnapshot();
       startLivePolling();
     } else {
@@ -409,9 +436,51 @@ function startLivePolling() {
   }, 15000);
 }
 
+function isExcludedEngineerIdentityClient(item) {
+  if (!item || typeof item !== 'object') return false;
+  const rawLogin = String(item.login ?? item.username ?? '').trim().toLowerCase();
+  const rawEmail = String(item.email ?? '').trim().toLowerCase();
+  const canonLogin = rawLogin.split('\\').pop().split('@')[0];
+  const canonEmail = rawEmail.split('\\').pop().split('@')[0];
+  if (
+    canonLogin.includes('stasyuk') ||
+    canonEmail.includes('stasyuk') ||
+    rawLogin.includes('stasyuk') ||
+    rawEmail.includes('stasyuk')
+  ) {
+    return true;
+  }
+  const rawFio = String(item.fio ?? item.name ?? item.displayName ?? '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[.,;:!?()[\]"'«»/\\|_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!rawFio) return false;
+  const tokens = rawFio.split(' ').filter(Boolean);
+  const hasStasyuk = tokens.some((t) => t === 'стасюк' || t.startsWith('стасюк'));
+  const hasPavel = tokens.some((t) => t === 'павел' || t.startsWith('павл') || t === 'п');
+  return hasStasyuk && hasPavel;
+}
+
+function pushPortalHistoryState(kind = 'tab') {
+  try {
+    window.history?.pushState?.({ portalTab: state.tab, kind }, '');
+  } catch {}
+}
+
+function seedPortalHistoryGuard() {
+  try {
+    if (state.historyGuardSeeded) return;
+    state.historyGuardSeeded = true;
+    window.history?.replaceState?.({ portalTab: state.tab, kind: 'root', portalGuard: true }, '');
+    window.history?.pushState?.({ portalTab: state.tab, kind: 'guard' }, '');
+  } catch {}
+}
+
 async function loadLiveSnapshot() {
   const data = await apiJson('/manager/live');
-  state.liveSnapshot = data.engineers || [];
+  state.liveSnapshot = (data.engineers || []).filter((e) => !isExcludedEngineerIdentityClient(e));
   state.engineers = state.liveSnapshot;
   state.managerPrefs = data.managerPrefs || { filterConfigured: false, selectedLogins: [] };
   state.directoryMeta = data.directoryMeta || null;
@@ -442,6 +511,7 @@ function getPortalFilteredEngineers() {
   const selSet = getPortalSelectedSet();
   const q = String(state.liveSearch || '').trim().toLowerCase();
   return (state.liveSnapshot || []).filter((e) => {
+    if (isExcludedEngineerIdentityClient(e)) return false;
     const canon = String(e.login || '').toLowerCase();
     if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
     if (scope === 'HIDDEN' && selSet.has(canon)) return false;
@@ -465,7 +535,28 @@ async function loadManagerStats() {
     qs.set('preset', state.statsPreset || 'today');
   }
   try {
-    state.statsData = await apiJson(`/manager/stats?${qs.toString()}`);
+    const rawStats = await apiJson(`/manager/stats?${qs.toString()}`);
+    if (rawStats && Array.isArray(rawStats.engineers)) {
+      rawStats.engineers = rawStats.engineers.filter((e) => !isExcludedEngineerIdentityClient(e));
+      const engs = rawStats.engineers;
+      const totalCount = engs.reduce((sum, e) => sum + Number(e.totalCount || 0), 0);
+      const inProgressCount = engs.reduce((sum, e) => sum + Number(e.inProgressCount || 0), 0);
+      const completedCount = engs.reduce((sum, e) => sum + Number(e.completedCount || 0), 0);
+      const overdueCount = engs.reduce((sum, e) => sum + Number(e.overdueCount || 0), 0);
+      const reqDocCount = engs.reduce((sum, e) => sum + Number(e.reqDocCount || 0), 0);
+      rawStats.summary = {
+        ...(rawStats.summary || {}),
+        engineerCount: engs.length,
+        onlineCount: engs.filter((e) => Boolean(e.online ?? e.isOnline)).length,
+        totalCount,
+        inProgressCount,
+        completedCount,
+        overdueCount,
+        reqDocCount,
+        completionRate: totalCount > 0 ? completedCount / totalCount : 0
+      };
+    }
+    state.statsData = rawStats;
     if (state.statsData?.period?.from) state.statsFrom = state.statsData.period.from;
     if (state.statsData?.period?.to) state.statsTo = state.statsData.period.to;
     if (state.statsPreset === 'day' && state.statsData?.period?.from) {
@@ -476,11 +567,15 @@ async function loadManagerStats() {
   }
 }
 
-async function loadEngineerStatsDetail(login) {
+async function loadEngineerStatsDetail(login, { fromRefresh = false } = {}) {
   if (!login) return;
+  const wasOpen = Boolean(state.statsDetailLogin);
   state.statsDetailLogin = login;
   state.statsDetailLoading = true;
   state.statsDetailTickets = [];
+  if (!fromRefresh && !wasOpen) {
+    pushPortalHistoryState('statsDetail');
+  }
   renderStatsDrawerSlot();
   const qs = new URLSearchParams();
   qs.set('scope', getPortalScope().toLowerCase());
@@ -526,7 +621,7 @@ async function loadGeoHistory() {
   qs.set('scope', isMineOnly ? 'mine' : 'all');
   qs.set('limit', '500');
   const data = await apiJson(`/manager/geo-history?${qs.toString()}`);
-  const items = data.items || [];
+  const items = (data.items || []).filter((pt) => !isExcludedEngineerIdentityClient(pt));
   state.geoHistory = isMineOnly
     ? items.filter((pt) => selSet.has(String(pt.login || '').toLowerCase()))
     : items;
@@ -631,9 +726,10 @@ function renderScopeButtonsHtml(mode = 'live') {
 function renderEngineerOptions(selectedVal, scopedOnly = false) {
   const isMineOnly = scopedOnly && isMineScopeConfiguredAndActive();
   const selSet = getPortalSelectedSet();
+  const baseList = (state.engineers || []).filter((e) => !isExcludedEngineerIdentityClient(e));
   const list = isMineOnly
-    ? state.engineers.filter((e) => selSet.has(String(e.login || '').toLowerCase()))
-    : state.engineers;
+    ? baseList.filter((e) => selSet.has(String(e.login || '').toLowerCase()))
+    : baseList;
   const opts = [`<option value="">${isMineOnly ? `Мои инженеры (${list.length})` : 'Все инженеры'}</option>`];
   for (const e of list) {
     const label = e.fio ? `${e.fio} (${e.login})` : e.login;
@@ -1221,16 +1317,30 @@ function renderStatsViewHtml() {
           ${portalIcon('calendar', 15)}
           <span class="stats-mobile-period-text">${esc(getStatsActivePeriodLabel())}</span>
         </div>
-        <button type="button" class="btn btn-outline btn-compact" id="stats-mobile-filters-btn" aria-expanded="${mobileOpen ? 'true' : 'false'}">
-          ${portalIcon('filter', 14)}
-          <span>${mobileOpen ? 'Скрыть фильтры' : 'Фильтры периода'}</span>
-        </button>
+        <div class="stats-mobile-actions">
+          <button type="button" class="btn btn-outline btn-compact" id="stats-mobile-filters-btn" aria-expanded="${mobileOpen ? 'true' : 'false'}">
+            ${portalIcon('filter', 14)}
+            <span>${mobileOpen ? 'Скрыть' : 'Фильтры'}</span>
+          </button>
+          <button type="button" class="btn btn-primary btn-compact" data-open-export="STATS_XLSX" title="Выгрузка отчетов в Excel">
+            ${portalIcon('xlsx', 14)}
+            <span>Выгрузка</span>
+          </button>
+        </div>
       </div>
 
       <div class="stats-controls-body">
-        <div class="toolbar-title-wrap">
-          ${portalIcon('calendar', 18)}
-          <span>Период и фильтры статистики</span>
+        <div class="map-toolbar">
+          <div class="toolbar-title-wrap">
+            ${portalIcon('calendar', 18)}
+            <span>Период и фильтры статистики</span>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" class="btn btn-primary btn-compact" data-open-export="STATS_XLSX">
+              ${portalIcon('xlsx', 15)}
+              <span>Выгрузка / XLSX</span>
+            </button>
+          </div>
         </div>
 
         <div class="stats-preset-grid" role="group" aria-label="Быстрый выбор периода">
@@ -1317,10 +1427,6 @@ function render() {
             <span class="brand-well">${portalIcon('brand', 20)}</span>
             <span class="topbar-title">IntraService - Отдел менеджера</span>
           </div>
-          <button type="button" class="btn btn-outline" id="open-settings-btn">
-            ${portalIcon('settings', 16)}
-            <span>Настройки</span>
-          </button>
         </div>
 
         <form class="login-card" id="portal-login-form">
@@ -1328,7 +1434,7 @@ function render() {
             <span class="brand-well">${portalIcon('shield', 20)}</span>
             <div>
               <h1 class="login-title">Вход в отдел менеджера</h1>
-              <p class="login-sub">Авторизация руководителей и администратора (версия 2.17.0)</p>
+              <p class="login-sub">Авторизация руководителей и администратора (версия 2.18.0)</p>
             </div>
           </div>
 
@@ -1344,18 +1450,36 @@ function render() {
           ${state.loginError ? `<div class="err-banner" role="alert">${esc(state.loginError)}</div>` : ''}
           <button type="submit" class="btn btn-primary btn-full">Войти</button>
         </form>
+
+        <div class="login-footer-row" aria-label="Ссылки и версия">
+          <a class="login-footer-badge" href="https://intra.lantaservice.com" target="_blank" rel="noopener">
+            ${portalIcon('globe', 14)}
+            <span>intra.lantaservice.com</span>
+          </a>
+          <button type="button" class="login-footer-badge" id="footer-settings-btn">
+            ${portalIcon('settings', 14)}
+            <span>Настройки</span>
+          </button>
+          <span class="login-footer-badge">
+            ${portalIcon('shield', 14)}
+            <span>Версия 2.18.0</span>
+          </span>
+        </div>
       </div>
       <div id="settings-modal-slot">${renderSettingsModalHtml()}</div>
       <div id="hotkey-modal-slot">${renderHotkeyModalHtml()}</div>
+      <div id="export-modal-slot"></div>
     `;
     paintModalSwatches();
     bindSettingsModalEvents();
     bindHotkeyModalEvents();
-    document.getElementById('open-settings-btn')?.addEventListener('click', () => {
+    const openLoginSettings = () => {
       state.showSettingsModal = true;
       state.privacyStatus = '';
+      pushPortalHistoryState('settings');
       bindSettingsModalEvents();
-    });
+    };
+    document.getElementById('footer-settings-btn')?.addEventListener('click', openLoginSettings);
     document.getElementById('portal-login-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       state.loginError = '';
@@ -1368,6 +1492,9 @@ function render() {
         });
         state.user = res.user;
         state.tab = 'LIVE';
+        state.tabBackStack = [];
+        state.historyGuardSeeded = false;
+        seedPortalHistoryGuard();
         await loadLiveSnapshot();
         startLivePolling();
         render();
@@ -1467,6 +1594,10 @@ function render() {
                   ${portalIcon('refresh', 14)}
                   <span>Обновить</span>
                 </button>
+                <button type="button" class="btn btn-primary btn-compact" data-open-export="STATS_XLSX">
+                  ${portalIcon('xlsx', 14)}
+                  <span>Выгрузка / XLSX</span>
+                </button>
               </div>
             </div>
 
@@ -1488,6 +1619,10 @@ function render() {
                 <span>Карта выездных инженеров</span>
               </div>
               <div class="toolbar-actions">
+                <button type="button" class="btn btn-outline btn-compact" data-open-export="MAP_ROUTES">
+                  ${portalIcon('xlsx', 14)}
+                  <span>Выгрузка / XLSX</span>
+                </button>
                 <button type="button" class="btn btn-outline btn-compact mobile-map-toggle-wrap" data-ptab="LIVE">
                   ${portalIcon('users', 14)}
                   <span>К списку</span>
@@ -1525,6 +1660,10 @@ function render() {
               <button type="button" class="btn btn-primary" id="geo-apply-btn">
                 ${portalIcon('filter', 15)}
                 <span>Показать</span>
+              </button>
+              <button type="button" class="btn btn-outline" data-open-export="MAP_ROUTES">
+                ${portalIcon('xlsx', 15)}
+                <span>Выгрузка / XLSX</span>
               </button>
             </div>
           </div>
@@ -1641,6 +1780,7 @@ function render() {
 
     <div id="settings-modal-slot">${renderSettingsModalHtml()}</div>
     <div id="hotkey-modal-slot">${renderHotkeyModalHtml()}</div>
+    <div id="export-modal-slot">${renderExportModalHtml()}</div>
   `;
 
   paintModalSwatches();
@@ -1740,13 +1880,7 @@ function bindDetailHistoryButton() {
     const btn = ev.target.closest('#open-eng-history-btn');
     if (!btn || !detailSlot.contains(btn)) return;
     state.geoFilterLogin = btn.dataset.login || '';
-    state.tab = 'GEO_HISTORY';
-    try {
-      await loadGeoHistory();
-    } catch (err) {
-      showBanner(`Не удалось загрузить историю: ${err?.message || 'ошибка'}`, 'error');
-    }
-    render();
+    await switchPortalTab('GEO_HISTORY');
   });
 }
 
@@ -1861,6 +1995,7 @@ function bindSettingsModalEvents() {
   document.getElementById('settings-open-hotkeys-btn')?.addEventListener('click', () => {
     state.showSettingsModal = false;
     state.showHotkeyModal = true;
+    pushPortalHistoryState('modal');
     bindSettingsModalEvents();
     bindHotkeyModalEvents();
   });
@@ -1900,10 +2035,17 @@ function bindSettingsModalEvents() {
   });
 }
 
-async function switchPortalTab(nextTab) {
+async function switchPortalTab(nextTab, { fromPopState = false } = {}) {
   if (!state.user) return;
   if (nextTab === 'ADMIN_LOGS' && state.user.role !== 'admin') return;
+  if (!fromPopState && state.tab && state.tab !== nextTab) {
+    state.tabBackStack.push(state.tab);
+    if (state.tabBackStack.length > 30) state.tabBackStack.shift();
+  }
   state.tab = nextTab;
+  if (!fromPopState) {
+    pushPortalHistoryState('tab');
+  }
   clearBanner();
   try {
     if (nextTab === 'LIVE' || nextTab === 'MAP') await loadLiveSnapshot();
@@ -1928,7 +2070,7 @@ async function refreshActiveTab() {
       await loadManagerStats();
       render();
       if (state.statsDetailLogin) {
-        loadEngineerStatsDetail(state.statsDetailLogin);
+        loadEngineerStatsDetail(state.statsDetailLogin, { fromRefresh: true });
       }
     } else if (state.tab === 'GEO_HISTORY') {
       await loadGeoHistory();
@@ -1942,20 +2084,1096 @@ async function refreshActiveTab() {
   }
 }
 
+function getExportAllEngineersPool() {
+  const scope = state.exportScope || 'ALL';
+  const selSet = getPortalSelectedSet();
+  return (state.liveSnapshot || []).filter((e) => {
+    if (isExcludedEngineerIdentityClient(e)) return false;
+    const canon = String(e.login || '').toLowerCase();
+    if (scope === 'MINE' && state.managerPrefs?.filterConfigured && !selSet.has(canon)) return false;
+    if (scope === 'HIDDEN' && selSet.has(canon)) return false;
+    return true;
+  });
+}
+
+function getEffectiveExportSelectedLogins() {
+  const pool = getExportAllEngineersPool();
+  const poolSet = new Set(pool.map((e) => String(e.login || '').toLowerCase()));
+  if (!state.exportSelectionTouched) {
+    return pool.map((e) => String(e.login || '').toLowerCase());
+  }
+  return (state.exportSelectedLogins || []).filter((l) => poolSet.has(l));
+}
+
+function requireSelectedExportPartners() {
+  const selected = getEffectiveExportSelectedLogins();
+  if (selected.length > 0) return true;
+  const msg = 'Выберите хотя бы одного партнера / инженера';
+  state.exportStatus = msg;
+  state.exportStatusType = 'error';
+  showBanner(msg, 'error');
+  bindExportModalEvents();
+  return false;
+}
+
+function buildExportApiQuery({ includeGroupBy = false, includeLogins = true } = {}) {
+  const qs = new URLSearchParams();
+  let effScope = String(state.exportScope || 'ALL').toLowerCase();
+  if (effScope === 'mine' && !state.managerPrefs?.filterConfigured) {
+    effScope = 'all';
+  }
+  qs.set('scope', effScope);
+  qs.set('tzOffsetMinutes', String(-new Date().getTimezoneOffset()));
+  if (state.exportPreset === 'day') {
+    qs.set('day', state.exportDay || getTodayIsoLocal());
+  } else if (state.exportPreset === 'custom') {
+    qs.set('from', state.exportFrom || getTodayIsoLocal());
+    qs.set('to', state.exportTo || state.exportFrom || getTodayIsoLocal());
+  } else {
+    qs.set('preset', state.exportPreset || 'today');
+  }
+  if (includeGroupBy) {
+    qs.set('groupBy', state.exportGroupBy === 'partner' ? 'partner' : 'department');
+  }
+  if (includeLogins) {
+    const selected = getEffectiveExportSelectedLogins();
+    if (state.exportSelectionTouched && selected.length > 0) {
+      qs.set('logins', selected.join(','));
+      qs.set('scope', 'all');
+    }
+  }
+  return qs.toString();
+}
+
+function getExportDatesForFilename() {
+  const p = state.exportPreset || 'today';
+  if (p === 'day') {
+    const d = state.exportDay || getTodayIsoLocal();
+    return `${d}_${d}`;
+  }
+  if (p === 'custom') {
+    return `${state.exportFrom || getTodayIsoLocal()}_${state.exportTo || state.exportFrom || getTodayIsoLocal()}`;
+  }
+  if (p === 'yesterday') {
+    const y = shiftIsoDate(getTodayIsoLocal(), -1);
+    return `${y}_${y}`;
+  }
+  if (p === '7d') {
+    return `${shiftIsoDate(getTodayIsoLocal(), -6)}_${getTodayIsoLocal()}`;
+  }
+  if (p === '30d') {
+    return `${shiftIsoDate(getTodayIsoLocal(), -29)}_${getTodayIsoLocal()}`;
+  }
+  const t = getTodayIsoLocal();
+  return `${t}_${t}`;
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function fetchExportBlob(url) {
+  const resp = await fetch(url, { credentials: 'include' });
+  if (!resp.ok) {
+    const errJson = await resp.json().catch(() => ({}));
+    throw new Error(errJson.error || `Ошибка сервера (код ${resp.status})`);
+  }
+  return resp.blob();
+}
+
+async function shareExportArtifact({ url = '', blob = null, filename, mimeType, title, channel }) {
+  try {
+    state.exportLoading = true;
+    state.exportStatus = 'Подготовка файла...';
+    state.exportStatusType = 'success';
+    bindExportModalEvents();
+
+    const finalBlob = blob || await fetchExportBlob(url);
+    const fileObj = new File([finalBlob], filename, { type: mimeType });
+
+    if (navigator.share && navigator.canShare?.({ files: [fileObj] })) {
+      try {
+        await navigator.share({
+          files: [fileObj],
+          title,
+          text: title
+        });
+        state.exportStatus = `Отчет "${filename}" передан в системное меню отправки.`;
+        state.exportStatusType = 'success';
+        return;
+      } catch (shareErr) {
+        if (shareErr?.name === 'AbortError') {
+          state.exportStatus = 'Отправка отменена.';
+          state.exportStatusType = 'success';
+          return;
+        }
+      }
+    }
+
+    triggerBlobDownload(finalBlob, filename);
+    const targetUrl = channel === 'telegram'
+      ? `https://t.me/share/url?text=${encodeURIComponent(title)}`
+      : 'https://web.max.ru/';
+    const channelLabel = channel === 'telegram' ? 'Telegram' : 'MAX';
+    state.exportStatus = `Файл "${filename}" скачан. Прикрепите его в открывшемся окне ${channelLabel}.`;
+    state.exportStatusType = 'success';
+    try {
+      window.open(targetUrl, '_blank', 'noopener');
+    } catch {}
+  } catch (err) {
+    state.exportStatus = `Ошибка выгрузки: ${err?.message || 'ошибка сети'}`;
+    state.exportStatusType = 'error';
+  } finally {
+    state.exportLoading = false;
+    bindExportModalEvents();
+  }
+}
+
+function loadTileImageAsync(url, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      resolve(null);
+    }, timeoutMs);
+    img.onload = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+async function renderRoutesMapPngCanvas(routesData) {
+  const engineers = (routesData?.engineers || []).filter((e) => !isExcludedEngineerIdentityClient(e));
+  const allPts = [];
+  for (const eng of engineers) {
+    for (const pt of eng.points || []) allPts.push(pt);
+  }
+  const sum = {
+    engineerCount: engineers.length,
+    totalPoints: engineers.reduce((acc, e) => acc + Number(e.pointCount ?? (e.points || []).length ?? 0), 0),
+    totalDistanceKm: Math.round(engineers.reduce((acc, e) => acc + Number(e.distanceKm || 0), 0) * 100) / 100,
+    totalCount: engineers.reduce((acc, e) => acc + Number(e.totalCount || 0), 0),
+    inProgressCount: engineers.reduce((acc, e) => acc + Number(e.inProgressCount || 0), 0),
+    completedCount: engineers.reduce((acc, e) => acc + Number(e.completedCount || 0), 0),
+    overdueCount: engineers.reduce((acc, e) => acc + Number(e.overdueCount || 0), 0)
+  };
+
+  const W = 1200;
+  const mapH = 520;
+  const legendRows = Math.max(1, Math.ceil(engineers.length / 3));
+  const legendH = 26 + legendRows * 22;
+  const rowH = 30;
+  const tableHeaderH = 34;
+  const tableRowsCount = Math.max(1, engineers.length) + 1; // + grand total
+  const tableH = 44 + tableHeaderH + tableRowsCount * rowH + 24;
+  const H = 76 + mapH + legendH + tableH;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  // Header
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 22px "Century Gothic", "Segoe UI", sans-serif';
+  ctx.fillText('IntraService - Карта маршрутов и статистика инженеров', 28, 36);
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 13px "Century Gothic", "Segoe UI", sans-serif';
+  const periodStr = routesData?.period ? `${formatIsoToRu(routesData.period.from)} - ${formatIsoToRu(routesData.period.to)}` : '';
+  ctx.fillText(
+    `Период: ${periodStr} | Инженеров: ${sum.engineerCount} | Точек GPS: ${sum.totalPoints} | Дистанция: ${Number(sum.totalDistanceKm || 0).toFixed(2)} км | Заявок: ${sum.totalCount}`,
+    28,
+    58
+  );
+
+  // Map frame
+  const mapX = 28;
+  const mapY = 74;
+  const mapW = W - 56;
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(mapX, mapY, mapW, mapH);
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(mapX, mapY, mapW, mapH);
+
+  if (allPts.length === 0) {
+    ctx.fillStyle = '#334155';
+    ctx.font = 'bold 16px "Century Gothic", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Нет GPS-точек маршрута за выбранный период', mapX + mapW / 2, mapY + mapH / 2);
+    ctx.textAlign = 'left';
+  } else {
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    for (const p of allPts) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLon) minLon = p.lon;
+      if (p.lon > maxLon) maxLon = p.lon;
+    }
+    const padLat = Math.max(0.008, (maxLat - minLat) * 0.16);
+    const padLon = Math.max(0.012, (maxLon - minLon) * 0.16);
+    minLat -= padLat;
+    maxLat += padLat;
+    minLon -= padLon;
+    maxLon += padLon;
+
+    // Web Mercator helpers for OSM tile stitching
+    const lon2x = (lon, z) => ((lon + 180) / 360) * Math.pow(2, z);
+    const lat2y = (lat, z) => {
+      const rad = (lat * Math.PI) / 180;
+      return ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * Math.pow(2, z);
+    };
+    let zoom = 14;
+    for (let z = 15; z >= 5; z--) {
+      const spanX = (lon2x(maxLon, z) - lon2x(minLon, z)) * 256;
+      const spanY = (lat2y(minLat, z) - lat2y(maxLat, z)) * 256;
+      if (spanX <= mapW * 0.9 && spanY <= mapH * 0.9) {
+        zoom = z;
+        break;
+      }
+    }
+
+    const centerLon = (minLon + maxLon) / 2;
+    const centerLat = (minLat + maxLat) / 2;
+    const centerTileX = lon2x(centerLon, zoom);
+    const centerTileY = lat2y(centerLat, zoom);
+    const projectCanvas = (lat, lon) => {
+      const dx = (lon2x(lon, zoom) - centerTileX) * 256;
+      const dy = (lat2y(lat, zoom) - centerTileY) * 256;
+      return [mapX + mapW / 2 + dx, mapY + mapH / 2 + dy];
+    };
+
+    // Fetch up to 20 OSM tiles covering the viewport
+    const minTileX = Math.floor(centerTileX - mapW / 512);
+    const maxTileX = Math.floor(centerTileX + mapW / 512);
+    const minTileY = Math.floor(centerTileY - mapH / 512);
+    const maxTileY = Math.floor(centerTileY + mapH / 512);
+    const maxTiles = 1 << zoom;
+
+    const tileJobs = [];
+    for (let tx = minTileX; tx <= maxTileX; tx++) {
+      for (let ty = minTileY; ty <= maxTileY; ty++) {
+        if (ty < 0 || ty >= maxTiles) continue;
+        const wrappedX = ((tx % maxTiles) + maxTiles) % maxTiles;
+        const url = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`;
+        tileJobs.push({ tx, ty, url });
+      }
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(mapX, mapY, mapW, mapH);
+    ctx.clip();
+
+    let tilesLoaded = 0;
+    if (tileJobs.length <= 24) {
+      const loaded = await Promise.all(tileJobs.map(async (j) => ({ ...j, img: await loadTileImageAsync(j.url, 1500) })));
+      for (const t of loaded) {
+        if (!t.img) continue;
+        tilesLoaded += 1;
+        const px = mapX + mapW / 2 + (t.tx - centerTileX) * 256;
+        const py = mapY + mapH / 2 + (t.ty - centerTileY) * 256;
+        ctx.drawImage(t.img, px, py, 256, 256);
+      }
+    }
+
+    if (tilesLoaded === 0) {
+      // Crisp vector grid fallback when offline or OSM blocked
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(mapX, mapY, mapW, mapH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 5]);
+      for (let gx = 1; gx < 8; gx++) {
+        const x = mapX + (gx / 8) * mapW;
+        ctx.beginPath();
+        ctx.moveTo(x, mapY);
+        ctx.lineTo(x, mapY + mapH);
+        ctx.stroke();
+      }
+      for (let gy = 1; gy < 5; gy++) {
+        const y = mapY + (gy / 5) * mapH;
+        ctx.beginPath();
+        ctx.moveTo(mapX, y);
+        ctx.lineTo(mapX + mapW, y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    // Draw engineer tracks & markers
+    for (const eng of engineers) {
+      const pts = eng.points || [];
+      if (pts.length === 0) continue;
+      const xy = pts.map((p) => projectCanvas(p.lat, p.lon));
+      if (xy.length > 1) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6.5;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        xy.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+
+        ctx.strokeStyle = eng.color || '#2563eb';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        xy.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+      }
+      for (let i = 1; i < xy.length - 1; i++) {
+        const [x, y] = xy[i];
+        ctx.fillStyle = eng.color || '#2563eb';
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const [sx, sy] = xy[0];
+      const [ex, ey] = xy[xy.length - 1];
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = eng.color || '#2563eb';
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(sx - 8, sy - 8, 16, 16);
+      ctx.strokeRect(sx - 8, sy - 8, 16, 16);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 10px "Century Gothic", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('S', sx, sy + 3.5);
+
+      const initials = getInitials(eng.fio, eng.login);
+      ctx.fillStyle = eng.color || '#2563eb';
+      ctx.fillRect(ex - 12, ey - 12, 24, 24);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ex - 12, ey - 12, 24, 24);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px "Century Gothic", sans-serif';
+      ctx.fillText(initials, ex, ey + 3.5);
+      ctx.textAlign = 'left';
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(mapX, mapY, mapW, mapH);
+  }
+
+  // Legend
+  const ruPointsWord = (n) => {
+    const abs = Math.abs(Number(n) || 0) % 100;
+    const d = abs % 10;
+    if (abs >= 11 && abs <= 19) return 'точек';
+    if (d === 1) return 'точка';
+    if (d >= 2 && d <= 4) return 'точки';
+    return 'точек';
+  };
+  let legY = mapY + mapH + 20;
+  ctx.font = 'bold 12px "Century Gothic", "Segoe UI", sans-serif';
+  engineers.forEach((eng, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    const lx = 28 + col * 385;
+    const ly = legY + row * 22;
+    ctx.fillStyle = eng.color || '#2563eb';
+    ctx.fillRect(lx, ly - 10, 12, 12);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(lx, ly - 10, 12, 12);
+    ctx.fillStyle = '#0f172a';
+    const label = `${eng.fio} (${eng.pointCount} ${ruPointsWord(eng.pointCount)}, ${Number(eng.distanceKm || 0).toFixed(2)} км)`.slice(0, 50);
+    ctx.fillText(label, lx + 18, ly);
+  });
+
+  // Statistics table below map
+  const tblX = 28;
+  let tblY = mapY + mapH + legendH + 10;
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 15px "Century Gothic", "Segoe UI", sans-serif';
+  ctx.fillText('Статистика инженеров и маршрутов за период', tblX, tblY);
+  tblY += 12;
+
+  const cols = [
+    { title: '№', w: 42, align: 'center' },
+    { title: 'Инженер (ФИО)', w: 252, align: 'left' },
+    { title: 'Подразделение', w: 190, align: 'left' },
+    { title: 'Точек', w: 76, align: 'right' },
+    { title: 'Дистанция, км', w: 112, align: 'right' },
+    { title: 'Всего', w: 80, align: 'right' },
+    { title: 'В работе', w: 86, align: 'right' },
+    { title: 'Выполнено', w: 96, align: 'right' },
+    { title: 'Просрочено', w: 98, align: 'right' },
+    { title: 'Выполнение, %', w: 112, align: 'right' }
+  ];
+
+  // Header row
+  let curX = tblX;
+  ctx.font = 'bold 12px "Century Gothic", "Segoe UI", sans-serif';
+  for (const col of cols) {
+    ctx.fillStyle = '#dcebff';
+    ctx.fillRect(curX, tblY, col.w, tableHeaderH);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(curX, tblY, col.w, tableHeaderH);
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.fillText(col.title, curX + col.w / 2, tblY + 21);
+    curX += col.w;
+  }
+  tblY += tableHeaderH;
+
+  const drawRowCells = (values, isTotal = false, engColor = '') => {
+    let cx = tblX;
+    ctx.font = isTotal ? 'bold 12px "Century Gothic", "Segoe UI", sans-serif' : '12px "Century Gothic", "Segoe UI", sans-serif';
+    values.forEach((val, idx) => {
+      const col = cols[idx];
+      ctx.fillStyle = isTotal ? '#e2e8f0' : '#ffffff';
+      ctx.fillRect(cx, tblY, col.w, rowH);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx, tblY, col.w, rowH);
+      ctx.fillStyle = '#000000';
+      const txt = String(val ?? '');
+      if (col.align === 'center') {
+        ctx.textAlign = 'center';
+        ctx.fillText(txt, cx + col.w / 2, tblY + 19);
+      } else if (col.align === 'right') {
+        ctx.textAlign = 'right';
+        ctx.fillText(txt, cx + col.w - 8, tblY + 19);
+      } else {
+        ctx.textAlign = 'left';
+        let offsetX = 8;
+        if (idx === 1 && engColor) {
+          ctx.fillStyle = engColor;
+          ctx.fillRect(cx + 8, tblY + 9, 10, 10);
+          ctx.fillStyle = '#000000';
+          offsetX = 24;
+        }
+        const maxChars = idx === 2 ? 23 : 30;
+        ctx.fillText(txt.slice(0, maxChars), cx + offsetX, tblY + 19);
+      }
+      cx += col.w;
+    });
+    ctx.textAlign = 'left';
+    tblY += rowH;
+  };
+
+  if (engineers.length === 0) {
+    drawRowCells(['-', 'Нет данных за выбранный период', '-', 0, '0.00', 0, 0, 0, 0, '0.0%']);
+  } else {
+    engineers.forEach((eng, idx) => {
+      const pct = eng.totalCount > 0 ? `${((eng.completedCount / eng.totalCount) * 100).toFixed(1)}%` : '0.0%';
+      drawRowCells([
+        idx + 1,
+        eng.fio || eng.login,
+        eng.department || '-',
+        eng.pointCount,
+        Number(eng.distanceKm || 0).toFixed(2),
+        eng.totalCount,
+        eng.inProgressCount,
+        eng.completedCount,
+        eng.overdueCount,
+        pct
+      ], false, eng.color);
+    });
+  }
+
+  const totPct = sum.totalCount > 0 ? `${((sum.completedCount / sum.totalCount) * 100).toFixed(1)}%` : '0.0%';
+  drawRowCells([
+    '',
+    `ИТОГО (${sum.engineerCount})`,
+    '',
+    sum.totalPoints,
+    Number(sum.totalDistanceKm || 0).toFixed(2),
+    sum.totalCount,
+    sum.inProgressCount,
+    sum.completedCount,
+    sum.overdueCount,
+    totPct
+  ], true);
+
+  return new Promise((resolve) => {
+    canvas.toBlob((b) => resolve(b), 'image/png');
+  });
+}
+
+async function generateExportRoutesPreview({ requireSelection = true } = {}) {
+  if (requireSelection && !requireSelectedExportPartners()) return;
+  state.exportLoading = true;
+  state.exportStatus = 'Построение карты маршрутов и статистики...';
+  state.exportStatusType = 'success';
+  bindExportModalEvents();
+  try {
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: true });
+    const data = await apiJson(`/manager/export/routes-data?${qs}`);
+    if (data && Array.isArray(data.engineers)) {
+      data.engineers = data.engineers.filter((e) => !isExcludedEngineerIdentityClient(e));
+      const engs = data.engineers;
+      data.summary = {
+        ...(data.summary || {}),
+        engineerCount: engs.length,
+        totalPoints: engs.reduce((acc, e) => acc + Number(e.pointCount ?? (e.points || []).length ?? 0), 0),
+        totalDistanceKm: Math.round(engs.reduce((acc, e) => acc + Number(e.distanceKm || 0), 0) * 100) / 100,
+        totalCount: engs.reduce((acc, e) => acc + Number(e.totalCount || 0), 0),
+        inProgressCount: engs.reduce((acc, e) => acc + Number(e.inProgressCount || 0), 0),
+        completedCount: engs.reduce((acc, e) => acc + Number(e.completedCount || 0), 0),
+        overdueCount: engs.reduce((acc, e) => acc + Number(e.overdueCount || 0), 0)
+      };
+    }
+    state.exportRoutesData = data;
+    const blob = await renderRoutesMapPngCanvas(data);
+    if (state.exportMapPngUrl) {
+      try { URL.revokeObjectURL(state.exportMapPngUrl); } catch {}
+    }
+    state.exportMapPngBlob = blob;
+    state.exportMapPngUrl = blob ? URL.createObjectURL(blob) : '';
+    state.exportStatus = `Карта готова: инженеров ${data.summary?.engineerCount || 0}, GPS-точек ${data.summary?.totalPoints || 0}, дистанция ${Number(data.summary?.totalDistanceKm || 0).toFixed(2)} км.`;
+    state.exportStatusType = 'success';
+  } catch (err) {
+    state.exportStatus = `Ошибка построения карты: ${err?.message || 'ошибка'}`;
+    state.exportStatusType = 'error';
+  } finally {
+    state.exportLoading = false;
+    bindExportModalEvents();
+  }
+}
+
+function openExportModal(defaultTab = 'STATS_XLSX') {
+  state.showExportModal = true;
+  state.exportTab = defaultTab || 'STATS_XLSX';
+  state.exportPreset = state.statsPreset || 'today';
+  state.exportDay = state.statsDay || getTodayIsoLocal();
+  state.exportFrom = state.statsFrom || getTodayIsoLocal();
+  state.exportTo = state.statsTo || getTodayIsoLocal();
+  state.exportScope = getPortalScope();
+  state.exportStatus = '';
+  state.exportStatusType = 'success';
+  pushPortalHistoryState('export');
+  bindExportModalEvents();
+  if (state.exportTab === 'MAP_ROUTES') {
+    if (getEffectiveExportSelectedLogins().length > 0) {
+      generateExportRoutesPreview({ requireSelection: false });
+    } else if (state.exportSelectionTouched) {
+      requireSelectedExportPartners();
+    }
+  }
+}
+
+function closeExportModal() {
+  state.showExportModal = false;
+  state.exportStatus = '';
+  if (state.exportMapPngUrl) {
+    try { URL.revokeObjectURL(state.exportMapPngUrl); } catch {}
+    state.exportMapPngUrl = '';
+  }
+  state.exportMapPngBlob = null;
+  bindExportModalEvents();
+}
+
+function renderExportPartnerSelectorHtml() {
+  const pool = getExportAllEngineersPool();
+  const q = String(state.exportPartnerSearch || '').trim().toLowerCase();
+  const filtered = q
+    ? pool.filter((e) => `${e.fio || ''} ${e.login || ''} ${e.department || ''}`.toLowerCase().includes(q))
+    : pool;
+  const selectedSet = new Set(getEffectiveExportSelectedLogins());
+  const selectedCount = selectedSet.size;
+
+  return `
+    <div class="export-partner-box">
+      <div class="export-partner-toolbar">
+        <span class="hv-field-label" style="margin:0">Выбор партнеров / инженеров (${selectedCount} из ${pool.length})</span>
+        <div class="export-partner-actions">
+          <button type="button" class="btn btn-outline btn-compact" id="exp-sel-all-btn">Выбрать всех</button>
+          <button type="button" class="btn btn-outline btn-compact" id="exp-sel-mine-btn">Выбрать моих</button>
+          <button type="button" class="btn btn-outline btn-compact" id="exp-sel-clear-btn">Сбросить</button>
+        </div>
+      </div>
+      <input class="input" id="exp-partner-search" placeholder="Поиск партнера по ФИО, логину, отделу..." value="${esc(state.exportPartnerSearch)}">
+      <div class="export-partner-list">
+        ${filtered.length === 0
+          ? '<div class="empty-state">Нет доступных партнеров по фильтру.</div>'
+          : filtered.map((e) => {
+              const canon = String(e.login || '').toLowerCase();
+              const checked = selectedSet.has(canon);
+              return `
+                <label class="export-partner-item">
+                  <input type="checkbox" data-exp-partner="${esc(canon)}" ${checked ? 'checked' : ''}>
+                  <span class="export-partner-meta">
+                    <span class="export-partner-name">${esc(e.fio || e.login)}</span>
+                    <span class="export-partner-sub">${esc(e.login)}${e.department ? ` - ${esc(e.department)}` : ''}</span>
+                  </span>
+                </label>
+              `;
+            }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderExportModalHtml() {
+  if (!state.showExportModal) return '';
+  const ep = state.exportPreset || 'today';
+  const es = state.exportScope || 'ALL';
+  const tab = state.exportTab || 'STATS_XLSX';
+  const counts = getLiveScopeCounts();
+
+  let tabBodyHtml = '';
+  let footerButtonsHtml = '';
+
+  if (tab === 'STATS_XLSX') {
+    tabBodyHtml = `
+      <div class="export-summary-strip">
+        <span>Двухлистовая книга Excel (.xlsx): <strong>Сводка по инженерам</strong> + <strong>Детализация заявок</strong></span>
+        <span class="pill pill-online">Фильтры, границы, заморозка шапки</span>
+      </div>
+      <div class="export-note-box">
+        Отчет формируется на сервере в формате Microsoft Excel (.xlsx) с автошириной столбцов, автофильтром, процентным форматом и защитой от формульных инъекций.
+      </div>
+    `;
+    footerButtonsHtml = `
+      <button type="button" class="btn btn-primary" id="exp-dl-stats-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('xlsx', 15)}
+        <span>Скачать XLSX</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-tg-stats-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('telegram', 15)}
+        <span>Отправить в Telegram</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-max-stats-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('max', 15)}
+        <span>Отправить в MAX</span>
+      </button>
+    `;
+  } else if (tab === 'PIVOT_XLSX') {
+    tabBodyHtml = `
+      <div class="settings-section">
+        <span class="hv-field-label">Группировка сводной таблицы</span>
+        <div class="hyp-option-grid hyp-option-grid-2">
+          <button type="button" class="hyp-opt-btn ${state.exportGroupBy === 'department' ? 'is-active' : ''}" data-exp-groupby="department">
+            ${portalIcon('pivot', 15)}
+            <span>По подразделениям</span>
+          </button>
+          <button type="button" class="hyp-opt-btn ${state.exportGroupBy === 'partner' ? 'is-active' : ''}" data-exp-groupby="partner">
+            ${portalIcon('users', 15)}
+            <span>По партнерам</span>
+          </button>
+        </div>
+      </div>
+      ${renderExportPartnerSelectorHtml()}
+      <div class="export-note-box">
+        Три листа: <strong>Сводная по группам</strong> (сворачиваемые группировки Excel), <strong>Матрица по дням</strong> и <strong>Заявки по партнерам</strong>.
+      </div>
+    `;
+    footerButtonsHtml = `
+      <button type="button" class="btn btn-primary" id="exp-dl-pivot-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('pivot', 15)}
+        <span>Скачать сводную XLSX</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-tg-pivot-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('telegram', 15)}
+        <span>Отправить в Telegram</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-max-pivot-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('max', 15)}
+        <span>Отправить в MAX</span>
+      </button>
+    `;
+  } else {
+    tabBodyHtml = `
+      ${renderExportPartnerSelectorHtml()}
+      <div class="toolbar-actions">
+        <button type="button" class="btn btn-primary" id="exp-build-map-btn" ${state.exportLoading ? 'disabled' : ''}>
+          ${portalIcon('map', 15)}
+          <span>${state.exportLoading ? 'Построение...' : 'Построить карту и пути'}</span>
+        </button>
+      </div>
+      <div class="export-map-preview-wrap">
+        ${state.exportMapPngUrl
+          ? `<img class="export-map-preview-img" src="${state.exportMapPngUrl}" alt="Карта маршрутов инженеров за период">`
+          : '<div class="empty-state">Нажмите «Построить карту и пути» для формирования PNG-карты маршрутов и статистики.</div>'}
+      </div>
+    `;
+    footerButtonsHtml = `
+      <button type="button" class="btn btn-primary" id="exp-dl-png-btn" ${state.exportLoading || !state.exportMapPngBlob ? 'disabled' : ''}>
+        ${portalIcon('export', 15)}
+        <span>Скачать PNG-карту</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-dl-html-btn" ${state.exportLoading ? 'disabled' : ''}>
+        ${portalIcon('globe', 15)}
+        <span>Скачать HTML-карту</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-tg-map-btn" ${state.exportLoading || !state.exportMapPngBlob ? 'disabled' : ''}>
+        ${portalIcon('telegram', 15)}
+        <span>Отправить в Telegram</span>
+      </button>
+      <button type="button" class="btn btn-outline" id="exp-max-map-btn" ${state.exportLoading || !state.exportMapPngBlob ? 'disabled' : ''}>
+        ${portalIcon('max', 15)}
+        <span>Отправить в MAX</span>
+      </button>
+    `;
+  }
+
+  return `
+    <div class="modal-backdrop" id="export-modal-backdrop" role="dialog" aria-modal="true" aria-label="Выгрузка отчетов и карты">
+      <div class="modal-card export-modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            ${portalIcon('xlsx', 18)}
+            <h2 class="modal-title">Выгрузка отчетов и карты</h2>
+          </div>
+          <button type="button" class="btn btn-outline btn-compact" id="close-export-btn">
+            ${portalIcon('close', 14)}
+            <span>Закрыть</span>
+          </button>
+        </div>
+
+        <div class="export-tab-row" role="tablist">
+          <button type="button" class="export-tab-btn ${tab === 'STATS_XLSX' ? 'is-active' : ''}" data-exp-tab="STATS_XLSX">
+            ${portalIcon('xlsx', 15)}
+            <span>Отчет XLSX</span>
+          </button>
+          <button type="button" class="export-tab-btn ${tab === 'PIVOT_XLSX' ? 'is-active' : ''}" data-exp-tab="PIVOT_XLSX">
+            ${portalIcon('pivot', 15)}
+            <span>Сводная XLSX</span>
+          </button>
+          <button type="button" class="export-tab-btn ${tab === 'MAP_ROUTES' ? 'is-active' : ''}" data-exp-tab="MAP_ROUTES">
+            ${portalIcon('map', 15)}
+            <span>Карта и пути</span>
+          </button>
+        </div>
+
+        <div class="export-modal-body">
+          <div class="settings-section">
+            <span class="hv-field-label">Период отчета</span>
+            <div class="stats-preset-grid">
+              <button type="button" class="scope-btn ${ep === 'today' ? 'is-active' : ''}" data-exp-preset="today">Сегодня</button>
+              <button type="button" class="scope-btn ${ep === 'yesterday' ? 'is-active' : ''}" data-exp-preset="yesterday">Вчера</button>
+              <button type="button" class="scope-btn ${ep === '7d' ? 'is-active' : ''}" data-exp-preset="7d">7 дней</button>
+              <button type="button" class="scope-btn ${ep === '30d' ? 'is-active' : ''}" data-exp-preset="30d">30 дней</button>
+              <button type="button" class="scope-btn ${ep === 'custom' ? 'is-active' : ''}" data-exp-preset="custom">Свой период</button>
+            </div>
+            ${ep === 'custom' ? `
+              <div class="stats-date-pair">
+                <div class="stats-date-field">
+                  <label class="hv-field-label" for="exp-from-date">С</label>
+                  <input class="input" id="exp-from-date" type="date" value="${esc(state.exportFrom)}">
+                </div>
+                <div class="stats-date-field">
+                  <label class="hv-field-label" for="exp-to-date">По</label>
+                  <input class="input" id="exp-to-date" type="date" value="${esc(state.exportTo)}">
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="settings-section">
+            <span class="hv-field-label">Область инженеров</span>
+            <div class="scope-btn-row">
+              <button type="button" class="scope-btn ${es === 'MINE' ? 'is-active' : ''}" data-exp-scope="MINE">Мои (${counts.mineCount})</button>
+              <button type="button" class="scope-btn ${es === 'HIDDEN' ? 'is-active' : ''}" data-exp-scope="HIDDEN">Скрытые (${counts.hiddenCount})</button>
+              <button type="button" class="scope-btn ${es === 'ALL' ? 'is-active' : ''}" data-exp-scope="ALL">Все (${counts.allCount})</button>
+            </div>
+          </div>
+
+          ${tabBodyHtml}
+
+          ${state.exportStatus ? `<div class="toast-banner ${state.exportStatusType === 'error' ? 'error' : 'success'}" role="${state.exportStatusType === 'error' ? 'alert' : 'status'}">${esc(state.exportStatus)}</div>` : ''}
+        </div>
+
+        <div class="export-modal-footer">
+          ${footerButtonsHtml}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindExportModalEvents() {
+  const slot = document.getElementById('export-modal-slot');
+  if (!slot) return;
+  slot.innerHTML = renderExportModalHtml();
+  if (!state.showExportModal) return;
+
+  document.getElementById('close-export-btn')?.addEventListener('click', closeExportModal);
+  document.getElementById('export-modal-backdrop')?.addEventListener('click', (ev) => {
+    if (ev.target.id === 'export-modal-backdrop') closeExportModal();
+  });
+
+  slot.querySelectorAll('[data-exp-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exportTab = btn.dataset.expTab;
+      state.exportStatus = '';
+      state.exportStatusType = 'success';
+      bindExportModalEvents();
+      if (state.exportTab === 'MAP_ROUTES' && !state.exportMapPngBlob) {
+        if (getEffectiveExportSelectedLogins().length > 0) {
+          generateExportRoutesPreview({ requireSelection: false });
+        } else if (state.exportSelectionTouched) {
+          requireSelectedExportPartners();
+        }
+      }
+    });
+  });
+
+  slot.querySelectorAll('[data-exp-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exportPreset = btn.dataset.expPreset;
+      bindExportModalEvents();
+    });
+  });
+
+  document.getElementById('exp-from-date')?.addEventListener('change', (ev) => {
+    state.exportFrom = ev.target.value || state.exportFrom;
+  });
+  document.getElementById('exp-to-date')?.addEventListener('change', (ev) => {
+    state.exportTo = ev.target.value || state.exportTo;
+  });
+
+  slot.querySelectorAll('[data-exp-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exportScope = btn.dataset.expScope;
+      state.exportSelectionTouched = false;
+      bindExportModalEvents();
+    });
+  });
+
+  slot.querySelectorAll('[data-exp-groupby]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.exportGroupBy = btn.dataset.expGroupby === 'partner' ? 'partner' : 'department';
+      bindExportModalEvents();
+    });
+  });
+
+  document.getElementById('exp-partner-search')?.addEventListener('input', (ev) => {
+    state.exportPartnerSearch = ev.target.value;
+    const cursorPos = ev.target.selectionStart || state.exportPartnerSearch.length;
+    bindExportModalEvents();
+    const inp = document.getElementById('exp-partner-search');
+    if (inp) {
+      inp.focus();
+      inp.setSelectionRange?.(cursorPos, cursorPos);
+    }
+  });
+
+  document.getElementById('exp-sel-all-btn')?.addEventListener('click', () => {
+    state.exportSelectionTouched = true;
+    state.exportSelectedLogins = getExportAllEngineersPool().map((e) => String(e.login || '').toLowerCase());
+    if (state.exportStatusType === 'error') state.exportStatus = '';
+    bindExportModalEvents();
+  });
+
+  document.getElementById('exp-sel-mine-btn')?.addEventListener('click', () => {
+    const selSet = getPortalSelectedSet();
+    state.exportSelectionTouched = true;
+    state.exportSelectedLogins = getExportAllEngineersPool()
+      .map((e) => String(e.login || '').toLowerCase())
+      .filter((l) => selSet.has(l));
+    if (state.exportSelectedLogins.length > 0 && state.exportStatusType === 'error') {
+      state.exportStatus = '';
+    }
+    bindExportModalEvents();
+  });
+
+  document.getElementById('exp-sel-clear-btn')?.addEventListener('click', () => {
+    state.exportSelectionTouched = true;
+    state.exportSelectedLogins = [];
+    if (state.exportMapPngUrl) {
+      try { URL.revokeObjectURL(state.exportMapPngUrl); } catch {}
+      state.exportMapPngUrl = '';
+    }
+    state.exportMapPngBlob = null;
+    state.exportStatus = '';
+    bindExportModalEvents();
+  });
+
+  slot.querySelectorAll('[data-exp-partner]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const login = cb.dataset.expPartner;
+      const cur = new Set(getEffectiveExportSelectedLogins());
+      if (cb.checked) cur.add(login);
+      else cur.delete(login);
+      state.exportSelectionTouched = true;
+      state.exportSelectedLogins = Array.from(cur);
+      if (state.exportSelectedLogins.length === 0) {
+        if (state.exportMapPngUrl) {
+          try { URL.revokeObjectURL(state.exportMapPngUrl); } catch {}
+          state.exportMapPngUrl = '';
+        }
+        state.exportMapPngBlob = null;
+      } else if (state.exportStatusType === 'error') {
+        state.exportStatus = '';
+      }
+      bindExportModalEvents();
+    });
+  });
+
+  const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const dateSpan = getExportDatesForFilename();
+
+  const downloadFromEndpoint = async (url, filename) => {
+    try {
+      state.exportLoading = true;
+      state.exportStatus = 'Формирование файла...';
+      state.exportStatusType = 'success';
+      bindExportModalEvents();
+      const blob = await fetchExportBlob(url);
+      triggerBlobDownload(blob, filename);
+      state.exportStatus = `Файл "${filename}" сформирован и скачан.`;
+      state.exportStatusType = 'success';
+    } catch (err) {
+      state.exportStatus = `Ошибка выгрузки: ${err?.message || 'ошибка сети'}`;
+      state.exportStatusType = 'error';
+    } finally {
+      state.exportLoading = false;
+      bindExportModalEvents();
+    }
+  };
+
+  document.getElementById('exp-dl-stats-btn')?.addEventListener('click', () => {
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    downloadFromEndpoint(`${apiBase}/manager/export/stats.xlsx?${qs}`, `IntraService_Statistika_${dateSpan}.xlsx`);
+  });
+  document.getElementById('exp-tg-stats-btn')?.addEventListener('click', () => {
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    shareExportArtifact({
+      url: `${apiBase}/manager/export/stats.xlsx?${qs}`,
+      filename: `IntraService_Statistika_${dateSpan}.xlsx`,
+      mimeType: xlsxMime,
+      title: `IntraService - Отчет по инженерам (${dateSpan})`,
+      channel: 'telegram'
+    });
+  });
+  document.getElementById('exp-max-stats-btn')?.addEventListener('click', () => {
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: false });
+    shareExportArtifact({
+      url: `${apiBase}/manager/export/stats.xlsx?${qs}`,
+      filename: `IntraService_Statistika_${dateSpan}.xlsx`,
+      mimeType: xlsxMime,
+      title: `IntraService - Отчет по инженерам (${dateSpan})`,
+      channel: 'max'
+    });
+  });
+
+  document.getElementById('exp-dl-pivot-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: true, includeLogins: true });
+    downloadFromEndpoint(`${apiBase}/manager/export/pivot.xlsx?${qs}`, `IntraService_Svodnaya_${dateSpan}.xlsx`);
+  });
+  document.getElementById('exp-tg-pivot-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: true, includeLogins: true });
+    shareExportArtifact({
+      url: `${apiBase}/manager/export/pivot.xlsx?${qs}`,
+      filename: `IntraService_Svodnaya_${dateSpan}.xlsx`,
+      mimeType: xlsxMime,
+      title: `IntraService - Сводная таблица (${dateSpan})`,
+      channel: 'telegram'
+    });
+  });
+  document.getElementById('exp-max-pivot-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: true, includeLogins: true });
+    shareExportArtifact({
+      url: `${apiBase}/manager/export/pivot.xlsx?${qs}`,
+      filename: `IntraService_Svodnaya_${dateSpan}.xlsx`,
+      mimeType: xlsxMime,
+      title: `IntraService - Сводная таблица (${dateSpan})`,
+      channel: 'max'
+    });
+  });
+
+  document.getElementById('exp-build-map-btn')?.addEventListener('click', () => {
+    generateExportRoutesPreview({ requireSelection: true });
+  });
+  document.getElementById('exp-dl-png-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    if (!state.exportMapPngBlob) return;
+    triggerBlobDownload(state.exportMapPngBlob, `IntraService_Karta_${dateSpan}.png`);
+    state.exportStatus = `PNG-карта "IntraService_Karta_${dateSpan}.png" скачана.`;
+    state.exportStatusType = 'success';
+    bindExportModalEvents();
+  });
+  document.getElementById('exp-dl-html-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    const qs = buildExportApiQuery({ includeGroupBy: false, includeLogins: true });
+    downloadFromEndpoint(`${apiBase}/manager/export/map-report.html?${qs}`, `IntraService_Karta_${dateSpan}.html`);
+  });
+  document.getElementById('exp-tg-map-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    if (!state.exportMapPngBlob) return;
+    shareExportArtifact({
+      blob: state.exportMapPngBlob,
+      filename: `IntraService_Karta_${dateSpan}.png`,
+      mimeType: 'image/png',
+      title: `IntraService - Карта маршрутов (${dateSpan})`,
+      channel: 'telegram'
+    });
+  });
+  document.getElementById('exp-max-map-btn')?.addEventListener('click', () => {
+    if (!requireSelectedExportPartners()) return;
+    if (!state.exportMapPngBlob) return;
+    shareExportArtifact({
+      blob: state.exportMapPngBlob,
+      filename: `IntraService_Karta_${dateSpan}.png`,
+      mimeType: 'image/png',
+      title: `IntraService - Карта маршрутов (${dateSpan})`,
+      channel: 'max'
+    });
+  });
+}
+
 function bindPortalEvents() {
   document.getElementById('open-settings-btn')?.addEventListener('click', () => {
     state.showSettingsModal = true;
     state.privacyStatus = '';
+    pushPortalHistoryState('settings');
     bindSettingsModalEvents();
   });
 
   document.getElementById('open-hotkeys-btn')?.addEventListener('click', () => {
     state.showHotkeyModal = !state.showHotkeyModal;
+    if (state.showHotkeyModal) pushPortalHistoryState('hotkeys');
     bindHotkeyModalEvents();
+  });
+
+  document.querySelectorAll('[data-open-export]').forEach((btn) => {
+    btn.addEventListener('click', () => openExportModal(btn.dataset.openExport || 'STATS_XLSX'));
   });
 
   bindSettingsModalEvents();
   bindHotkeyModalEvents();
+  bindExportModalEvents();
 
   document.getElementById('portal-logout-btn')?.addEventListener('click', async () => {
     try {
@@ -1964,6 +3182,8 @@ function bindPortalEvents() {
     stopLivePolling();
     destroyMaps();
     state.user = null;
+    state.historyGuardSeeded = false;
+    state.tabBackStack = [];
     state.bannerMessage = '';
     render();
   });
@@ -2081,7 +3301,7 @@ function bindPortalEvents() {
     if (card) card.classList.toggle('is-mobile-open', state.statsMobileFiltersOpen);
     if (btn) {
       btn.setAttribute('aria-expanded', state.statsMobileFiltersOpen ? 'true' : 'false');
-      btn.innerHTML = `${portalIcon('filter', 14)}<span>${state.statsMobileFiltersOpen ? 'Скрыть фильтры' : 'Фильтры периода'}</span>`;
+      btn.innerHTML = `${portalIcon('filter', 14)}<span>${state.statsMobileFiltersOpen ? 'Скрыть' : 'Фильтры'}</span>`;
     }
   });
 
@@ -2240,6 +3460,42 @@ document.addEventListener('fullscreenchange', () => {
   }, 80);
 });
 
+/* Browser Back Button History (P1-309) */
+window.addEventListener('popstate', (ev) => {
+  if (state.showExportModal) {
+    closeExportModal();
+    return;
+  }
+  if (state.showHotkeyModal) {
+    state.showHotkeyModal = false;
+    bindHotkeyModalEvents();
+    return;
+  }
+  if (state.showSettingsModal) {
+    state.showSettingsModal = false;
+    state.privacyStatus = '';
+    bindSettingsModalEvents();
+    return;
+  }
+  if (state.statsDetailLogin) {
+    state.statsDetailLogin = '';
+    state.statsDetailTickets = [];
+    renderStatsDrawerSlot();
+    document.querySelectorAll('[data-stats-eng]').forEach((r) => r.classList.remove('selected'));
+    return;
+  }
+  if (state.user && state.tabBackStack.length > 0) {
+    const prevTab = state.tabBackStack.pop();
+    if (prevTab && prevTab !== state.tab) {
+      switchPortalTab(prevTab, { fromPopState: true });
+      return;
+    }
+  }
+  if (state.user && ev.state?.portalGuard) {
+    pushPortalHistoryState('guard');
+  }
+});
+
 /* Law 77 (DEF-021): Full Keyboard Hotkey Matrix + F11 Fullscreen + Esc LIFO */
 document.addEventListener('keydown', (ev) => {
   const code = ev.code || '';
@@ -2254,6 +3510,10 @@ document.addEventListener('keydown', (ev) => {
   }
 
   if (code === 'Escape' || key === 'Escape') {
+    if (state.showExportModal) {
+      closeExportModal();
+      return;
+    }
     if (state.showHotkeyModal) {
       state.showHotkeyModal = false;
       bindHotkeyModalEvents();
@@ -2281,6 +3541,7 @@ document.addEventListener('keydown', (ev) => {
   if (code === 'F1' || key === 'F1' || (!typing && !ctrlOrMeta && ev.shiftKey && (code === 'Slash' || key === '?'))) {
     ev.preventDefault();
     state.showHotkeyModal = !state.showHotkeyModal;
+    if (state.showHotkeyModal) pushPortalHistoryState('modal');
     bindHotkeyModalEvents();
     return;
   }
@@ -2289,6 +3550,7 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     state.showSettingsModal = !state.showSettingsModal;
     state.privacyStatus = '';
+    if (state.showSettingsModal) pushPortalHistoryState('modal');
     bindSettingsModalEvents();
     return;
   }

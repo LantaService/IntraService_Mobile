@@ -95,6 +95,71 @@ export function canonicalizeLogin(raw) {
   return s.trim().toLowerCase();
 }
 
+function normalizeExclusionName(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[.,;:!?()[\]"'«»/\\|_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isExcludedEngineerIdentity(identity = {}, extraCfg = null) {
+  if (!identity || typeof identity !== 'object') return false;
+  const rawLogin = String(identity.login ?? identity.username ?? '').trim();
+  const rawEmail = String(identity.email ?? '').trim();
+  const rawFio = String(identity.fio ?? identity.name ?? identity.displayName ?? '').trim();
+
+  const canonLogin = canonicalizeLogin(rawLogin);
+  const canonEmail = canonicalizeLogin(rawEmail);
+  const lowerLogin = rawLogin.toLowerCase();
+  const lowerEmail = rawEmail.toLowerCase();
+
+  if (
+    canonLogin.includes('stasyuk') ||
+    canonEmail.includes('stasyuk') ||
+    lowerLogin.includes('stasyuk') ||
+    lowerEmail.includes('stasyuk')
+  ) {
+    return true;
+  }
+
+  const normFio = normalizeExclusionName(rawFio);
+  if (normFio) {
+    const tokens = normFio.split(' ').filter(Boolean);
+    const hasStasyuk = tokens.some((t) => t === 'стасюк' || t.startsWith('стасюк'));
+    const hasPavel = tokens.some((t) => t === 'павел' || t.startsWith('павл') || t === 'п');
+    if (hasStasyuk && hasPavel) {
+      return true;
+    }
+  }
+
+  const envLogins = parseLoginList(extraCfg?.excludedEngineerLogins ?? process.env.EXCLUDED_ENGINEER_LOGINS ?? '');
+  if (envLogins.length > 0) {
+    const loginSet = new Set(envLogins.map((x) => canonicalizeLogin(x)).filter(Boolean));
+    if ((canonLogin && loginSet.has(canonLogin)) || (canonEmail && loginSet.has(canonEmail))) {
+      return true;
+    }
+  }
+
+  const rawEnvNames = extraCfg?.excludedEngineerNames ?? process.env.EXCLUDED_ENGINEER_NAMES ?? '';
+  const namePatterns = (Array.isArray(rawEnvNames) ? rawEnvNames : String(rawEnvNames).split(','))
+    .map((x) => normalizeExclusionName(x))
+    .filter(Boolean);
+  if (normFio && namePatterns.length > 0) {
+    const fioTokenSet = new Set(normFio.split(' ').filter(Boolean));
+    for (const pat of namePatterns) {
+      if (normFio === pat) return true;
+      const patTokens = pat.split(' ').filter(Boolean);
+      if (patTokens.length >= 2 && patTokens.every((t) => fioTokenSet.has(t))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function getExcludedManagerLogins(authCfg, currentUser = null) {
   const excluded = new Set();
   const add = (val) => {

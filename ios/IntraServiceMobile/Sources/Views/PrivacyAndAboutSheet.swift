@@ -72,7 +72,7 @@ struct PrivacyAndAboutSheet: View {
                     licensesSection
                     versionFooterSection
                 }
-                .padding(14)
+                .padding(12)
             }
             .background(IntraColors.backgroundIce.ignoresSafeArea())
             .navigationTitle("Настройки и сведения")
@@ -308,6 +308,8 @@ struct PrivacyAndAboutSheet: View {
                         Text(isTestingVps ? "Проверка..." : "Проверить и сохранить")
                             .font(.caption.bold())
                             .foregroundColor(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(IntraColors.buttonGradient)
@@ -400,14 +402,16 @@ struct PrivacyAndAboutSheet: View {
             } label: {
                 HStack(spacing: 8) {
                     if isCheckingUpdates {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small).tint(.white)
                     } else {
                         Image(systemName: "arrow.triangle.2.circlepath")
                     }
                     Text(isCheckingUpdates ? "Проверка обновлений..." : "Проверить обновления")
                         .font(.caption.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 42)
             }
             .buttonStyle(.borderedProminent)
             .tint(IntraColors.brandPrimary)
@@ -573,15 +577,19 @@ struct PrivacyAndAboutSheet: View {
     }
 
     private var versionFooterSection: some View {
-        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "58"
-        return HStack {
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "59"
+        return HStack(spacing: 8) {
             Text("IntraService Mobile")
-                .font(.subheadline.bold())
+                .font(.caption.bold())
                 .foregroundColor(IntraColors.textPrimary)
-            Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
             Text("Версия \(IntraConfig.appVersion) (сборка \(buildNumber))")
-                .font(.subheadline.bold())
+                .font(.caption.bold())
                 .foregroundColor(IntraColors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .intraCard(cornerRadius: 8)
     }

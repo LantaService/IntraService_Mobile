@@ -441,7 +441,7 @@ struct HyperionIcon: View {
 
                 var core = Path()
                 core.addEllipse(in: CGRect(x: 10.4, y: 10.4, width: 3.2, height: 3.2))
-                fillLayer(core, Color.white.opacity(0.9))
+                fillLayer(core, onHeader ? Color(hex: 0x0B4F9A) : Color.white.opacity(0.9))
 
             case .refresh:
                 var arcTop = Path()
@@ -559,5 +559,110 @@ struct HyperionIconWell: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(tint.opacity(0.32), lineWidth: 1)
         )
+    }
+}
+
+enum HyperionUtilityIconKind: Sendable {
+    case exportShare
+    case spreadsheet
+    case backArrow
+    case versionTag
+    case serverGlobe
+}
+
+struct HyperionUtilityIcon: View {
+    let kind: HyperionUtilityIconKind
+    var size: CGFloat = 15
+    var onHeader: Bool = false
+
+    @ObservedObject private var themeManager = IntraThemeManager.shared
+
+    var body: some View {
+        let isDark = themeManager.activeTheme.isDark
+        let primary: Color = onHeader
+            ? Color.white
+            : (isDark ? Color(hex: 0x38BDF8) : Color(hex: 0x0284C7))
+        let accent: Color = onHeader
+            ? Color(hex: 0xBAE6FD)
+            : (isDark ? Color(hex: 0x34D399) : Color(hex: 0x059669))
+
+        Canvas { ctx, canvasSize in
+            let sx = canvasSize.width / 24.0
+            let sy = canvasSize.height / 24.0
+            ctx.scaleBy(x: sx, y: sy)
+
+            switch kind {
+            case .exportShare:
+                var tray = Path()
+                tray.move(to: CGPoint(x: 4.0, y: 14.0))
+                tray.addLine(to: CGPoint(x: 4.0, y: 19.5))
+                tray.addLine(to: CGPoint(x: 20.0, y: 19.5))
+                tray.addLine(to: CGPoint(x: 20.0, y: 14.0))
+                ctx.stroke(tray, with: .color(primary), style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+
+                var arrow = Path()
+                arrow.move(to: CGPoint(x: 12.0, y: 15.0))
+                arrow.addLine(to: CGPoint(x: 12.0, y: 4.0))
+                arrow.move(to: CGPoint(x: 7.5, y: 8.5))
+                arrow.addLine(to: CGPoint(x: 12.0, y: 4.0))
+                arrow.addLine(to: CGPoint(x: 16.5, y: 8.5))
+                ctx.stroke(arrow, with: .color(accent), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+
+            case .spreadsheet:
+                var frame = Path()
+                frame.addRoundedRect(in: CGRect(x: 3.0, y: 3.5, width: 18.0, height: 17.0), cornerSize: CGSize(width: 2.5, height: 2.5))
+                ctx.stroke(frame, with: .color(primary), style: StrokeStyle(lineWidth: 2.0, lineJoin: .round))
+
+                var header = Path()
+                header.addRoundedRect(in: CGRect(x: 3.0, y: 3.5, width: 18.0, height: 5.0), cornerSize: CGSize(width: 2.0, height: 2.0))
+                ctx.fill(header, with: .color(accent.opacity(0.85)))
+
+                var grid = Path()
+                grid.move(to: CGPoint(x: 10.0, y: 8.5))
+                grid.addLine(to: CGPoint(x: 10.0, y: 20.5))
+                grid.move(to: CGPoint(x: 3.0, y: 14.5))
+                grid.addLine(to: CGPoint(x: 21.0, y: 14.5))
+                ctx.stroke(grid, with: .color(primary.opacity(0.78)), style: StrokeStyle(lineWidth: 1.6))
+
+            case .backArrow:
+                var path = Path()
+                path.move(to: CGPoint(x: 19.0, y: 12.0))
+                path.addLine(to: CGPoint(x: 5.0, y: 12.0))
+                path.move(to: CGPoint(x: 10.5, y: 6.5))
+                path.addLine(to: CGPoint(x: 5.0, y: 12.0))
+                path.addLine(to: CGPoint(x: 10.5, y: 17.5))
+                ctx.stroke(path, with: .color(primary), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+
+            case .versionTag:
+                var badge = Path()
+                badge.addRoundedRect(in: CGRect(x: 3.5, y: 4.5, width: 17.0, height: 15.0), cornerSize: CGSize(width: 3.2, height: 3.2))
+                ctx.fill(badge, with: .color(primary.opacity(0.22)))
+                ctx.stroke(badge, with: .color(primary), style: StrokeStyle(lineWidth: 1.9, lineJoin: .round))
+
+                var stem = Path()
+                stem.addRoundedRect(in: CGRect(x: 10.8, y: 10.8, width: 2.4, height: 5.2), cornerSize: CGSize(width: 1.0, height: 1.0))
+                ctx.fill(stem, with: .color(primary))
+
+                var dot = Path()
+                dot.addEllipse(in: CGRect(x: 10.7, y: 7.4, width: 2.6, height: 2.6))
+                ctx.fill(dot, with: .color(accent))
+
+            case .serverGlobe:
+                var outer = Path()
+                outer.addEllipse(in: CGRect(x: 3.2, y: 3.2, width: 17.6, height: 17.6))
+                ctx.stroke(outer, with: .color(primary), style: StrokeStyle(lineWidth: 1.9))
+
+                var meridian = Path()
+                meridian.addEllipse(in: CGRect(x: 8.2, y: 3.4, width: 7.6, height: 17.2))
+                ctx.stroke(meridian, with: .color(accent.opacity(0.9)), style: StrokeStyle(lineWidth: 1.5))
+
+                var equator = Path()
+                equator.move(to: CGPoint(x: 3.6, y: 12.0))
+                equator.addLine(to: CGPoint(x: 20.4, y: 12.0))
+                ctx.stroke(equator, with: .color(primary.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
