@@ -984,7 +984,7 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(StormHyperionTheme.t05.bgHex, 0xEFEDE4)
         XCTAssertEqual(StormHyperionTheme.t05.bg2Hex, 0xE4E1D5)
         XCTAssertEqual(StormHyperionTheme.t13.displayName, "STORM CITY")
-        XCTAssertEqual(StormHyperionAccent.electricBlue.hex, 0x2563EB)
+        XCTAssertEqual(StormHyperionAccent.electricBlue.hex, 0x1D4ED8)
 
         for theme in StormHyperionTheme.allCases {
             if theme.isDark {
@@ -1001,7 +1001,7 @@ final class IntraLogicTests: XCTestCase {
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "system", systemIsDark: true), .t02)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: "t11", legacyColorScheme: "light", systemIsDark: false), .t11)
         XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: nil), .electricBlue)
-        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: "crimson").hex, 0xDC2626)
+        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: "crimson").hex, 0xB91C1C)
     }
 
     func testRussianNetworkErrorLocalizationAndChangelogSanitization() {
