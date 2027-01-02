@@ -61,20 +61,29 @@ struct PrivacyAndAboutSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    appearanceSection
-                    if repository != nil {
-                        vpsServerSection
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        appearanceSection
+                        if repository != nil {
+                            vpsServerSection
+                        }
+                        updatesSection
+                        privacySection
+                            .id("storm_privacy_section")
+                        licensesSection
+                            .id("storm_terms_section")
+                        versionFooterSection(scrollProxy: proxy)
                     }
-                    updatesSection
-                    privacySection
-                    licensesSection
-                    versionFooterSection
+                    .padding(12)
                 }
-                .padding(12)
+                .background(
+                    ZStack {
+                        IntraColors.backgroundIce.ignoresSafeArea()
+                        StormOpticalDotGridView()
+                    }
+                )
             }
-            .background(IntraColors.backgroundIce.ignoresSafeArea())
             .navigationTitle("Настройки и сведения")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -112,6 +121,81 @@ struct PrivacyAndAboutSheet: View {
         }
     }
 
+    private var liveAppearancePreviewCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Предпросмотр")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                Spacer(minLength: 4)
+                IntraPill(
+                    text: themeManager.activeStructure.displayName,
+                    fg: IntraColors.textPrimary,
+                    bg: IntraColors.brandPrimary.opacity(0.14),
+                    borderColor: IntraColors.brandPrimary
+                )
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(themeManager.activeAccent.color)
+                    .frame(width: 14, height: 14)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .stroke(IntraColors.textPrimary.opacity(0.3), lineWidth: 1)
+                    )
+                Text("IntraService Mobile")
+                    .font(IntraTypography.font(size: 13, weight: .bold))
+                    .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(IntraConfig.appVersion)
+                    .font(.caption2.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(IntraColors.brandPrimary.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(IntraColors.brandPrimary, lineWidth: 1)
+                    )
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 12) {
+                HyperionIcon(icon: .work, pack: themeManager.activeIconPack, isDark: themeManager.activeTheme.isDark, size: 22)
+                HyperionIcon(icon: .map, pack: themeManager.activeIconPack, isDark: themeManager.activeTheme.isDark, size: 22)
+                HyperionIcon(icon: .chart, pack: themeManager.activeIconPack, isDark: themeManager.activeTheme.isDark, size: 22)
+                HyperionIcon(icon: .users, pack: themeManager.activeIconPack, isDark: themeManager.activeTheme.isDark, size: 22)
+                Spacer(minLength: 4)
+                Text(themeManager.activeTheme.displayName)
+                    .font(.caption2.bold())
+                    .foregroundColor(IntraColors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            Text("\(themeManager.activeAccent.displayName) | \(themeManager.activeIconPack.displayName)")
+                .font(.caption2)
+                .foregroundColor(IntraColors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack {
+                IntraColors.backgroundElevated
+                StormOpticalDotGridView(isDark: themeManager.activeTheme.isDark)
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(IntraColors.brandPrimary, lineWidth: 1.5)
+        )
+    }
+
     private var appearanceSection: some View {
         let themeCols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
         let accentCols = [
@@ -119,7 +203,10 @@ struct PrivacyAndAboutSheet: View {
             GridItem(.flexible(), spacing: 8),
             GridItem(.flexible(), spacing: 8)
         ]
-
+        let structureCols = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8)
+        ]
         let iconPackCols = [
             GridItem(.flexible(), spacing: 8),
             GridItem(.flexible(), spacing: 8)
@@ -127,11 +214,20 @@ struct PrivacyAndAboutSheet: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                HyperionIconWell(icon: .settings, size: 28, glyphSize: 16, accentColor: IntraColors.brandPrimary)
+                HyperionIconWell(icon: .settings, size: 28, glyphSize: 18, accentColor: IntraColors.brandPrimary)
                 Text("Оформление")
                     .font(.headline.bold())
                     .foregroundColor(IntraColors.textPrimary)
+                Spacer(minLength: 4)
+                IntraPill(
+                    text: "STORM PRISM 5.0.0",
+                    fg: IntraColors.textPrimary,
+                    bg: IntraColors.brandPrimary.opacity(0.14),
+                    borderColor: IntraColors.brandPrimary
+                )
             }
+
+            liveAppearancePreviewCard
 
             Text("Тема интерфейса")
                 .font(.caption.bold())
@@ -154,8 +250,8 @@ struct PrivacyAndAboutSheet: View {
                             Text(theme.displayName)
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(2)
                                 .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 2)
                         }
                         .padding(.horizontal, 8)
@@ -190,8 +286,8 @@ struct PrivacyAndAboutSheet: View {
                             Text(accent.displayName)
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(2)
                                 .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 7)
@@ -208,7 +304,47 @@ struct PrivacyAndAboutSheet: View {
                 }
             }
 
-            Text("Стиль иконок (STORM HYPERION 2026)")
+            Text("Структура навигации")
+                .font(.caption.bold())
+                .foregroundColor(IntraColors.textSecondary)
+                .padding(.top, 4)
+
+            LazyVGrid(columns: structureCols, spacing: 8) {
+                ForEach(StormNavigationStructure.allCases) { structure in
+                    let selected = themeManager.activeStructure == structure
+                    Button {
+                        themeManager.setStructure(structure)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(structure.rawValue.uppercased())
+                                .font(.caption2.bold())
+                                .foregroundColor(selected ? IntraColors.textPrimary : IntraColors.textSecondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(selected ? IntraColors.brandPrimary.opacity(0.22) : IntraColors.surfaceWhite)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            Text(structure.displayName)
+                                .font(.caption2.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(selected ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(selected ? IntraColors.brandPrimary : IntraColors.subtleBorder, lineWidth: selected ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("Стиль иконок (STORM PRISM 5.0.0)")
                 .font(.caption.bold())
                 .foregroundColor(IntraColors.textSecondary)
                 .padding(.top, 4)
@@ -219,23 +355,24 @@ struct PrivacyAndAboutSheet: View {
                     Button {
                         themeManager.setIconPack(pack)
                     } label: {
-                        HStack(spacing: 8) {
-                            HyperionIconWell(
+                        HStack(alignment: .center, spacing: 8) {
+                            HyperionIcon(
                                 icon: .chart,
                                 pack: pack,
                                 isDark: themeManager.activeTheme.isDark,
-                                size: 26,
-                                glyphSize: 15
+                                size: 22,
+                                onHeader: false
                             )
                             Text(pack.displayName)
                                 .font(.caption2.bold())
                                 .foregroundColor(IntraColors.textPrimary)
-                                .lineLimit(1)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .background(selected ? IntraColors.activeSelectionFill : IntraColors.surfaceMuted)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(
@@ -576,20 +713,57 @@ struct PrivacyAndAboutSheet: View {
         .intraCard(cornerRadius: 8)
     }
 
-    private var versionFooterSection: some View {
-        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "60"
-        return HStack(spacing: 8) {
-            Text("IntraService Mobile")
-                .font(.caption.bold())
-                .foregroundColor(IntraColors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 4)
-            Text("Версия \(IntraConfig.appVersion) (сборка \(buildNumber))")
-                .font(.caption.bold())
+    private func versionFooterSection(scrollProxy: ScrollViewProxy) -> some View {
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "61"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("IntraService Mobile \(IntraConfig.appVersion)")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Text("Сборка \(buildNumber)")
+                    .font(.caption.bold())
+                    .foregroundColor(IntraColors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Divider()
+
+            Text("IntraService Mobile \(IntraConfig.appVersion) | Разработано STORM TEAM | © 2027 STORM TEAM. Все права защищены.")
+                .font(.caption2)
                 .foregroundColor(IntraColors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        scrollProxy.scrollTo("storm_privacy_section", anchor: .top)
+                    }
+                } label: {
+                    Text("Конфиденциальность")
+                        .font(.caption2.bold())
+                        .foregroundColor(IntraColors.brandText)
+                        .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        scrollProxy.scrollTo("storm_terms_section", anchor: .top)
+                    }
+                } label: {
+                    Text("Условия")
+                        .font(.caption2.bold())
+                        .foregroundColor(IntraColors.brandText)
+                        .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+            }
         }
         .intraCard(cornerRadius: 8)
     }

@@ -1,17 +1,19 @@
-const CACHE_NAME = 'intra-pwa-2.19.0';
+const CACHE_NAME = 'intra-pwa-2.20.0';
 const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.webmanifest?v=2.19.0',
-  './vendor/leaflet/leaflet.css?v=2.19.0',
-  './vendor/leaflet/leaflet.js?v=2.19.0',
+  './manifest.webmanifest?v=2.20.0',
+  './vendor/leaflet/leaflet.css?v=2.20.0',
+  './vendor/leaflet/leaflet.js?v=2.20.0',
+  './vendor/storm_prism/storm_prism.css?v=2.20.0',
+  './vendor/storm_prism/storm_prism.js?v=2.20.0',
   './vendor/zxing/zxing-browser.min.js',
   './vendor/tesseract/tesseract.esm.min.js',
   './vendor/tesseract/worker.min.js',
   './data/printer_models_catalog.json',
-  './css/app.css?v=2.19.0',
+  './css/app.css?v=2.20.0',
   './js/constants.js',
   './js/icons.js',
   './js/formatters.js',
@@ -26,7 +28,8 @@ const PRECACHE_URLS = [
   './js/cameraAndScan.js',
   './js/modals.js',
   './js/listAndDetailViews.js',
-  './js/app.js?v=2.19.0',
+  './js/app.js?v=2.20.0',
+  './icons/AppIcon.ico?v=2.20.0',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

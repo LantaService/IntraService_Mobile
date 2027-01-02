@@ -251,7 +251,7 @@ test('POST /api/app-auth supports IntraService-backed managers/admins, standalon
     const cfg = await cfgResp.json();
     assert.equal(cfg.portalEnabled, true);
     assert.equal(cfg.supportsUnifiedAuth, true);
-    assert.equal(cfg.version, '2.19.0');
+    assert.equal(cfg.version, '2.20.0');
 
     // 2. IntraService-backed manager (no local VPS password stored)
     const mgrAuth = await fetch(`${app.baseUrl}/api/app-auth`, {
@@ -2422,8 +2422,16 @@ test('isServerEntrypoint matches direct and atomic-symlinked release paths and r
     assert.equal(isServerEntrypoint(realServerFile, ''), false);
     assert.equal(isServerEntrypoint(realServerFile, 'file://[::1'), false);
   } finally {
-    try { fs.unlinkSync(realServerLink); } catch {}
-    try { fs.unlinkSync(atomicSymlinkDir); } catch {}
+    try {
+      fs.unlinkSync(realServerLink);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    try {
+      fs.unlinkSync(atomicSymlinkDir);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -2726,6 +2734,84 @@ test('2.19.0 P0-401/P0-402/P1-401 strict registration-date (created_ms) filterin
     assert.equal(routesToday.period.label, 'Сегодня');
     assert.equal(routesToday.summary.totalCount, 1);
     assert.equal(routesToday.summary.overdueCount, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('2.20.0 P0-502/P2-501 STORM PRISM vendor fallback, traversal guard, icon fallback, and SERVER_VERSION', async () => {
+  const app = await startTestServer();
+  try {
+    // 1. /api/health exposes SERVER_VERSION = 2.20.0
+    const healthResp = await fetch(`${app.baseUrl}/api/health`);
+    assert.equal(healthResp.status, 200);
+    const health = await healthResp.json();
+    assert.equal(health.ok, true);
+    assert.equal(health.version, '2.20.0');
+
+    // 2. STORM PRISM CSS & JS served with proper MIME types
+    const prismCss = await fetch(`${app.baseUrl}/vendor/storm_prism/storm_prism.css`);
+    assert.equal(prismCss.status, 200);
+    assert.ok(String(prismCss.headers.get('content-type') || '').includes('text/css'));
+    assert.equal(prismCss.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(prismCss.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(prismCss.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    const prismCssText = await prismCss.text();
+    assert.ok(prismCssText.length > 0);
+
+    const prismJs = await fetch(`${app.baseUrl}/vendor/storm_prism/storm_prism.js`);
+    assert.equal(prismJs.status, 200);
+    assert.ok(String(prismJs.headers.get('content-type') || '').includes('javascript'));
+    assert.equal(prismJs.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(prismJs.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(prismJs.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    const prismJsText = await prismJs.text();
+    assert.ok(prismJsText.length > 0);
+
+    // 3. Leaflet vendor fallback still works
+    const leafletCss = await fetch(`${app.baseUrl}/vendor/leaflet/leaflet.css`);
+    assert.equal(leafletCss.status, 200);
+    assert.ok(String(leafletCss.headers.get('content-type') || '').includes('text/css'));
+    assert.equal(leafletCss.headers.get('x-content-type-options'), 'nosniff');
+
+    // 4. Static portal headers and %00 null-byte rejection
+    const portalResp = await fetch(`${app.baseUrl}/portal/`);
+    assert.equal(portalResp.status, 200);
+    assert.equal(portalResp.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(portalResp.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(portalResp.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+    const portalNullByte = await fetch(`${app.baseUrl}/portal/index.html%00.js`);
+    assert.equal(portalNullByte.status, 400);
+
+    const vendorNullByte = await fetch(`${app.baseUrl}/vendor/storm_prism/storm_prism.css%00.js`);
+    assert.equal(vendorNullByte.status, 400);
+
+    // 5. Path traversal blocked (both raw normalized and percent-encoded)
+    const rawTraversal = await fetch(`${app.baseUrl}/vendor/storm_prism/../../package.json`);
+    assert.ok(rawTraversal.status === 403 || rawTraversal.status === 404);
+
+    const encTraversal = await fetch(`${app.baseUrl}/vendor/storm_prism/%2e%2e/%2e%2e/package.json`);
+    assert.ok(encTraversal.status === 403 || encTraversal.status === 404);
+
+    const backslashTraversal = await fetch(`${app.baseUrl}/vendor/storm_prism/..%5c..%5cpackage.json`);
+    assert.ok(backslashTraversal.status === 403 || backslashTraversal.status === 404);
+
+    const missingVendor = await fetch(`${app.baseUrl}/vendor/storm_prism/does_not_exist.css`);
+    assert.equal(missingVendor.status, 404);
+
+    const badEncoding = await fetch(`${app.baseUrl}/vendor/storm_prism/%E0%A4%A`);
+    assert.equal(badEncoding.status, 400);
+
+    // 6. Icon routes return 200 image/x-icon if present or clean 404 if missing
+    for (const iconPath of ['/favicon.ico', '/AppIcon.ico', '/portal/favicon.ico', '/portal/AppIcon.ico']) {
+      const iconResp = await fetch(`${app.baseUrl}${iconPath}`);
+      if (iconResp.status === 200) {
+        assert.ok(String(iconResp.headers.get('content-type') || '').includes('image/x-icon'));
+      } else {
+        assert.equal(iconResp.status, 404);
+      }
+    }
   } finally {
     await app.close();
   }

@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.lantaservice.intra.data.network.SessionCredentialsProvider
+import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.Base64 as JavaBase64
@@ -343,9 +344,9 @@ class SecureSessionStorage(context: Context) {
         private const val KEY_THEME_MODE = "ui_theme_mode"
         private const val KEY_ACCENT_HEX = "ui_accent_hex"
         private const val KEY_ICON_PACK = "ui_icon_pack"
-        const val THEME_ID_DEFAULT = "t01"
-        const val ACCENT_HEX_DEFAULT = "#2563EB"
-        const val ICON_PACK_DEFAULT = "studio_3d"
+        const val THEME_ID_DEFAULT = StormThemeRegistry.DEFAULT_THEME_ID
+        const val ACCENT_HEX_DEFAULT = StormThemeRegistry.DEFAULT_ACCENT_HEX
+        const val ICON_PACK_DEFAULT = StormThemeRegistry.DEFAULT_ICON_PACK
         const val THEME_MODE_LIGHT = "LIGHT"
         const val THEME_MODE_DARK = "DARK"
         const val THEME_MODE_SYSTEM = "SYSTEM"

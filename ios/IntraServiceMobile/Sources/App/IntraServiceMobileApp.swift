@@ -25,7 +25,7 @@ struct IntraServiceMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage(IntraThemeStorage.themeKey) private var storedThemeId: String = ""
-    @AppStorage(IntraThemeStorage.accentKey) private var storedAccentId: String = StormHyperionAccent.electricBlue.rawValue
+    @AppStorage(IntraThemeStorage.accentKey) private var storedAccentId: String = StormHyperionAccent.violet.rawValue
     @AppStorage(IntraThemeStorage.legacySchemeKey) private var legacyColorSchemePref: String = ""
     @State private var showGpsRecoveryOverlay = false
     @State private var allowReadOnlyWithoutGps = false

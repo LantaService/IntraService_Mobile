@@ -139,7 +139,9 @@ import com.lantaservice.intra.ui.theme.HyperionIcon
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.HyperionIconWell
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.LocalIntraDarkTheme
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
+import com.lantaservice.intra.ui.theme.stormOpticalDotGrid
 import com.lantaservice.intra.util.DateAndTextFormatter
 import com.lantaservice.intra.util.IntraJson
 import com.lantaservice.intra.util.ReportExportHelper
@@ -784,6 +786,7 @@ fun ManagerPortalScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .stormOpticalDotGrid(isDark = LocalIntraDarkTheme.current)
             ) {
                 val activeScope = resolvedTeamScope
                 val selectedSet = teamPrefs.selectedLogins
@@ -3849,7 +3852,7 @@ private fun createConfiguredMapWebView(
                 val url = request?.url?.toString().orEmpty()
                 if (url.startsWith(MANAGER_MAP_BASE_URL)) {
                     val fileName = url.removePrefix(MANAGER_MAP_BASE_URL).substringBefore('?').substringBefore('#')
-                    if (fileName == "leaflet.css" || fileName == "leaflet.js") {
+                    if (fileName == "leaflet.css" || fileName == "leaflet.min.js" || fileName == "leaflet.js") {
                         val mime = if (fileName.endsWith(".css")) "text/css" else "application/javascript"
                         return runCatching {
                             WebResourceResponse(mime, "UTF-8", ctx.assets.open("manager_map/$fileName"))

@@ -1,6 +1,8 @@
 package com.lantaservice.intra.ui.theme
 
+import android.content.Context
 import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -13,11 +15,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -56,11 +62,34 @@ data class StormAccentSpec(
     val cyanHighlight: Color get() = lerp(color, Color.White, 0.24f)
 }
 
+enum class StormNavigationStructure(val id: String, val label: String) {
+    S1_SIDEBAR("s1", "Боковая панель"),
+    S2_HEADER("s2", "Верхняя панель"),
+    S3_DOCK_FOOTER("s3", "Нижний док"),
+    S4_DUAL("s4", "Двойная навигация"),
+    S5_ISLAND("s5", "Плавающий остров");
+
+    companion object {
+        val DEFAULT: StormNavigationStructure = S1_SIDEBAR
+
+        fun fromId(raw: String?): StormNavigationStructure {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.id == clean } ?: DEFAULT
+        }
+    }
+}
+
 object StormThemeRegistry {
-    const val DEFAULT_THEME_ID = "t01"
-    const val DEFAULT_ACCENT_HEX = "#2563EB"
-    const val DEFAULT_ICON_PACK = "studio_3d"
+    const val DEFAULT_THEME_ID = "t03"
+    const val DEFAULT_ACCENT_HEX = "#7C3AED"
+    const val DEFAULT_ICON_PACK = "sculpted_toy_hd"
+    const val DEFAULT_STRUCTURE_ID = "s1"
     const val PRIMARY_FONT_NAME = "Century Gothic"
+    const val OPTICAL_DOT_GRID_SPACING_DP = 22
+    const val PRISM_VERSION = "5.0.0"
+
+    private const val PREFS_NAME = "storm_prism_ui_prefs"
+    private const val KEY_STRUCTURE_ID = "navigation_structure_id"
 
     val themes: List<StormThemeSpec> = listOf(
         StormThemeSpec(
@@ -224,13 +253,16 @@ object StormThemeRegistry {
         StormAccentSpec("#475569", "Графитовый", 0xFF475569)
     )
 
+    val structures: List<StormNavigationStructure> = StormNavigationStructure.entries
+
     private val themesById = themes.associateBy { it.id.lowercase() }
     private val accentsByHex = accents.associateBy { it.hex.uppercase() }
 
     fun normalizeThemeId(rawPreference: String?, systemInDarkTheme: Boolean = false): String {
         val clean = rawPreference?.trim()?.lowercase().orEmpty()
         return when (clean) {
-            "", "light" -> "t01"
+            "" -> DEFAULT_THEME_ID
+            "light" -> "t01"
             "dark" -> "t02"
             "system" -> if (systemInDarkTheme) "t02" else "t01"
             else -> themesById[clean]?.id ?: DEFAULT_THEME_ID
@@ -239,22 +271,53 @@ object StormThemeRegistry {
 
     fun resolveTheme(rawPreference: String?, systemInDarkTheme: Boolean = false): StormThemeSpec {
         val id = normalizeThemeId(rawPreference, systemInDarkTheme)
-        return themesById[id] ?: themes.first()
+        return themesById[id] ?: themes.first { it.id == DEFAULT_THEME_ID }
     }
 
     fun resolveAccent(rawHex: String?): StormAccentSpec {
         val clean = rawHex?.trim()?.uppercase().orEmpty()
         val normalized = if (clean.startsWith("#")) clean else if (clean.isNotEmpty()) "#$clean" else ""
-        return accentsByHex[normalized] ?: accents.first()
+        return accentsByHex[normalized] ?: accents.first { it.hex.equals(DEFAULT_ACCENT_HEX, ignoreCase = true) }
     }
+
+    fun resolveStructure(rawId: String?): StormNavigationStructure =
+        StormNavigationStructure.fromId(rawId)
+
+    fun loadStructure(context: Context): StormNavigationStructure {
+        val raw = runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_STRUCTURE_ID, DEFAULT_STRUCTURE_ID)
+        }.getOrNull()
+        return resolveStructure(raw)
+    }
+
+    fun saveStructure(context: Context, structureId: String): StormNavigationStructure {
+        val resolved = resolveStructure(structureId)
+        activeStructureState.value = resolved
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_STRUCTURE_ID, resolved.id)
+                .apply()
+        }
+        return resolved
+    }
+
+    fun currentStructure(): StormNavigationStructure = activeStructureState.value
 }
 
-private val activeThemeState = mutableStateOf(StormThemeRegistry.themes.first())
-private val activeAccentState = mutableStateOf(StormThemeRegistry.accents.first())
+private val defaultThemeSpec = StormThemeRegistry.themes.first { it.id == StormThemeRegistry.DEFAULT_THEME_ID }
+private val defaultAccentSpec = StormThemeRegistry.accents.first {
+    it.hex.equals(StormThemeRegistry.DEFAULT_ACCENT_HEX, ignoreCase = true)
+}
+private val activeThemeState = mutableStateOf(defaultThemeSpec)
+private val activeAccentState = mutableStateOf(defaultAccentSpec)
+private val activeStructureState = mutableStateOf(StormNavigationStructure.DEFAULT)
 
-val LocalIntraDarkTheme = staticCompositionLocalOf { false }
-val LocalStormTheme = staticCompositionLocalOf { StormThemeRegistry.themes.first() }
-val LocalStormAccent = staticCompositionLocalOf { StormThemeRegistry.accents.first() }
+val LocalIntraDarkTheme = staticCompositionLocalOf { defaultThemeSpec.isDark }
+val LocalStormTheme = staticCompositionLocalOf { defaultThemeSpec }
+val LocalStormAccent = staticCompositionLocalOf { defaultAccentSpec }
+val LocalStormStructure = staticCompositionLocalOf { StormNavigationStructure.DEFAULT }
 
 object IntraColors {
     val BrandBlueDeep: Color
@@ -310,6 +373,62 @@ object IntraColors {
 
     val ActiveSelectionBg: Color
         get() = activeAccentState.value.color.copy(alpha = 0.14f)
+}
+
+fun Modifier.stormOpticalDotGrid(
+    isDark: Boolean,
+    spacing: Dp = StormThemeRegistry.OPTICAL_DOT_GRID_SPACING_DP.dp,
+    dotRadius: Dp = 1.dp,
+    alpha: Float = if (isDark) 0.12f else 0.09f
+): Modifier = drawBehind {
+    val stepPx = spacing.toPx()
+    if (stepPx <= 0f) return@drawBehind
+    val radiusPx = dotRadius.toPx().coerceAtLeast(0.75f)
+    val dotColor = (if (isDark) Color.White else Color(0xFF0F172A)).copy(alpha = alpha)
+    val halfStep = stepPx * 0.5f
+    var y = halfStep
+    while (y < size.height) {
+        var x = halfStep
+        while (x < size.width) {
+            drawCircle(
+                color = dotColor,
+                radius = radiusPx,
+                center = Offset(x, y)
+            )
+            x += stepPx
+        }
+        y += stepPx
+    }
+}
+
+@Composable
+fun StormOpticalDotGridOverlay(
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    spacing: Dp = StormThemeRegistry.OPTICAL_DOT_GRID_SPACING_DP.dp,
+    dotRadius: Dp = 1.dp,
+    alpha: Float = if (isDark) 0.12f else 0.09f
+) {
+    val dotColor = (if (isDark) Color.White else Color(0xFF0F172A)).copy(alpha = alpha)
+    Canvas(modifier = modifier) {
+        val stepPx = spacing.toPx()
+        if (stepPx <= 0f) return@Canvas
+        val radiusPx = dotRadius.toPx().coerceAtLeast(0.75f)
+        val halfStep = stepPx * 0.5f
+        var y = halfStep
+        while (y < size.height) {
+            var x = halfStep
+            while (x < size.width) {
+                drawCircle(
+                    color = dotColor,
+                    radius = radiusPx,
+                    center = Offset(x, y)
+                )
+                x += stepPx
+            }
+            y += stepPx
+        }
+    }
 }
 
 private fun buildColorScheme(theme: StormThemeSpec, accent: StormAccentSpec) = if (theme.isDark) {
@@ -447,17 +566,19 @@ fun IntraTheme(
     themeId: String = StormThemeRegistry.DEFAULT_THEME_ID,
     accentHex: String = StormThemeRegistry.DEFAULT_ACCENT_HEX,
     iconPack: String = StormThemeRegistry.DEFAULT_ICON_PACK,
+    structureId: String = StormThemeRegistry.currentStructure().id,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
     val effectivePref = when {
-        darkTheme == true && themeId == StormThemeRegistry.DEFAULT_THEME_ID -> "t02"
+        darkTheme == true && themeId == StormThemeRegistry.DEFAULT_THEME_ID -> "t03"
         darkTheme == false && themeId == StormThemeRegistry.DEFAULT_THEME_ID -> "t01"
         else -> themeId
     }
     val resolvedTheme = StormThemeRegistry.resolveTheme(effectivePref, systemDark)
     val resolvedAccent = StormThemeRegistry.resolveAccent(accentHex)
     val resolvedPack = StormIconPack.fromId(iconPack)
+    val resolvedStructure = StormNavigationStructure.fromId(structureId)
 
     if (activeThemeState.value != resolvedTheme) {
         activeThemeState.value = resolvedTheme
@@ -465,12 +586,16 @@ fun IntraTheme(
     if (activeAccentState.value != resolvedAccent) {
         activeAccentState.value = resolvedAccent
     }
+    if (activeStructureState.value != resolvedStructure) {
+        activeStructureState.value = resolvedStructure
+    }
 
     CompositionLocalProvider(
         LocalIntraDarkTheme provides resolvedTheme.isDark,
         LocalStormTheme provides resolvedTheme,
         LocalStormAccent provides resolvedAccent,
-        LocalStormIconPack provides resolvedPack
+        LocalStormIconPack provides resolvedPack,
+        LocalStormStructure provides resolvedStructure
     ) {
         MaterialTheme(
             colorScheme = buildColorScheme(resolvedTheme, resolvedAccent),

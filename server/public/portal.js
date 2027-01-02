@@ -1,50 +1,114 @@
 const apiBase = `${window.location.origin}/api`;
-const THEME_STORAGE_KEY = 'intra_portal_theme_v3';
-const ACCENT_STORAGE_KEY = 'intra_portal_accent_v3';
-const ICON_PACK_STORAGE_KEY = 'intra_portal_icon_pack_v3';
+const APP_VERSION = '2.20.0';
+const APP_BUILD = '61';
+const THEME_STORAGE_KEY = 'intra_portal_theme_v5';
+const ACCENT_STORAGE_KEY = 'intra_portal_accent_v5';
+const ICON_PACK_STORAGE_KEY = 'intra_portal_icon_pack_v5';
+const STRUCT_STORAGE_KEY = 'intra_portal_struct_v5';
+const FONT_STORAGE_KEY = 'intra_portal_font_v5';
+const SCALE_STORAGE_KEY = 'intra_portal_scale_v5';
+const LANG_STORAGE_KEY = 'intra_portal_lang_v5';
 const SIDEBAR_WIDTH_KEY = 'intra_portal_sidebar_w';
 const SIDEBAR_COLLAPSED_KEY = 'intra_portal_sidebar_collapsed';
 const AUTO_REFRESH_KEY = 'intra_portal_auto_refresh';
 const MAP_STYLE_KEY = 'intra_portal_map_style';
 
 const THEMES = [
-  { id: 't01', name: 'STORM DAY', swatch: '#f8fafd', mode: 'light' },
-  { id: 't02', name: 'STORM NIGHT', swatch: '#0d1016', mode: 'dark' },
-  { id: 't03', name: 'STORM MIDNIGHT', swatch: '#18163e', mode: 'dark' },
-  { id: 't04', name: 'STORM DREAM', swatch: '#e4d2fc', mode: 'light' },
-  { id: 't05', name: 'STORM ELEMENTS', swatch: '#e8e4d4', mode: 'light' },
-  { id: 't06', name: 'STORM GOTHIC', swatch: '#21172b', mode: 'dark' },
-  { id: 't07', name: 'STORM ENERGY', swatch: '#15273e', mode: 'dark' },
-  { id: 't08', name: 'STORM BLADE', swatch: '#1f252d', mode: 'dark' },
-  { id: 't09', name: 'STORM ELECTRO', swatch: '#102d47', mode: 'dark' },
-  { id: 't10', name: 'STORM FANTASY', swatch: '#251c45', mode: 'dark' },
-  { id: 't11', name: 'STORM CYBERPUNK 2077', swatch: '#fcee0a', mode: 'dark' },
-  { id: 't12', name: 'STORM WARHAMMER 40K', swatch: '#d4af37', mode: 'dark' },
-  { id: 't13', name: 'STORM CITY', swatch: '#b9c3d1', mode: 'light' }
+  { id: 't01', name: 'STORM DAY', swatch: '#f8fafd', metaColor: '#f1f5fb', mode: 'light' },
+  { id: 't02', name: 'STORM NIGHT', swatch: '#0d1016', metaColor: '#06070a', mode: 'dark' },
+  { id: 't03', name: 'STORM MIDNIGHT', swatch: '#18163e', metaColor: '#0a091c', mode: 'dark' },
+  { id: 't04', name: 'STORM DREAM', swatch: '#e4d2fc', metaColor: '#e4d2fc', mode: 'light' },
+  { id: 't05', name: 'STORM ELEMENTS', swatch: '#e8e4d4', metaColor: '#efede4', mode: 'light' },
+  { id: 't06', name: 'STORM GOTHIC', swatch: '#21172b', metaColor: '#100b14', mode: 'dark' },
+  { id: 't07', name: 'STORM ENERGY', swatch: '#15273e', metaColor: '#09121e', mode: 'dark' },
+  { id: 't08', name: 'STORM BLADE', swatch: '#1f252d', metaColor: '#0f1216', mode: 'dark' },
+  { id: 't09', name: 'STORM ELECTRO', swatch: '#102d47', metaColor: '#061522', mode: 'dark' },
+  { id: 't10', name: 'STORM FANTASY', swatch: '#251c45', metaColor: '#130e24', mode: 'dark' },
+  { id: 't11', name: 'STORM CYBERPUNK 2077', swatch: '#fcee0a', metaColor: '#08070c', mode: 'dark' },
+  { id: 't12', name: 'STORM WARHAMMER 40K', swatch: '#d4af37', metaColor: '#0b0908', mode: 'dark' },
+  { id: 't13', name: 'STORM CITY', swatch: '#b9c3d1', metaColor: '#b9c3d1', mode: 'light' }
 ];
 
 const ACCENTS = [
-  { hex: '#8b5cf6', name: 'Фиолетовый', top: '#7c3aed', bot: '#6d28d9' },
-  { hex: '#06b6d4', name: 'Голубой', top: '#0e7490', bot: '#155e75' },
-  { hex: '#3b82f6', name: 'Синий', top: '#2563eb', bot: '#1d4ed8' },
-  { hex: '#6366f1', name: 'Индиго', top: '#4f46e5', bot: '#4338ca' },
-  { hex: '#14b8a6', name: 'Бирюзовый', top: '#0f766e', bot: '#115e59' },
-  { hex: '#10b981', name: 'Изумрудный', top: '#047857', bot: '#065f46' },
-  { hex: '#84cc16', name: 'Лайм', top: '#4d7c0f', bot: '#3f6212' },
-  { hex: '#f59e0b', name: 'Янтарный', top: '#b45309', bot: '#92400e' },
-  { hex: '#f97316', name: 'Оранжевый', top: '#c2410c', bot: '#9a3412' },
-  { hex: '#ef4444', name: 'Кармин', top: '#dc2626', bot: '#b91c1c' },
-  { hex: '#f43f5e', name: 'Розовый', top: '#e11d48', bot: '#be123c' },
-  { hex: '#ec4899', name: 'Малиновый', top: '#db2777', bot: '#be185d' },
-  { hex: '#e2e8f0', name: 'Платиновый', top: '#475569', bot: '#334155' }
+  { key: 'violet', hex: '#8b5cf6', name: 'Фиолетовый', top: '#7c3aed', bot: '#6d28d9' },
+  { key: 'cyan', hex: '#06b6d4', name: 'Голубой', top: '#0e7490', bot: '#155e75' },
+  { key: 'blue', hex: '#3b82f6', name: 'Синий', top: '#2563eb', bot: '#1d4ed8' },
+  { key: 'indigo', hex: '#6366f1', name: 'Индиго', top: '#4f46e5', bot: '#4338ca' },
+  { key: 'teal', hex: '#14b8a6', name: 'Бирюзовый', top: '#0f766e', bot: '#115e59' },
+  { key: 'emerald', hex: '#10b981', name: 'Изумрудный', top: '#047857', bot: '#065f46' },
+  { key: 'lime', hex: '#84cc16', name: 'Лайм', top: '#4d7c0f', bot: '#3f6212' },
+  { key: 'amber', hex: '#f59e0b', name: 'Янтарный', top: '#b45309', bot: '#92400e' },
+  { key: 'orange', hex: '#f97316', name: 'Оранжевый', top: '#c2410c', bot: '#9a3412' },
+  { key: 'crimson', hex: '#ef4444', name: 'Кармин', top: '#dc2626', bot: '#b91c1c' },
+  { key: 'rose', hex: '#f43f5e', name: 'Розовый', top: '#e11d48', bot: '#be123c' },
+  { key: 'pink', hex: '#ec4899', name: 'Малиновый', top: '#db2777', bot: '#be185d' },
+  { key: 'platinum', hex: '#e2e8f0', name: 'Платиновый', top: '#475569', bot: '#334155' }
 ];
 
+const DEFAULT_ICON_PACK = 'sculpted_toy_hd';
 const ICON_PACKS = [
-  { id: 'minimal', name: '1. Простой минимал' },
-  { id: 'studio_3d', name: '2. Цветной объем 3D' },
-  { id: 'neo_enamel', name: '3. Цветной бейдж' },
-  { id: 'vector_ink', name: '4. Цветной контур' },
-  { id: 'duotone_pro', name: '5. Дуотон Про' }
+  { id: 'sculpted_toy_hd', name: 'Точеная 3D-Миниатюра HD' },
+  { id: 'ultra_gloss_3d', name: 'Ультра-четкий Нео-3D Глянец' },
+  { id: 'jewel_enamel_chrome', name: 'Ювелирная Эмаль и Хром' },
+  { id: 'hyper_vector_25d', name: 'Кристальный Гипер-Вектор 2.5D' },
+  { id: 'studio_cel_vivid', name: 'Нео-Поп Цел-Шейдинг 3D' },
+  { id: 'anodized_neon_precision', name: 'Анодированный Титан и Неон' },
+  { id: 'crisp_optical_glass', name: 'Оптический Кристалл' },
+  { id: 'vivid_porcelain_3d', name: 'Глазурованная 3D-Керамика HD' },
+  { id: 'premium_ink_vivid', name: 'Премиум Иллюстрация (Ink & Vivid)' },
+  { id: 'luxe_electro_3d', name: 'Кибер-Золото и Электро' }
+];
+
+const APPROVED_ICON_PACK_SET = new Set(ICON_PACKS.map((p) => p.id));
+
+const STRUCTS = [
+  { id: 's1', name: 'Боковая панель' },
+  { id: 's2', name: 'Верхняя панель' },
+  { id: 's3', name: 'Нижний док' },
+  { id: 's4', name: 'Двойная панель' },
+  { id: 's5', name: 'Остров' }
+];
+
+const FONTS = [
+  { id: 'Century Gothic', css: '"Century Gothic", "URW Gothic", "AppleGothic", sans-serif' },
+  { id: 'Inter Variable', css: '"Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif' },
+  { id: 'Plus Jakarta Sans', css: '"Plus Jakarta Sans", "Segoe UI", sans-serif' },
+  { id: 'Geist Sans', css: '"Geist Sans", "Inter", "Segoe UI", sans-serif' },
+  { id: 'Manrope', css: '"Manrope", "Segoe UI", sans-serif' },
+  { id: 'Outfit', css: '"Outfit", "Century Gothic", sans-serif' },
+  { id: 'Montserrat', css: '"Montserrat", "Segoe UI", sans-serif' },
+  { id: 'Rubik', css: '"Rubik", "Segoe UI", sans-serif' },
+  { id: 'Orbitron', css: '"Orbitron", "Segoe UI", sans-serif' },
+  { id: 'JetBrains Mono', css: '"JetBrains Mono", "Cascadia Mono", Consolas, monospace' },
+  { id: 'Fira Code', css: '"Fira Code", "Cascadia Code", Consolas, monospace' }
+];
+
+const SCALES = [
+  { id: '0.85', label: '85%' },
+  { id: '0.95', label: '95%' },
+  { id: '1', label: '100%' },
+  { id: '1.1', label: '110%' },
+  { id: '1.25', label: '125%' }
+];
+
+const STORM_LANGUAGES = [
+  { code: 'auto', native: 'Авто (система)', rtl: false },
+  { code: 'ru', native: 'Русский', rtl: false },
+  { code: 'en', native: 'English', rtl: false },
+  { code: 'de', native: 'Deutsch', rtl: false },
+  { code: 'es', native: 'Español', rtl: false },
+  { code: 'fr', native: 'Français', rtl: false },
+  { code: 'it', native: 'Italiano', rtl: false },
+  { code: 'pt-BR', native: 'Português (Brasil)', rtl: false },
+  { code: 'vi', native: 'Tiếng Việt', rtl: false },
+  { code: 'be', native: 'Беларуская', rtl: false },
+  { code: 'uk', native: 'Українська', rtl: false },
+  { code: 'ur', native: 'اردو', rtl: true },
+  { code: 'ar', native: 'العربية', rtl: true },
+  { code: 'hi', native: 'हिन्दी', rtl: false },
+  { code: 'bn', native: 'বাংলা', rtl: false },
+  { code: 'ja', native: '日本語', rtl: false },
+  { code: 'zh', native: '简体中文', rtl: false }
 ];
 
 const LOG_LEVEL_LABELS = {
@@ -68,36 +132,83 @@ function writeLs(key, val) {
   } catch {}
 }
 
+function normalizeIconPackId(raw) {
+  const val = String(raw || '').trim();
+  if (APPROVED_ICON_PACK_SET.has(val)) return val;
+  if (
+    !val ||
+    val === 'minimal' ||
+    val === 'studio_3d' ||
+    val === 'neo_enamel' ||
+    val === 'vector_ink' ||
+    val === 'duotone_pro' ||
+    val === 'sovereign_3d' ||
+    val.startsWith('prism_')
+  ) {
+    return DEFAULT_ICON_PACK;
+  }
+  return DEFAULT_ICON_PACK;
+}
+
 function clampSidebarWidth(raw) {
   const num = Number(raw);
-  if (!Number.isFinite(num)) return 272;
+  if (!Number.isFinite(num)) return 224;
   return Math.max(224, Math.min(420, Math.round(num)));
 }
 
 function loadSavedTheme() {
   const saved = readLs(THEME_STORAGE_KEY, '');
   if (THEMES.some((t) => t.id === saved)) return saved;
-  return 't01';
+  return 't03';
 }
 
 function loadSavedAccent() {
   const saved = readLs(ACCENT_STORAGE_KEY, '');
   if (ACCENTS.some((a) => a.hex === saved)) return saved;
-  return '#3b82f6';
+  return '#8b5cf6';
 }
 
 function loadSavedIconPack() {
-  const saved = readLs(ICON_PACK_STORAGE_KEY, '');
-  if (ICON_PACKS.some((p) => p.id === saved)) return saved;
-  return 'studio_3d';
+  const raw = readLs(ICON_PACK_STORAGE_KEY, '') || readLs('intra_portal_icon_pack_v3', '');
+  const normalized = normalizeIconPackId(raw);
+  if (raw && raw !== normalized) {
+    writeLs(ICON_PACK_STORAGE_KEY, normalized);
+  }
+  return normalized;
+}
+
+function loadSavedStruct() {
+  const saved = readLs(STRUCT_STORAGE_KEY, '');
+  return STRUCTS.some((s) => s.id === saved) ? saved : 's1';
+}
+
+function loadSavedFont() {
+  const saved = readLs(FONT_STORAGE_KEY, '');
+  return FONTS.some((f) => f.id === saved) ? saved : 'Century Gothic';
+}
+
+function loadSavedScale() {
+  const saved = readLs(SCALE_STORAGE_KEY, '');
+  return SCALES.some((s) => s.id === saved) ? saved : '1';
+}
+
+function loadSavedLang() {
+  const saved = readLs(LANG_STORAGE_KEY, '');
+  return STORM_LANGUAGES.some((l) => l.code === saved) ? saved : 'ru';
+}
+
+function getAccentKeyByHex(hex) {
+  const item = ACCENTS.find((a) => a.hex === hex);
+  return item ? item.key : 'default';
 }
 
 function applyTheme(themeId) {
-  const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
+  const theme = THEMES.find((t) => t.id === themeId) || THEMES[2];
   const valid = theme.id;
   document.documentElement.setAttribute('data-theme', valid);
   if (document.body) {
     document.body.className = `theme-${valid}`;
+    document.body.setAttribute('data-theme', valid);
   }
   const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
   if (colorSchemeMeta) {
@@ -105,19 +216,65 @@ function applyTheme(themeId) {
   }
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta) {
-    themeColorMeta.setAttribute('content', theme.swatch);
+    themeColorMeta.setAttribute('content', theme.metaColor || theme.swatch);
   }
   writeLs(THEME_STORAGE_KEY, valid);
 }
 
 function applyAccent(hex) {
-  const item = ACCENTS.find((a) => a.hex === hex) || ACCENTS[2];
+  const item = ACCENTS.find((a) => a.hex === hex) || ACCENTS[0];
   const root = document.documentElement;
   root.style.setProperty('--accent', item.hex);
+  root.style.setProperty('--t-accent', item.hex);
   root.style.setProperty('--accent-top', item.top);
   root.style.setProperty('--accent-bot', item.bot);
   root.style.setProperty('--accent-fg', '#ffffff');
   writeLs(ACCENT_STORAGE_KEY, item.hex);
+}
+
+function applyIconPack(packId) {
+  const valid = normalizeIconPackId(packId);
+  document.documentElement.setAttribute('data-icon-pack', valid);
+  if (document.body) {
+    document.body.setAttribute('data-icon-pack', valid);
+  }
+  writeLs(ICON_PACK_STORAGE_KEY, valid);
+  return valid;
+}
+
+function applyStruct(structId) {
+  const valid = STRUCTS.some((s) => s.id === structId) ? structId : 's1';
+  document.documentElement.setAttribute('data-struct', valid);
+  if (document.body) {
+    document.body.setAttribute('data-struct', valid);
+  }
+  writeLs(STRUCT_STORAGE_KEY, valid);
+  return valid;
+}
+
+function applyFont(fontName) {
+  const meta = FONTS.find((f) => f.id === fontName) || FONTS[0];
+  document.documentElement.style.setProperty('--font-family', meta.css);
+  document.documentElement.style.setProperty('--t-font', meta.css);
+  writeLs(FONT_STORAGE_KEY, meta.id);
+  return meta.id;
+}
+
+function applyScale(scaleVal) {
+  const valid = SCALES.some((s) => s.id === String(scaleVal)) ? String(scaleVal) : '1';
+  document.documentElement.style.setProperty('--portal-scale', valid);
+  document.documentElement.setAttribute('data-scale', valid);
+  writeLs(SCALE_STORAGE_KEY, valid);
+  return valid;
+}
+
+function applyLang(langCode) {
+  const meta = STORM_LANGUAGES.find((l) => l.code === langCode) || STORM_LANGUAGES[1];
+  document.documentElement.setAttribute('data-lang', meta.code);
+  document.documentElement.setAttribute('lang', meta.code === 'auto' ? 'ru' : meta.code);
+  document.documentElement.setAttribute('dir', meta.rtl ? 'rtl' : 'ltr');
+  writeLs(LANG_STORAGE_KEY, meta.code);
+  return meta.code;
 }
 
 function applySidebarWidth(widthPx) {
@@ -159,7 +316,11 @@ const state = {
   theme: loadSavedTheme(),
   accent: loadSavedAccent(),
   iconPack: loadSavedIconPack(),
-  sidebarWidth: clampSidebarWidth(readLs(SIDEBAR_WIDTH_KEY, '272')),
+  struct: loadSavedStruct(),
+  font: loadSavedFont(),
+  scale: loadSavedScale(),
+  lang: loadSavedLang(),
+  sidebarWidth: clampSidebarWidth(readLs(SIDEBAR_WIDTH_KEY, '224')),
   sidebarCollapsed: readLs(SIDEBAR_COLLAPSED_KEY, '0') === '1',
   autoRefresh: readLs(AUTO_REFRESH_KEY, '1') !== '0',
   engineers: [],
@@ -228,6 +389,11 @@ const state = {
 
 applyTheme(state.theme);
 applyAccent(state.accent);
+applyIconPack(state.iconPack);
+applyStruct(state.struct);
+applyFont(state.font);
+applyScale(state.scale);
+applyLang(state.lang);
 applySidebarWidth(state.sidebarWidth);
 
 const liveMapState = {
@@ -264,7 +430,7 @@ function esc(str) {
 }
 
 /* =========================================================================
-   16 Unified STORM HYPERION 2026 Multicolor Icon Paths + Helpers (Law 61/74)
+   STORM PRISM 5.0.0 - 10 Crisp Unboxed Icon Packs + Ecosystem Helpers
    ========================================================================= */
 const ICON_PATHS = {
   brand: `<path fill="var(--ico-sky)" d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path fill="var(--ico-cyan)" d="M12 4.5L5.5 8.1v7.8L12 19.5l6.5-3.6V8.1L12 4.5z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.5" fill="var(--ico-amber)"/>`,
@@ -278,25 +444,25 @@ const ICON_PATHS = {
   pending: `<path fill="var(--ico-amber)" d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/><rect x="11" y="11" width="2" height="4.5" rx="0.8" fill="var(--ico-orange)"/><circle cx="12" cy="17.5" r="1.2" fill="var(--ico-orange)"/>`,
   observer: `<path fill="var(--ico-violet)" d="M12 5C7.2 5 3.1 7.9 1.5 12c1.6 4.1 5.7 7 10.5 7s8.9-2.9 10.5-7C20.9 7.9 16.8 5 12 5z"/><circle cx="12" cy="12" r="3.4" fill="var(--ico-cyan)"/><circle cx="12" cy="12" r="1.4" fill="var(--ico-indigo)"/>`,
   archive: `<path fill="var(--ico-violet)" d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM5.12 5l.81-1h12l.94 1H5.12z"/><path fill="var(--ico-teal)" d="M12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5z"/>`,
-  overdue: `<path fill="var(--ico-rose)" d="M12 2.5L2.2 20h19.6L12 2.5z"/><rect x="11" y="9" width="2" height="5.5" rx="0.8" fill="var(--ico-amber)"/><circle cx="12" cy="17.2" r="1.2" fill="var(--ico-amber)"/>`,
+  overdue: `<path fill="#ef4444" stroke="#991b1b" stroke-width="1" stroke-linejoin="round" d="M12 2.4L2 20.2h20L12 2.4z"/><rect x="10.9" y="8.8" width="2.2" height="5.8" rx="1" fill="#ffffff"/><circle cx="12" cy="17.3" r="1.3" fill="#ffffff"/>`,
   settings: `<path fill="var(--ico-indigo)" d="M19.4 13a7.8 7.8 0 0 0 .1-1 7.8 7.8 0 0 0-.1-1l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.3 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.8 7.8 0 0 0-.1 1c0 .3 0 .7.1 1l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.3 2.6h4l.3-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13z"/><circle cx="12" cy="12" r="3.2" fill="var(--ico-amber)"/>`,
   refresh: `<path fill="var(--ico-cyan)" d="M17.6 6.4A7.9 7.9 0 0 0 12 4a8 8 0 1 0 7.7 10h-2.1A5.9 5.9 0 1 1 12 6c1.6 0 3.1.7 4.2 1.8L13 11h7V4l-2.4 2.4z"/><circle cx="12" cy="12" r="2" fill="var(--ico-sky)"/>`,
   logout: `<path fill="var(--ico-rose)" d="M4 4h8v2.2H6.2v11.6H12V20H4V4z"/><path fill="var(--ico-orange)" d="M16.5 7.5l-1.4 1.4 2.3 2.2H9.5v2h7.9l-2.3 2.2 1.4 1.4L21 12l-4.5-4.5z"/>`,
   roleSwitch: `<path fill="var(--ico-teal)" d="M4 8.5h11.5V5.8L20 9.8l-4.5 4v-2.7H4V8.5z"/><path fill="var(--ico-violet)" d="M20 15.5H8.5v2.7L4 14.2l4.5-4v2.7H20v2.6z"/>`,
   calendar: `<rect x="3.5" y="4.5" width="17" height="16" rx="2.5" fill="var(--ico-sky)"/><path fill="var(--ico-indigo)" d="M3.5 7a2.5 2.5 0 0 1 2.5-2.5h12A2.5 2.5 0 0 1 20.5 7v2.5h-17V7z"/><rect x="7" y="12" width="3.5" height="3.5" rx="0.8" fill="var(--ico-amber)"/><rect x="13.5" y="12" width="3.5" height="3.5" rx="0.8" fill="var(--ico-emerald)"/>`,
   sync: `<path fill="var(--ico-emerald)" d="M6.8 17.5H5.5a4.2 4.2 0 0 1-.4-8.4 5.7 5.7 0 0 1 11.2-1.1 3.9 3.9 0 0 1 1.6 7.5H16"/><path fill="var(--ico-sky)" d="M12 11.5v7.2l-2.6-2.5-1.3 1.3L12 21.4l3.9-3.9-1.3-1.3-2.6 2.5v-7.2z"/>`,
-  online: `<rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="var(--ico-emerald)"/><path fill="var(--ico-teal)" d="M8.5 12.2l2.3 2.3 4.8-5 1.4 1.4-6.2 6.4-3.7-3.7z"/>`,
+  online: `<circle cx="12" cy="12" r="9.2" fill="none" stroke="#10b981" stroke-width="2" opacity="0.45"/><circle cx="12" cy="12" r="5.6" fill="#10b981" stroke="#047857" stroke-width="1.1"/><circle cx="10.4" cy="10.4" r="1.6" fill="#d1fae5"/>`,
   gps: `<path fill="var(--ico-emerald)" d="M12 2.5a6.5 6.5 0 0 0-6.5 6.5c0 4.9 6.5 12.2 6.5 12.2s6.5-7.3 6.5-12.2A6.5 6.5 0 0 0 12 2.5z"/><circle cx="12" cy="9" r="2.6" fill="var(--ico-sky)"/>`,
   plus: `<rect x="4" y="4" width="16" height="16" rx="3" fill="var(--ico-emerald)"/><path fill="var(--ico-lime)" d="M11 7.5h2v9h-2z"/><path fill="var(--ico-teal)" d="M7.5 11h9v2h-9z"/>`,
-  hide: `<path fill="var(--ico-amber)" d="M12 5C7.2 5 3.1 7.9 1.5 12c1.6 4.1 5.7 7 10.5 7s8.9-2.9 10.5-7C20.9 7.9 16.8 5 12 5z"/><circle cx="12" cy="12" r="3.2" fill="var(--ico-violet)"/><path fill="var(--ico-rose)" d="M4.2 3.2L20.8 19.8l-1.4 1.4L2.8 4.6z"/>`,
-  close: `<rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="var(--ico-rose)"/><path fill="var(--ico-amber)" d="M8.4 7L12 10.6 15.6 7 17 8.4 13.4 12 17 15.6 15.6 17 12 13.4 8.4 17 7 15.6 10.6 12 7 8.4z"/>`,
+  hide: `<path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.6-6.2 9.5-6.2 9.5 6.2 9.5 6.2-3.6 6.2-9.5 6.2S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.7" fill="none" stroke="var(--ico-sky)" stroke-width="1.9"/><path fill="none" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round" d="M4 4l16 16"/>`,
+  close: `<path fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5.5 5.5l13 13M18.5 5.5l-13 13"/>`,
   export: `<path fill="none" stroke="var(--ico-indigo)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M4 15.2v3.3a1.8 1.8 0 0 0 1.8 1.8h12.4a1.8 1.8 0 0 0 1.8-1.8v-3.3"/><path fill="none" stroke="var(--ico-sky)" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" d="M12 14.8V4.2M7.6 8.4L12 4l4.4 4.4"/>`,
   trash: `<path fill="var(--ico-rose)" d="M6 7h12l-1 13.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 20.5L6 7z"/><path fill="var(--ico-orange)" d="M9 3.5h6l1 1.8h3.5v1.8h-15V5.3H8l1-1.8z"/>`,
   filter: `<path fill="none" stroke="var(--ico-sky)" stroke-width="1.85" stroke-linejoin="round" d="M3.5 5h17l-6.4 7.3v6.2l-4.2 1.9v-8.1L3.5 5z"/><circle cx="18" cy="17.5" r="2.4" fill="var(--ico-amber)" stroke="none"/>`,
   collapse: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-indigo)"/><path fill="var(--ico-sky)" d="M15.8 7.2L11 12l4.8 4.8 1.5-1.5L14 12l3.3-3.3z"/>`,
   expand: `<rect x="3.5" y="4" width="5.5" height="16" rx="1.5" fill="var(--ico-teal)"/><path fill="var(--ico-sky)" d="M13.2 7.2L18 12l-4.8 4.8-1.5-1.5L15 12l-3.3-3.3z"/>`,
   shield: `<path fill="var(--ico-teal)" d="M12 2.5L4.5 5.6v5.7c0 4.9 3.2 9.1 7.5 10.4 4.3-1.3 7.5-5.5 7.5-10.4V5.6L12 2.5z"/><path fill="var(--ico-emerald)" d="M10.4 15.2l-3-3 1.4-1.4 1.6 1.6 4.4-4.5 1.4 1.4z"/>`,
-  keyboard: `<rect x="2.5" y="5.5" width="19" height="13" rx="2.5" fill="var(--ico-indigo)"/><path fill="var(--ico-cyan)" d="M5.5 8.5h2.5v2H5.5zm4 0H12v2H9.5zm4 0H16v2h-2.5zm4 0h2v2h-2zM5.5 12h3v2h-3zm4.5 0h4v2h-4zm5.5 0h3v2h-3z"/><rect x="7" y="15.2" width="10" height="1.8" rx="0.8" fill="var(--ico-amber)"/>`,
+  keyboard: `<rect x="2" y="5" width="20" height="14" rx="2.4" fill="none" stroke="var(--ico-sky)" stroke-width="1.9"/><path fill="currentColor" d="M5.2 8.4h2.2v2H5.2zm3.6 0H11v2H8.8zm3.6 0h2.2v2h-2.2zm3.6 0h2.8v2H16zm-10.8 3.2h2.8v2H5.2zm4.2 0h4.2v2H9.4zm5.6 0h3.8v2H15z"/><rect x="7.2" y="15" width="9.6" height="1.7" rx="0.8" fill="var(--ico-amber)"/>`,
   fullscreen: `<path fill="var(--ico-sky)" d="M4 9V4h5v2.2H6.2V9H4zm11-5h5v5h-2.2V6.2H15V4zM6.2 15H4v5h5v-2.2H6.2V15zm11.6 0H20v5h-5v-2.2h2.8V15z"/><rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="var(--ico-amber)"/>`,
   xlsx: `<rect x="3.5" y="3" width="17" height="18" rx="2.2" fill="none" stroke="var(--ico-emerald)" stroke-width="1.85" stroke-linejoin="round"/><path fill="none" stroke="var(--ico-emerald)" stroke-width="1.7" d="M3.5 8.2h17"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.55" d="M12.6 8.2V21"/><path fill="none" stroke="var(--ico-lime)" stroke-width="1.8" stroke-linecap="round" d="M6.4 11.8l3.6 5.4M10 11.8l-3.6 5.4"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.7" stroke-linecap="round" d="M15 12.6h3M15 16.4h3"/>`,
   pivot: `<rect x="3" y="3.5" width="18" height="17" rx="2.3" fill="none" stroke="var(--ico-indigo)" stroke-width="1.85" stroke-linejoin="round"/><path fill="none" stroke="var(--ico-indigo)" stroke-width="1.7" d="M3 9h18M9.5 3.5v17"/><path fill="none" stroke="var(--ico-teal)" stroke-width="1.75" stroke-linecap="round" d="M12.3 6.3h5.2M5.6 12.6h1.6M5.6 16.6h1.6"/><path fill="none" stroke="var(--ico-amber)" stroke-width="1.85" stroke-linecap="round" d="M12.3 12.6h5.7M12.3 16.6h3.6"/>`,
@@ -307,23 +473,108 @@ const ICON_PATHS = {
   chevronUp: `<path fill="none" stroke="var(--ico-indigo)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M18 15l-6-6-6 6"/>`
 };
 
-function portalIcon(key, size = 16) {
-  const pack = state.iconPack || 'studio_3d';
+const PRISM_ICON_KEY_MAP = {
+  brand: 'layers',
+  users: 'remote',
+  map: 'vpn',
+  chart: 'chart',
+  history: 'sync',
+  logs: 'terminal',
+  completed: 'shield',
+  pending: 'bell',
+  observer: 'search',
+  archive: 'archive',
+  settings: 'settings',
+  refresh: 'sync',
+  roleSwitch: 'palette',
+  sync: 'cloud',
+  gps: 'launcher',
+  export: 'download',
+  trash: 'trash',
+  shield: 'shield',
+  fullscreen: 'layers',
+  globe: 'cloud'
+};
+
+const APP_SPECIFIC_ICON_KEYS = new Set([
+  'online',
+  'work',
+  'overdue',
+  'calendar',
+  'filter',
+  'keyboard',
+  'telegram',
+  'max',
+  'xlsx',
+  'pivot',
+  'close',
+  'chevronDown',
+  'chevronUp',
+  'collapse',
+  'expand',
+  'logout',
+  'plus',
+  'hide'
+]);
+
+function portalIcon(key, size = 16, packOverride = null) {
+  const pack = normalizeIconPackId(packOverride || state.iconPack || DEFAULT_ICON_PACK);
+  const px = Math.max(10, Math.round(Number(size) || 16));
+  const prismKey = PRISM_ICON_KEY_MAP[key];
+  const prismApi = typeof window !== 'undefined' ? window.StormPrismIcons : null;
+  if (!APP_SPECIFIC_ICON_KEYS.has(key) && prismKey && prismApi && typeof prismApi.render === 'function') {
+    return prismApi.render(prismKey, px, pack);
+  }
   const raw = ICON_PATHS[key] || ICON_PATHS.brand;
-  if (pack === 'neo_enamel') {
-    return `<svg class="svg-ico ico-pack-neo_enamel" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--ico-sky)" stroke-width="0.45" stroke-linejoin="round">${raw}</svg>`;
+  return `<svg class="svg-ico storm-ico si-pack-${esc(pack)}" data-storm-icon="${esc(key)}" data-storm-pack="${esc(pack)}" width="${px}" height="${px}" viewBox="0 0 32 32" shape-rendering="geometricPrecision" aria-hidden="true"><g transform="translate(4 4)">${raw}</g></svg>`;
+}
+
+function renderVersionBadgeHtml(ver = APP_VERSION) {
+  const clean = String(ver || APP_VERSION).replace(/^[vV]+(?=\d)/, '').trim();
+  const api = typeof window !== 'undefined' ? window.StormVersionBadge : null;
+  if (api && typeof api.renderVersionBadge === 'function') {
+    return api.renderVersionBadge(clean, { title: `Версия ${clean}` });
   }
-  if (pack === 'vector_ink') {
-    return `<svg class="svg-ico ico-pack-vector_ink" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--text-primary, currentColor)" stroke-width="0.65" stroke-linejoin="round">${raw}</svg>`;
+  return `<span class="storm-version-badge" data-app-version="${esc(clean)}" title="Версия ${esc(clean)}">${esc(clean)}</span>`;
+}
+
+function renderPackPreviewRowHtml(packId) {
+  const pk = normalizeIconPackId(packId);
+  const api = typeof window !== 'undefined' ? window.StormPrismIcons : null;
+  if (api && typeof api.render === 'function') {
+    return `${api.render('home', 18, pk)}${api.render('shield', 18, pk)}${api.render('settings', 18, pk)}`;
   }
-  if (pack === 'duotone_pro') {
-    return `<svg class="svg-ico ico-pack-duotone_pro" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" stroke="var(--ico-indigo)" stroke-width="0.4" opacity="0.90">${raw}</svg>`;
+  return `${portalIcon('online', 18, pk)}${portalIcon('completed', 18, pk)}${portalIcon('settings', 18, pk)}`;
+}
+
+function renderLangFlagHtml(code) {
+  const api = typeof window !== 'undefined' ? window.StormLanguageFlags : null;
+  if (api && typeof api.renderLanguageFlag === 'function') {
+    return api.renderLanguageFlag(code, 22, 15);
   }
-  if (pack === 'minimal') {
-    return `<svg class="svg-ico ico-pack-minimal" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${raw}</svg>`;
+  return `<span class="storm-flag-fallback">${esc(String(code || 'auto').toUpperCase())}</span>`;
+}
+
+function renderPlatformIconHtml(id, size = 18) {
+  const api = typeof window !== 'undefined' ? window.StormPlatformIcons : null;
+  if (api && typeof api.renderPlatformIcon === 'function') {
+    return api.renderPlatformIcon(id, size);
   }
-  // Default: studio_3d (layered depth via shadow, zero nested outer box)
-  return `<svg class="svg-ico ico-pack-studio_3d" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${raw}</svg>`;
+  return portalIcon('globe', size);
+}
+
+function pushModalStack(id, closeFn) {
+  const api = typeof window !== 'undefined' ? window.StormModalStack : null;
+  if (api && typeof api.push === 'function') {
+    api.push(id, closeFn);
+  }
+}
+
+function removeModalStack(id) {
+  const api = typeof window !== 'undefined' ? window.StormModalStack : null;
+  if (api && typeof api.remove === 'function') {
+    api.remove(id);
+  }
 }
 
 function showBanner(message, type = 'error') {
@@ -442,7 +693,176 @@ function destroyMaps() {
   destroyMapState(historyMapState);
 }
 
+let _stormShellMounted = false;
+let _stormCookieHandle = null;
+
+function openPortalLegalModal(kind) {
+  const existing = document.getElementById('storm-legal-modal-backdrop');
+  if (existing) existing.remove();
+  const isPrivacy = kind === 'privacy';
+  const title = isPrivacy ? 'Политика конфиденциальности' : 'Условия использования';
+  const bodyText = isPrivacy
+    ? 'IntraService Mobile хранит настройки оформления (тема, акцент, структура, шрифт, масштаб, комплект иконок, язык) и согласие на файлы Cookie локально в браузере (localStorage и cookie). Персональные данные не передаются третьим лицам.'
+    : 'Программный комплекс IntraService Mobile разработан STORM TEAM. Использование веб-портала менеджера допускается для авторизованной координации выездных инженеров и внутренней аналитики.';
+  const backdrop = document.createElement('div');
+  backdrop.id = 'storm-legal-modal-backdrop';
+  backdrop.className = 'modal-backdrop storm-modal-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-label', title);
+  backdrop.innerHTML = `
+    <div class="modal-card storm-legal-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          ${portalIcon('shield', 18)}
+          <h2 class="modal-title">${esc(title)}</h2>
+        </div>
+        <button type="button" class="btn btn-outline btn-compact" id="close-legal-modal-btn">
+          ${portalIcon('close', 14)}
+          <span>Закрыть</span>
+        </button>
+      </div>
+      <div class="settings-section">
+        <p class="privacy-text">${esc(bodyText)}</p>
+        <p class="privacy-text">IntraService Mobile ${esc(APP_VERSION)} (сборка ${esc(APP_BUILD)}) | Разработано STORM TEAM</p>
+      </div>
+    </div>
+  `;
+  const closeLegal = () => {
+    backdrop.remove();
+    removeModalStack('legal-modal');
+  };
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#close-legal-modal-btn')?.addEventListener('click', closeLegal);
+  backdrop.addEventListener('click', (ev) => {
+    if (ev.target === backdrop) closeLegal();
+  });
+  pushModalStack('legal-modal', closeLegal);
+}
+
+function mountStormEcosystemShell() {
+  if (_stormShellMounted || typeof window === 'undefined' || typeof document === 'undefined') return;
+  _stormShellMounted = true;
+
+  const openCookies = () => {
+    if (_stormCookieHandle && typeof _stormCookieHandle.open === 'function') {
+      _stormCookieHandle.open();
+      pushModalStack('cookie-banner', () => {
+        if (_stormCookieHandle.saveConsent) _stormCookieHandle.saveConsent('essential');
+        _stormCookieHandle.close();
+        removeModalStack('cookie-banner');
+      });
+    }
+  };
+
+  if (window.StormCookieConsent && typeof window.StormCookieConsent.mount === 'function') {
+    _stormCookieHandle = window.StormCookieConsent.mount({
+      siteName: 'IntraService Mobile',
+      autoShow: true,
+      onOpenLegal: (kind) => {
+        if (kind === 'cookies') openCookies();
+        else openPortalLegalModal(kind);
+      },
+      onChange: () => {
+        removeModalStack('cookie-banner');
+      }
+    });
+    if (_stormCookieHandle && typeof _stormCookieHandle.isOpen === 'function' && _stormCookieHandle.isOpen()) {
+      pushModalStack('cookie-banner', () => {
+        if (_stormCookieHandle.saveConsent) _stormCookieHandle.saveConsent('essential');
+        _stormCookieHandle.close();
+        removeModalStack('cookie-banner');
+      });
+    }
+  }
+
+  let footerHost = document.getElementById('portal-legal-footer-host');
+  if (!footerHost) {
+    footerHost = document.createElement('div');
+    footerHost.id = 'portal-legal-footer-host';
+    document.body.appendChild(footerHost);
+  }
+  if (window.StormLegalFooter && typeof window.StormLegalFooter.mount === 'function') {
+    window.StormLegalFooter.mount({
+      hostEl: footerHost,
+      productName: 'IntraService Mobile',
+      version: APP_VERSION,
+      year: 2027,
+      isWebsite: true,
+      onOpenCookies: openCookies,
+      onOpenLegal: openPortalLegalModal
+    });
+  }
+
+  if (window.StormSiteShield && typeof window.StormSiteShield.enable === 'function') {
+    window.StormSiteShield.enable({ allowAppSave: true });
+  }
+
+  if (window.StormContextMenu && typeof window.StormContextMenu.createContextMenu === 'function') {
+    window.StormContextMenu.createContextMenu({
+      hostEl: document.body,
+      listenTarget: document.body,
+      resolve: (target) => {
+        const items = [];
+        const selText = typeof window.getSelection === 'function' ? String(window.getSelection() || '').trim() : '';
+        if (selText) {
+          items.push({
+            icon: 'copy',
+            label: 'Копировать',
+            kbd: 'Ctrl+C',
+            action: () => {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(selText).catch((err) => { if (typeof console !== 'undefined' && console.debug) console.debug('[StormContextMenu:copy]', err); });
+              }
+            }
+          });
+        }
+        if (target && target.closest && target.closest('input, textarea')) {
+          return null;
+        }
+        items.push(
+          {
+            icon: 'refresh',
+            label: 'Обновить данные',
+            kbd: 'F5',
+            action: () => { if (state.user) refreshActiveTab(); }
+          },
+          {
+            icon: 'settings',
+            label: 'Настройки',
+            kbd: 'Ctrl+,',
+            action: () => {
+              state.showSettingsModal = true;
+              state.privacyStatus = '';
+              pushPortalHistoryState('settings');
+              bindSettingsModalEvents();
+            }
+          },
+          {
+            icon: 'hotkeys',
+            label: 'Горячие клавиши',
+            kbd: 'F1',
+            action: () => {
+              state.showHotkeyModal = true;
+              pushPortalHistoryState('modal');
+              bindHotkeyModalEvents();
+            }
+          },
+          {
+            icon: 'fullscreen',
+            label: 'Полный экран',
+            kbd: 'F11',
+            action: () => toggleFullscreen()
+          }
+        );
+        return { items };
+      }
+    });
+  }
+}
+
 async function bootstrap() {
+  mountStormEcosystemShell();
   try {
     const sess = await apiJson('/auth/session');
     if (sess?.authenticated && sess.user) {
@@ -963,12 +1383,13 @@ function renderSettingsModalHtml() {
   if (!state.showSettingsModal) return '';
   const isLoggedIn = Boolean(state.user);
   return `
-    <div class="modal-backdrop" id="settings-modal-backdrop" role="dialog" aria-modal="true" aria-label="Настройки портала">
-      <div class="modal-card">
+    <div class="modal-backdrop storm-modal-backdrop" id="settings-modal-backdrop" role="dialog" aria-modal="true" aria-label="Настройки портала" data-settings-panel="1">
+      <div class="modal-card storm-settings-modal-card" id="storm-unified-settings-modal" data-settings-panel="1">
         <div class="modal-header">
           <div class="modal-title-wrap">
             ${portalIcon('settings', 18)}
             <h2 class="modal-title">Настройки</h2>
+            <span class="storm-design-badge" data-design-system="STORM PRISM">STORM PRISM 5.0.0</span>
           </div>
           <button type="button" class="btn btn-outline btn-compact" id="close-settings-btn">
             ${portalIcon('close', 14)}
@@ -976,13 +1397,18 @@ function renderSettingsModalHtml() {
           </button>
         </div>
 
+        <div class="settings-section portal-live-preview-wrap">
+          <span class="hv-field-label">Живой предпросмотр (наведите или выберите параметр)</span>
+          <div id="portal-live-preview-stage" class="portal-live-preview-stage" aria-live="polite"></div>
+        </div>
+
         <div class="settings-section">
-          <span class="hv-field-label">Тема оформления (13 тем STORM HYPERION 2026)</span>
+          <span class="hv-field-label">Тема оформления (13 тем)</span>
           <div class="hyp-option-grid" data-option-group="themes">
             ${THEMES.map((t) => `
               <button type="button" class="hyp-opt-btn ${state.theme === t.id ? 'is-active' : ''}" data-th="${esc(t.id)}">
                 <span class="swatch-chip" data-swatch-color="${esc(t.swatch)}"></span>
-                <span>${esc(t.name)}</span>
+                <span class="opt-label-wrap">${esc(t.name)}</span>
               </button>
             `).join('')}
           </div>
@@ -992,21 +1418,66 @@ function renderSettingsModalHtml() {
           <span class="hv-field-label">Цветовой акцент (13 оттенков)</span>
           <div class="hyp-option-grid" data-option-group="accents">
             ${ACCENTS.map((a) => `
-              <button type="button" class="hyp-opt-btn ${state.accent === a.hex ? 'is-active' : ''}" data-acc="${esc(a.hex)}">
+              <button type="button" class="hyp-opt-btn ${state.accent === a.hex ? 'is-active' : ''}" data-acc="${esc(a.hex)}" data-acc-key="${esc(a.key)}">
                 <span class="swatch-chip" data-swatch-color="${esc(a.hex)}"></span>
-                <span>${esc(a.name)}</span>
+                <span class="opt-label-wrap">${esc(a.name)}</span>
               </button>
             `).join('')}
           </div>
         </div>
 
         <div class="settings-section">
-          <span class="hv-field-label">Набор векторных иконок (5 комплектов)</span>
-          <div class="hyp-option-grid" data-option-group="icon-packs">
+          <span class="hv-field-label">Структура навигации (5 вариантов)</span>
+          <div class="hyp-option-grid hyp-option-grid-structs" data-option-group="structs">
+            ${STRUCTS.map((s) => `
+              <button type="button" class="hyp-opt-btn hyp-opt-struct ${state.struct === s.id ? 'is-active' : ''}" data-struct-opt="${esc(s.id)}">
+                <span class="opt-label-wrap">${esc(s.name)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <span class="hv-field-label">Набор векторных иконок (10 комплектов)</span>
+          <div class="hyp-option-grid hyp-option-grid-packs" data-option-group="icon-packs">
             ${ICON_PACKS.map((p) => `
-              <button type="button" class="hyp-opt-btn ${state.iconPack === p.id ? 'is-active' : ''}" data-icopack="${esc(p.id)}">
-                ${portalIcon('brand', 15)}
-                <span>${esc(p.name)}</span>
+              <button type="button" class="hyp-opt-btn hyp-opt-pack ${state.iconPack === p.id ? 'is-active' : ''}" data-icopack="${esc(p.id)}">
+                <span class="pack-ico-preview">${renderPackPreviewRowHtml(p.id)}</span>
+                <span class="opt-label-wrap">${esc(p.name)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <span class="hv-field-label">Шрифт интерфейса (11 шрифтов)</span>
+          <div class="hyp-option-grid hyp-option-grid-fonts" data-option-group="fonts">
+            ${FONTS.map((f) => `
+              <button type="button" class="hyp-opt-btn ${state.font === f.id ? 'is-active' : ''}" data-font-opt="${esc(f.id)}">
+                <span class="opt-label-wrap">${esc(f.id)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <span class="hv-field-label">Масштаб интерфейса</span>
+          <div class="hyp-option-grid hyp-option-grid-scales" data-option-group="scales">
+            ${SCALES.map((sc) => `
+              <button type="button" class="hyp-opt-btn ${state.scale === sc.id ? 'is-active' : ''}" data-scale-opt="${esc(sc.id)}">
+                <span class="opt-label-wrap">${esc(sc.label)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <span class="hv-field-label">Язык интерфейса (Авто + 16 языков)</span>
+          <div class="hyp-option-grid hyp-option-grid-langs" data-option-group="languages">
+            ${STORM_LANGUAGES.map((l) => `
+              <button type="button" class="hyp-opt-btn hyp-opt-lang ${state.lang === l.code ? 'is-active' : ''}" data-lang-opt="${esc(l.code)}">
+                ${renderLangFlagHtml(l.code)}
+                <span class="opt-label-wrap">${esc(l.native)}</span>
               </button>
             `).join('')}
           </div>
@@ -1051,8 +1522,24 @@ function renderSettingsModalHtml() {
           </div>
         </div>
 
+        <div class="settings-section about-program-box">
+          <span class="hv-field-label">О программе</span>
+          <div class="about-meta-row">
+            <span class="about-product-name">IntraService Mobile</span>
+            <span class="storm-version-badge" data-app-version="${esc(APP_VERSION)}">${esc(APP_VERSION)}</span>
+            <span class="about-build-text">(сборка ${esc(APP_BUILD)})</span>
+            <span class="about-author-text">Разработано STORM TEAM</span>
+          </div>
+          <div class="storm-platform-bar" aria-label="Поддерживаемые платформы">
+            <span class="storm-platform-chip">${renderPlatformIconHtml('web', 18)}<span>Web</span></span>
+            <span class="storm-platform-chip">${renderPlatformIconHtml('android', 18)}<span>Android</span></span>
+            <span class="storm-platform-chip">${renderPlatformIconHtml('ios', 18)}<span>iOS</span></span>
+            <span class="storm-platform-chip">${renderPlatformIconHtml('windows', 18)}<span>Windows</span></span>
+          </div>
+        </div>
+
         <div class="privacy-box">
-          <span class="hv-field-label">Конфиденциальность данных и лицензии ПО</span>
+          <span class="hv-field-label">Конфиденциальность данных и лицензии программного обеспечения</span>
           <p class="privacy-text">
             Портал хранит диагностические события (срок хранения 90 дней) и историю координат (срок хранения 180 дней) для координации выездных инженеров. Секреты авторизации автоматически исключаются из журналов.
           </p>
@@ -1183,11 +1670,16 @@ function bindHotkeyModalEvents() {
   const slot = document.getElementById('hotkey-modal-slot');
   if (!slot) return;
   slot.innerHTML = renderHotkeyModalHtml();
-  if (!state.showHotkeyModal) return;
+  if (!state.showHotkeyModal) {
+    removeModalStack('hotkey-modal');
+    return;
+  }
   const closeHotkeys = () => {
     state.showHotkeyModal = false;
+    removeModalStack('hotkey-modal');
     bindHotkeyModalEvents();
   };
+  pushModalStack('hotkey-modal', closeHotkeys);
   document.getElementById('close-hotkey-btn')?.addEventListener('click', closeHotkeys);
   document.getElementById('hotkey-modal-backdrop')?.addEventListener('click', (ev) => {
     if (ev.target.id === 'hotkey-modal-backdrop') closeHotkeys();
@@ -1374,12 +1866,19 @@ function renderStatsDrawerSlot() {
   const slot = document.getElementById('stats-drawer-slot');
   if (!slot) return;
   slot.innerHTML = renderStatsDrawerHtml();
-  document.getElementById('close-stats-drawer-btn')?.addEventListener('click', () => {
+  if (!state.statsDetailLogin) {
+    removeModalStack('stats-drawer');
+    return;
+  }
+  const closeDrawer = () => {
     state.statsDetailLogin = '';
     state.statsDetailTickets = [];
+    removeModalStack('stats-drawer');
     renderStatsDrawerSlot();
     document.querySelectorAll('[data-stats-eng]').forEach((r) => r.classList.remove('selected'));
-  });
+  };
+  pushModalStack('stats-drawer', closeDrawer);
+  document.getElementById('close-stats-drawer-btn')?.addEventListener('click', closeDrawer);
 }
 
 function sortArrow(colKey) {
@@ -1548,8 +2047,11 @@ function render() {
       <div class="login-shell">
         <div class="login-topbar">
           <div class="topbar-brand">
-            <span class="brand-well">${portalIcon('brand', 20)}</span>
-            <span class="topbar-title">IntraService - Отдел менеджера</span>
+            <img src="./logo-mark.png" alt="IntraService Mobile" class="portal-brand-logo" width="32" height="32">
+            <div class="storm-brand-row">
+              <span class="storm-brand-title topbar-title">IntraService - Отдел менеджера</span>
+              ${renderVersionBadgeHtml(APP_VERSION)}
+            </div>
           </div>
         </div>
 
@@ -1558,7 +2060,7 @@ function render() {
             <span class="brand-well">${portalIcon('shield', 20)}</span>
             <div>
               <h1 class="login-title">Вход в отдел менеджера</h1>
-              <p class="login-sub">Авторизация руководителей и администратора (версия 2.19.0)</p>
+              <p class="login-sub">Авторизация руководителей и администратора</p>
             </div>
           </div>
 
@@ -1586,7 +2088,7 @@ function render() {
           </button>
           <span class="login-footer-badge">
             ${portalIcon('shield', 14)}
-            <span>Версия 2.19.0</span>
+            <span>Версия ${esc(APP_VERSION)} (сборка ${esc(APP_BUILD)})</span>
           </span>
         </div>
       </div>
@@ -1638,9 +2140,12 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <span class="brand-well">${portalIcon('brand', 20)}</span>
-        <div>
-          <div class="topbar-title">IntraService - Отдел менеджера</div>
+        <img src="./logo-mark.png" alt="IntraService Mobile" class="portal-brand-logo" width="32" height="32">
+        <div class="topbar-brand-text">
+          <div class="storm-brand-row">
+            <span class="storm-brand-title topbar-title">IntraService - Отдел менеджера</span>
+            ${renderVersionBadgeHtml(APP_VERSION)}
+          </div>
           <div class="topbar-sub">Мониторинг выездных инженеров, маршруты и статистика</div>
         </div>
       </div>
@@ -1728,7 +2233,7 @@ function render() {
             ${renderScopeButtonsHtml('live')}
 
             <div class="sb-search-wrap">
-              <input class="input" id="portal-live-search" placeholder="Поиск по ФИО, логину, отделу..." value="${esc(state.liveSearch)}">
+              <input class="input" id="portal-live-search" placeholder="ФИО, логин, СЦ..." value="${esc(state.liveSearch)}">
             </div>
 
             <div class="engineer-list" id="live-engineers-slot">${renderLiveEngineersListHtml()}</div>
@@ -2030,7 +2535,7 @@ function bindSidebarInteractions() {
 
   if (resizer && sidebar) {
     resizer.addEventListener('dblclick', () => {
-      state.sidebarWidth = applySidebarWidth(272);
+      state.sidebarWidth = applySidebarWidth(224);
       safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
     });
 
@@ -2060,18 +2565,66 @@ function bindSidebarInteractions() {
   }
 }
 
+function getLivePreviewState(overrides = {}) {
+  return {
+    theme: state.theme || 't03',
+    accent: getAccentKeyByHex(state.accent),
+    font: state.font || 'Century Gothic',
+    scale: state.scale || '1',
+    structId: state.struct || 's1',
+    viewMode: 'flagship',
+    iconPack: normalizeIconPackId(state.iconPack),
+    lang: state.lang || 'ru',
+    ...overrides
+  };
+}
+
+function updatePortalLivePreview(overrides = null, previewLabel = '') {
+  const host = document.getElementById('portal-live-preview-stage');
+  if (!host) return;
+  const lp = typeof window !== 'undefined' ? window.StormLivePreview : null;
+  if (lp && typeof lp.renderStage === 'function') {
+    const isPreview = Boolean(overrides && Object.keys(overrides).length > 0);
+    lp.renderStage(host, getLivePreviewState(overrides || {}), {
+      isPreview,
+      previewLabel: previewLabel || ''
+    });
+  } else {
+    host.textContent = `${state.theme.toUpperCase()} | ${state.iconPack} | ${state.font} | ${Math.round(Number(state.scale) * 100)}%`;
+  }
+}
+
+function bindLivePreviewHover(btn, overrides, label) {
+  btn.addEventListener('mouseenter', () => updatePortalLivePreview(overrides, label));
+  btn.addEventListener('focus', () => updatePortalLivePreview(overrides, label));
+}
+
 function bindSettingsModalEvents() {
   const slot = document.getElementById('settings-modal-slot');
   if (!slot) return;
   slot.innerHTML = renderSettingsModalHtml();
   paintModalSwatches();
-  if (!state.showSettingsModal) return;
+  if (!state.showSettingsModal) {
+    removeModalStack('settings-modal');
+    return;
+  }
 
   const closeSettings = () => {
     state.showSettingsModal = false;
     state.privacyStatus = '';
+    removeModalStack('settings-modal');
     bindSettingsModalEvents();
   };
+
+  pushModalStack('settings-modal', closeSettings);
+  updatePortalLivePreview();
+
+  slot.querySelectorAll('.hyp-option-grid').forEach((grid) => {
+    grid.addEventListener('mouseleave', () => updatePortalLivePreview());
+    grid.addEventListener('focusout', (ev) => {
+      if (!grid.contains(ev.relatedTarget)) updatePortalLivePreview();
+    });
+  });
 
   document.getElementById('close-settings-btn')?.addEventListener('click', closeSettings);
   document.getElementById('settings-modal-backdrop')?.addEventListener('click', (ev) => {
@@ -2079,26 +2632,82 @@ function bindSettingsModalEvents() {
   });
 
   slot.querySelectorAll('[data-th]').forEach((btn) => {
+    const thId = btn.dataset.th;
+    const thName = THEMES.find((t) => t.id === thId)?.name || thId;
+    bindLivePreviewHover(btn, { theme: thId }, thName);
     btn.addEventListener('click', () => {
-      state.theme = btn.dataset.th;
+      state.theme = thId;
       applyTheme(state.theme);
       bindSettingsModalEvents();
     });
   });
 
   slot.querySelectorAll('[data-acc]').forEach((btn) => {
+    const accHex = btn.dataset.acc;
+    const accKey = btn.dataset.accKey || getAccentKeyByHex(accHex);
+    const accName = ACCENTS.find((a) => a.hex === accHex)?.name || accKey;
+    bindLivePreviewHover(btn, { accent: accKey }, accName);
     btn.addEventListener('click', () => {
-      state.accent = btn.dataset.acc;
+      state.accent = accHex;
       applyAccent(state.accent);
       bindSettingsModalEvents();
     });
   });
 
-  slot.querySelectorAll('[data-icopack]').forEach((btn) => {
+  slot.querySelectorAll('[data-struct-opt]').forEach((btn) => {
+    const sId = btn.dataset.structOpt;
+    const sName = STRUCTS.find((s) => s.id === sId)?.name || sId;
+    bindLivePreviewHover(btn, { structId: sId }, sName);
     btn.addEventListener('click', () => {
-      state.iconPack = btn.dataset.icopack;
-      writeLs(ICON_PACK_STORAGE_KEY, state.iconPack);
+      state.struct = applyStruct(sId);
       render();
+      setTimeout(() => {
+        safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
+        safeInvalidateMap(historyMapState, isHistoryMapActiveAndVisible);
+      }, 60);
+    });
+  });
+
+  slot.querySelectorAll('[data-icopack]').forEach((btn) => {
+    const packId = normalizeIconPackId(btn.dataset.icopack);
+    const packName = ICON_PACKS.find((p) => p.id === packId)?.name || packId;
+    bindLivePreviewHover(btn, { iconPack: packId }, packName);
+    btn.addEventListener('click', () => {
+      state.iconPack = applyIconPack(packId);
+      render();
+    });
+  });
+
+  slot.querySelectorAll('[data-font-opt]').forEach((btn) => {
+    const fontName = btn.dataset.fontOpt;
+    bindLivePreviewHover(btn, { font: fontName }, fontName);
+    btn.addEventListener('click', () => {
+      state.font = applyFont(fontName);
+      bindSettingsModalEvents();
+    });
+  });
+
+  slot.querySelectorAll('[data-scale-opt]').forEach((btn) => {
+    const scaleId = btn.dataset.scaleOpt;
+    const label = SCALES.find((s) => s.id === scaleId)?.label || scaleId;
+    bindLivePreviewHover(btn, { scale: scaleId }, label);
+    btn.addEventListener('click', () => {
+      state.scale = applyScale(scaleId);
+      bindSettingsModalEvents();
+      setTimeout(() => {
+        safeInvalidateMap(liveMapState, isLiveMapActiveAndVisible);
+        safeInvalidateMap(historyMapState, isHistoryMapActiveAndVisible);
+      }, 60);
+    });
+  });
+
+  slot.querySelectorAll('[data-lang-opt]').forEach((btn) => {
+    const langCode = btn.dataset.langOpt;
+    const langName = STORM_LANGUAGES.find((l) => l.code === langCode)?.native || langCode;
+    bindLivePreviewHover(btn, { lang: langCode }, langName);
+    btn.addEventListener('click', () => {
+      state.lang = applyLang(langCode);
+      bindSettingsModalEvents();
     });
   });
 
@@ -2121,6 +2730,7 @@ function bindSettingsModalEvents() {
 
   document.getElementById('settings-open-hotkeys-btn')?.addEventListener('click', () => {
     state.showSettingsModal = false;
+    removeModalStack('settings-modal');
     state.showHotkeyModal = true;
     pushPortalHistoryState('modal');
     bindSettingsModalEvents();
@@ -2835,6 +3445,7 @@ function openExportModal(defaultTab = 'STATS_XLSX') {
 function closeExportModal() {
   state.showExportModal = false;
   state.exportStatus = '';
+  removeModalStack('export-modal');
   if (state.exportMapPngUrl) {
     try { URL.revokeObjectURL(state.exportMapPngUrl); } catch {}
     state.exportMapPngUrl = '';
@@ -3068,7 +3679,11 @@ function bindExportModalEvents() {
   const slot = document.getElementById('export-modal-slot');
   if (!slot) return;
   slot.innerHTML = renderExportModalHtml();
-  if (!state.showExportModal) return;
+  if (!state.showExportModal) {
+    removeModalStack('export-modal');
+    return;
+  }
+  pushModalStack('export-modal', closeExportModal);
 
   document.getElementById('close-export-btn')?.addEventListener('click', closeExportModal);
   document.getElementById('export-modal-backdrop')?.addEventListener('click', (ev) => {
@@ -3701,6 +4316,10 @@ document.addEventListener('keydown', (ev) => {
   }
 
   if (code === 'Escape' || key === 'Escape') {
+    if (ev._stormEscHandled) return;
+    if (typeof window !== 'undefined' && window.StormModalStack && typeof window.StormModalStack.peek === 'function' && window.StormModalStack.peek()) {
+      return;
+    }
     if (state.showExportModal) {
       closeExportModal();
       return;

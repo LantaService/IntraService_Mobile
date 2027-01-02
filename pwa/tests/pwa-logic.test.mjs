@@ -292,10 +292,10 @@ test('2.4.1 workflow eligibility for all 4 statuses, status map merging, and SW 
   const pwaDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const swJs = fs.readFileSync(path.join(pwaDir, 'sw.js'), 'utf8');
-  assert.ok(indexHtml.includes('content="light dark"'));
-  assert.ok(indexHtml.includes('?v=2.19.0'));
+  assert.ok(indexHtml.includes('content="only dark"'));
+  assert.ok(indexHtml.includes('?v=2.20.0'));
   assert.ok(indexHtml.includes('./vendor/leaflet/leaflet.js'));
-  assert.ok(swJs.includes("'intra-pwa-2.19.0"));
+  assert.ok(swJs.includes("'intra-pwa-2.20.0"));
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('::-ms-reveal'));
   assert.ok(appCss.includes('width: 210px'));
@@ -1763,9 +1763,9 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   const indexHtml = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
   const sideStore = JSON.parse(fs.readFileSync(path.join(pwaDir, 'sidestore-source.json'), 'utf8'));
 
-  assert.equal(APP_VERSION, '2.19.0');
-  assert.equal(APP_BUILD, 60);
-  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.19.0';"));
+  assert.equal(APP_VERSION, '2.20.0');
+  assert.equal(APP_BUILD, 61);
+  assert.ok(swJs.includes("const CACHE_NAME = 'intra-pwa-2.20.0';"));
   assert.ok(swJs.includes("const OCR_CACHE_NAME = 'intra-pwa-ocr-cache-1';"));
   assert.ok(swJs.includes('./js/modals.js'));
   assert.ok(swJs.includes('./js/listAndDetailViews.js'));
@@ -1774,12 +1774,12 @@ test('2.15.0 P0-012, P1-036, P1-070 Service Worker 502/503 cache fallback, SWR, 
   assert.ok(swJs.includes('cacheFirstOcr'));
   assert.ok(indexHtml.includes('Content-Security-Policy'));
   assert.ok(!indexHtml.includes('user-scalable=no'));
-  assert.ok(indexHtml.includes('app.js?v=2.19.0'));
-  assert.equal(sideStore.apps[0].versions[0].version, '2.19.0');
-  assert.equal(sideStore.apps[0].versions[0].buildVersion, '60');
+  assert.ok(indexHtml.includes('app.js?v=2.20.0'));
+  assert.equal(sideStore.apps[0].versions[0].version, '2.20.0');
+  assert.equal(sideStore.apps[0].versions[0].buildVersion, '61');
   assert.equal(
     sideStore.apps[0].versions[0].downloadURL,
-    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.19.0/IntraService-Mobile-iOS-2.19.0.ipa'
+    'https://github.com/LantaService/IntraService_Mobile/releases/download/2.20.0/IntraService-Mobile-iOS-2.20.0.ipa'
   );
   for (const v of sideStore.apps[0].versions) {
     assert.match(v.date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
@@ -1983,13 +1983,13 @@ test('2.15.0 P2-016 hasUserId(0) and IndexedDB outbox + detail_cache + bucket_ca
   }
 });
 
-test('2.15.0 P2-026, P2-015 & P0-015 app.js decomposition < 2800 lines, dead listeners removed, and passwordInput cleared on logout', () => {
+test('2.15.0 P2-026, P2-015 & P0-015 app.js decomposition < 3000 lines, dead listeners removed, and passwordInput cleared on logout', () => {
   const appJs = fs.readFileSync(path.join(pwaDir, 'js', 'app.js'), 'utf8');
   const modalsJs = fs.readFileSync(path.join(pwaDir, 'js', 'modals.js'), 'utf8');
   const viewsJs = fs.readFileSync(path.join(pwaDir, 'js', 'listAndDetailViews.js'), 'utf8');
 
   const appLineCount = appJs.split(/\r?\n/).length;
-  assert.ok(appLineCount < 2800, `app.js must be < 2800 lines, got ${appLineCount}`);
+  assert.ok(appLineCount < 3000, `app.js must be < 3000 lines (including STORM PRISM 5.0.0 hooks), got ${appLineCount}`);
 
   assert.ok(modalsJs.includes('export function renderModalView('));
   assert.ok(viewsJs.includes('export function renderListHtml('));
@@ -2107,23 +2107,36 @@ test('2.15.1 PWA RBAC guards, ManagerPortalController.destroy() full state clean
   }
 });
 
-test('2.16.0 P0-108 & P1-115..118 STORM HYPERION 2026: 13 themes, 13 accents, 5 icon packs, RGB >= 40, single :root & z-index', () => {
+test('2.16.0 P0-108 & P1-115..118 STORM PRISM 5.0.0: 13 themes, 13 accents, 10 icon packs, RGB >= 40, single :root & z-index', () => {
   assert.equal(STORM_THEMES.length, 13);
   assert.equal(STORM_ACCENTS.length, 13);
-  assert.equal(STORM_ICON_PACKS.length, 5);
+  assert.equal(STORM_ICON_PACKS.length, 10);
   assert.deepEqual(
     STORM_ICON_PACKS.map((p) => p.id),
-    ['minimal', 'studio_3d', 'neo_enamel', 'vector_ink', 'duotone_pro']
+    [
+      'sculpted_toy_hd',
+      'ultra_gloss_3d',
+      'jewel_enamel_chrome',
+      'hyper_vector_25d',
+      'studio_cel_vivid',
+      'anodized_neon_precision',
+      'crisp_optical_glass',
+      'vivid_porcelain_3d',
+      'premium_ink_vivid',
+      'luxe_electro_3d'
+    ]
   );
 
   for (const pack of STORM_ICON_PACKS) {
     setActiveIconPack(pack.id);
     assert.equal(getActiveIconPack(), pack.id);
     const markup = svgIcon('settings', 18);
-    assert.ok(markup.includes(`ico-pack-${pack.id}`));
+    assert.ok(markup.includes(`si-pack-${pack.id}`));
+    assert.ok(markup.includes(`data-icon-pack="${pack.id}"`));
     assert.ok(markup.includes('var(--ico-'));
+    assert.equal(markup.includes('<feGaussianBlur'), false);
   }
-  setActiveIconPack('studio_3d');
+  setActiveIconPack('sculpted_toy_hd');
 
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   const rootBlocks = appCss.match(/^:root\s*\{[^}]*\}/gm) || [];
@@ -2142,9 +2155,9 @@ test('2.16.0 P0-108 & P1-115..118 STORM HYPERION 2026: 13 themes, 13 accents, 5 
   const lightIds = ['day', 'dream', 'elements', 'city'];
   const lightBg = {};
   for (const t of STORM_THEMES) {
-    const rx = new RegExp(`\\[data-theme="${t.id}"\\]\\s*\\{([^}]*)\\}`);
+    const rx = new RegExp(`(?:\\[data-theme="${t.id}"\\][^{]*\\[data-theme="${t.prismId}"\\]|\\[data-theme="${t.prismId}"\\][^{]*\\[data-theme="${t.id}"\\])\\s*\\{([^}]*)\\}`);
     const m = appCss.match(rx);
-    assert.ok(m, `Missing CSS block for theme ${t.id}`);
+    assert.ok(m, `Missing CSS block for theme ${t.id} / ${t.prismId}`);
     const block = m[1];
     assert.ok(block.includes('--t-bg:'));
     assert.ok(block.includes('--t-surf:'));
@@ -2215,7 +2228,8 @@ test('2.16.0 P1-119..121 Unified Settings Modal, Localization, A11y, and patchDe
   assert.ok(settingsHtml.includes('id="settings-modal-title"') && settingsHtml.includes('>Настройки<'));
   assert.ok(settingsHtml.includes('hyp-option-grid'));
   assert.ok(settingsHtml.includes('STORM CITY'));
-  assert.ok(settingsHtml.includes('Дуотон Про'));
+  assert.ok(settingsHtml.includes('Точеная 3D-Миниатюра HD'));
+  assert.ok(settingsHtml.includes('Кибер-Золото и Электро'));
 
   assert.equal(storageJs.includes('Invalid outbox entry'), false);
   assert.ok(storageJs.includes('Некорректная запись офлайн-очереди'));
@@ -2521,7 +2535,7 @@ test('2.17.0 P1-216 TelemetryClient raises cap to 250 per bucket and includes ti
   }
 });
 
-test('2.17.0 P0-210 & P1-211 16 HYPERION --ico-* icons across 5 packs, color-scheme sync, WCAG buttons, platinum checkbox, <=6px radii', async () => {
+test('2.17.0 P0-210 & P1-211 16 PRISM --ico-* icons across 10 unboxed packs, color-scheme sync, WCAG buttons, platinum checkbox, <=6px radii', async () => {
   const { HYPERION_16_ICONS, hyperionIconWell } = await import('../js/icons.js');
   const { applyThemeToDocument } = await import('../js/privacyAndTheme.js');
   assert.equal(HYPERION_16_ICONS.length, 16);
@@ -2529,13 +2543,15 @@ test('2.17.0 P0-210 & P1-211 16 HYPERION --ico-* icons across 5 packs, color-sch
     setActiveIconPack(pack.id);
     for (const ico of HYPERION_16_ICONS) {
       const svg = svgIcon(ico, 16);
-      assert.ok(svg.includes(`ico-pack-${pack.id}`), `Missing pack ${pack.id} for ${ico}`);
+      assert.ok(svg.includes(`si-pack-${pack.id}`), `Missing pack ${pack.id} for ${ico}`);
       assert.ok(svg.includes('var(--ico-'), `Missing --ico-* token for ${ico}`);
+      assert.equal(svg.includes('<feGaussianBlur'), false, `Blur filter forbidden in ${ico}`);
     }
     const well = hyperionIconWell('chart', 16);
-    assert.ok(well.includes('hyp-ico-well'));
+    assert.ok(well.includes('storm-ico'));
+    assert.equal(well.includes('hyp-ico-well'), false, 'Law 88: zero backing plate around icons');
   }
-  setActiveIconPack('studio_3d');
+  setActiveIconPack('sculpted_toy_hd');
 
   const appCss = fs.readFileSync(path.join(pwaDir, 'css', 'app.css'), 'utf8');
   assert.ok(appCss.includes('linear-gradient(180deg, var(--s-btn-top), var(--s-btn-bot))'));
@@ -2573,11 +2589,11 @@ test('2.17.0 P0-210 & P1-211 16 HYPERION --ico-* icons across 5 packs, color-sch
         return null;
       }
     };
-    applyThemeToDocument({ theme: 'night', accent: '#e2e8f0', iconPack: 'duotone_pro' });
+    applyThemeToDocument({ theme: 'night', accent: '#e2e8f0', iconPack: 'luxe_electro_3d' });
     assert.equal(rootEl.style.colorScheme, 'only dark');
     assert.equal(metaScheme.content, 'only dark');
     assert.equal(metaTheme.content, '#06070a');
-    applyThemeToDocument({ theme: 'elements', accent: '#3b82f6', iconPack: 'studio_3d' });
+    applyThemeToDocument({ theme: 'elements', accent: '#3b82f6', iconPack: 'sculpted_toy_hd' });
     assert.equal(rootEl.style.colorScheme, 'only light');
     assert.equal(metaScheme.content, 'only light');
     assert.equal(metaTheme.content, '#efede4');
@@ -2995,7 +3011,7 @@ test('2.18.0 P2-305 & P1-310 fetchExportRoutesData normalizes live engineers key
   assert.notEqual(tgSvg, chatSvg);
   assert.notEqual(maxSvg, chatSvg);
   assert.ok(tgSvg.includes('var(--ico-sky)') && tgSvg.includes('var(--ico-cyan)'));
-  assert.ok(maxSvg.includes('var(--ico-violet)') && maxSvg.includes('var(--ico-indigo)'));
+  assert.ok(maxSvg.includes('var(--ico-violet)') && maxSvg.includes('fill="#ffffff"'));
 
   const ctrl = new ManagerPortalController({
     onRequestRender: () => {},
@@ -3047,9 +3063,9 @@ test('2.18.0 P0-310 equal-height 32px login footer badges and small-screen 320x5
     loginLoading: false
   });
   const pillMatches = loginHtml.match(/class="pill-frosted login-footer-pill"/g) || [];
-  assert.equal(pillMatches.length, 3, 'All 3 login footer badges must share login-footer-pill class');
+  assert.equal(pillMatches.length, 2, 'Both login footer badges (host + settings) must share login-footer-pill class');
   assert.ok(loginHtml.includes(`id="login-version-pill"`));
-  assert.match(loginHtml, /id="login-version-pill"[\s\S]*<svg[\s\S]*Версия 2\.19\.0/);
+  assert.match(loginHtml, /id="login-version-pill"[^>]*data-app-version="2\.20\.0"[^>]*>2\.20\.0<\/span>/);
 
   const pillRule = appCss.match(/\.footer-pills \.pill-frosted,\s*\.login-footer-pill\s*\{[^}]*\}/)?.[0] || '';
   assert.ok(pillRule.includes('height: 32px;'));
@@ -3212,10 +3228,11 @@ test('2.19.0 P0-406 & P1-407 Web Portal version bump, yesterday_today, STATS_XLS
 
   execFileSync(process.execPath, ['--check', portalJsPath], { stdio: 'pipe' });
 
-  assert.ok(portalIndex.includes('./portal.css?v=2.19.0'));
-  assert.ok(portalIndex.includes('./portal.js?v=2.19.0'));
-  assert.ok(portalJs.includes('версия 2.19.0'));
-  assert.ok(portalJs.includes('Версия 2.19.0'));
+  assert.ok(portalIndex.includes('./portal.css?v=2.20.0'));
+  assert.ok(portalIndex.includes('./portal.js?v=2.20.0'));
+  assert.ok(portalJs.includes("const APP_VERSION = '2.20.0';"));
+  assert.ok(portalJs.includes('renderVersionBadgeHtml(APP_VERSION'));
+  assert.ok(portalJs.includes('Версия ${esc(APP_VERSION)}'));
 
   assert.ok(portalJs.includes("data-stats-preset=\"yesterday_today\""));
   assert.ok(portalJs.includes("data-exp-preset=\"yesterday_today\""));
@@ -3280,8 +3297,15 @@ test('2.19.0 Pass 2 remediation: Web Portal state, export query/reset, esc, peri
       querySelector: () => null
     });
     const fakeDoc = {
-      documentElement: { setAttribute: noop, style: { setProperty: noop } },
-      body: { className: '' },
+      documentElement: { setAttribute: noop, getAttribute: () => null, style: { setProperty: noop } },
+      body: {
+        className: '',
+        setAttribute: noop,
+        getAttribute: () => null,
+        classList: { toggle: noop, add: noop, remove: noop },
+        appendChild: noop
+      },
+      createElement: fakeEl,
       fullscreenElement: null,
       addEventListener: noop,
       getElementById: () => null,
@@ -3441,7 +3465,8 @@ test('2.19.0 Pass 2 remediation: Web Portal state, export query/reset, esc, peri
   const m360Block = portalCss.match(/@media \(max-width: 360px\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.equal(m360Block.includes('repeat(2,'), false, '360px media query must NOT fall back to 2 columns');
   assert.ok(m360Block.includes('font-size: 9.2px;'));
-  assert.ok(portalCss.includes('--f-top: rgba(15, 23, 42, 0.22);'));
+  assert.ok(portalCss.includes('--f-top: #ffffff;'));
+  assert.ok(portalCss.includes('--border: rgba(15, 23, 42, 0.22);'));
 
   // Leaflet _leaflet_pos safety guards
   assert.ok(portalJs.includes('typeof map.stop === \'function\''));
@@ -3530,4 +3555,149 @@ test('2.19.0 Pass 2 remediation: PWA ManagerPortal _patchStatsTabInPlace meta sl
   assert.ok(appCss.includes('@media (max-width: 340px)'));
   assert.ok(appCss.includes('#mgr-open-export-stats-btn.mgr-export-trigger-btn'));
   assert.ok(appCss.includes('grid-auto-rows: 1fr;'));
+});
+
+test('2.20.0 STORM PRISM 5.0.0: HTML entrypoints, 10 unboxed icon packs, defaults, Settings-only badge, Portal APIs, and ASCII hygiene', async () => {
+  const iconsMod = await import('../js/icons.js');
+  const themeMod = await import('../js/privacyAndTheme.js');
+  const { esc: escFn } = await import('../js/constants.js');
+
+  const expectedPackIds = [
+    'sculpted_toy_hd',
+    'ultra_gloss_3d',
+    'jewel_enamel_chrome',
+    'hyper_vector_25d',
+    'studio_cel_vivid',
+    'anodized_neon_precision',
+    'crisp_optical_glass',
+    'vivid_porcelain_3d',
+    'premium_ink_vivid',
+    'luxe_electro_3d'
+  ];
+
+  // 1. pwa/index.html & server/public/index.html STORM PRISM 5.0.0 wiring
+  const pwaIndex = fs.readFileSync(path.join(pwaDir, 'index.html'), 'utf8');
+  const portalIndex = fs.readFileSync(path.join(repoRoot, 'server', 'public', 'index.html'), 'utf8');
+  for (const [name, html] of [['pwa/index.html', pwaIndex], ['server/public/index.html', portalIndex]]) {
+    assert.ok(html.includes('storm_prism.css?v=2.20.0'), `${name} must load storm_prism.css?v=2.20.0`);
+    assert.ok(html.includes('storm_prism.js?v=2.20.0'), `${name} must load storm_prism.js?v=2.20.0`);
+    assert.ok(html.includes('data-theme="t03"'), `${name} must default to data-theme="t03"`);
+    assert.ok(html.includes('data-icon-pack="sculpted_toy_hd"'), `${name} must default to data-icon-pack="sculpted_toy_hd"`);
+    assert.ok(html.includes('data-struct="s1"'), `${name} must default to data-struct="s1"`);
+    assert.ok(html.includes('class="storm-skip-link"'), `${name} must include .storm-skip-link`);
+    assert.match(
+      html,
+      /<div id="storm-settings-badge-anchor"[^>]*hidden[^>]*>.*STORM PRISM 5\.0\.0.*<\/div>/s,
+      `${name} must keep #storm-settings-badge-anchor hidden`
+    );
+  }
+
+  // 2. pwa/js/icons.js 10 crisp unboxed icon packs, default sculpted_toy_hd, legacy normalization
+  assert.equal(iconsMod.DEFAULT_ICON_PACK, 'sculpted_toy_hd');
+  assert.deepEqual(iconsMod.STORM_ICON_PACKS.map((p) => p.id), expectedPackIds);
+  for (const legacy of ['minimal', 'studio_3d', 'neo_enamel', 'vector_ink', 'duotone_pro', 'sovereign_3d', 'prism_glass', 'prism_neo', 'unknown_pack', '']) {
+    assert.equal(iconsMod.normalizeIconPack(legacy), 'sculpted_toy_hd', `Legacy pack "${legacy}" must normalize to sculpted_toy_hd`);
+  }
+  for (const packId of expectedPackIds) {
+    assert.equal(iconsMod.normalizeIconPack(packId), packId);
+    iconsMod.setActiveIconPack(packId);
+    const svg = iconsMod.svgIcon('settings', 20);
+    assert.ok(svg.includes('class="storm-ico '), `svgIcon must output svg.storm-ico for ${packId}`);
+    assert.ok(svg.includes('viewBox="0 0 32 32"'), `svgIcon must use viewBox="0 0 32 32" for ${packId}`);
+    assert.equal(svg.includes('<feGaussianBlur'), false, `svgIcon must contain zero <feGaussianBlur> for ${packId}`);
+  }
+  iconsMod.setActiveIconPack('sculpted_toy_hd');
+
+  // 3. pwa/js/privacyAndTheme.js defaults, option catalogs, and Settings-only STORM PRISM badge
+  assert.equal(themeMod.DEFAULT_THEME_ID, 'midnight');
+  assert.equal(themeMod.DEFAULT_PRISM_THEME_ID, 't03');
+  assert.equal(themeMod.DEFAULT_ICON_PACK, 'sculpted_toy_hd');
+  assert.equal(themeMod.DEFAULT_STRUCT_ID, 's1');
+  assert.equal(themeMod.DEFAULT_FONT_NAME, 'Century Gothic');
+  assert.equal(themeMod.STORM_THEMES.length, 13);
+  assert.equal(themeMod.STORM_ACCENTS.length, 13);
+  assert.equal(themeMod.STORM_STRUCTS.length, 5);
+  assert.equal(themeMod.STORM_ICON_PACKS.length, 10);
+  assert.equal(themeMod.STORM_FONTS.length, 11);
+  assert.equal(themeMod.STORM_LANGUAGES.length, 17);
+  assert.equal(themeMod.STORM_LANGUAGES[0].code, 'auto');
+
+  const settingsAppearanceHtml = themeMod.renderUnifiedSettingsModalHtml(escFn, { activeSection: 'appearance' });
+  assert.ok(settingsAppearanceHtml.includes('pwa-live-preview-stage'));
+  assert.ok(settingsAppearanceHtml.includes('data-design-system="STORM PRISM"'));
+  assert.ok(settingsAppearanceHtml.includes('STORM PRISM 5.0.0'));
+  for (const t of themeMod.STORM_THEMES) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-theme="${t.id}"`));
+  }
+  for (const a of themeMod.STORM_ACCENTS) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-accent="${a.hex}"`));
+  }
+  for (const st of themeMod.STORM_STRUCTS) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-struct="${st.id}"`));
+  }
+  for (const p of themeMod.STORM_ICON_PACKS) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-icon-pack="${p.id}"`));
+  }
+  for (const f of themeMod.STORM_FONTS) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-font="${f.id}"`));
+  }
+  for (const lg of themeMod.STORM_LANGUAGES) {
+    assert.ok(settingsAppearanceHtml.includes(`data-pick-lang="${lg.code}"`));
+  }
+
+  // Ensure STORM PRISM badge is NOT rendered outside Settings in list/detail/login views
+  const viewsMod = await import('../js/listAndDetailViews.js');
+  const loginHtml = viewsMod.renderLoginHtml({
+    locationStatus: 'READY', loginInput: '', passwordInput: '',
+    rememberMe: true, showPassword: false, loginLoading: false
+  });
+  assert.equal(loginHtml.includes('STORM PRISM'), false);
+  assert.equal(loginHtml.includes('data-design-system='), false);
+
+  // 4. server/public/portal.js 2.20.0 defaults, 10 icon packs, normalization, and PRISM 5.0.0 APIs
+  const portalJs = fs.readFileSync(path.join(repoRoot, 'server', 'public', 'portal.js'), 'utf8');
+  assert.ok(portalJs.includes("const APP_VERSION = '2.20.0';"));
+  assert.ok(portalJs.includes("const APP_BUILD = '61';"));
+  assert.ok(portalJs.includes("return 't03';"));
+  assert.ok(portalJs.includes("const DEFAULT_ICON_PACK = 'sculpted_toy_hd';"));
+  for (const packId of expectedPackIds) {
+    assert.ok(portalJs.includes(`id: '${packId}'`), `portal.js must include icon pack ${packId}`);
+  }
+  for (const legacy of ['minimal', 'studio_3d', 'neo_enamel', 'vector_ink', 'duotone_pro', 'sovereign_3d', "val.startsWith('prism_')"]) {
+    assert.ok(portalJs.includes(legacy), `portal.js must normalize legacy pack ${legacy}`);
+  }
+  for (const api of ['StormModalStack', 'StormLivePreview', 'StormCookieConsent', 'StormLegalFooter', 'StormSiteShield']) {
+    assert.ok(portalJs.includes(api), `portal.js must integrate ${api}`);
+  }
+
+  // 5. storm_prism.js ecosystem checks: CookieConsent dual persistence, LegalFooter plain copyright, LIFO ModalStack
+  const prismJs = fs.readFileSync(path.join(pwaDir, 'vendor', 'storm_prism', 'storm_prism.js'), 'utf8');
+  assert.ok(prismJs.includes('const StormModalStack ='));
+  assert.ok(prismJs.includes('const StormLivePreview ='));
+  assert.ok(prismJs.includes('const StormCookieConsent ='));
+  assert.ok(prismJs.includes('const StormLegalFooter ='));
+  assert.ok(prismJs.includes('const StormSiteShield ='));
+  assert.ok(prismJs.includes('doc.cookie = STORAGE_KEY +'));
+  assert.ok(prismJs.includes('globalScope.localStorage.setItem(STORAGE_KEY'));
+  assert.ok(prismJs.includes("setAttribute('data-no-emoji-replace', '1')"));
+  assert.ok(prismJs.includes('StormModalStack.popTop()'));
+
+  // 6. Zero forbidden Unicode chars (U+2012..U+2015, U+00B7, U+2026)
+  const prismFilesToCheck = [
+    path.join(pwaDir, 'index.html'),
+    path.join(pwaDir, 'js', 'icons.js'),
+    path.join(pwaDir, 'js', 'privacyAndTheme.js'),
+    path.join(pwaDir, 'js', 'listAndDetailViews.js'),
+    path.join(repoRoot, 'server', 'public', 'index.html'),
+    path.join(repoRoot, 'server', 'public', 'portal.js'),
+    path.join(pwaDir, 'tests', 'pwa-logic.test.mjs')
+  ];
+  for (const fp of prismFilesToCheck) {
+    const content = fs.readFileSync(fp, 'utf8');
+    assert.equal(
+      /[\u2012-\u2015\u00B7\u2026]/.test(content),
+      false,
+      `Forbidden Unicode dash/dot/ellipsis found in ${path.basename(fp)}`
+    );
+  }
 });

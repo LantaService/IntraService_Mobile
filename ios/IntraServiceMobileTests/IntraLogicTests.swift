@@ -972,19 +972,37 @@ final class IntraLogicTests: XCTestCase {
     }
 
     func testIntraConfigAppVersionFallback() {
-        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.19.0")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.20.0")
+        XCTAssertFalse(IntraConfig.fallbackAppVersion.lowercased().hasPrefix("v"))
         XCTAssertFalse(IntraConfig.appVersion.isEmpty)
     }
 
-    func testStormHyperion2026ThemesAccentsContrastAndLegacyMigration() {
+    func testStormPrism500ThemesAccentsStructuresContrastAndLegacyMigration() {
         XCTAssertEqual(StormHyperionTheme.allCases.count, 13)
         XCTAssertEqual(StormHyperionAccent.allCases.count, 13)
+        XCTAssertEqual(StormNavigationStructure.allCases.count, 5)
+        XCTAssertEqual(StormNavigationStructure.allCases.map(\.rawValue), ["s1", "s2", "s3", "s4", "s5"])
+        XCTAssertEqual(StormNavigationStructure.from(rawValue: nil), .s1)
+        XCTAssertEqual(StormNavigationStructure.from(rawValue: "s3"), .s3)
+        XCTAssertEqual(StormNavigationStructure.from(rawValue: "unknown"), .s1)
+        XCTAssertEqual(IntraThemeStorage.resolveStructure(storedStructure: nil), .s1)
+        XCTAssertEqual(IntraThemeStorage.resolveStructure(storedStructure: "s5"), .s5)
+        XCTAssertEqual(IntraTypography.familyName, "Century Gothic")
+
+        XCTAssertEqual(StormHyperionTheme.t03.displayName, "STORM MIDNIGHT")
+        XCTAssertTrue(StormHyperionTheme.t03.isDark)
         XCTAssertEqual(StormHyperionTheme.t01.displayName, "STORM DAY")
         XCTAssertEqual(StormHyperionTheme.t05.displayName, "STORM ELEMENTS")
         XCTAssertEqual(StormHyperionTheme.t05.bgHex, 0xEFEDE4)
         XCTAssertEqual(StormHyperionTheme.t05.bg2Hex, 0xE4E1D5)
         XCTAssertEqual(StormHyperionTheme.t13.displayName, "STORM CITY")
+        XCTAssertEqual(StormHyperionAccent.violet.hex, 0x7C3AED)
+        XCTAssertEqual(StormHyperionAccent.violet.vividDarkSurfaceHex, 0x8B5CF6)
+        XCTAssertEqual(StormHyperionAccent.violet.displayName, "Фиолетовый")
         XCTAssertEqual(StormHyperionAccent.electricBlue.hex, 0x1D4ED8)
+        XCTAssertEqual(StormHyperionAccent.electricBlue.displayName, "Синий")
+        XCTAssertEqual(StormHyperionAccent.slate.displayName, "Платиновый")
+        XCTAssertEqual(StormHyperionAccent.ochre.displayName, "Малиновый")
 
         for theme in StormHyperionTheme.allCases {
             if theme.isDark {
@@ -994,13 +1012,15 @@ final class IntraLogicTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: nil, systemIsDark: false), .t01)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: nil, systemIsDark: false), .t03)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: nil, systemIsDark: true), .t03)
+        XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: "invalid", legacyColorScheme: nil, systemIsDark: false), .t03)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "light", systemIsDark: true), .t01)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "dark", systemIsDark: false), .t02)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "system", systemIsDark: false), .t01)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: nil, legacyColorScheme: "system", systemIsDark: true), .t02)
         XCTAssertEqual(IntraThemeStorage.resolveTheme(storedTheme: "t11", legacyColorScheme: "light", systemIsDark: false), .t11)
-        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: nil), .electricBlue)
+        XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: nil), .violet)
         XCTAssertEqual(IntraThemeStorage.resolveAccent(storedAccent: "crimson").hex, 0xB91C1C)
     }
 

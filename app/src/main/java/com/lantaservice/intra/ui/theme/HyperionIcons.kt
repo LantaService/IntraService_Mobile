@@ -1,13 +1,10 @@
 package com.lantaservice.intra.ui.theme
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -53,17 +50,25 @@ enum class HyperionIconType {
 }
 
 enum class StormIconPack(val id: String, val label: String) {
-    MINIMAL("minimal", "Минимал"),
-    STUDIO_3D("studio_3d", "Объём 3D"),
-    NEO_ENAMEL("neo_enamel", "Нео-эмаль"),
-    VECTOR_INK("vector_ink", "Вектор"),
-    DUOTONE_PRO("duotone_pro", "Дуотон Про");
+    SCULPTED_TOY_HD("sculpted_toy_hd", "Точеная 3D-Миниатюра HD"),
+    ULTRA_GLOSS_3D("ultra_gloss_3d", "Ультра-четкий Нео-3D Глянец"),
+    JEWEL_ENAMEL_CHROME("jewel_enamel_chrome", "Ювелирная Эмаль и Хром"),
+    HYPER_VECTOR_25D("hyper_vector_25d", "Кристальный Гипер-Вектор 2.5D"),
+    STUDIO_CEL_VIVID("studio_cel_vivid", "Нео-Поп Цел-Шейдинг 3D"),
+    ANODIZED_NEON_PRECISION("anodized_neon_precision", "Анодированный Титан и Неон"),
+    CRISP_OPTICAL_GLASS("crisp_optical_glass", "Оптический Кристалл"),
+    VIVID_PORCELAIN_3D("vivid_porcelain_3d", "Глазурованная 3D-Керамика HD"),
+    PREMIUM_INK_VIVID("premium_ink_vivid", "Премиум Иллюстрация (Ink & Vivid)"),
+    LUXE_ELECTRO_3D("luxe_electro_3d", "Кибер-Золото и Электро");
+
+    val isUnboxed: Boolean get() = true
 
     companion object {
-        val DEFAULT: StormIconPack = STUDIO_3D
+        val DEFAULT: StormIconPack = SCULPTED_TOY_HD
 
         fun fromId(raw: String?): StormIconPack {
             val clean = raw?.trim()?.lowercase().orEmpty()
+            if (clean.isEmpty()) return DEFAULT
             return entries.firstOrNull { it.id == clean } ?: DEFAULT
         }
     }
@@ -195,30 +200,14 @@ fun HyperionIconWell(
     pack: StormIconPack = LocalStormIconPack.current,
     isDark: Boolean = LocalIntraDarkTheme.current,
     size: Dp = 28.dp,
-    glyphSize: Dp = 16.dp,
-    accentTint: Color = HyperionIconColors.accentTintFor(icon, isDark),
+    glyphSize: Dp = 18.dp,
+    @Suppress("UNUSED_PARAMETER") accentTint: Color = HyperionIconColors.accentTintFor(icon, isDark),
     onDarkHeader: Boolean = false,
     onClick: (() -> Unit)? = null,
     contentDescription: String? = null
 ) {
     val shape = RoundedCornerShape(6.dp)
-    val fillAlpha = when {
-        onDarkHeader -> 0.20f
-        pack == StormIconPack.NEO_ENAMEL -> 0.16f
-        pack == StormIconPack.MINIMAL -> 0.08f
-        else -> 0.12f
-    }
-    val borderColor = when {
-        onDarkHeader -> Color.White.copy(alpha = 0.34f)
-        pack == StormIconPack.VECTOR_INK -> accentTint.copy(alpha = 0.52f)
-        else -> accentTint.copy(alpha = 0.36f)
-    }
-    val containerColor = if (onDarkHeader) {
-        Color.White.copy(alpha = fillAlpha)
-    } else {
-        accentTint.copy(alpha = fillAlpha)
-    }
-    val clickableModifier = if (onClick != null) {
+    val baseModifier = if (onClick != null) {
         modifier
             .size(size)
             .clip(shape)
@@ -227,33 +216,30 @@ fun HyperionIconWell(
         modifier.size(size)
     }
 
-    Surface(
-        modifier = clickableModifier,
-        shape = shape,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+    // STORM PRISM 5.0.0: unboxed icons (zero square backing plate, zero blur).
+    Box(
+        modifier = baseModifier,
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            HyperionIcon(
-                icon = icon,
-                size = glyphSize,
-                pack = pack,
-                isDark = isDark,
-                onDarkHeader = onDarkHeader,
-                contentDescription = contentDescription
-            )
-        }
+        HyperionIcon(
+            icon = icon,
+            size = glyphSize,
+            pack = pack,
+            isDark = isDark,
+            onDarkHeader = onDarkHeader,
+            contentDescription = contentDescription
+        )
     }
 }
 
 private enum class IconRenderPass {
     DEPTH_3D,
+    DEPTH_FAR,
+    BEVEL_ACCENT,
     INK_UNDER,
     MAIN,
     ENAMEL_GLOSS,
+    SPECULAR_RIM,
     INK_OVER
 }
 
@@ -265,31 +251,69 @@ private fun DrawScope.drawHyperionIcon(
 ) {
     val unit = size.minDimension / 24f
     val secondaryAlpha = when (pack) {
-        StormIconPack.MINIMAL -> 0.72f
-        StormIconPack.DUOTONE_PRO -> 0.46f
-        StormIconPack.NEO_ENAMEL -> 0.96f
-        StormIconPack.STUDIO_3D -> 0.90f
-        StormIconPack.VECTOR_INK -> 0.88f
+        StormIconPack.SCULPTED_TOY_HD -> 0.96f
+        StormIconPack.ULTRA_GLOSS_3D -> 0.98f
+        StormIconPack.JEWEL_ENAMEL_CHROME -> 0.95f
+        StormIconPack.HYPER_VECTOR_25D -> 0.90f
+        StormIconPack.STUDIO_CEL_VIVID -> 1.00f
+        StormIconPack.ANODIZED_NEON_PRECISION -> 0.92f
+        StormIconPack.CRISP_OPTICAL_GLASS -> 0.78f
+        StormIconPack.VIVID_PORCELAIN_3D -> 0.96f
+        StormIconPack.PREMIUM_INK_VIVID -> 0.92f
+        StormIconPack.LUXE_ELECTRO_3D -> 0.96f
     }
     val strokeW = (1.8f * unit).coerceAtLeast(1.2f)
-    val inkContour = if (onDarkHeader) {
-        Color.White.copy(alpha = 0.90f)
-    } else {
-        palette.inkOutline.copy(alpha = 0.82f)
+    val inkContour = when (pack) {
+        StormIconPack.JEWEL_ENAMEL_CHROME -> if (onDarkHeader) Color(0xFFF8FAFC) else Color(0xFFCBD5E1)
+        StormIconPack.ANODIZED_NEON_PRECISION -> if (onDarkHeader) Color(0xFF67E8F9) else palette.cyan
+        StormIconPack.LUXE_ELECTRO_3D -> Color(0xFFFBBF24)
+        StormIconPack.CRISP_OPTICAL_GLASS -> Color.White.copy(alpha = if (onDarkHeader) 0.94f else 0.88f)
+        StormIconPack.STUDIO_CEL_VIVID -> if (onDarkHeader) Color(0xFF0F172A) else Color(0xFF0B1120)
+        else -> if (onDarkHeader) Color.White.copy(alpha = 0.90f) else palette.inkOutline.copy(alpha = 0.84f)
     }
-    val depthColor = if (onDarkHeader) {
-        Color.Black.copy(alpha = 0.34f)
-    } else {
-        palette.inkOutline.copy(alpha = 0.18f)
+    val inkWidth = when (pack) {
+        StormIconPack.STUDIO_CEL_VIVID -> 1.25f
+        StormIconPack.PREMIUM_INK_VIVID -> 1.05f
+        StormIconPack.JEWEL_ENAMEL_CHROME -> 1.0f
+        StormIconPack.LUXE_ELECTRO_3D -> 0.95f
+        StormIconPack.ANODIZED_NEON_PRECISION -> 0.85f
+        else -> 0.75f
     }
-    val enamelGloss = Color.White.copy(alpha = if (onDarkHeader) 0.44f else 0.56f)
+    val depthColor = when (pack) {
+        StormIconPack.ANODIZED_NEON_PRECISION -> palette.slate.copy(alpha = if (onDarkHeader) 0.42f else 0.30f)
+        StormIconPack.LUXE_ELECTRO_3D -> Color(0xFF0EA5E9).copy(alpha = 0.50f)
+        StormIconPack.HYPER_VECTOR_25D -> palette.cyan.copy(alpha = if (onDarkHeader) 0.44f else 0.36f)
+        StormIconPack.CRISP_OPTICAL_GLASS -> palette.sky.copy(alpha = 0.32f)
+        else -> if (onDarkHeader) Color.Black.copy(alpha = 0.38f) else palette.inkOutline.copy(alpha = 0.24f)
+    }
+    val bevelColor = when (pack) {
+        StormIconPack.HYPER_VECTOR_25D -> palette.indigo.copy(alpha = 0.52f)
+        StormIconPack.LUXE_ELECTRO_3D -> Color(0xFF22D3EE).copy(alpha = 0.65f)
+        StormIconPack.JEWEL_ENAMEL_CHROME -> Color(0xFFE2E8F0).copy(alpha = 0.86f)
+        StormIconPack.ANODIZED_NEON_PRECISION -> Color(0xFF22D3EE).copy(alpha = 0.78f)
+        else -> palette.sky.copy(alpha = 0.34f)
+    }
+    val enamelGloss = when (pack) {
+        StormIconPack.ULTRA_GLOSS_3D -> Color.White.copy(alpha = if (onDarkHeader) 0.70f else 0.82f)
+        StormIconPack.VIVID_PORCELAIN_3D -> Color.White.copy(alpha = if (onDarkHeader) 0.68f else 0.78f)
+        StormIconPack.CRISP_OPTICAL_GLASS -> Color.White.copy(alpha = 0.76f)
+        StormIconPack.LUXE_ELECTRO_3D -> Color(0xFFFDE047).copy(alpha = 0.78f)
+        StormIconPack.JEWEL_ENAMEL_CHROME -> Color(0xFFF8FAFC).copy(alpha = 0.80f)
+        else -> Color.White.copy(alpha = if (onDarkHeader) 0.50f else 0.62f)
+    }
+    val specularColor = when (pack) {
+        StormIconPack.LUXE_ELECTRO_3D -> Color(0xFFFEF08A).copy(alpha = 0.86f)
+        StormIconPack.ANODIZED_NEON_PRECISION -> Color(0xFF67E8F9).copy(alpha = 0.82f)
+        else -> Color.White.copy(alpha = if (onDarkHeader) 0.62f else 0.72f)
+    }
 
     fun px(v: Float): Float = v * unit
     fun pt(x: Float, y: Float): Offset = Offset(px(x), px(y))
 
     fun fillPath(pass: IconRenderPass, path: Path, color: Color, structural: Boolean = true) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) drawPath(path, color = depthColor)
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) drawPath(path, color = depthColor)
+            IconRenderPass.BEVEL_ACCENT -> if (structural) drawPath(path, color = bevelColor)
             IconRenderPass.INK_UNDER -> Unit
             IconRenderPass.MAIN -> drawPath(path, color = color)
             IconRenderPass.ENAMEL_GLOSS -> if (structural) {
@@ -299,11 +323,18 @@ private fun DrawScope.drawHyperionIcon(
                     style = Stroke(width = px(0.75f), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawPath(
+                    path,
+                    color = specularColor,
+                    style = Stroke(width = px(0.55f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
             IconRenderPass.INK_OVER -> if (structural) {
                 drawPath(
                     path,
                     color = inkContour,
-                    style = Stroke(width = px(0.85f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = px(inkWidth), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
         }
@@ -311,7 +342,8 @@ private fun DrawScope.drawHyperionIcon(
 
     fun fillCircle(pass: IconRenderPass, center: Offset, radius: Float, color: Color, structural: Boolean = true) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) drawCircle(color = depthColor, radius = radius, center = center)
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) drawCircle(color = depthColor, radius = radius, center = center)
+            IconRenderPass.BEVEL_ACCENT -> if (structural) drawCircle(color = bevelColor, radius = radius, center = center)
             IconRenderPass.INK_UNDER -> Unit
             IconRenderPass.MAIN -> drawCircle(color = color, radius = radius, center = center)
             IconRenderPass.ENAMEL_GLOSS -> if (structural) {
@@ -322,12 +354,20 @@ private fun DrawScope.drawHyperionIcon(
                     style = Stroke(width = px(0.75f))
                 )
             }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawCircle(
+                    color = specularColor,
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = px(0.55f))
+                )
+            }
             IconRenderPass.INK_OVER -> if (structural) {
                 drawCircle(
                     color = inkContour,
                     radius = radius,
                     center = center,
-                    style = Stroke(width = px(0.85f))
+                    style = Stroke(width = px(inkWidth))
                 )
             }
         }
@@ -342,8 +382,11 @@ private fun DrawScope.drawHyperionIcon(
         structural: Boolean = true
     ) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) {
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) {
                 drawRoundRect(color = depthColor, topLeft = topLeft, size = rectSize, cornerRadius = cornerRadius)
+            }
+            IconRenderPass.BEVEL_ACCENT -> if (structural) {
+                drawRoundRect(color = bevelColor, topLeft = topLeft, size = rectSize, cornerRadius = cornerRadius)
             }
             IconRenderPass.INK_UNDER -> Unit
             IconRenderPass.MAIN -> drawRoundRect(
@@ -361,13 +404,22 @@ private fun DrawScope.drawHyperionIcon(
                     style = Stroke(width = px(0.75f), join = StrokeJoin.Round)
                 )
             }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawRoundRect(
+                    color = specularColor,
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = cornerRadius,
+                    style = Stroke(width = px(0.55f), join = StrokeJoin.Round)
+                )
+            }
             IconRenderPass.INK_OVER -> if (structural) {
                 drawRoundRect(
                     color = inkContour,
                     topLeft = topLeft,
                     size = rectSize,
                     cornerRadius = cornerRadius,
-                    style = Stroke(width = px(0.85f), join = StrokeJoin.Round)
+                    style = Stroke(width = px(inkWidth), join = StrokeJoin.Round)
                 )
             }
         }
@@ -381,10 +433,17 @@ private fun DrawScope.drawHyperionIcon(
         structural: Boolean = true
     ) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) {
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) {
                 drawPath(
                     path,
                     color = depthColor,
+                    style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+            IconRenderPass.BEVEL_ACCENT -> if (structural) {
+                drawPath(
+                    path,
+                    color = bevelColor,
                     style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
@@ -392,7 +451,7 @@ private fun DrawScope.drawHyperionIcon(
                 drawPath(
                     path,
                     color = inkContour,
-                    style = Stroke(width = width + px(1.45f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    style = Stroke(width = width + px(inkWidth * 1.45f), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
             IconRenderPass.MAIN -> drawPath(
@@ -411,6 +470,17 @@ private fun DrawScope.drawHyperionIcon(
                     )
                 )
             }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawPath(
+                    path,
+                    color = specularColor,
+                    style = Stroke(
+                        width = (width * 0.28f).coerceAtLeast(0.65f),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
             IconRenderPass.INK_OVER -> Unit
         }
     }
@@ -424,15 +494,18 @@ private fun DrawScope.drawHyperionIcon(
         structural: Boolean = true
     ) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) {
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) {
                 drawLine(color = depthColor, start = start, end = end, strokeWidth = width, cap = StrokeCap.Round)
+            }
+            IconRenderPass.BEVEL_ACCENT -> if (structural) {
+                drawLine(color = bevelColor, start = start, end = end, strokeWidth = width, cap = StrokeCap.Round)
             }
             IconRenderPass.INK_UNDER -> if (structural) {
                 drawLine(
                     color = inkContour,
                     start = start,
                     end = end,
-                    strokeWidth = width + px(1.45f),
+                    strokeWidth = width + px(inkWidth * 1.45f),
                     cap = StrokeCap.Round
                 )
             }
@@ -452,6 +525,15 @@ private fun DrawScope.drawHyperionIcon(
                     cap = StrokeCap.Round
                 )
             }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawLine(
+                    color = specularColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = (width * 0.28f).coerceAtLeast(0.65f),
+                    cap = StrokeCap.Round
+                )
+            }
             IconRenderPass.INK_OVER -> Unit
         }
     }
@@ -467,9 +549,20 @@ private fun DrawScope.drawHyperionIcon(
         structural: Boolean = true
     ) {
         when (pass) {
-            IconRenderPass.DEPTH_3D -> if (structural) {
+            IconRenderPass.DEPTH_3D, IconRenderPass.DEPTH_FAR -> if (structural) {
                 drawArc(
                     color = depthColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = width, cap = StrokeCap.Round)
+                )
+            }
+            IconRenderPass.BEVEL_ACCENT -> if (structural) {
+                drawArc(
+                    color = bevelColor,
                     startAngle = startAngle,
                     sweepAngle = sweepAngle,
                     useCenter = false,
@@ -486,7 +579,7 @@ private fun DrawScope.drawHyperionIcon(
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = width + px(1.45f), cap = StrokeCap.Round)
+                    style = Stroke(width = width + px(inkWidth * 1.45f), cap = StrokeCap.Round)
                 )
             }
             IconRenderPass.MAIN -> drawArc(
@@ -507,6 +600,17 @@ private fun DrawScope.drawHyperionIcon(
                     topLeft = topLeft,
                     size = arcSize,
                     style = Stroke(width = (width * 0.36f).coerceAtLeast(0.8f), cap = StrokeCap.Round)
+                )
+            }
+            IconRenderPass.SPECULAR_RIM -> if (structural) {
+                drawArc(
+                    color = specularColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = (width * 0.28f).coerceAtLeast(0.65f), cap = StrokeCap.Round)
                 )
             }
             IconRenderPass.INK_OVER -> Unit
@@ -625,7 +729,7 @@ private fun DrawScope.drawHyperionIcon(
                     topLeft = pt(4.2f, 7.4f),
                     rectSize = Size(px(15.6f), px(10.8f)),
                     cornerRadius = CornerRadius(px(1.4f), px(1.4f)),
-                    color = palette.indigo.copy(alpha = if (pack == StormIconPack.DUOTONE_PRO) 0.44f else 0.25f),
+                    color = palette.indigo.copy(alpha = if (pack == StormIconPack.CRISP_OPTICAL_GLASS) 0.44f else 0.25f),
                     structural = false
                 )
                 val prompt = Path().apply {
@@ -659,29 +763,29 @@ private fun DrawScope.drawHyperionIcon(
             }
 
             HyperionIconType.COMPLETED -> {
-                fillRoundRect(
-                    pass = pass,
-                    topLeft = pt(3.0f, 3.0f),
-                    rectSize = Size(px(18.0f), px(18.0f)),
-                    cornerRadius = CornerRadius(px(5.0f), px(5.0f)),
-                    color = palette.emerald
-                )
-                val accentCorner = Path().apply {
-                    moveTo(px(12.0f), px(3.0f))
-                    lineTo(px(16.0f), px(3.0f))
-                    cubicTo(px(18.8f), px(3.0f), px(21.0f), px(5.2f), px(21.0f), px(8.0f))
-                    lineTo(px(21.0f), px(12.0f))
-                    lineTo(px(18.0f), px(12.0f))
-                    lineTo(px(18.0f), px(8.0f))
-                    cubicTo(px(18.0f), px(6.9f), px(17.1f), px(6.0f), px(16.0f), px(6.0f))
-                    lineTo(px(12.0f), px(6.0f))
+                val shield = Path().apply {
+                    moveTo(px(12.0f), px(2.4f))
+                    lineTo(px(20.0f), px(5.8f))
+                    lineTo(px(20.0f), px(11.6f))
+                    cubicTo(px(20.0f), px(16.4f), px(16.6f), px(20.2f), px(12.0f), px(21.8f))
+                    cubicTo(px(7.4f), px(20.2f), px(4.0f), px(16.4f), px(4.0f), px(11.6f))
+                    lineTo(px(4.0f), px(5.8f))
                     close()
                 }
-                fillPath(pass, accentCorner, palette.teal.copy(alpha = secondaryAlpha), structural = false)
+                val shieldInnerHighlight = Path().apply {
+                    moveTo(px(12.0f), px(4.6f))
+                    lineTo(px(18.0f), px(7.2f))
+                    lineTo(px(18.0f), px(11.4f))
+                    cubicTo(px(18.0f), px(14.8f), px(15.6f), px(17.8f), px(12.0f), px(19.2f))
+                    lineTo(px(12.0f), px(4.6f))
+                    close()
+                }
+                fillPath(pass, shield, palette.emerald)
+                fillPath(pass, shieldInnerHighlight, palette.teal.copy(alpha = secondaryAlpha * 0.45f), structural = false)
                 val check = Path().apply {
-                    moveTo(px(7.4f), px(12.3f))
-                    lineTo(px(10.5f), px(15.5f))
-                    lineTo(px(16.8f), px(8.8f))
+                    moveTo(px(8.0f), px(12.4f))
+                    lineTo(px(10.8f), px(15.2f))
+                    lineTo(px(16.4f), px(9.2f))
                 }
                 strokePath(pass, check, Color.White, px(2.4f), structural = false)
             }
@@ -878,22 +982,96 @@ private fun DrawScope.drawHyperionIcon(
         }
     }
 
-    if (pack == StormIconPack.STUDIO_3D) {
-        withTransform({ translate(left = px(0.9f), top = px(1.1f)) }) {
-            renderIcon(IconRenderPass.DEPTH_3D)
+    when (pack) {
+        StormIconPack.SCULPTED_TOY_HD -> {
+            withTransform({ translate(left = px(0.85f), top = px(1.05f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            withTransform({ translate(left = -px(0.30f), top = -px(0.30f)) }) {
+                renderIcon(IconRenderPass.SPECULAR_RIM)
+            }
         }
-    }
-    if (pack == StormIconPack.VECTOR_INK) {
-        renderIcon(IconRenderPass.INK_UNDER)
-    }
-    renderIcon(IconRenderPass.MAIN)
-    if (pack == StormIconPack.NEO_ENAMEL) {
-        withTransform({ translate(left = -px(0.3f), top = -px(0.3f)) }) {
+        StormIconPack.ULTRA_GLOSS_3D -> {
+            withTransform({ translate(left = px(1.15f), top = px(1.40f)) }) {
+                renderIcon(IconRenderPass.DEPTH_FAR)
+            }
+            withTransform({ translate(left = px(0.55f), top = px(0.75f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            withTransform({ translate(left = -px(0.35f), top = -px(0.35f)) }) {
+                renderIcon(IconRenderPass.ENAMEL_GLOSS)
+            }
+        }
+        StormIconPack.JEWEL_ENAMEL_CHROME -> {
+            withTransform({ translate(left = px(0.65f), top = px(0.85f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.INK_OVER)
+            withTransform({ translate(left = -px(0.25f), top = -px(0.25f)) }) {
+                renderIcon(IconRenderPass.ENAMEL_GLOSS)
+            }
+        }
+        StormIconPack.HYPER_VECTOR_25D -> {
+            withTransform({ translate(left = px(1.10f), top = -px(0.65f)) }) {
+                renderIcon(IconRenderPass.BEVEL_ACCENT)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.SPECULAR_RIM)
+        }
+        StormIconPack.STUDIO_CEL_VIVID -> {
+            withTransform({ translate(left = px(1.05f), top = px(1.15f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.INK_UNDER)
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.INK_OVER)
+            withTransform({ translate(left = -px(0.25f), top = -px(0.25f)) }) {
+                renderIcon(IconRenderPass.SPECULAR_RIM)
+            }
+        }
+        StormIconPack.ANODIZED_NEON_PRECISION -> {
+            withTransform({ translate(left = px(0.80f), top = px(0.95f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.INK_UNDER)
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.INK_OVER)
+        }
+        StormIconPack.CRISP_OPTICAL_GLASS -> {
+            withTransform({ translate(left = -px(0.45f), top = px(0.55f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.MAIN)
             renderIcon(IconRenderPass.ENAMEL_GLOSS)
+            renderIcon(IconRenderPass.INK_OVER)
         }
-    }
-    if (pack == StormIconPack.VECTOR_INK) {
-        renderIcon(IconRenderPass.INK_OVER)
+        StormIconPack.VIVID_PORCELAIN_3D -> {
+            withTransform({ translate(left = px(0.90f), top = px(1.20f)) }) {
+                renderIcon(IconRenderPass.DEPTH_3D)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            withTransform({ translate(left = -px(0.35f), top = -px(0.35f)) }) {
+                renderIcon(IconRenderPass.ENAMEL_GLOSS)
+            }
+        }
+        StormIconPack.PREMIUM_INK_VIVID -> {
+            renderIcon(IconRenderPass.INK_UNDER)
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.INK_OVER)
+        }
+        StormIconPack.LUXE_ELECTRO_3D -> {
+            withTransform({ translate(left = px(0.95f), top = px(0.95f)) }) {
+                renderIcon(IconRenderPass.BEVEL_ACCENT)
+            }
+            renderIcon(IconRenderPass.MAIN)
+            renderIcon(IconRenderPass.INK_OVER)
+            withTransform({ translate(left = -px(0.25f), top = -px(0.25f)) }) {
+                renderIcon(IconRenderPass.SPECULAR_RIM)
+            }
+        }
     }
 }
 

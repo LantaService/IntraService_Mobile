@@ -11,7 +11,7 @@ import sys
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FORBIDDEN_DASH_RE = re.compile(r"[\u2012\u2013\u2014\u2015]")
+FORBIDDEN_DASH_RE = re.compile(r"[\u2012\u2013\u2014\u2015\u00b7\u2026]")
 EXCLUDED_DIRS = {".git", ".gradle", ".kotlin", "build", "vendor", ".agents", "docs", "WORK", "node_modules"}
 TEXT_EXTS = {
     ".kt", ".kts", ".swift", ".js", ".mjs", ".css", ".html", ".json",
@@ -111,11 +111,15 @@ def main() -> int:
         "ios_models_fallback": extract(r'static let fallbackAppVersion\s*=\s*"([^"]+)"', "ios/IntraServiceMobile/Sources/Models/IntraModels.swift"),
         "pwa_constants": extract(r"export const APP_VERSION = '([^']+)'", "pwa/js/constants.js"),
         "pwa_sw": extract(r"const CACHE_NAME = 'intra-pwa-([^']+)'", "pwa/sw.js"),
+        "pwa_index_storm_prism_css": extract(r'href="\./vendor/storm_prism/storm_prism\.css\?v=([^"]+)"', "pwa/index.html"),
         "pwa_index_css": extract(r'href="\./css/app\.css\?v=([^"]+)"', "pwa/index.html"),
+        "pwa_index_storm_prism_js": extract(r'src="\./vendor/storm_prism/storm_prism\.js\?v=([^"]+)"', "pwa/index.html"),
         "pwa_index_js": extract(r'src="\./js/app\.js\?v=([^"]+)"', "pwa/index.html"),
         "portal_index_leaflet_css": extract(r'href="/vendor/leaflet/leaflet\.css\?v=([^"]+)"', "server/public/index.html"),
+        "portal_index_storm_prism_css": extract(r'href="/vendor/storm_prism/storm_prism\.css\?v=([^"]+)"', "server/public/index.html"),
         "portal_index_css": extract(r'href="\./portal\.css\?v=([^"]+)"', "server/public/index.html"),
         "portal_index_leaflet_js": extract(r'src="/vendor/leaflet/leaflet\.js\?v=([^"]+)"', "server/public/index.html"),
+        "portal_index_storm_prism_js": extract(r'src="/vendor/storm_prism/storm_prism\.js\?v=([^"]+)"', "server/public/index.html"),
         "portal_index_js": extract(r'src="\./portal\.js\?v=([^"]+)"', "server/public/index.html"),
         "server_package": json.loads(read_text("server/package.json"))["version"],
         "server_js": extract(r"const SERVER_VERSION = '([^']+)'", "server/src/server.js"),
@@ -145,6 +149,15 @@ def main() -> int:
     if len(unique_builds) != 1:
         errors.append(f"BUILD_MISMATCH: {json.dumps(builds, indent=2)}")
 
+    # Check required STORM PRISM vendor assets exist and are non-empty
+    for rel_asset in (
+        "pwa/vendor/storm_prism/storm_prism.css",
+        "pwa/vendor/storm_prism/storm_prism.js",
+    ):
+        asset_path = ROOT / rel_asset
+        if not asset_path.is_file() or asset_path.stat().st_size == 0:
+            errors.append(f"MISSING_VENDOR_ASSET: {rel_asset}")
+
     # Check map.html parity between Android and iOS
     android_map = (ROOT / "app/src/main/assets/manager_map/map.html").read_bytes()
     ios_map = (ROOT / "ios/IntraServiceMobile/Resources/manager_map/map.html").read_bytes()
@@ -173,7 +186,7 @@ def main() -> int:
                     if FORBIDDEN_DASH_RE.search(line):
                         dash_hits.append(f"{p.relative_to(ROOT)}:{idx}")
     if dash_hits:
-        errors.append(f"FORBIDDEN_DASHES ({len(dash_hits)}): " + ", ".join(dash_hits[:20]))
+        errors.append(f"FORBIDDEN_PUNCTUATION ({len(dash_hits)}): " + ", ".join(dash_hits[:20]))
 
     if errors:
         print("[FAIL] Version sync / hygiene check failed:")
@@ -183,7 +196,7 @@ def main() -> int:
 
     ver = next(iter(unique_versions))
     bld = next(iter(unique_builds))
-    print(f"[PASS] All 4 platforms synchronized at version {ver} (build {bld}), map.html & printer catalog parity OK, PDF hygiene OK, 0 forbidden dashes.")
+    print(f"[PASS] All 4 platforms synchronized at version {ver} (build {bld}), map.html & printer catalog parity OK, STORM PRISM vendor OK, PDF hygiene OK, 0 forbidden dashes/middle-dots/ellipses.")
     return 0
 
 

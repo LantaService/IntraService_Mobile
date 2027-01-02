@@ -1,29 +1,29 @@
-# IntraService Mobile (`2.19.0`, сборка `60`)
+# IntraService Mobile (`2.20.0`, сборка `61`)
 
 Кроссплатформенная система для выездных сервисных инженеров и руководителей **LantaService**, работающая поверх **IntraService** (`https://intra.lantaservice.com`) и корпоративного шлюза/портала (`https://intraservice-mobile.lantaservice.ru`).
 
 Проект объединяет **4 синхронизированные платформы** в едином монорепозитории:
 - **Android (`app/`)** - Kotlin `2.3.21`, Jetpack Compose `1.11.1`, Material 3, CameraX, ML Kit OCR/Barcode, WorkManager, OkHttp/Retrofit, AndroidKeyStore AES-256-GCM.
 - **iOS (`ios/`)** - Swift `5.9`, SwiftUI, Apple Vision / VisionKit, CoreLocation, Keychain (`ThisDeviceOnly`), `BGAppRefreshTask`, XcodeGen (`ios/project.yml`), 0 внешних SPM-зависимостей.
-- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.19.0`), IndexedDB v3, Leaflet `1.9.4`, локальный Tesseract.js / `@zxing/browser` без внешних CDN, 13 тем, 13 акцентов и 5 наборов из 16 многоцветных векторных иконок `STORM HYPERION 2026 (3.0.0)`.
-- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL, встроенный генератор `.xlsx` и HTML-отчётов), Nginx `1.27` (`nginx.common.inc` с общими правилами и `Content-Security-Policy`), Docker Compose, `deploy.py`, корпоративный веб-портал руководителя (`STORM HYPERION 2026`).
+- **PWA (`pwa/`)** - Vanilla ES-модули, Service Worker (`intra-pwa-2.20.0`), IndexedDB v3, Leaflet `1.9.4`, локальный Tesseract.js / `@zxing/browser` без внешних CDN, `pwa/vendor/storm_prism/storm_prism.{css,js}` (`STORM PRISM 5.0.0`: тема по умолчанию `STORM MIDNIGHT` (`t03`), 13 тем, 13 акцентов, 5 структур навигации `s1..s5`, 10 четких комплектов иконок без огранки `sculpted_toy_hd`).
+- **Server + Portal (`server/`)** - Node.js `24` (0 npm-зависимостей, `node:http` + `node:sqlite` WAL, встроенный генератор `.xlsx` и HTML-отчётов), Nginx `1.27` (`nginx.common.inc` с общими правилами и `Content-Security-Policy`), Docker Compose, `deploy.py`, корпоративный веб-портал руководителя (`STORM PRISM 5.0.0`).
 
-- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.19.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
+- **Релизы (Android APK и iOS IPA)**: [Releases (`IntraService Mobile 2.20.0`)](https://github.com/LantaService/IntraService_Mobile/releases/latest)
 - **Основной корпоративный сайт (PWA + шлюз `/intra-api/`)**: [https://intraservice-mobile.lantaservice.ru/](https://intraservice-mobile.lantaservice.ru/)
 - **Зеркало PWA на GitHub Pages**: [Открыть PWA на LantaService GitHub Pages](https://lantaservice.github.io/IntraService_Mobile/)
 - **Правовые и лицензионные документы**: [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PRIVACY_POLICY.md](PRIVACY_POLICY.md)
-- **Инструкции пользователей (`2.19.0`)**: [Android PDF](docs/IntraService_Mobile_2.19.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.19.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.19.0_PWA_Инструкция.pdf)
+- **Инструкции пользователей (`2.20.0`)**: [Android PDF](docs/IntraService_Mobile_2.20.0_Android_Инструкция.pdf), [iOS IPA PDF](docs/IntraService_Mobile_2.20.0_iOS_IPA_Инструкция.pdf), [PWA PDF](docs/IntraService_Mobile_2.20.0_PWA_Инструкция.pdf)
 
 ---
 
 ## Быстрая установка
 
 ### Android (APK)
-1. Скачайте `IntraService-Mobile-2.19.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+1. Скачайте `IntraService-Mobile-2.20.0.apk` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
 2. Приложение поддерживает автообновление из GitHub Releases с обязательной проверкой подписи сертификата, SHA-256 дайджеста APK и русскоязычным отображением списка изменений.
 
 ### iOS (`.ipa` через SideStore / AltStore / Ad Hoc / TestFlight)
-1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.19.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
+1. Бесплатная установка без Mac: добавьте источник SideStore `https://lantaservice.github.io/IntraService_Mobile/sidestore-source.json` или скачайте `IntraService-Mobile-iOS-2.20.0.ipa` из [Releases](https://github.com/LantaService/IntraService_Mobile/releases/latest).
 2. Облачная сборка выполняется через [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) (`signing_mode = unsigned / adhoc / appstore` при настроенных секретах `APPLE_P12_BASE64`, `APPLE_P12_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID`).
 
 ### PWA (iPhone / Android / Desktop)
@@ -32,7 +32,7 @@
 
 ---
 
-## Основные возможности (`2.19.0`)
+## Основные возможности (`2.20.0`)
 
 ### 1. Авторизация, безопасность и приватность (152-ФЗ)
 - Вход по логину или корпоративному e-mail с поддержкой переключения ролей **Инженер / Руководитель**.
@@ -57,8 +57,9 @@
 - Фоновые уведомления о новых заявках и дедлайнах (`< 1 ч`) + фоновая досылка Outbox (`WorkManager` на Android, `BGAppRefreshTask` на iOS).
 - Отказоустойчивая работа через VPN/IIS 8.5: компактный профиль `TLS 1.2` с приоритетом AEAD PFS GCM-шифров, многоступенчатый DNS (`System -> UDP:53 -> DoH -> резервный кэш`), встроенные корневые сертификаты `GlobalSign Root R46 / E46`, проверка TLS апстрима (`proxy_ssl_verify on`) в Nginx.
 
-### 5. Отдел менеджера, статистика работы и единый дизайн STORM HYPERION 2026 (`3.0.0`)
-- На всех 4 платформах внедрен компактный стандарт **STORM HYPERION 2026 (`3.0.0`)**: 13 тем (`STORM DAY` .. `STORM CITY`), 13 цветовых акцентов, 5 наборов из 16 многоцветных векторных иконок (`--ico-*`), чистый контраст `#000000` / `#ffffff`, синхронизация `color-scheme`, шрифт `Century Gothic`, скругления `<= 6 px` для контролов и `<= 8 px` для панелей, мягкое полупрозрачное активное выделение `12%` с обводкой `1.5 px` и единое окно настроек.
+### 5. Отдел менеджера, статистика работы и единый дизайн STORM PRISM 5.0.0
+- На всех 4 платформах внедрен стандарт **STORM PRISM 5.0.0** (ядро `pwa/vendor/storm_prism/storm_prism.{css,js}`): тема по умолчанию **`STORM MIDNIGHT` (`t03`)**, 13 тем, 13 цветовых акцентов, 5 структур навигации (`s1..s5`), 10 четких комплектов иконок без огранки (`sculpted_toy_hd` по умолчанию, 0 блюра, 0 подложки, перенос полных слов), новая внешняя иконка приложения и сайта `sculpted_toy_hd` (`1024x1024` + 9-слойный `AppIcon.ico` `16..256 px`, прошла приёмку `16/16`), чистый контраст `#ffffff` / `#000000`, синхронизация `color-scheme`, шрифт `Century Gothic`, оптическая сетка точек `22 px`, скругления `<= 6 px` для контролов и `<= 8 px` для панелей, модальные окна `90% x 90%` с blur, `StormLivePreview` и строгий LIFO `StormModalStack` (`Escape`).
+- Чистая версия `2.20.0` отображается сразу справа от названия; бейдж `STORM PRISM` размещён строго внутри Настроек; реализовано двойное сохранение Cookies (`localStorage` + `document.cookie`), SVG-флаги 16 языков и иконки платформ (Law 83), компактный правовой футер `STORM TEAM` с чистым текстовым `©` (`Cookies` / `Конфиденциальность` / `Условия`, Law 84) и защита `StormSiteShield` без блокировки скачивания, ввода и кода.
 - На мобильных экранах (`390x844` / `430x932`) и компактных смартфонах (`320x568`..`360x640`) компактные шапки, сворачиваемые блоки «Фильтры» и «Сводка» на вкладке «Статистика» (свёрнуты по умолчанию в компактную однострочную полосу с 4 цветными индикаторами без сокращений, освобождая более `61..77%` высоты экрана под список инженеров даже на `320x568`), обновлённый полноширинный сегментный переключатель области «Мои / Все», значки нижней панели входа единой высоты `32 px/dp` и адаптивная вёрстка гарантируют `> 55%` высоты экрана под вертикальный список (`DEF-017`) без горизонтальной прокрутки в нижней панели и без обрезки подписей.
 - Поддерживается стек истории вкладок для системной кнопки/жеста «Назад» (Android) и кнопки «Назад» браузера (PWA и веб-портал), возвращающий пользователя к предыдущей активной вкладке или экрану.
 - Фиксированная 4-вкладочная навигация Отдела менеджера на мобильных клиентах (**Инженеры**, **Карта**, **Статистика**, **Маршруты**), а в веб-портале (`/portal/`) - вкладки **Карта**, **Статистика**, **Маршруты**, **Журнал** (для администратора).
@@ -69,7 +70,14 @@
 
 ---
 
-## История изменений (`2.19.0`, сборка `60`)
+## История изменений (`2.20.0`, сборка `61`)
+
+- **Полный перевод всех 4 платформ на STORM PRISM 5.0.0**: тема по умолчанию `STORM MIDNIGHT` (`t03`), 13 тем, 13 акцентов, 5 структур навигации (`s1..s5`), шрифт `Century Gothic`, оптическая сетка точек `22 px`, контраст `#ffffff` / `#000000`, скругления `<= 6 px` (контролы) / `<= 8 px` (панели), модалки `90% x 90%` с blur.
+- **10 четких комплектов иконок без огранки (`sculpted_toy_hd` по умолчанию)** внутри интерфейса (0 блюра, 0 подложки, перенос полных слов) + новая внешняя иконка приложения и сайта **`sculpted_toy_hd`** (`1024x1024` + 9-слойный `AppIcon.ico` `16..256 px`, прошла приёмку `16/16`).
+- **Бренд, живой предпросмотр, Cookies, LIFO Escape, иконки платформ/флагов и правовой футер**: чистая версия `2.20.0` сразу справа от названия; бейдж `STORM PRISM` строго внутри Настроек; `StormLivePreview` и строгий LIFO `StormModalStack` (`Escape`); двойное сохранение Cookies (`localStorage` + `document.cookie`); SVG-флаги 16 языков и иконки платформ (Law 83); компактный футер `STORM TEAM` с чистым текстовым `©` (`Cookies`/`Конфиденциальность`/`Условия`, Law 84) и защита `StormSiteShield` без блокировки скачивания/ввода/кода.
+- **Синхронизация ядра и ресурсов**: Service Worker обновлён до `intra-pwa-2.20.0`, подключены локальные ресурсы `pwa/vendor/storm_prism/storm_prism.{css,js}` и обновлены 3 одностраничные инструкции PDF для `2.20.0`.
+
+### Предыдущий релиз (`2.19.0`)
 
 - **Выбор подрядчиков в отчётах, строгая фильтрация по дате регистрации и компактная вкладка «Статистика» (`2.19.0`)**:
   - **Выбор подрядчиков и инженеров в `Отчёт XLSX` (`GET /api/manager/export/stats.xlsx`)**: на Android, iOS, PWA и веб-портале добавлено окно выбора исполнителей с поиском, кнопками `Все` / `Мои` / `Сбросить`, чекбоксами, счётчиком выбранных и явной передачей параметра `logins=`.

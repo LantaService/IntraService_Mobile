@@ -24,7 +24,7 @@ import { isTestOrDummyAccount, parseExtraSystemLogins, syncIntraServiceDirectory
 import { XLSX_STYLE, buildXlsxWorkbook, colLetter } from './xlsxBuilder.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
-const SERVER_VERSION = '2.19.0';
+const SERVER_VERSION = '2.20.0';
 const DIRECTORY_SCHEMA_VERSION = 'contractors-sc-v1';
 const BASE_TEST_DUMMY_LOGINS = ['testsc'];
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -38,8 +38,16 @@ const MIME_BY_EXT = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
-  '.svg': 'image/svg+xml'
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon'
 };
+
+const ICON_FALLBACK_ROUTES = new Set([
+  '/favicon.ico',
+  '/AppIcon.ico',
+  '/portal/favicon.ico',
+  '/portal/AppIcon.ico'
+]);
 
 function isRequestHttps(req) {
   const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
@@ -1040,7 +1048,11 @@ export function createPortalServer(options = {}) {
   const defaultPublicDir = path.resolve(__dirname, '..', 'public');
   const publicDir = options.publicDir || defaultPublicDir;
   const publicRoot = path.resolve(publicDir);
-  const vendorRoot = path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'leaflet');
+  const vendorRoots = {
+    '/vendor/leaflet/': path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'leaflet'),
+    '/vendor/storm_prism/': path.resolve(__dirname, '..', '..', 'pwa', 'vendor', 'storm_prism')
+  };
+  const pwaIconsRoot = path.resolve(__dirname, '..', '..', 'pwa', 'icons');
   const dbPath = options.dbPath || process.env.DB_PATH || ':memory:';
   const tzOffsetMinutes = Number(options.tzOffsetMinutes ?? process.env.TZ_OFFSET_MINUTES ?? 180);
   const telemetryKey = String(options.telemetryKey ?? process.env.TELEMETRY_KEY ?? '').trim();
@@ -1362,7 +1374,12 @@ export function createPortalServer(options = {}) {
     const stream = fs.createReadStream(filePath);
     stream.on('open', () => {
       if (!res.headersSent) {
-        res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
+        res.writeHead(200, {
+          'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'strict-origin-when-cross-origin'
+        });
       }
     });
     stream.on('error', (err) => {
@@ -2116,24 +2133,53 @@ export function createPortalServer(options = {}) {
         return;
       }
 
-      // Local Leaflet vendor fallback when running Node directly without Nginx
-      if (method === 'GET' && pathname.startsWith('/vendor/leaflet/')) {
-        let decodedRel = '';
-        try {
-          decodedRel = decodeURIComponent(pathname.slice('/vendor/leaflet/'.length)).replace(/^\/+/, '');
-        } catch {
-          replyJson(req, res, 400, { error: 'Некорректный запрос' });
+      // Local vendor fallback (Leaflet, STORM PRISM) when running Node directly without Nginx
+      if (method === 'GET' && pathname.startsWith('/vendor/')) {
+        for (const [prefix, baseDir] of Object.entries(vendorRoots)) {
+          if (!pathname.startsWith(prefix)) continue;
+          let decodedRel = '';
+          try {
+            decodedRel = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, '');
+          } catch {
+            replyJson(req, res, 400, { error: 'Некорректный запрос' });
+            return;
+          }
+          if (!decodedRel || decodedRel.includes('\0')) {
+            replyJson(req, res, decodedRel.includes('\0') ? 400 : 404, {
+              error: decodedRel.includes('\0') ? 'Некорректный запрос' : 'Ресурс не найден'
+            });
+            return;
+          }
+          const resolvedVendor = path.resolve(baseDir, decodedRel);
+          if (
+            resolvedVendor.startsWith(baseDir + path.sep) &&
+            fs.existsSync(resolvedVendor) &&
+            fs.statSync(resolvedVendor).isFile()
+          ) {
+            streamStaticFile(req, res, resolvedVendor);
+            return;
+          }
+          replyJson(req, res, 404, { error: 'Ресурс не найден' });
           return;
         }
-        const resolvedVendor = path.resolve(vendorRoot, decodedRel);
-        if (
-          (resolvedVendor === vendorRoot || resolvedVendor.startsWith(vendorRoot + path.sep)) &&
-          fs.existsSync(resolvedVendor) &&
-          fs.statSync(resolvedVendor).isFile()
-        ) {
-          streamStaticFile(req, res, resolvedVendor);
-          return;
+      }
+
+      // Safe favicon / AppIcon fallback from server/public or pwa/icons
+      if (method === 'GET' && ICON_FALLBACK_ROUTES.has(pathname)) {
+        const iconFileName = path.basename(pathname);
+        for (const dir of [publicRoot, pwaIconsRoot]) {
+          const resolvedIcon = path.resolve(dir, iconFileName);
+          if (
+            resolvedIcon.startsWith(dir + path.sep) &&
+            fs.existsSync(resolvedIcon) &&
+            fs.statSync(resolvedIcon).isFile()
+          ) {
+            streamStaticFile(req, res, resolvedIcon);
+            return;
+          }
         }
+        replyJson(req, res, 404, { error: 'Ресурс не найден' });
+        return;
       }
 
       // Static portal fallback
@@ -2142,6 +2188,10 @@ export function createPortalServer(options = {}) {
         try {
           decodedPath = decodeURIComponent(pathname);
         } catch {
+          replyJson(req, res, 400, { error: 'Некорректный запрос' });
+          return;
+        }
+        if (decodedPath.includes('\0')) {
           replyJson(req, res, 400, { error: 'Некорректный запрос' });
           return;
         }
@@ -2179,7 +2229,11 @@ export function createPortalServer(options = {}) {
       pruneTimer = null;
     }
     clearInterval(evictionTimer);
-    try { db.close(); } catch {}
+    try {
+      db.close();
+    } catch (closeErr) {
+      console.warn('Database close warning:', closeErr?.message || closeErr);
+    }
   });
   return server;
 }

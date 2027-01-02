@@ -16,30 +16,48 @@ struct LoginView: View {
     @State private var showPrivacySheet: Bool = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                VStack(spacing: 8) {
-                    Image("ic_app_logo_mark")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 68, height: 68)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .shadow(color: IntraColors.brandBlueDeep.opacity(0.22), radius: 10, y: 4)
+        ZStack {
+            IntraColors.backgroundIce.ignoresSafeArea()
+            StormOpticalDotGridView()
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(spacing: 8) {
+                        Image("ic_app_logo_mark")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 68, height: 68)
 
-                    Text("IntraService Mobile")
-                        .font(.title2.bold())
-                        .foregroundColor(IntraColors.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        HStack(alignment: .center, spacing: 8) {
+                            Text("IntraService Mobile")
+                                .font(IntraTypography.font(size: 21, weight: .bold))
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
 
-                    IntraPill(
-                        text: "Мобильное рабочее место инженера",
-                        fg: IntraColors.textPrimary,
-                        bg: IntraColors.skyTint,
-                        borderColor: IntraColors.brandPrimary.opacity(0.45)
-                    )
-                }
-                .padding(.top, 10)
+                            Text(IntraConfig.appVersion)
+                                .font(.caption.bold())
+                                .foregroundColor(IntraColors.textPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(IntraColors.brandPrimary.opacity(0.16))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(IntraColors.brandPrimary, lineWidth: 1)
+                                )
+                        }
+                        .padding(.horizontal, 4)
+
+                        IntraPill(
+                            text: "Мобильное рабочее место инженера",
+                            fg: IntraColors.textPrimary,
+                            bg: IntraColors.skyTint,
+                            borderColor: IntraColors.brandPrimary.opacity(0.45)
+                        )
+                    }
+                    .padding(.top, 10)
 
                 if let update = repository.availableUpdate, update.hasUpdate {
                     AppUpdateNoticeBanner(update: update) {
@@ -65,8 +83,8 @@ struct LoginView: View {
                     HStack(spacing: 10) {
                         Image("ic_app_logo_mark")
                             .resizable()
+                            .scaledToFit()
                             .frame(width: 28, height: 28)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         Text("Авторизация")
                             .font(.headline.bold())
                             .foregroundColor(IntraColors.textPrimary)
@@ -229,12 +247,14 @@ struct LoginView: View {
                 .intraCard(cornerRadius: 8)
 
                 footerBadgesBar
+
+                loginLegalFooter
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 14)
         }
-        .background(IntraColors.backgroundIce.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        }
         .sheet(isPresented: $showPrivacySheet) {
             PrivacyAndAboutSheet(repository: repository)
         }
@@ -273,11 +293,6 @@ struct LoginView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("login_footer_settings_button")
             .accessibilityLabel("Открыть настройки приложения")
-
-            loginFooterBadge(
-                icon: AnyView(HyperionUtilityIcon(kind: .versionTag, size: 14, onHeader: true)),
-                text: "Версия \(IntraConfig.appVersion)"
-            )
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .center)
@@ -307,6 +322,41 @@ struct LoginView: View {
                 .stroke(Color.white.opacity(0.32), lineWidth: 1)
         )
         .contentShape(Rectangle())
+    }
+
+    private var loginLegalFooter: some View {
+        VStack(spacing: 6) {
+            Text("IntraService Mobile \(IntraConfig.appVersion) | Разработано STORM TEAM | © 2027 STORM TEAM. Все права защищены.")
+                .font(.caption2)
+                .foregroundColor(IntraColors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+
+            HStack(spacing: 12) {
+                Button {
+                    showPrivacySheet = true
+                } label: {
+                    Text("Конфиденциальность")
+                        .font(.caption2.bold())
+                        .foregroundColor(IntraColors.brandText)
+                        .frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showPrivacySheet = true
+                } label: {
+                    Text("Условия")
+                        .font(.caption2.bold())
+                        .foregroundColor(IntraColors.brandText)
+                        .frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
     }
 
     private func submitLogin() {

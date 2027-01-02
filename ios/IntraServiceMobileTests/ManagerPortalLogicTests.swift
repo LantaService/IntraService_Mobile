@@ -340,9 +340,40 @@ final class ManagerPortalLogicTests: XCTestCase {
 
     func testHyperionIconsAndPacksAndWcagContrast() {
         XCTAssertEqual(HyperionIconKind.allCases.count, 16)
-        XCTAssertEqual(StormIconPack.allCases.count, 5)
-        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: nil), .studio3d)
-        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: "vector_ink"), .vectorInk)
+        XCTAssertEqual(StormIconPack.allCases.count, 10)
+        XCTAssertEqual(StormIconPack.allCases.map(\.rawValue), [
+            "sculpted_toy_hd",
+            "ultra_gloss_3d",
+            "jewel_enamel_chrome",
+            "hyper_vector_25d",
+            "studio_cel_vivid",
+            "anodized_neon_precision",
+            "crisp_optical_glass",
+            "vivid_porcelain_3d",
+            "premium_ink_vivid",
+            "luxe_electro_3d"
+        ])
+        XCTAssertEqual(StormIconPack.defaultPack, .sculptedToyHd)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: nil), .sculptedToyHd)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: ""), .sculptedToyHd)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: "luxe_electro_3d"), .luxeElectro3d)
+        XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: "ultra_gloss_3d"), .ultraGloss3d)
+
+        let legacyIds = [
+            "minimal",
+            "studio_3d",
+            "neo_enamel",
+            "vector_ink",
+            "duotone_pro",
+            "prism_neon",
+            "prism_glass",
+            "sovereign_3d",
+            "unknown_pack"
+        ]
+        for legacy in legacyIds {
+            XCTAssertEqual(StormIconPack.from(rawValue: legacy), .sculptedToyHd, "\(legacy) must normalize to sculpted_toy_hd")
+            XCTAssertEqual(IntraThemeStorage.resolveIconPack(storedPack: legacy), .sculptedToyHd)
+        }
 
         for kind in HyperionIconKind.allCases {
             let lightPal = HyperionIconColors.palette(for: kind, isDark: false)
@@ -706,6 +737,7 @@ final class ManagerPortalLogicTests: XCTestCase {
         XCTAssertNil(exportMap["day"])
         XCTAssertNil(exportMap["login"])
         XCTAssertEqual(exportMap["tzOffsetMinutes"], "180")
-        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.19.0")
+        XCTAssertEqual(IntraConfig.fallbackAppVersion, "2.20.0")
+        XCTAssertFalse(IntraConfig.fallbackAppVersion.lowercased().hasPrefix("v"))
     }
 }

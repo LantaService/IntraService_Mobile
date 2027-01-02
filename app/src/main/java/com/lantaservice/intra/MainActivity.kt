@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         extractTaskDeepLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
 
         val app = application as IntraApplication
@@ -83,6 +83,20 @@ class MainActivity : ComponentActivity() {
             }
             var accentHex by remember {
                 mutableStateOf(StormThemeRegistry.resolveAccent(app.sessionStorage.loadAccentHex()).hex)
+            }
+            val resolvedTheme = StormThemeRegistry.resolveTheme(themeMode, systemDark)
+            LaunchedEffect(resolvedTheme.isDark) {
+                if (resolvedTheme.isDark) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    )
+                }
             }
             IntraTheme(themeId = themeMode, accentHex = accentHex) {
                 val lifecycleOwner = LocalLifecycleOwner.current

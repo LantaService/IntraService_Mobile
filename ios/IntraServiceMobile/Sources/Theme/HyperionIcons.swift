@@ -1,22 +1,57 @@
 import SwiftUI
 
 enum StormIconPack: String, CaseIterable, Identifiable, Sendable {
-    case minimal = "minimal"
-    case studio3d = "studio_3d"
-    case neoEnamel = "neo_enamel"
-    case vectorInk = "vector_ink"
-    case duotonePro = "duotone_pro"
+    case sculptedToyHd = "sculpted_toy_hd"
+    case ultraGloss3d = "ultra_gloss_3d"
+    case jewelEnamelChrome = "jewel_enamel_chrome"
+    case hyperVector25d = "hyper_vector_25d"
+    case studioCelVivid = "studio_cel_vivid"
+    case anodizedNeonPrecision = "anodized_neon_precision"
+    case crispOpticalGlass = "crisp_optical_glass"
+    case vividPorcelain3d = "vivid_porcelain_3d"
+    case premiumInkVivid = "premium_ink_vivid"
+    case luxeElectro3d = "luxe_electro_3d"
+
+    static let defaultPack: StormIconPack = .sculptedToyHd
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .minimal: return "Минимал"
-        case .studio3d: return "Объём 3D"
-        case .neoEnamel: return "Нео-эмаль"
-        case .vectorInk: return "Вектор"
-        case .duotonePro: return "Дуотон Про"
+        case .sculptedToyHd: return "Точёная 3D-миниатюра"
+        case .ultraGloss3d: return "Ультра-глянец 3D"
+        case .jewelEnamelChrome: return "Ювелирная эмаль и хром"
+        case .hyperVector25d: return "Кристальный вектор 2.5D"
+        case .studioCelVivid: return "Студийный цел-шейдинг"
+        case .anodizedNeonPrecision: return "Анодированный титан и неон"
+        case .crispOpticalGlass: return "Оптический кристалл"
+        case .vividPorcelain3d: return "Глазурованная керамика 3D"
+        case .premiumInkVivid: return "Контурная иллюстрация"
+        case .luxeElectro3d: return "Кибер-золото и электро"
         }
+    }
+
+    static func from(rawValue: String?) -> StormIconPack {
+        guard let normalized = rawValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !normalized.isEmpty else {
+            return defaultPack
+        }
+        if let direct = StormIconPack(rawValue: normalized) {
+            return direct
+        }
+        // Normalize all legacy Storm/Prism/Hyperion icon pack IDs to sculpted_toy_hd.
+        if normalized.hasPrefix("prism_") ||
+            normalized == "minimal" ||
+            normalized == "studio_3d" ||
+            normalized == "neo_enamel" ||
+            normalized == "vector_ink" ||
+            normalized == "duotone_pro" ||
+            normalized == "sovereign_3d" {
+            return defaultPack
+        }
+        return defaultPack
     }
 }
 
@@ -61,7 +96,7 @@ enum HyperionIconColors {
             case .history: return HyperionIconPalette(primaryHex: 0xBAE6FD, secondaryHex: 0xDDD6FE, accentHex: 0xFFFFFF)
             case .logs: return HyperionIconPalette(primaryHex: 0xDDD6FE, secondaryHex: 0xBEF264, accentHex: 0xFFFFFF)
             case .work: return HyperionIconPalette(primaryHex: 0xBAE6FD, secondaryHex: 0xFDE68A, accentHex: 0xFFFFFF)
-            case .completed: return HyperionIconPalette(primaryHex: 0x6EE7B7, secondaryHex: 0x5EEAD4, accentHex: 0xFFFFFF)
+            case .completed: return HyperionIconPalette(primaryHex: 0x10B981, secondaryHex: 0x34D399, accentHex: 0xFFFFFF)
             case .pending: return HyperionIconPalette(primaryHex: 0xFDE68A, secondaryHex: 0xFDBA74, accentHex: 0xFFFFFF)
             case .observer: return HyperionIconPalette(primaryHex: 0xC7D2FE, secondaryHex: 0x5EEAD4, accentHex: 0xFFFFFF)
             case .archive: return HyperionIconPalette(primaryHex: 0xDDD6FE, secondaryHex: 0x99F6E4, accentHex: 0xFFFFFF)
@@ -82,7 +117,7 @@ enum HyperionIconColors {
             case .history: return HyperionIconPalette(primaryHex: 0x38BDF8, secondaryHex: 0xA78BFA, accentHex: 0x22D3EE)
             case .logs: return HyperionIconPalette(primaryHex: 0xA78BFA, secondaryHex: 0xA3E635, accentHex: 0x38BDF8)
             case .work: return HyperionIconPalette(primaryHex: 0x38BDF8, secondaryHex: 0x818CF8, accentHex: 0xFBBF24)
-            case .completed: return HyperionIconPalette(primaryHex: 0x34D399, secondaryHex: 0x2DD4BF, accentHex: 0xFFFFFF)
+            case .completed: return HyperionIconPalette(primaryHex: 0x10B981, secondaryHex: 0x059669, accentHex: 0xFFFFFF)
             case .pending: return HyperionIconPalette(primaryHex: 0xFBBF24, secondaryHex: 0xFB923C, accentHex: 0x38BDF8)
             case .observer: return HyperionIconPalette(primaryHex: 0x818CF8, secondaryHex: 0x2DD4BF, accentHex: 0x38BDF8)
             case .archive: return HyperionIconPalette(primaryHex: 0xA78BFA, secondaryHex: 0x2DD4BF, accentHex: 0x38BDF8)
@@ -140,44 +175,151 @@ struct HyperionIcon: View {
             let accent = pal.accent
             let secondaryAlpha: Double = {
                 switch resolvedPack {
-                case .minimal: return 0.76
-                case .studio3d: return 0.92
-                case .neoEnamel: return 0.96
-                case .vectorInk: return 0.88
-                case .duotonePro: return 0.52
+                case .sculptedToyHd: return 0.94
+                case .ultraGloss3d: return 0.98
+                case .jewelEnamelChrome: return 0.96
+                case .hyperVector25d: return 0.90
+                case .studioCelVivid: return 0.95
+                case .anodizedNeonPrecision: return 0.92
+                case .crispOpticalGlass: return 0.70
+                case .vividPorcelain3d: return 0.96
+                case .premiumInkVivid: return 0.94
+                case .luxeElectro3d: return 0.95
                 }
             }()
-            let inkColor: Color = resolvedDark ? Color.white.opacity(0.85) : Color.black.opacity(0.75)
+            let darkInk: Color = resolvedDark ? Color(hex: 0xE0E7FF).opacity(0.90) : Color(hex: 0x1E1B4B).opacity(0.86)
+            let chromeRim: Color = resolvedDark ? Color(hex: 0xF8FAFC).opacity(0.82) : Color(hex: 0x94A3B8).opacity(0.82)
+            let goldRim: Color = Color(hex: 0xFBBF24).opacity(resolvedDark ? 0.92 : 0.88)
+            let porcelainGlaze: Color = Color(hex: 0xFFFBEB).opacity(resolvedDark ? 0.65 : 0.78)
+            let crystalEdge: Color = Color(hex: 0x67E8F9).opacity(resolvedDark ? 0.78 : 0.68)
 
             func fillLayer(_ path: Path, _ color: Color, opacity: Double = 1.0) {
-                ctx.fill(path, with: .color(color.opacity(opacity)))
-                if resolvedPack == .vectorInk {
-                    ctx.stroke(path, with: .color(inkColor), lineWidth: 0.7)
-                } else if resolvedPack == .neoEnamel {
-                    ctx.stroke(path, with: .color(secondary.opacity(0.55)), lineWidth: 0.55)
-                } else if resolvedPack == .studio3d {
-                    ctx.stroke(path, with: .color(Color.white.opacity(resolvedDark ? 0.22 : 0.32)), lineWidth: 0.45)
+                let effectiveFillOpacity: Double = {
+                    switch resolvedPack {
+                    case .crispOpticalGlass: return min(1.0, opacity * 0.74)
+                    case .anodizedNeonPrecision: return min(1.0, opacity * 0.86)
+                    default: return opacity
+                    }
+                }()
+
+                switch resolvedPack {
+                case .sculptedToyHd:
+                    let bounds = path.boundingRect
+                    ctx.fill(
+                        path,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                color.opacity(min(1.0, effectiveFillOpacity)),
+                                color.opacity(max(0.55, effectiveFillOpacity * 0.82))
+                            ]),
+                            startPoint: CGPoint(x: bounds.minX, y: bounds.minY),
+                            endPoint: CGPoint(x: bounds.maxX, y: bounds.maxY)
+                        )
+                    )
+                    ctx.stroke(path, with: .color(Color.white.opacity(resolvedDark ? 0.34 : 0.44)), lineWidth: 0.48)
+                case .ultraGloss3d:
+                    let bounds = path.boundingRect
+                    ctx.fill(
+                        path,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                Color.white.opacity(resolvedDark ? 0.32 : 0.42),
+                                color.opacity(effectiveFillOpacity),
+                                secondary.opacity(min(1.0, effectiveFillOpacity * 0.88))
+                            ]),
+                            startPoint: CGPoint(x: bounds.minX, y: bounds.minY),
+                            endPoint: CGPoint(x: bounds.maxX, y: bounds.maxY)
+                        )
+                    )
+                    ctx.stroke(path, with: .color(Color.white.opacity(0.62)), lineWidth: 0.55)
+                case .jewelEnamelChrome:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(chromeRim), lineWidth: 0.75)
+                case .hyperVector25d:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(secondary.opacity(0.52)), lineWidth: 0.45)
+                case .studioCelVivid:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(resolvedDark ? Color.black.opacity(0.68) : Color.black.opacity(0.76)), lineWidth: 0.85)
+                case .anodizedNeonPrecision:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(accent.opacity(0.88)), lineWidth: 0.78)
+                case .crispOpticalGlass:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(crystalEdge), lineWidth: 0.68)
+                case .vividPorcelain3d:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(porcelainGlaze), lineWidth: 0.72)
+                case .premiumInkVivid:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(darkInk), lineWidth: 0.88)
+                case .luxeElectro3d:
+                    ctx.fill(path, with: .color(color.opacity(effectiveFillOpacity)))
+                    ctx.stroke(path, with: .color(goldRim), lineWidth: 0.78)
                 }
             }
 
             func strokeLayer(_ path: Path, _ color: Color, width: CGFloat, opacity: Double = 1.0) {
-                if resolvedPack == .vectorInk {
+                switch resolvedPack {
+                case .sculptedToyHd:
                     ctx.stroke(
                         path,
-                        with: .color(inkColor.opacity(0.45)),
-                        style: StrokeStyle(lineWidth: width + 0.9, lineCap: .round, lineJoin: .round)
+                        with: .color(Color.white.opacity(resolvedDark ? 0.24 : 0.34)),
+                        style: StrokeStyle(lineWidth: width + 0.55, lineCap: .round, lineJoin: .round)
                     )
-                } else if resolvedPack == .neoEnamel {
+                case .ultraGloss3d:
+                    ctx.stroke(
+                        path,
+                        with: .color(Color.white.opacity(0.45)),
+                        style: StrokeStyle(lineWidth: width + 0.65, lineCap: .round, lineJoin: .round)
+                    )
+                case .jewelEnamelChrome:
+                    ctx.stroke(
+                        path,
+                        with: .color(chromeRim),
+                        style: StrokeStyle(lineWidth: width + 0.80, lineCap: .round, lineJoin: .round)
+                    )
+                case .hyperVector25d:
                     ctx.stroke(
                         path,
                         with: .color(secondary.opacity(0.32)),
-                        style: StrokeStyle(lineWidth: width + 0.65, lineCap: .round, lineJoin: .round)
+                        style: StrokeStyle(lineWidth: width + 0.45, lineCap: .round, lineJoin: .round)
                     )
-                } else if resolvedPack == .studio3d {
+                case .studioCelVivid:
                     ctx.stroke(
                         path,
-                        with: .color(Color.white.opacity(resolvedDark ? 0.20 : 0.28)),
-                        style: StrokeStyle(lineWidth: width + 0.55, lineCap: .round, lineJoin: .round)
+                        with: .color(Color.black.opacity(resolvedDark ? 0.62 : 0.72)),
+                        style: StrokeStyle(lineWidth: width + 0.95, lineCap: .round, lineJoin: .round)
+                    )
+                case .anodizedNeonPrecision:
+                    ctx.stroke(
+                        path,
+                        with: .color(accent.opacity(0.76)),
+                        style: StrokeStyle(lineWidth: width + 0.72, lineCap: .round, lineJoin: .round)
+                    )
+                case .crispOpticalGlass:
+                    ctx.stroke(
+                        path,
+                        with: .color(crystalEdge),
+                        style: StrokeStyle(lineWidth: width + 0.60, lineCap: .round, lineJoin: .round)
+                    )
+                case .vividPorcelain3d:
+                    ctx.stroke(
+                        path,
+                        with: .color(porcelainGlaze),
+                        style: StrokeStyle(lineWidth: width + 0.65, lineCap: .round, lineJoin: .round)
+                    )
+                case .premiumInkVivid:
+                    ctx.stroke(
+                        path,
+                        with: .color(darkInk),
+                        style: StrokeStyle(lineWidth: width + 1.0, lineCap: .round, lineJoin: .round)
+                    )
+                case .luxeElectro3d:
+                    ctx.stroke(
+                        path,
+                        with: .color(goldRim),
+                        style: StrokeStyle(lineWidth: width + 0.80, lineCap: .round, lineJoin: .round)
                     )
                 }
                 ctx.stroke(
@@ -328,18 +470,40 @@ struct HyperionIcon: View {
 
             case .completed:
                 var shield = Path()
-                shield.addRoundedRect(in: CGRect(x: 3.2, y: 3.2, width: 17.6, height: 17.6), cornerSize: CGSize(width: 5.0, height: 5.0))
+                shield.move(to: CGPoint(x: 12.0, y: 2.2))
+                shield.addLine(to: CGPoint(x: 19.8, y: 5.2))
+                shield.addLine(to: CGPoint(x: 19.8, y: 11.4))
+                shield.addCurve(
+                    to: CGPoint(x: 12.0, y: 21.6),
+                    control1: CGPoint(x: 19.8, y: 16.4),
+                    control2: CGPoint(x: 16.2, y: 19.8)
+                )
+                shield.addCurve(
+                    to: CGPoint(x: 4.2, y: 11.4),
+                    control1: CGPoint(x: 7.8, y: 19.8),
+                    control2: CGPoint(x: 4.2, y: 16.4)
+                )
+                shield.addLine(to: CGPoint(x: 4.2, y: 5.2))
+                shield.closeSubpath()
                 fillLayer(shield, primary)
 
-                var cornerHighlight = Path()
-                cornerHighlight.addRoundedRect(in: CGRect(x: 4.6, y: 4.6, width: 14.8, height: 5.0), cornerSize: CGSize(width: 3.0, height: 3.0))
-                fillLayer(cornerHighlight, secondary, opacity: 0.38 * secondaryAlpha)
+                var shieldFacet = Path()
+                shieldFacet.move(to: CGPoint(x: 12.0, y: 3.8))
+                shieldFacet.addLine(to: CGPoint(x: 18.2, y: 6.2))
+                shieldFacet.addLine(to: CGPoint(x: 18.2, y: 11.0))
+                shieldFacet.addLine(to: CGPoint(x: 12.0, y: 11.0))
+                shieldFacet.closeSubpath()
+                ctx.fill(shieldFacet, with: .color(secondary.opacity(0.32 * secondaryAlpha)))
 
                 var check = Path()
-                check.move(to: CGPoint(x: 7.4, y: 12.4))
-                check.addLine(to: CGPoint(x: 10.6, y: 15.6))
-                check.addLine(to: CGPoint(x: 16.8, y: 8.8))
-                strokeLayer(check, onHeader ? Color(hex: 0x064E3B) : accent, width: 2.5)
+                check.move(to: CGPoint(x: 8.0, y: 11.9))
+                check.addLine(to: CGPoint(x: 10.9, y: 14.9))
+                check.addLine(to: CGPoint(x: 16.4, y: 8.9))
+                ctx.stroke(
+                    check,
+                    with: .color(Color.white),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                )
 
             case .pending:
                 var doc = Path()
@@ -542,23 +706,16 @@ struct HyperionIconWell: View {
     var body: some View {
         let resolvedDark = isDark ?? themeManager.activeTheme.isDark
         let resolvedPack = pack ?? themeManager.activeIconPack
-        let pal = HyperionIconColors.palette(for: icon, isDark: resolvedDark, onHeader: false)
-        let tint = accentColor ?? pal.primary
+        let _ = accentColor
 
         HyperionIcon(
             icon: icon,
             pack: resolvedPack,
             isDark: resolvedDark,
-            size: glyphSize,
+            size: max(glyphSize, size * 0.72),
             onHeader: false
         )
-        .frame(width: size, height: size)
-        .background(tint.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(tint.opacity(0.32), lineWidth: 1)
-        )
+        .frame(width: size, height: size, alignment: .center)
     }
 }
 

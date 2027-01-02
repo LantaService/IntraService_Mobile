@@ -6,12 +6,12 @@
 html, body {
   margin: 0;
   padding: 0;
-  color-scheme: only light;
+  color-scheme: only dark;
   background-color: var(--bg-ice);
   color: var(--text-primary);
   font-family: var(--font-family, "Century Gothic", "Segoe UI", system-ui, sans-serif);
   overflow-x: hidden;
-  font-size: 15px;
+  font-size: calc(15px * var(--storm-ui-scale, 1));
   line-height: 1.4;
   min-height: 100%;
   overscroll-behavior-y: contain;
@@ -94,8 +94,8 @@ button:disabled {
   position: relative;
   overflow: hidden;
   min-height: 100dvh;
-  background: linear-gradient(155deg, var(--brand-deep) 0%, var(--brand-mid) 52%, var(--brand-cyan) 100%);
-  padding: calc(var(--safe-top) + 24px) 22px calc(var(--safe-bottom) + 26px);
+  background: linear-gradient(155deg, var(--bg, #0a091c) 0%, var(--bg-2, #121030) 100%);
+  padding: calc(var(--safe-top) + 16px) 22px calc(var(--safe-bottom) + 16px);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -117,7 +117,7 @@ button:disabled {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .login-hero {
@@ -125,14 +125,18 @@ button:disabled {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .login-hero-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  box-shadow: 0 8px 20px rgba(14, 52, 92, 0.22);
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  background: transparent;
+  border: none;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .login-hero-title {
@@ -582,7 +586,7 @@ input[type="password"]::-ms-clear {
 
 /* Banners */
 .banner {
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 12px 14px;
   font-size: 13px;
   display: flex;
@@ -1805,7 +1809,7 @@ input[type="password"]::-ms-clear {
 .status-tooltip-box.tone-blue .status-tooltip-dot { background: var(--brand-primary); }
 .status-tooltip-box.tone-error .status-tooltip-dot { background: var(--red); }
 
-/* Framed STORM HYPERION 2026 Header Action Buttons & Icon Wells */
+/* Framed STORM PRISM 5.0.0 Header Action Buttons */
 .hyp-hdr-btn {
   display: inline-flex;
   align-items: center;
@@ -1964,7 +1968,7 @@ input[type="password"]::-ms-clear {
   line-height: 1;
 }
 
-/* ================= In-App Manager Portal (2.17.0 HYPERION) ================= */
+/* ================= In-App Manager Portal (STORM PRISM 5.0.0) ================= */
 .mgr-shell {
   display: flex;
   flex-direction: column;
@@ -3796,63 +3800,68 @@ input[type="password"]::-ms-clear {
 
 
 /* ============================================================================
-   STORM HYPERION 2026 (3.0.0) Unified 13-Theme SSOT, Law 72 Controls & Grids
+   STORM PRISM 5.0.0 Unified 13-Theme SSOT, Controls & Optical 22px Grid
    ============================================================================ */
 :root {
-  color-scheme: only light;
+  color-scheme: only dark;
   --font-family: "Century Gothic", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --storm-ui-scale: 1;
+  --accent: #8b5cf6;
+  --accent-rgb: 139, 92, 246;
+  --s-btn-top: #7c3aed;
+  --s-btn-bot: #6d28d9;
 
-  --brand-deep: #1A6FB5;
-  --brand-mid: #2894D1;
-  --brand-cyan: #38B3DF;
-  --brand-primary: #1E7EC8;
-  --brand-steel: #6186A8;
+  --brand-deep: #312e81;
+  --brand-mid: #4c1d95;
+  --brand-cyan: #22d3ee;
+  --brand-primary: #8b5cf6;
+  --brand-steel: #94a3b8;
 
-  --emerald: #1FA866;
-  --emerald-deep: #047857;
-  --emerald-tint: #E7F8EF;
+  --emerald: #10b981;
+  --emerald-deep: #34d399;
+  --emerald-tint: rgba(16, 185, 129, 0.20);
 
-  --sky-tint: #E7F3FD;
-  --sky-text: #0369A1;
+  --sky-tint: rgba(139, 92, 246, 0.18);
+  --sky-text: #ffffff;
 
-  --amber: #B45309;
-  --amber-text: #92400E;
-  --amber-tint: #FEF3C7;
+  --amber: #fbbf24;
+  --amber-text: #ffffff;
+  --amber-tint: rgba(245, 158, 11, 0.22);
 
-  --red: #DC2626;
-  --red-tint: #FDECEC;
+  --red: #fb7185;
+  --red-tint: rgba(239, 68, 68, 0.22);
 
-  --bg: #f8fafd;
-  --bg-2: #edf2f8;
-  --bg-ice: #f8fafd;
-  --surface: rgba(255, 255, 255, 0.96);
-  --surface-2: rgba(241, 245, 251, 0.96);
-  --surface-solid: #ffffff;
-  --surface-muted: #f1f5fb;
-  --hover: #e6edf7;
-  --text: #000000;
-  --label: #000000;
-  --muted: #000000;
-  --text-primary: #000000;
-  --text-secondary: #000000;
-  --text-tertiary: #000000;
+  --bg: #0a091c;
+  --bg-2: #121030;
+  --bg-ice: #0a091c;
+  --surface: rgba(24, 22, 62, 0.92);
+  --surface-2: rgba(34, 31, 84, 0.82);
+  --surface-solid: #18163e;
+  --surface-muted: #221f54;
+  --hover: #2d296b;
+  --text: #ffffff;
+  --label: #ffffff;
+  --muted: #ffffff;
+  --text-primary: #ffffff;
+  --text-secondary: #e2e8f0;
+  --text-tertiary: #cbd5e1;
 
-  --t-bg: #f8fafd;
-  --t-bg2: #edf2f8;
-  --t-surf: #ffffff;
-  --t-surf2: #f1f5fb;
-  --t-elev: #e6edf7;
-  --t-fg: #000000;
-  --t-border: rgba(15, 23, 42, 0.18);
-  --t-border-hi: rgba(15, 23, 42, 0.44);
-  --border: rgba(15, 23, 42, 0.18);
-  --subtle-border: rgba(15, 23, 42, 0.18);
+  --t-bg: #0a091c;
+  --t-bg2: #121030;
+  --t-surf: #18163e;
+  --t-surf2: #221f54;
+  --t-elev: #2d296b;
+  --t-fg: #ffffff;
+  --t-border: rgba(186, 198, 255, 0.26);
+  --t-border-hi: rgba(212, 220, 255, 0.52);
+  --border: rgba(186, 198, 255, 0.26);
+  --subtle-border: rgba(186, 198, 255, 0.22);
 
-  --accent: #3b82f6;
-  --accent-rgb: 59, 130, 246;
+  --accent: #8b5cf6;
+  --accent-rgb: 139, 92, 246;
   --accent-fg: #ffffff;
-  --s-btn-top: #2563eb;
-  --s-btn-bot: #1d4ed8;
+  --s-btn-top: #7c3aed;
+  --s-btn-bot: #6d28d9;
 
   --f-width: 1px;
   --f-top: #ffffff;
@@ -3892,7 +3901,7 @@ input[type="password"]::-ms-clear {
 }
 
 /* t01: STORM DAY (Default Light) */
-body.theme-day, [data-theme="day"] {
+body.theme-t01, [data-theme="t01"], body.theme-day, [data-theme="day"] {
   color-scheme: only light;
   --bg: #f8fafd;
   --bg-2: #edf2f8;
@@ -3946,7 +3955,7 @@ body.theme-day, [data-theme="day"] {
 }
 
 /* t02: STORM NIGHT */
-body.theme-night, [data-theme="night"] {
+body.theme-night, body.theme-t02, [data-theme="night"], [data-theme="t02"] {
   --bg: #06070a;
   --bg-2: #0d1016;
   --surface: rgba(18, 22, 31, 0.92);
@@ -3971,7 +3980,7 @@ body.theme-night, [data-theme="night"] {
 }
 
 /* t03: STORM MIDNIGHT */
-body.theme-midnight, [data-theme="midnight"] {
+body.theme-midnight, body.theme-t03, [data-theme="midnight"], [data-theme="t03"] {
   --bg: #0a091c;
   --bg-2: #121030;
   --surface: rgba(24, 22, 62, 0.92);
@@ -3996,7 +4005,7 @@ body.theme-midnight, [data-theme="midnight"] {
 }
 
 /* t04: STORM DREAM (Light Lavender) */
-body.theme-dream, [data-theme="dream"] {
+body.theme-dream, body.theme-t04, [data-theme="dream"], [data-theme="t04"] {
   color-scheme: only light;
   --bg: #e4d2fc;
   --bg-2: #d6bcf9;
@@ -4045,7 +4054,7 @@ body.theme-dream, [data-theme="dream"] {
 }
 
 /* t05: STORM ELEMENTS (Warm mineral stone & sage daylight) */
-body.theme-elements, [data-theme="elements"] {
+body.theme-elements, body.theme-t05, [data-theme="elements"], [data-theme="t05"] {
   color-scheme: only light;
   --bg: #efede4;
   --bg-2: #e4e1d5;
@@ -4094,7 +4103,7 @@ body.theme-elements, [data-theme="elements"] {
 }
 
 /* t06: STORM GOTHIC */
-body.theme-gothic, [data-theme="gothic"] {
+body.theme-gothic, body.theme-t06, [data-theme="gothic"], [data-theme="t06"] {
   --bg: #100b14;
   --bg-2: #1a1221;
   --surface: rgba(33, 23, 43, 0.94);
@@ -4119,7 +4128,7 @@ body.theme-gothic, [data-theme="gothic"] {
 }
 
 /* t07: STORM ENERGY */
-body.theme-energy, [data-theme="energy"] {
+body.theme-energy, body.theme-t07, [data-theme="energy"], [data-theme="t07"] {
   --bg: #09121e;
   --bg-2: #101e30;
   --surface: rgba(21, 39, 62, 0.92);
@@ -4144,7 +4153,7 @@ body.theme-energy, [data-theme="energy"] {
 }
 
 /* t08: STORM BLADE */
-body.theme-blade, [data-theme="blade"] {
+body.theme-blade, body.theme-t08, [data-theme="blade"], [data-theme="t08"] {
   --bg: #0f1216;
   --bg-2: #181c22;
   --surface: rgba(31, 37, 45, 0.92);
@@ -4169,7 +4178,7 @@ body.theme-blade, [data-theme="blade"] {
 }
 
 /* t09: STORM ELECTRO */
-body.theme-electro, [data-theme="electro"] {
+body.theme-electro, body.theme-t09, [data-theme="electro"], [data-theme="t09"] {
   --bg: #061522;
   --bg-2: #0b2236;
   --surface: rgba(16, 45, 71, 0.92);
@@ -4194,7 +4203,7 @@ body.theme-electro, [data-theme="electro"] {
 }
 
 /* t10: STORM FANTASY */
-body.theme-fantasy, [data-theme="fantasy"] {
+body.theme-fantasy, body.theme-t10, [data-theme="fantasy"], [data-theme="t10"] {
   --bg: #130e24;
   --bg-2: #1d1636;
   --surface: rgba(37, 28, 69, 0.92);
@@ -4219,7 +4228,7 @@ body.theme-fantasy, [data-theme="fantasy"] {
 }
 
 /* t11: STORM CYBERPUNK 2077 */
-body.theme-cyberpunk-2077, [data-theme="cyberpunk_2077"] {
+body.theme-cyberpunk-2077, body.theme-t11, [data-theme="cyberpunk_2077"], [data-theme="t11"] {
   --bg: #08070c;
   --bg-2: #14080e;
   --surface: rgba(29, 12, 20, 0.94);
@@ -4244,7 +4253,7 @@ body.theme-cyberpunk-2077, [data-theme="cyberpunk_2077"] {
 }
 
 /* t12: STORM WARHAMMER 40K */
-body.theme-warhammer-40k, [data-theme="warhammer_40k"] {
+body.theme-warhammer-40k, body.theme-t12, [data-theme="warhammer_40k"], [data-theme="t12"] {
   --bg: #0b0908;
   --bg-2: #16100e;
   --surface: rgba(31, 22, 19, 0.94);
@@ -4269,7 +4278,7 @@ body.theme-warhammer-40k, [data-theme="warhammer_40k"] {
 }
 
 /* t13: STORM CITY (Light Urban Slate) */
-body.theme-city, [data-theme="city"] {
+body.theme-city, body.theme-t13, [data-theme="city"], [data-theme="t13"] {
   color-scheme: only light;
   --bg: #b9c3d1;
   --bg-2: #a8b4c5;
@@ -4318,7 +4327,7 @@ body.theme-city, [data-theme="city"] {
 }
 
 /* Unified Dark Theme Token Bridge (9 Dark Themes) */
-body:not(.theme-day):not(.theme-dream):not(.theme-elements):not(.theme-city) {
+body:not(.theme-day):not(.theme-dream):not(.theme-elements):not(.theme-city):not(.theme-t01):not(.theme-t04):not(.theme-t05):not(.theme-t13) {
   color-scheme: only dark;
   --bg-ice: var(--bg);
   --surface-muted: var(--surface-2);
@@ -4558,22 +4567,9 @@ body:has(#sw-update-banner) .mgr-shell {
   background: var(--surface-2);
 }
 
-/* 5 STORM HYPERION 2026 Icon Packs */
-.svg-ico.ico-pack-studio_3d {
-  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.25));
-}
-.svg-ico.ico-pack-minimal {
-  opacity: 0.92;
-  filter: saturate(0.75);
-}
-.svg-ico.ico-pack-neo_enamel {
-  filter: saturate(1.2) drop-shadow(0 1px 2px rgba(var(--accent-rgb), 0.35));
-}
-.svg-ico.ico-pack-vector_ink {
-  filter: contrast(1.12);
-}
-.svg-ico.ico-pack-duotone_pro {
-  filter: contrast(1.06) saturate(1.08);
+/* 10 STORM PRISM 5.0.0 Crisp Unboxed Icon Packs (0 blur, 0 backing plate) */
+.storm-ico[class*="si-pack-"] {
+  filter: none;
 }
 
 /* Law 72: Strict 1-to-1 Checkboxes, Switches, Radios, Sliders, Selects, Scrollbars, Tables */
@@ -4909,11 +4905,14 @@ table:not(.hv-plain) td {
 
 .privacy-link-btn {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 6px;
   font-size: 12px;
+  line-height: 1.3;
   font-weight: 700;
-  color: var(--brand-primary);
+  color: var(--accent, var(--brand-primary));
   align-self: flex-start;
 }
 
@@ -5247,11 +5246,11 @@ table:not(.hv-plain) td {
     padding: 14px 12px;
   }
   .footer-pills {
-    gap: 5px;
+    gap: 6px;
   }
   .footer-pills .pill-frosted,
   .login-footer-pill {
-    padding: 0 8px;
+    padding: 0 7px;
     font-size: 11px;
     gap: 4px;
   }
@@ -5512,5 +5511,699 @@ table:not(.hv-plain) td {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   STORM PRISM 5.0.0 Migration Layer (Laws 72, 81-84, 88 | DEF-029..049)
+   ============================================================================ */
+
+/* Main shell wrapper keeping #app flex height intact */
+.app-main-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg-ice);
+}
+
+.app-root {
+  flex: 1 0 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+/* DEF-043: 22px Optical Dot-Grid on workspace and login backgrounds */
+.wave-bg {
+  background-color: var(--bg, #0a091c);
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px),
+    linear-gradient(155deg, var(--bg, #0a091c) 0%, var(--bg-2, #121030) 100%);
+  background-size: 22px 22px, 100% 100%;
+  background-position: 0 0, 0 0;
+  color: #ffffff;
+}
+
+.wave-bg .login-wave-svg {
+  opacity: 0.34;
+}
+
+body.theme-day .wave-bg,
+body.theme-t01 .wave-bg,
+body.theme-dream .wave-bg,
+body.theme-t04 .wave-bg,
+body.theme-elements .wave-bg,
+body.theme-t05 .wave-bg,
+body.theme-city .wave-bg,
+body.theme-t13 .wave-bg,
+html[data-theme="t01"] .wave-bg,
+html[data-theme="t04"] .wave-bg,
+html[data-theme="t05"] .wave-bg,
+html[data-theme="t13"] .wave-bg {
+  background-color: var(--bg, #f1f5fb);
+  background-image:
+    radial-gradient(rgba(15, 23, 42, 0.09) 1px, transparent 1px),
+    linear-gradient(155deg, var(--bg, #f1f5fb) 0%, var(--bg-2, #e6edf7) 100%);
+  background-size: 22px 22px, 100% 100%;
+  background-position: 0 0, 0 0;
+  color: #000000;
+}
+
+body.theme-day .wave-bg .login-wave-svg,
+body.theme-t01 .wave-bg .login-wave-svg,
+body.theme-dream .wave-bg .login-wave-svg,
+body.theme-t04 .wave-bg .login-wave-svg,
+body.theme-elements .wave-bg .login-wave-svg,
+body.theme-t05 .wave-bg .login-wave-svg,
+body.theme-city .wave-bg .login-wave-svg,
+body.theme-t13 .wave-bg .login-wave-svg,
+html[data-theme="t01"] .wave-bg .login-wave-svg,
+html[data-theme="t04"] .wave-bg .login-wave-svg,
+html[data-theme="t05"] .wave-bg .login-wave-svg,
+html[data-theme="t13"] .wave-bg .login-wave-svg {
+  opacity: 0.16;
+}
+
+body.theme-day .wave-bg .login-hero-title,
+body.theme-t01 .wave-bg .login-hero-title,
+body.theme-dream .wave-bg .login-hero-title,
+body.theme-t04 .wave-bg .login-hero-title,
+body.theme-elements .wave-bg .login-hero-title,
+body.theme-t05 .wave-bg .login-hero-title,
+body.theme-city .wave-bg .login-hero-title,
+body.theme-t13 .wave-bg .login-hero-title,
+html[data-theme="t01"] .wave-bg .login-hero-title,
+html[data-theme="t04"] .wave-bg .login-hero-title,
+html[data-theme="t05"] .wave-bg .login-hero-title,
+html[data-theme="t13"] .wave-bg .login-hero-title {
+  color: #000000;
+}
+
+body.theme-day .wave-bg .pill-frosted,
+body.theme-t01 .wave-bg .pill-frosted,
+body.theme-dream .wave-bg .pill-frosted,
+body.theme-t04 .wave-bg .pill-frosted,
+body.theme-elements .wave-bg .pill-frosted,
+body.theme-t05 .wave-bg .pill-frosted,
+body.theme-city .wave-bg .pill-frosted,
+body.theme-t13 .wave-bg .pill-frosted,
+html[data-theme="t01"] .wave-bg .pill-frosted,
+html[data-theme="t04"] .wave-bg .pill-frosted,
+html[data-theme="t05"] .wave-bg .pill-frosted,
+html[data-theme="t13"] .wave-bg .pill-frosted,
+body.theme-day .wave-bg .footer-pills .pill-frosted,
+body.theme-t01 .wave-bg .footer-pills .pill-frosted,
+body.theme-dream .wave-bg .footer-pills .pill-frosted,
+body.theme-t04 .wave-bg .footer-pills .pill-frosted,
+body.theme-elements .wave-bg .footer-pills .pill-frosted,
+body.theme-t05 .wave-bg .footer-pills .pill-frosted,
+body.theme-city .wave-bg .footer-pills .pill-frosted,
+body.theme-t13 .wave-bg .footer-pills .pill-frosted,
+body.theme-day .wave-bg .login-footer-pill,
+body.theme-t01 .wave-bg .login-footer-pill,
+body.theme-dream .wave-bg .login-footer-pill,
+body.theme-t04 .wave-bg .login-footer-pill,
+body.theme-elements .wave-bg .login-footer-pill,
+body.theme-t05 .wave-bg .login-footer-pill,
+body.theme-city .wave-bg .login-footer-pill,
+body.theme-t13 .wave-bg .login-footer-pill,
+html[data-theme="t01"] .wave-bg .login-footer-pill,
+html[data-theme="t04"] .wave-bg .login-footer-pill,
+html[data-theme="t05"] .wave-bg .login-footer-pill,
+html[data-theme="t13"] .wave-bg .login-footer-pill {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  color: #000000;
+  --ico-sky: #0369a1;
+  --ico-cyan: #0e7490;
+  --ico-indigo: #4338ca;
+  --ico-emerald: #047857;
+  --ico-teal: #0f766e;
+  --ico-cutout: #ffffff;
+}
+
+body.theme-day .wave-bg .storm-version-badge,
+body.theme-t01 .wave-bg .storm-version-badge,
+body.theme-dream .wave-bg .storm-version-badge,
+body.theme-t04 .wave-bg .storm-version-badge,
+body.theme-elements .wave-bg .storm-version-badge,
+body.theme-t05 .wave-bg .storm-version-badge,
+body.theme-city .wave-bg .storm-version-badge,
+body.theme-t13 .wave-bg .storm-version-badge,
+html[data-theme="t01"] .wave-bg .storm-version-badge,
+html[data-theme="t04"] .wave-bg .storm-version-badge,
+html[data-theme="t05"] .wave-bg .storm-version-badge,
+html[data-theme="t13"] .wave-bg .storm-version-badge {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.26);
+  color: #000000;
+}
+
+body.theme-t01 .wave-bg .footer-pills .pill-frosted .svg-ico,
+body.theme-day .wave-bg .footer-pills .pill-frosted .svg-ico,
+html[data-theme="t01"] .wave-bg .footer-pills .pill-frosted .svg-ico {
+  color: inherit;
+}
+
+.app-root,
+.mgr-shell,
+.detail-scroll {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: 0 0;
+}
+
+body.theme-day .app-root,
+body.theme-t01 .app-root,
+body.theme-dream .app-root,
+body.theme-t04 .app-root,
+body.theme-elements .app-root,
+body.theme-t05 .app-root,
+body.theme-city .app-root,
+body.theme-t13 .app-root,
+body.theme-day .mgr-shell,
+body.theme-t01 .mgr-shell,
+body.theme-dream .mgr-shell,
+body.theme-t04 .mgr-shell,
+body.theme-elements .mgr-shell,
+body.theme-t05 .mgr-shell,
+body.theme-city .mgr-shell,
+body.theme-t13 .mgr-shell,
+body.theme-day .detail-scroll,
+body.theme-t01 .detail-scroll,
+body.theme-dream .detail-scroll,
+body.theme-t04 .detail-scroll,
+body.theme-elements .detail-scroll,
+body.theme-t05 .detail-scroll,
+body.theme-city .detail-scroll,
+body.theme-t13 .detail-scroll {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.085) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* DEF-045: Brand Title + Adjacent Clean Semver Version Badge (dx 4..16px, dy 0, <= 6px radius) */
+.storm-brand-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.login-brand-row {
+  justify-content: center;
+  margin: 10px 0 6px;
+}
+
+.login-brand-row .login-hero-title {
+  margin: 0;
+  font-size: clamp(22px, 6.2vw, 30px);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.storm-header-brand {
+  margin-bottom: 4px;
+}
+
+.storm-header-brand .storm-brand-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.storm-header-brand-inline {
+  margin-bottom: 2px;
+}
+
+.storm-version-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--t-border-hi, rgba(212, 220, 255, 0.45));
+  background: rgba(19, 18, 43, 0.85);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+#storm-unified-settings-modal .storm-design-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-solid));
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* DEF-030: 90% x 90% Proportional Blur Settings Modal (<= 8px radius, above SW banner z-index 9600) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9700 !important;
+  padding: 5dvh 5vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#storm-unified-settings-modal.modal-backdrop,
+#storm-legal-modal.modal-backdrop {
+  z-index: 9700 !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: rgba(6, 7, 18, 0.68);
+  padding: 5dvh 5vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#storm-unified-settings-modal .modal-sheet,
+#storm-unified-settings-modal .modal-sheet-wide,
+#storm-unified-settings-modal .storm-settings-sheet {
+  width: 90vw !important;
+  max-width: 1180px !important;
+  height: 90dvh !important;
+  max-height: 90dvh !important;
+  margin: auto;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid var(--s-border-hi);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+}
+
+#storm-unified-settings-modal .settings-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  scroll-padding-top: 12px;
+  scroll-padding-bottom: 12px;
+  padding: 10px 6px 14px;
+  border-top: 1px solid var(--subtle-border);
+  border-bottom: 1px solid var(--subtle-border);
+}
+
+.storm-theme-btn {
+  gap: 8px;
+}
+
+.storm-theme-swatch {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--s-border-hi);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+#storm-legal-modal .storm-legal-sheet {
+  width: min(640px, 90vw);
+  max-height: 90dvh;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  border: 1px solid var(--s-border-hi);
+}
+
+.storm-settings-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--subtle-border);
+}
+
+/* DEF-036: Strict radii <= 6px on controls, <= 8px on cards/panels/modals */
+button,
+.btn,
+.hyp-option-btn,
+.mgr-input,
+.icon-btn-close,
+.pill-frosted,
+.banner {
+  border-radius: 6px;
+}
+
+.card,
+.login-card,
+.modal-sheet,
+.hyp-switch-card,
+.hyp-about-card {
+  border-radius: 8px;
+}
+
+/* DEF-033: Minimum 6px button-to-block gap */
+.header-actions,
+.footer-pills,
+.mgr-export-tabs,
+.storm-settings-tabs {
+  gap: 6px;
+}
+
+/* DEF-032: Vertically centered switches */
+.hyp-switch-card.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+}
+
+.hv-switch,
+input[type="checkbox"].hv-switch-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.hv-switch::after,
+input[type="checkbox"].hv-switch-input::after {
+  top: 50%;
+  left: 2px;
+  transform: translate(0, -50%);
+}
+
+input[type="checkbox"].hv-switch-input:checked::after {
+  transform: translate(15px, -50%);
+}
+
+/* DEF-029: Styled range sliders */
+input[type="range"].storm-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--s-border-hi);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].storm-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+input[type="range"].storm-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+/* Law 81 / DEF-031: Table dividers & centered headers */
+table th,
+table td {
+  border: 1px solid var(--table-border, var(--subtle-border));
+}
+
+table th {
+  text-align: center;
+  vertical-align: middle;
+  background: var(--table-head-bg, var(--surface-2));
+}
+
+/* 10 Crisp Unboxed Icon Packs - Full-word wrap, ZERO ellipsis/clip, ZERO backing plate */
+.storm-ico {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.storm-pack-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.storm-pack-tile {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 60px;
+  padding: 8px 10px;
+  gap: 6px;
+  white-space: normal;
+  overflow: visible;
+}
+
+.storm-pack-preview-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.storm-pack-preview-strip .storm-ico {
+  width: 20px;
+  height: 20px;
+}
+
+/* Cookie banner accent sync & non-overlapping desktop placement */
+.storm-cookie-banner {
+  max-width: min(340px, calc(100vw - 24px)) !important;
+  left: 16px !important;
+  right: auto !important;
+  bottom: 56px !important;
+}
+
+.storm-cookie-btn.is-primary {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-fg, #ffffff) !important;
+}
+
+/* Desktop viewport fit so Login + Law 84 footer are cleanly visible above the fold */
+@media (min-width: 768px) {
+  .wave-bg {
+    min-height: calc(100dvh - 54px);
+    padding: 16px 24px;
+  }
+  .login-wrap {
+    gap: 12px;
+  }
+  .login-card {
+    padding: 16px 20px;
+  }
+}
+
+.hyp-option-btn.storm-pack-tile span,
+.storm-pack-tile-label {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
+  line-height: 1.25;
+  text-align: left;
+}
+
+.hyp-option-grid.cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.storm-lang-tile {
+  gap: 8px;
+}
+
+.storm-lang-tile .storm-flag-svg {
+  border-radius: 2px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.25);
+}
+
+.storm-platforms-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.storm-platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--s-border-hi);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pwa-live-preview-stage {
+  width: 100%;
+  min-height: 120px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* Law 84 Legal Footer - compact non-fixed (<= 96px desktop, safe mobile spacing) */
+.storm-legal-footer {
+  position: relative !important;
+  flex-shrink: 0;
+  width: 100%;
+  max-height: 96px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 10px 14px calc(var(--safe-bottom, 0px) + 10px);
+  border-top: 1px solid var(--subtle-border);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.3;
+  z-index: 10;
+  box-sizing: border-box;
+}
+
+.storm-legal-footer .storm-legal-copy {
+  color: var(--text-primary);
+  opacity: 0.9;
+}
+
+.storm-legal-footer .storm-legal-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.storm-legal-footer .storm-legal-link {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--s-border-hi);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Skip link accessibility */
+.storm-skip-link {
+  position: fixed;
+  top: -120px;
+  left: 8px;
+  z-index: 99999;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.storm-skip-link:focus {
+  top: 8px;
+}
+
+/* Mobile Safety (320x568 & 390x844): 0px horizontal overflow, crisp wrapping, non-fixed footer */
+@media (max-width: 640px) {
+  .storm-pack-grid {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+  }
+  .hyp-option-grid.cols-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .storm-lang-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #storm-unified-settings-modal.modal-backdrop,
+  #storm-legal-modal.modal-backdrop {
+    padding: 3dvh 8px;
+  }
+  #storm-unified-settings-modal .modal-sheet,
+  #storm-unified-settings-modal .modal-sheet-wide,
+  #storm-unified-settings-modal .storm-settings-sheet {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    height: 94dvh !important;
+    max-height: 94dvh !important;
+    padding: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .login-brand-row .login-hero-title {
+    font-size: 21px;
+  }
+  .storm-legal-footer {
+    position: relative !important;
+    max-height: none;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 10px 12px calc(var(--safe-bottom, 0px) + 12px);
+    gap: 6px;
+  }
+  .storm-version-badge {
+    font-size: 10.5px;
+    padding: 2px 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  .login-brand-row {
+    gap: 6px;
+  }
+  .login-brand-row .login-hero-title {
+    font-size: 19px;
+  }
+  .storm-lang-grid {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
   }
 }

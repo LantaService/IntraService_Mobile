@@ -232,36 +232,36 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .electricBlue: return "Электрик Синий"
-        case .violet: return "Фиолет"
-        case .emerald: return "Изумруд"
-        case .cyan: return "Киан"
-        case .amber: return "Янтарь"
-        case .coral: return "Коралл"
+        case .electricBlue: return "Синий"
+        case .violet: return "Фиолетовый"
+        case .emerald: return "Изумрудный"
+        case .cyan: return "Голубой"
+        case .amber: return "Янтарный"
+        case .coral: return "Оранжевый"
         case .crimson: return "Кармин"
-        case .rose: return "Роза"
+        case .rose: return "Розовый"
         case .indigo: return "Индиго"
-        case .teal: return "Бирюза"
+        case .teal: return "Бирюзовый"
         case .lime: return "Лайм"
-        case .ochre: return "Охра"
-        case .slate: return "Сталь"
+        case .ochre: return "Малиновый"
+        case .slate: return "Платиновый"
         }
     }
 
     var hex: UInt32 {
         switch self {
         case .electricBlue: return 0x1D4ED8
-        case .violet: return 0x6D28D9
+        case .violet: return 0x7C3AED
         case .emerald: return 0x047857
         case .cyan: return 0x155E75
         case .amber: return 0x92400E
         case .coral: return 0xB9380A
         case .crimson: return 0xB91C1C
-        case .rose: return 0xBE185D
+        case .rose: return 0xBE123C
         case .indigo: return 0x4338CA
         case .teal: return 0x115E59
         case .lime: return 0x3F6212
-        case .ochre: return 0x78350F
+        case .ochre: return 0xBE185D
         case .slate: return 0x334155
         }
     }
@@ -269,17 +269,17 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
     var deepHex: UInt32 {
         switch self {
         case .electricBlue: return 0x1E40AF
-        case .violet: return 0x5B21B6
+        case .violet: return 0x6D28D9
         case .emerald: return 0x065F46
         case .cyan: return 0x164E63
         case .amber: return 0x78350F
         case .coral: return 0x9A3412
         case .crimson: return 0x991B1B
-        case .rose: return 0x9D174D
+        case .rose: return 0x9F1239
         case .indigo: return 0x3730A3
         case .teal: return 0x134E4A
         case .lime: return 0x365314
-        case .ochre: return 0x602E09
+        case .ochre: return 0x9D174D
         case .slate: return 0x1E293B
         }
     }
@@ -293,11 +293,11 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
         case .amber: return 0xB45309
         case .coral: return 0xC2410C
         case .crimson: return 0xDC2626
-        case .rose: return 0xC41C63
+        case .rose: return 0xC81642
         case .indigo: return 0x4F46E5
         case .teal: return 0x0F766E
         case .lime: return 0x4D7C0F
-        case .ochre: return 0x92400E
+        case .ochre: return 0xC41C63
         case .slate: return 0x475569
         }
     }
@@ -305,18 +305,18 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
     var vividDarkSurfaceHex: UInt32 {
         switch self {
         case .electricBlue: return 0x60A5FA
-        case .violet: return 0xA78BFA
+        case .violet: return 0x8B5CF6
         case .emerald: return 0x34D399
         case .cyan: return 0x22D3EE
         case .amber: return 0xFBBF24
         case .coral: return 0xFB923C
         case .crimson: return 0xF87171
-        case .rose: return 0xF472B6
+        case .rose: return 0xF43F5E
         case .indigo: return 0x818CF8
         case .teal: return 0x2DD4BF
         case .lime: return 0xA3E635
-        case .ochre: return 0xF59E0B
-        case .slate: return 0xCBD5E1
+        case .ochre: return 0xEC4899
+        case .slate: return 0xE2E8F0
         }
     }
 
@@ -341,10 +341,64 @@ enum StormHyperionAccent: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum StormNavigationStructure: String, CaseIterable, Identifiable, Sendable {
+    case s1 = "s1"
+    case s2 = "s2"
+    case s3 = "s3"
+    case s4 = "s4"
+    case s5 = "s5"
+
+    static let defaultStructure: StormNavigationStructure = .s1
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .s1: return "Боковая панель"
+        case .s2: return "Верхняя панель"
+        case .s3: return "Нижний док"
+        case .s4: return "Двойная панель"
+        case .s5: return "Плавающий остров"
+        }
+    }
+
+    static func from(rawValue: String?) -> StormNavigationStructure {
+        guard let normalized = rawValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !normalized.isEmpty,
+              let direct = StormNavigationStructure(rawValue: normalized) else {
+            return defaultStructure
+        }
+        return direct
+    }
+}
+
+enum IntraTypography {
+    static let familyName = "Century Gothic"
+
+    static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let candidates: [String]
+        switch weight {
+        case .bold, .heavy, .black, .semibold:
+            candidates = ["CenturyGothic-Bold", "Century Gothic Bold", "Century Gothic"]
+        default:
+            candidates = ["CenturyGothic", "Century Gothic"]
+        }
+        for name in candidates {
+            if UIFont(name: name, size: size) != nil {
+                return .custom(name, size: size)
+            }
+        }
+        return .system(size: size, weight: weight)
+    }
+}
+
 enum IntraThemeStorage {
     static let themeKey = "intra_storm_theme"
     static let accentKey = "intra_storm_accent"
     static let iconPackKey = "intra_storm_icon_pack"
+    static let structureKey = "intra_storm_structure"
     static let legacySchemeKey = "intra_color_scheme"
 
     static func resolveTheme(
@@ -368,7 +422,7 @@ enum IntraThemeStorage {
                 break
             }
         }
-        return .t01
+        return .t03
     }
 
     static func resolveAccent(storedAccent: String?) -> StormHyperionAccent {
@@ -376,15 +430,15 @@ enum IntraThemeStorage {
            let direct = StormHyperionAccent(rawValue: raw) {
             return direct
         }
-        return .electricBlue
+        return .violet
     }
 
     static func resolveIconPack(storedPack: String?) -> StormIconPack {
-        if let raw = storedPack?.trimmingCharacters(in: .whitespacesAndNewlines),
-           let direct = StormIconPack(rawValue: raw) {
-            return direct
-        }
-        return .studio3d
+        StormIconPack.from(rawValue: storedPack)
+    }
+
+    static func resolveStructure(storedStructure: String?) -> StormNavigationStructure {
+        StormNavigationStructure.from(rawValue: storedStructure)
     }
 }
 
@@ -395,6 +449,7 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
         var theme: StormHyperionTheme
         var accent: StormHyperionAccent
         var iconPack: StormIconPack
+        var structure: StormNavigationStructure
     }
 
     private let lock: OSAllocatedUnfairLock<State>
@@ -415,7 +470,17 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
         let resolvedPack = IntraThemeStorage.resolveIconPack(
             storedPack: defaults.string(forKey: IntraThemeStorage.iconPackKey)
         )
-        self.lock = OSAllocatedUnfairLock(initialState: State(theme: resolvedTheme, accent: resolvedAccent, iconPack: resolvedPack))
+        let resolvedStructure = IntraThemeStorage.resolveStructure(
+            storedStructure: defaults.string(forKey: IntraThemeStorage.structureKey)
+        )
+        self.lock = OSAllocatedUnfairLock(
+            initialState: State(
+                theme: resolvedTheme,
+                accent: resolvedAccent,
+                iconPack: resolvedPack,
+                structure: resolvedStructure
+            )
+        )
     }
 
     var currentTheme: StormHyperionTheme {
@@ -430,12 +495,24 @@ final class IntraThemeRuntimeStore: @unchecked Sendable {
         lock.withLock { $0.iconPack }
     }
 
-    func update(theme: StormHyperionTheme, accent: StormHyperionAccent, iconPack: StormIconPack? = nil) {
+    var currentStructure: StormNavigationStructure {
+        lock.withLock { $0.structure }
+    }
+
+    func update(
+        theme: StormHyperionTheme,
+        accent: StormHyperionAccent,
+        iconPack: StormIconPack? = nil,
+        structure: StormNavigationStructure? = nil
+    ) {
         lock.withLock { state in
             state.theme = theme
             state.accent = accent
             if let iconPack {
                 state.iconPack = iconPack
+            }
+            if let structure {
+                state.structure = structure
             }
         }
     }
@@ -448,12 +525,14 @@ final class IntraThemeManager: ObservableObject {
     @Published private(set) var activeTheme: StormHyperionTheme
     @Published private(set) var activeAccent: StormHyperionAccent
     @Published private(set) var activeIconPack: StormIconPack
+    @Published private(set) var activeStructure: StormNavigationStructure
 
     private init() {
         let runtime = IntraThemeRuntimeStore.shared
         self.activeTheme = runtime.currentTheme
         self.activeAccent = runtime.currentAccent
         self.activeIconPack = runtime.currentIconPack
+        self.activeStructure = runtime.currentStructure
     }
 
     func syncFromPreferences(
@@ -461,7 +540,8 @@ final class IntraThemeManager: ObservableObject {
         storedAccent: String,
         legacyColorScheme: String,
         systemIsDark: Bool,
-        storedIconPack: String? = nil
+        storedIconPack: String? = nil,
+        storedStructure: String? = nil
     ) {
         let theme = IntraThemeStorage.resolveTheme(
             storedTheme: storedTheme.isEmpty ? nil : storedTheme,
@@ -472,29 +552,64 @@ final class IntraThemeManager: ObservableObject {
         let resolvedPack = IntraThemeStorage.resolveIconPack(
             storedPack: storedIconPack ?? UserDefaults.standard.string(forKey: IntraThemeStorage.iconPackKey)
         )
-        IntraThemeRuntimeStore.shared.update(theme: theme, accent: accent, iconPack: resolvedPack)
+        let resolvedStructure = IntraThemeStorage.resolveStructure(
+            storedStructure: storedStructure ?? UserDefaults.standard.string(forKey: IntraThemeStorage.structureKey)
+        )
+        IntraThemeRuntimeStore.shared.update(
+            theme: theme,
+            accent: accent,
+            iconPack: resolvedPack,
+            structure: resolvedStructure
+        )
         if activeTheme != theme { activeTheme = theme }
         if activeAccent != accent { activeAccent = accent }
         if activeIconPack != resolvedPack { activeIconPack = resolvedPack }
+        if activeStructure != resolvedStructure { activeStructure = resolvedStructure }
     }
 
     func setTheme(_ theme: StormHyperionTheme) {
         UserDefaults.standard.set(theme.rawValue, forKey: IntraThemeStorage.themeKey)
         UserDefaults.standard.set(theme.isDark ? IntraThemePreference.dark.rawValue : IntraThemePreference.light.rawValue, forKey: IntraThemeStorage.legacySchemeKey)
-        IntraThemeRuntimeStore.shared.update(theme: theme, accent: activeAccent, iconPack: activeIconPack)
+        IntraThemeRuntimeStore.shared.update(
+            theme: theme,
+            accent: activeAccent,
+            iconPack: activeIconPack,
+            structure: activeStructure
+        )
         activeTheme = theme
     }
 
     func setAccent(_ accent: StormHyperionAccent) {
         UserDefaults.standard.set(accent.rawValue, forKey: IntraThemeStorage.accentKey)
-        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: accent, iconPack: activeIconPack)
+        IntraThemeRuntimeStore.shared.update(
+            theme: activeTheme,
+            accent: accent,
+            iconPack: activeIconPack,
+            structure: activeStructure
+        )
         activeAccent = accent
     }
 
     func setIconPack(_ pack: StormIconPack) {
         UserDefaults.standard.set(pack.rawValue, forKey: IntraThemeStorage.iconPackKey)
-        IntraThemeRuntimeStore.shared.update(theme: activeTheme, accent: activeAccent, iconPack: pack)
+        IntraThemeRuntimeStore.shared.update(
+            theme: activeTheme,
+            accent: activeAccent,
+            iconPack: pack,
+            structure: activeStructure
+        )
         activeIconPack = pack
+    }
+
+    func setStructure(_ structure: StormNavigationStructure) {
+        UserDefaults.standard.set(structure.rawValue, forKey: IntraThemeStorage.structureKey)
+        IntraThemeRuntimeStore.shared.update(
+            theme: activeTheme,
+            accent: activeAccent,
+            iconPack: activeIconPack,
+            structure: structure
+        )
+        activeStructure = structure
     }
 }
 
@@ -592,6 +707,41 @@ struct IntraCardModifier: ViewModifier {
 extension View {
     func intraCard(borderColor: Color = IntraColors.subtleBorder, cornerRadius: CGFloat = 8) -> some View {
         modifier(IntraCardModifier(borderColor: borderColor, cornerRadius: min(8, cornerRadius)))
+    }
+}
+
+struct StormOpticalDotGridView: View {
+    var isDark: Bool? = nil
+    var spacing: CGFloat = 22
+    var dotRadius: CGFloat = 0.85
+
+    @ObservedObject private var themeManager = IntraThemeManager.shared
+
+    var body: some View {
+        let resolvedDark = isDark ?? themeManager.activeTheme.isDark
+        let dotColor = resolvedDark ? Color.white.opacity(0.085) : Color.black.opacity(0.065)
+        let step = max(12, spacing)
+        let radius = max(0.5, dotRadius)
+
+        Canvas { ctx, size in
+            var y: CGFloat = step * 0.5
+            while y < size.height {
+                var x: CGFloat = step * 0.5
+                while x < size.width {
+                    let rect = CGRect(
+                        x: x - radius,
+                        y: y - radius,
+                        width: radius * 2,
+                        height: radius * 2
+                    )
+                    ctx.fill(Path(ellipseIn: rect), with: .color(dotColor))
+                    x += step
+                }
+                y += step
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

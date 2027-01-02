@@ -3319,10 +3319,10 @@ private enum IosMapHtmlLoader {
                 with: "<style>\(css)</style>"
             )
         }
-        if let jsUrl = Bundle.main.url(forResource: "leaflet", withExtension: "js", subdirectory: "manager_map"),
+        if let jsUrl = Bundle.main.url(forResource: "leaflet.min", withExtension: "js", subdirectory: "manager_map"),
            let js = try? String(contentsOf: jsUrl, encoding: .utf8) {
             html = html.replacingOccurrences(
-                of: "<script src=\"./leaflet.js\"></script>",
+                of: "<script src=\"./leaflet.min.js\"></script>",
                 with: "<script>\(js)</script>"
             )
         }

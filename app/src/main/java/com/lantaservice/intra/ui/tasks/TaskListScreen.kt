@@ -99,7 +99,9 @@ import com.lantaservice.intra.ui.theme.HyperionIcon
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.HyperionIconWell
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.LocalIntraDarkTheme
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
+import com.lantaservice.intra.ui.theme.stormOpticalDotGrid
 import com.lantaservice.intra.util.DateAndTextFormatter
 import kotlinx.coroutines.delay
 
@@ -227,6 +229,7 @@ fun TaskListScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(IntraColors.BackgroundIce)
+            .stormOpticalDotGrid(isDark = LocalIntraDarkTheme.current)
             .navigationBarsPadding()
     ) {
         IntraHeaderBanner(modifier = Modifier.fillMaxWidth()) {

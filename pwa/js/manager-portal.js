@@ -1,4 +1,4 @@
-import { esc, fetchJsonWithTimeout, normalizePortalBaseUrl } from './constants.js';
+import { APP_VERSION, esc, fetchJsonWithTimeout, normalizePortalBaseUrl } from './constants.js';
 import { headerWaveRibbonSvg, svgIcon } from './icons.js';
 
 export function isManagerRole(session) {
@@ -1436,6 +1436,10 @@ export class ManagerPortalController {
         <header class="intra-header mgr-header">
           ${headerWaveRibbonSvg()}
           <div class="header-row mgr-header-row">
+            <div class="storm-brand-row storm-header-brand">
+              <span class="storm-brand-title">IntraService Mobile</span>
+              <span class="storm-version-badge" data-app-version="${esc(APP_VERSION)}" title="Версия ${esc(APP_VERSION)}">${esc(APP_VERSION)}</span>
+            </div>
             <div class="mgr-header-top">
               <div class="mgr-header-fio" id="mgr-header-fio-slot">${esc(s.displayName || s.login || '')}</div>
             </div>
@@ -3192,6 +3196,14 @@ export class ManagerPortalController {
       desktopShareLabel: ''
     };
     this.onNavigationStep?.();
+    if (typeof window !== 'undefined' && window.StormModalStack?.push) {
+      window.StormModalStack.push('mgr-export-modal', () => {
+        if (!this.exportModal?.open) return false;
+        if (this.exportModal.busy) return false;
+        this.closeExportModal();
+        return true;
+      });
+    }
     this._patchExportModalSlot();
   }
 
@@ -3202,6 +3214,9 @@ export class ManagerPortalController {
     this.exportModal.busyAction = '';
     this.exportModal.errorText = '';
     this.exportModal.statusText = '';
+    if (typeof window !== 'undefined' && window.StormModalStack?.remove) {
+      window.StormModalStack.remove('mgr-export-modal');
+    }
     this._patchExportModalSlot();
   }
 

@@ -34,7 +34,9 @@ import { loadPrinterCatalog, normalizePrinterModel } from './printerCatalog.js';
 import {
   acceptPrivacyNotice,
   applyThemeToDocument,
-  loadThemePrefs
+  isLightTheme,
+  loadThemePrefs,
+  saveThemePrefs
 } from './privacyAndTheme.js';
 import {
   OCR_DOC_PRIORITY,
@@ -62,7 +64,9 @@ import { svgIcon } from './icons.js';
 import {
   closeActiveModalView,
   dispatchGlobalHotkey,
-  renderModalView
+  openLegalModal,
+  renderModalView,
+  toggleDocumentFullscreen
 } from './modals.js';
 import {
   captureFocusAndScrollView,
@@ -2156,7 +2160,8 @@ function bindEvents() {
     document.getElementById('grant-geo-btn')?.addEventListener('click', requestGeoOnLogin);
     document.getElementById('copy-vpn-host-login')?.addEventListener('click', copyDomainToClipboard);
     document.getElementById('copy-diag-login')?.addEventListener('click', () => copyDiagnosticToClipboard(state.loginDiagnostic));
-    document.getElementById('login-version-pill')?.addEventListener('click', () => {
+    const versionPill = document.getElementById('login-version-pill');
+    const handleVersionTap = () => {
       versionTapCount += 1;
       if (versionTapTimer) clearTimeout(versionTapTimer);
       if (versionTapCount >= 5) {
@@ -2165,6 +2170,13 @@ function bindEvents() {
         renderModal();
       } else {
         versionTapTimer = setTimeout(() => { versionTapCount = 0; }, 3000);
+      }
+    };
+    versionPill?.addEventListener('click', handleVersionTap);
+    versionPill?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        handleVersionTap();
       }
     });
     form?.addEventListener('submit', handleLoginSubmit);
@@ -2560,9 +2572,149 @@ function handleBrowserPopstate() {
 }
 
 let lastVisibilityReloadMs = 0;
+let _stormShellMounted = false;
+
+function refreshCurrentScreen() {
+  if (state.screen === 'MANAGER_PORTAL') managerPortal.refreshCurrentTab();
+  else if (state.screen === 'LIST') loadTickets(true);
+  else if (state.screen === 'DETAIL') reloadDetailPreservingEdits({ forceRefresh: true });
+}
+
+function toggleLightDarkTheme() {
+  const cur = loadThemePrefs();
+  const nextTheme = isLightTheme(cur.theme) ? 'midnight' : 'day';
+  const next = { ...cur, theme: nextTheme };
+  saveThemePrefs(next);
+  applyThemeToDocument(next);
+  render();
+  if (state.modal) renderModal();
+  showToast(nextTheme === 'midnight' ? 'Включена тема STORM MIDNIGHT' : 'Включена тема STORM DAY', 'info');
+}
+
+function mountStormPrismShell() {
+  if (_stormShellMounted || typeof window === 'undefined' || typeof document === 'undefined') return;
+  _stormShellMounted = true;
+
+  const openLegal = (kind) => {
+    openLegalModal(state, kind || 'privacy', renderModal);
+  };
+  let cookieController = null;
+  const syncCookieBannerStack = () => {
+    const stack = window.StormModalStack;
+    if (!stack) return;
+    if (cookieController && typeof cookieController.isOpen === 'function' && cookieController.isOpen()) {
+      stack.push('cookie-banner', () => {
+        if (!cookieController || !cookieController.isOpen()) return false;
+        try { cookieController.saveConsent?.('essential'); } catch (err) { console.debug('[cookie:esc]', err); }
+        cookieController.close();
+        return true;
+      });
+    } else {
+      stack.remove('cookie-banner');
+    }
+  };
+  const closeCookieBanner = () => {
+    if (cookieController && typeof cookieController.close === 'function') {
+      cookieController.close();
+    }
+    window.StormModalStack?.remove?.('cookie-banner');
+  };
+  window.__stormCloseCookieBanner = closeCookieBanner;
+  const openCookies = () => {
+    if (cookieController && typeof cookieController.open === 'function') {
+      cookieController.open();
+      syncCookieBannerStack();
+      return;
+    }
+    openLegal('cookies');
+  };
+
+  if (window.StormSiteShield && typeof window.StormSiteShield.enable === 'function') {
+    window.StormSiteShield.enable({ allowAppSave: true });
+  }
+
+  if (window.StormLegalFooter && typeof window.StormLegalFooter.mount === 'function') {
+    const mainHost = document.getElementById('main-content') || document.body;
+    window.StormLegalFooter.mount({
+      hostEl: mainHost,
+      productName: 'IntraService Mobile',
+      version: APP_VERSION,
+      year: 2027,
+      isWebsite: true,
+      onOpenCookies: openCookies,
+      onOpenLegal: openLegal
+    });
+  }
+
+  if (window.StormCookieConsent && typeof window.StormCookieConsent.mount === 'function') {
+    cookieController = window.StormCookieConsent.mount({
+      hostEl: document.body,
+      siteName: 'IntraService Mobile',
+      autoShow: true,
+      onOpenLegal: openLegal,
+      onChange: () => {
+        window.StormModalStack?.remove?.('cookie-banner');
+      }
+    });
+    syncCookieBannerStack();
+    if (cookieController?.el && typeof MutationObserver !== 'undefined') {
+      const obs = new MutationObserver(() => syncCookieBannerStack());
+      obs.observe(cookieController.el, { attributes: true, attributeFilter: ['hidden'] });
+    }
+  }
+
+  if (window.StormContextMenu && typeof window.StormContextMenu.createContextMenu === 'function') {
+    window.StormContextMenu.createContextMenu({
+      hostEl: document.body,
+      listenTarget: document,
+      resolve: () => ({
+        header: 'IntraService Mobile',
+        items: [
+          {
+            label: 'Настройки',
+            icon: 'settings',
+            kbd: 'Ctrl+,',
+            action: () => {
+              state.modal = { kind: 'SETTINGS', section: 'appearance' };
+              renderModal();
+            }
+          },
+          {
+            label: 'Обновить',
+            icon: 'refresh',
+            kbd: 'F5',
+            action: refreshCurrentScreen
+          },
+          {
+            label: 'Сменить тему',
+            icon: 'theme',
+            action: toggleLightDarkTheme
+          },
+          {
+            label: 'Полный экран',
+            icon: 'fullscreen',
+            kbd: 'F11',
+            action: () => toggleDocumentFullscreen()
+          },
+          { sep: true },
+          {
+            label: 'Горячие клавиши',
+            icon: 'info',
+            kbd: 'F1',
+            action: () => {
+              state.modal = { kind: 'HOTKEY_MAP' };
+              renderModal();
+            }
+          }
+        ]
+      })
+    });
+  }
+}
 
 async function bootstrap() {
   applyThemeToDocument(loadThemePrefs());
+  mountStormPrismShell();
   loadPrinterCatalog().catch(() => {});
   bootstrapPortalUrlFromQuery();
   if (typeof window !== 'undefined' && window.history?.replaceState && window.history?.pushState) {
@@ -2573,6 +2725,7 @@ async function bootstrap() {
     window.addEventListener('popstate', handleBrowserPopstate);
   }
   document.addEventListener('keydown', (ev) => {
+    if (ev._stormEscHandled) return;
     if ((ev.code === 'Escape' || ev.key === 'Escape') && !state.modal && state.screen === 'MANAGER_PORTAL' && managerPortal.exportModal?.open) {
       ev.preventDefault();
       managerPortal.closeExportModal();

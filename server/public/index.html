@@ -1,18 +1,24 @@
 <!doctype html>
-<html lang="ru" data-theme="t01">
+<html lang="ru" data-theme="t03" data-struct="s1">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://tile.openstreetmap.org https://*.openstreetmap.org https://*.maps.yandex.net https://*.basemaps.cartocdn.com https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru; connect-src 'self' blob: data: https://intra.lantaservice.com https://intraservice-mobile.lantaservice.ru https://*.lantaservice.ru https://*.lantaservice.com https://nominatim.openstreetmap.org https://photon.komoot.io https://overpass-api.de https://maps.mail.ru; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="only light">
-  <meta name="theme-color" content="#f8fafd">
+  <meta name="color-scheme" content="only dark">
+  <meta name="theme-color" content="#0a091c">
   <title>IntraService - Отдел менеджера</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css?v=2.19.0">
-  <link rel="stylesheet" href="./portal.css?v=2.19.0">
+  <link rel="icon" type="image/x-icon" href="./AppIcon.ico?v=2.20.0">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css?v=2.20.0">
+  <link rel="stylesheet" href="/vendor/storm_prism/storm_prism.css?v=2.20.0">
+  <link rel="stylesheet" href="./portal.css?v=2.20.0">
 </head>
-<body class="theme-t01">
+<body class="theme-t03" data-theme="t03" data-icon-pack="sculpted_toy_hd" data-struct="s1">
+  <a class="storm-skip-link" href="#portal-app">Перейти к основному содержимому</a>
   <div id="portal-app"></div>
-  <script src="/vendor/leaflet/leaflet.js?v=2.19.0"></script>
-  <script type="module" src="./portal.js?v=2.19.0"></script>
+  <div id="portal-legal-footer-host"></div>
+  <div id="storm-settings-badge-anchor" data-settings-panel="1" hidden><span class="storm-design-badge" data-design-system="STORM PRISM">STORM PRISM 5.0.0</span></div>
+  <script src="/vendor/leaflet/leaflet.js?v=2.20.0"></script>
+  <script src="/vendor/storm_prism/storm_prism.js?v=2.20.0"></script>
+  <script type="module" src="./portal.js?v=2.20.0"></script>
 </body>
 </html>

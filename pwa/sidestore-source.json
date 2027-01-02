@@ -21,6 +21,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.20.0",
+          "date": "2027-01-02T05:30:00+03:00",
+          "localizedDescription": "IntraService Mobile 2.20.0: полный переход на дизайн-систему STORM PRISM 5.0.0 от STORM TEAM - тема по умолчанию STORM MIDNIGHT (t03), 10 четких комплектов иконок без подложек (по умолчанию Точеная 3D-Миниатюра HD), 5 структур, 11 шрифтов, 16 языков с векторными флагами, живой предпросмотр, правовой футер и согласие Cookies, единый LIFO стек модальных окон.",
+          "downloadURL": "https://github.com/LantaService/IntraService_Mobile/releases/download/2.20.0/IntraService-Mobile-iOS-2.20.0.ipa",
+          "size": 5086863,
+          "minOSVersion": "16.0",
+          "buildVersion": "61"
+        },
+        {
           "version": "2.19.0",
           "date": "2026-12-29T16:00:00+03:00",
           "localizedDescription": "IntraService Mobile 2.19.0: строгая фильтрация статистики и выгрузок по дате регистрации заявки, пресет «Вчера и Сегодня» в симметричной сетке 3x2, выбор подрядчиков и инженеров во всех режимах выгрузки включая «Отчёт XLSX», сворачиваемые фильтры и сводка KPI в статистике с удобным переключателем «Мои / Все».",

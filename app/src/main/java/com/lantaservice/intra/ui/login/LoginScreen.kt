@@ -11,8 +11,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -72,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +82,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -102,6 +106,8 @@ import com.lantaservice.intra.ui.theme.HyperionActionIconType
 import com.lantaservice.intra.ui.theme.HyperionIcon
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.IntraColors
+import com.lantaservice.intra.ui.theme.LocalStormTheme
+import com.lantaservice.intra.ui.theme.StormOpticalDotGridOverlay
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.LocationAccessStatus
 
@@ -177,7 +183,21 @@ fun LoginScreen(
         }
     }
 
-    IntraWaveBackground(modifier = Modifier.fillMaxSize()) {
+    val stormTheme = LocalStormTheme.current
+    val isDarkLogin = stormTheme.isDark
+    val headerInk = stormTheme.textPrimary
+    val pillBg = if (isDarkLogin) Color.White.copy(alpha = 0.16f) else stormTheme.surface.copy(alpha = 0.90f)
+    val pillBorder = if (isDarkLogin) Color.White.copy(alpha = 0.30f) else stormTheme.border
+    val pillInk = stormTheme.textPrimary
+    val footerMutedInk = if (isDarkLogin) Color.White.copy(alpha = 0.84f) else stormTheme.textSecondary
+    val footerLinkInk = if (isDarkLogin) Color.White.copy(alpha = 0.96f) else IntraColors.SkyText
+
+    val loginContent: @Composable () -> Unit = {
+        StormOpticalDotGridOverlay(
+            isDark = isDarkLogin,
+            alpha = if (isDarkLogin) 0.14f else 0.10f,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,22 +222,46 @@ fun LoginScreen(
                         .clip(RoundedCornerShape(8.dp))
                 )
                 Spacer(modifier = Modifier.height(if (isShortPhone) 8.dp else 10.dp))
-                Text(
-                    text = "IntraService Mobile",
-                    color = Color.White,
-                    fontSize = if (isNarrowPhone) 25.sp else 30.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-0.4).sp,
-                    textAlign = TextAlign.Center
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = "IntraService Mobile",
+                        color = headerInk,
+                        fontSize = if (isNarrowPhone) 21.sp else 28.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-0.4).sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = pillBg,
+                        border = BorderStroke(1.dp, pillBorder)
+                    ) {
+                        Text(
+                            text = BuildConfig.VERSION_NAME,
+                            color = pillInk,
+                            fontSize = if (isNarrowPhone) 10.sp else 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.18f)
+                    color = pillBg,
+                    border = if (isDarkLogin) null else BorderStroke(1.dp, pillBorder)
                 ) {
                     Text(
                         text = "Мобильное рабочее место инженера",
-                        color = Color.White,
+                        color = pillInk,
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -568,8 +612,8 @@ fun LoginScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    color = pillBg,
+                    border = BorderStroke(1.dp, pillBorder),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Row(
@@ -581,13 +625,13 @@ fun LoginScreen(
                         Icon(
                             imageVector = Icons.Rounded.Https,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.96f),
+                            tint = pillInk,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = state.serverHost,
-                            color = Color.White.copy(alpha = 0.96f),
+                            color = pillInk,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -681,8 +725,8 @@ fun LoginScreen(
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    color = pillBg,
+                    border = BorderStroke(1.dp, pillBorder),
                     modifier = Modifier
                         .height(32.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -697,12 +741,13 @@ fun LoginScreen(
                         HyperionIcon(
                             icon = HyperionIconType.SETTINGS,
                             size = 14.dp,
-                            onDarkHeader = true
+                            isDark = isDarkLogin,
+                            onDarkHeader = isDarkLogin
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Настройки",
-                            color = Color.White.copy(alpha = 0.96f),
+                            color = pillInk,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -713,8 +758,8 @@ fun LoginScreen(
 
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Color.White.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    color = pillBg,
+                    border = BorderStroke(1.dp, pillBorder),
                     modifier = Modifier
                         .height(32.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -738,12 +783,13 @@ fun LoginScreen(
                         HyperionActionIcon(
                             icon = HyperionActionIconType.VERSION_TAG,
                             size = 14.dp,
-                            onDarkHeader = true
+                            isDark = isDarkLogin,
+                            onDarkHeader = isDarkLogin
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Версия ${BuildConfig.VERSION_NAME}",
-                            color = Color.White.copy(alpha = 0.96f),
+                            color = pillInk,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -752,6 +798,68 @@ fun LoginScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "IntraService Mobile ${BuildConfig.VERSION_NAME} | Разработано STORM TEAM | © 2027 STORM TEAM. Все права защищены.",
+                    color = footerMutedInk,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Конфиденциальность",
+                        color = footerLinkInk,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { showPrivacySummaryDialog = true }
+                    )
+                    Text(
+                        text = "Условия",
+                        color = footerLinkInk,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier.clickable { showPrivacySummaryDialog = true }
+                    )
+                }
+            }
+        }
+    }
+
+    if (isDarkLogin) {
+        IntraWaveBackground(modifier = Modifier.fillMaxSize()) {
+            loginContent()
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            stormTheme.background,
+                            stormTheme.backgroundSecondary
+                        )
+                    )
+                )
+        ) {
+            loginContent()
         }
     }
 }

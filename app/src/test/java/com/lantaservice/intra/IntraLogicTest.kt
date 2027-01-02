@@ -3228,6 +3228,29 @@ class IntraLogicTest {
             }
         }
 
+        // STORM PRISM 5.0.0 defaults: STORM MIDNIGHT (t03), sculpted_toy_hd, s1
+        assertEquals("t03", registry.DEFAULT_THEME_ID)
+        assertEquals("STORM MIDNIGHT", registry.resolveTheme(registry.DEFAULT_THEME_ID).displayName)
+        assertEquals("sculpted_toy_hd", registry.DEFAULT_ICON_PACK)
+        assertEquals("t03", registry.normalizeThemeId("", systemInDarkTheme = false))
+        assertEquals("t03", registry.normalizeThemeId("unknown_theme", systemInDarkTheme = false))
+        assertEquals("s1", registry.DEFAULT_STRUCTURE_ID)
+        assertEquals("5.0.0", registry.PRISM_VERSION)
+
+        // 5 navigation structures (s1..s5)
+        val structures = com.lantaservice.intra.ui.theme.StormNavigationStructure.entries
+        assertEquals(5, structures.size)
+        assertEquals(listOf("s1", "s2", "s3", "s4", "s5"), structures.map { it.id })
+        assertEquals(
+            com.lantaservice.intra.ui.theme.StormNavigationStructure.S1_SIDEBAR,
+            com.lantaservice.intra.ui.theme.StormNavigationStructure.fromId("unknown")
+        )
+        structures.forEach { st ->
+            assertTrue(st.label.isNotBlank())
+            assertEquals(st, com.lantaservice.intra.ui.theme.StormNavigationStructure.fromId(st.id))
+            assertFalse("Structure label must not be abbreviated: ${st.label}", st.label.endsWith("."))
+        }
+
         // Backward compatibility with LIGHT / DARK / SYSTEM
         assertEquals("t01", registry.normalizeThemeId("LIGHT", systemInDarkTheme = true))
         assertEquals("t02", registry.normalizeThemeId("dark", systemInDarkTheme = false))
@@ -3235,16 +3258,22 @@ class IntraLogicTest {
         assertEquals("t02", registry.normalizeThemeId("system", systemInDarkTheme = true))
         assertEquals("t11", registry.normalizeThemeId("t11", systemInDarkTheme = false))
 
-        // 13 accents with #2563EB default
+        // 13 accents with #7C3AED (STORM MIDNIGHT Violet) default
         assertEquals(13, registry.accents.size)
         assertEquals("#2563EB", registry.accents.first().hex)
         assertEquals("#475569", registry.accents.last().hex)
-        assertEquals("#2563EB", registry.resolveAccent(null).hex)
+        assertEquals("#7C3AED", registry.DEFAULT_ACCENT_HEX)
+        assertEquals("#7C3AED", registry.resolveAccent(null).hex)
         assertEquals("#7C3AED", registry.resolveAccent("7c3aed").hex)
+        assertEquals("#2563EB", registry.resolveAccent("2563eb").hex)
+        assertEquals(
+            "#7C3AED",
+            com.lantaservice.intra.data.storage.SecureSessionStorage.ACCENT_HEX_DEFAULT
+        )
     }
 
     @Test
-    fun hyperion16IconsAnd5PacksAndFullTabLabelsAreComplete() {
+    fun hyperion16IconsAnd10PrismPacksAndFullTabLabelsAreComplete() {
         val icons = com.lantaservice.intra.ui.theme.HyperionIconType.entries
         assertEquals(16, icons.size)
         icons.forEach { icon ->
@@ -3255,14 +3284,52 @@ class IntraLogicTest {
         }
 
         val packs = com.lantaservice.intra.ui.theme.StormIconPack.entries
-        assertEquals(5, packs.size)
+        assertEquals(10, packs.size)
         assertEquals(
-            listOf("minimal", "studio_3d", "neo_enamel", "vector_ink", "duotone_pro"),
+            listOf(
+                "sculpted_toy_hd",
+                "ultra_gloss_3d",
+                "jewel_enamel_chrome",
+                "hyper_vector_25d",
+                "studio_cel_vivid",
+                "anodized_neon_precision",
+                "crisp_optical_glass",
+                "vivid_porcelain_3d",
+                "premium_ink_vivid",
+                "luxe_electro_3d"
+            ),
             packs.map { it.id }
         )
-        assertEquals(com.lantaservice.intra.ui.theme.StormIconPack.STUDIO_3D, com.lantaservice.intra.ui.theme.StormIconPack.DEFAULT)
+        assertEquals(
+            com.lantaservice.intra.ui.theme.StormIconPack.SCULPTED_TOY_HD,
+            com.lantaservice.intra.ui.theme.StormIconPack.DEFAULT
+        )
         packs.forEach { pack ->
+            assertTrue("Pack must be unboxed: ${pack.id}", pack.isUnboxed)
             assertEquals(pack, com.lantaservice.intra.ui.theme.StormIconPack.fromId(pack.id))
+            assertTrue(pack.label.isNotBlank())
+        }
+
+        // Legacy ID normalization -> SCULPTED_TOY_HD
+        listOf(
+            null,
+            "",
+            "   ",
+            "minimal",
+            "studio_3d",
+            "neo_enamel",
+            "vector_ink",
+            "duotone_pro",
+            "prism_3d",
+            "prism_glass",
+            "sovereign_3d",
+            "unknown_pack"
+        ).forEach { legacyId ->
+            assertEquals(
+                "Legacy id '$legacyId' must normalize to SCULPTED_TOY_HD",
+                com.lantaservice.intra.ui.theme.StormIconPack.SCULPTED_TOY_HD,
+                com.lantaservice.intra.ui.theme.StormIconPack.fromId(legacyId)
+            )
         }
 
         val tabLabels = com.lantaservice.intra.ui.tasks.TicketTab.entries.associateWith {
@@ -3277,5 +3344,20 @@ class IntraLogicTest {
         tabLabels.values.forEach { label ->
             assertFalse("Tab label must never be abbreviated: $label", label.endsWith("."))
         }
+
+        // Clean semver 2.20.0 / build 61 without v prefix
+        assertEquals("2.20.0", BuildConfig.VERSION_NAME)
+        assertEquals(61, BuildConfig.VERSION_CODE)
+        assertFalse(BuildConfig.VERSION_NAME.startsWith("v", ignoreCase = true))
+
+        // Fresh-install defaults in SecureSessionStorage must match STORM PRISM 5.0.0
+        assertEquals(
+            "t03",
+            com.lantaservice.intra.data.storage.SecureSessionStorage.THEME_ID_DEFAULT
+        )
+        assertEquals(
+            "sculpted_toy_hd",
+            com.lantaservice.intra.data.storage.SecureSessionStorage.ICON_PACK_DEFAULT
+        )
     }
 }

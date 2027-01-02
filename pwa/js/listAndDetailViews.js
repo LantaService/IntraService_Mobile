@@ -85,7 +85,10 @@ export function renderLoginHtml(state) {
       <div class="login-wrap">
         <div class="login-hero">
           <img src="./icons/logo-mark.png" alt="IntraService Mobile" class="login-hero-logo">
-          <h1 class="login-hero-title">IntraService Mobile</h1>
+          <div class="storm-brand-row login-brand-row">
+            <h1 class="login-hero-title storm-brand-title">IntraService Mobile</h1>
+            <span class="storm-version-badge" id="login-version-pill" data-app-version="${esc(APP_VERSION)}" role="button" tabindex="0" title="Версия ${esc(APP_VERSION)}">${esc(APP_VERSION)}</span>
+          </div>
           <span class="pill-frosted">Мобильное рабочее место инженера</span>
         </div>
 
@@ -188,7 +191,6 @@ export function renderLoginHtml(state) {
         <div class="footer-pills">
           <span class="pill-frosted login-footer-pill">${svgIcon('https', 14)}<span>${esc(SERVER_HOST_DISPLAY)}</span></span>
           <button type="button" class="pill-frosted login-footer-pill" id="open-settings-login-btn" title="Настройки" aria-label="Настройки">${svgIcon('settings', 14)}<span>Настройки</span></button>
-          <span class="pill-frosted login-footer-pill" id="login-version-pill" role="button" tabindex="0" style="cursor:pointer;" title="Версия приложения">${svgIcon('info', 14)}<span>Версия ${esc(APP_VERSION)}</span></span>
         </div>
       </div>
     </div>
@@ -458,6 +460,10 @@ export function renderListHtml(state, user) {
     <header class="intra-header list-compact-header">
       ${headerWaveRibbonSvg()}
       <div class="header-row list-header-col">
+        <div class="storm-brand-row storm-header-brand">
+          <span class="storm-brand-title">IntraService Mobile</span>
+          <span class="storm-version-badge" data-app-version="${esc(APP_VERSION)}" title="Версия ${esc(APP_VERSION)}">${esc(APP_VERSION)}</span>
+        </div>
         <div class="list-header-top">
           <div class="avatar-circle list-avatar-compact">
             ${esc(initialsOf(user.displayName))}
@@ -1177,6 +1183,10 @@ export function renderDetailHtml({
             ${svgIcon('arrowBack', 22)}
           </button>
           <div class="header-title-wrap">
+            <div class="storm-brand-row storm-header-brand storm-header-brand-inline">
+              <span class="storm-brand-title">IntraService Mobile</span>
+              <span class="storm-version-badge" data-app-version="${esc(APP_VERSION)}" title="Версия ${esc(APP_VERSION)}">${esc(APP_VERSION)}</span>
+            </div>
             <div class="header-title">Заявка #${esc(state.currentTaskId)}</div>
             <div class="header-subtitle">${esc(d?.statusName || 'Загрузка...')}</div>
           </div>
@@ -1433,9 +1443,9 @@ export function restoreFocusAndScrollView(snap) {
     target = document.querySelector(`[data-part-idx="${fm.partIdx}"][data-part-field="${fm.partField}"]`);
   }
   if (target && typeof target.focus === 'function') {
-    try { target.focus({ preventScroll: true }); } catch { try { target.focus(); } catch {} }
+    try { target.focus({ preventScroll: true }); } catch (err) { console.debug('[view:focus]', err); }
     if (fm.selStart != null && typeof target.setSelectionRange === 'function') {
-      try { target.setSelectionRange(fm.selStart, fm.selEnd ?? fm.selStart); } catch {}
+      try { target.setSelectionRange(fm.selStart, fm.selEnd ?? fm.selStart); } catch (err) { console.debug('[view:sel]', err); }
     }
   }
 }

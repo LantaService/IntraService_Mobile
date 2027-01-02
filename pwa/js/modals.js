@@ -15,6 +15,7 @@ import {
   acceptPrivacyNotice,
   applyThemeToDocument,
   loadThemePrefs,
+  renderLivePreviewStageInto,
   renderUnifiedSettingsModalHtml,
   saveThemePrefs
 } from './privacyAndTheme.js';
@@ -24,6 +25,74 @@ import { svgIcon } from './icons.js';
 
 let lastFocusedBeforeModal = null;
 let activeModalKeydownHandler = null;
+let currentStackModalId = null;
+
+function getStormModalStack() {
+  if (typeof window !== 'undefined' && window.StormModalStack) return window.StormModalStack;
+  if (typeof globalThis !== 'undefined' && globalThis.StormModalStack) return globalThis.StormModalStack;
+  return null;
+}
+
+function modalStackIdFor(kind) {
+  return `intra-modal-${String(kind || 'DIALOG').toUpperCase()}`;
+}
+
+function syncModalStackRegistration(state, kind, closeFn) {
+  const stack = getStormModalStack();
+  if (!stack) return;
+  if (currentStackModalId && (!kind || modalStackIdFor(kind) !== currentStackModalId)) {
+    // Only remove previous top if it's NOT intentionally preserved as a parent in modalBackStack
+    const preserved = Array.isArray(state?.modalBackStack) &&
+      state.modalBackStack.some((item) => modalStackIdFor(item?.kind) === currentStackModalId);
+    if (!preserved) {
+      stack.remove(currentStackModalId);
+    }
+    currentStackModalId = null;
+  }
+  if (!kind) return;
+  const nextId = modalStackIdFor(kind);
+  stack.push(nextId, () => {
+    closeFn();
+    return true;
+  }, { kind });
+  currentStackModalId = nextId;
+}
+
+function clearModalStackAll(state) {
+  const stack = getStormModalStack();
+  if (stack) {
+    if (currentStackModalId) stack.remove(currentStackModalId);
+    if (Array.isArray(state?.modalBackStack)) {
+      state.modalBackStack.forEach((item) => {
+        if (item?.kind) stack.remove(modalStackIdFor(item.kind));
+      });
+    }
+  }
+  currentStackModalId = null;
+  if (state) state.modalBackStack = [];
+}
+
+export function openNestedModal(state, nextModal, renderModal) {
+  if (!state) return;
+  if (!Array.isArray(state.modalBackStack)) state.modalBackStack = [];
+  if (state.modal) {
+    const parentSnap = { ...state.modal };
+    state.modalBackStack.push(parentSnap);
+  }
+  state.modal = nextModal;
+  renderModal();
+}
+
+export function openLegalModal(state, legalKind, renderModal) {
+  const kind = ['privacy', 'terms', 'cookies'].includes(legalKind) ? legalKind : 'privacy';
+  const nextModal = { kind: 'LEGAL_MODAL', legalKind: kind };
+  if (state?.modal && state.modal.kind !== 'LEGAL_MODAL') {
+    openNestedModal(state, nextModal, renderModal);
+    return;
+  }
+  state.modal = nextModal;
+  renderModal();
+}
 
 function detachModalFocusTrap() {
   if (typeof document !== 'undefined' && activeModalKeydownHandler) {
@@ -86,9 +155,9 @@ function installModalFocusTrap(modalRoot, { allowBackdropClose = true, closeActi
     if (!active || !sheet.contains(active)) {
       const focusables = getFocusableElements(sheet);
       if (focusables.length > 0) {
-        try { focusables[0].focus({ preventScroll: true }); } catch { try { focusables[0].focus(); } catch {} }
+        try { focusables[0].focus({ preventScroll: true }); } catch (err) { console.debug('[modal:focus]', err); }
       } else {
-        try { sheet.focus({ preventScroll: true }); } catch {}
+        try { sheet.focus({ preventScroll: true }); } catch (err) { console.debug('[modal:focusSheet]', err); }
       }
     }
   });
@@ -106,11 +175,23 @@ export function closeActiveModalView({
     return;
   }
   if (m.kind === 'PHOTO_REVIEW' && m.previewUrls) {
-    Object.values(m.previewUrls).forEach((u) => { try { URL.revokeObjectURL(u); } catch {} });
+    Object.values(m.previewUrls).forEach((u) => { try { URL.revokeObjectURL(u); } catch (err) { console.debug('[modal:revoke]', err); } });
   }
   if (m.kind === 'IMAGE_PREVIEW' && m.ownedUrl && m.url) {
-    try { URL.revokeObjectURL(m.url); } catch {}
+    try { URL.revokeObjectURL(m.url); } catch (err) { console.debug('[modal:revoke]', err); }
   }
+  const stack = getStormModalStack();
+  if (stack) {
+    stack.remove(modalStackIdFor(m.kind));
+  }
+  currentStackModalId = null;
+
+  if (Array.isArray(state.modalBackStack) && state.modalBackStack.length > 0) {
+    state.modal = state.modalBackStack.pop();
+    renderModal();
+    return;
+  }
+
   state.modal = null;
   renderModal();
 }
@@ -144,9 +225,10 @@ export function renderModalView(ctx) {
   const m = state.modal;
   if (!m) {
     detachModalFocusTrap();
+    clearModalStackAll(state);
     modalRoot.innerHTML = '';
     if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function' && lastFocusedBeforeModal.isConnected) {
-      try { lastFocusedBeforeModal.focus(); } catch {}
+      try { lastFocusedBeforeModal.focus(); } catch (err) { console.debug('[modal:restoreFocus]', err); }
     }
     lastFocusedBeforeModal = null;
     return;
@@ -154,6 +236,8 @@ export function renderModalView(ctx) {
   if (!lastFocusedBeforeModal && typeof document !== 'undefined' && document.activeElement && !modalRoot.contains(document.activeElement)) {
     lastFocusedBeforeModal = document.activeElement;
   }
+
+  syncModalStackRegistration(state, m.kind, closeActiveModal);
 
   if (m.kind === 'SETTINGS' || m.kind === 'THEME_SETTINGS' || m.kind === 'PRIVACY_POLICY' || m.kind === 'VPS_CONFIG') {
     const activeSection = m.section ||
@@ -164,6 +248,57 @@ export function renderModalView(ctx) {
       activeSection,
       swUpdateWaiting: Boolean(state.swUpdateWaiting)
     });
+
+    const previewHost = modalRoot.querySelector('#pwa-live-preview-stage');
+    const buildPreviewPrefs = (overrideKind, overrideVal) => {
+      const cur = loadThemePrefs();
+      const next = { ...cur };
+      if (overrideKind === 'theme') next.theme = overrideVal;
+      else if (overrideKind === 'accent') {
+        const accMeta = {
+          violet: '#8b5cf6', cyan: '#06b6d4', blue: '#3b82f6', indigo: '#6366f1',
+          teal: '#14b8a6', emerald: '#10b981', lime: '#84cc16', amber: '#f59e0b',
+          orange: '#f97316', crimson: '#ef4444', rose: '#f43f5e', pink: '#ec4899',
+          platinum: '#e2e8f0'
+        };
+        if (accMeta[overrideVal]) next.accent = accMeta[overrideVal];
+      } else if (overrideKind === 'struct') next.struct = overrideVal;
+      else if (overrideKind === 'pack') next.iconPack = overrideVal;
+      else if (overrideKind === 'font') next.font = overrideVal;
+      else if (overrideKind === 'scale') next.scale = overrideVal;
+      else if (overrideKind === 'lang') next.lang = overrideVal;
+      return next;
+    };
+
+    if (previewHost) {
+      renderLivePreviewStageInto(previewHost, loadThemePrefs(), { isPreview: false });
+      modalRoot.querySelectorAll('[data-preview-kind]').forEach((el) => {
+        const onPreview = () => {
+          const kind = el.getAttribute('data-preview-kind');
+          const val = el.getAttribute('data-preview-val');
+          const label = el.getAttribute('data-preview-label') || '';
+          renderLivePreviewStageInto(previewHost, buildPreviewPrefs(kind, val), {
+            isPreview: true,
+            previewLabel: label
+          });
+        };
+        const onReset = () => {
+          renderLivePreviewStageInto(previewHost, loadThemePrefs(), { isPreview: false });
+        };
+        el.addEventListener('pointerenter', onPreview);
+        el.addEventListener('focusin', onPreview);
+        el.addEventListener('pointerleave', onReset);
+        el.addEventListener('focusout', onReset);
+      });
+    }
+
+    const applyPatchAndRefresh = (patch) => {
+      const next = { ...loadThemePrefs(), ...patch };
+      saveThemePrefs(next);
+      applyThemeToDocument(next);
+      render();
+      renderModal();
+    };
 
     const finishSettings = () => {
       if (activeSection === 'privacy') acceptPrivacyNotice();
@@ -181,37 +316,42 @@ export function renderModalView(ctx) {
     });
 
     modalRoot.querySelectorAll('[data-pick-theme]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextTheme = btn.dataset.pickTheme;
-        const cur = loadThemePrefs();
-        saveThemePrefs({ theme: nextTheme, accent: cur.accent, iconPack: cur.iconPack });
-        applyThemeToDocument({ theme: nextTheme, accent: cur.accent, iconPack: cur.iconPack });
-        render();
-        renderModal();
-      });
+      btn.addEventListener('click', () => applyPatchAndRefresh({ theme: btn.dataset.pickTheme }));
     });
-
     modalRoot.querySelectorAll('[data-pick-accent]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextAccent = btn.dataset.pickAccent;
-        const cur = loadThemePrefs();
-        saveThemePrefs({ theme: cur.theme, accent: nextAccent, iconPack: cur.iconPack });
-        applyThemeToDocument({ theme: cur.theme, accent: nextAccent, iconPack: cur.iconPack });
-        render();
-        renderModal();
-      });
+      btn.addEventListener('click', () => applyPatchAndRefresh({ accent: btn.dataset.pickAccent }));
+    });
+    modalRoot.querySelectorAll('[data-pick-struct]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPatchAndRefresh({ struct: btn.dataset.pickStruct }));
+    });
+    modalRoot.querySelectorAll('[data-pick-icon-pack]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPatchAndRefresh({ iconPack: btn.dataset.pickIconPack }));
+    });
+    modalRoot.querySelectorAll('[data-pick-font]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPatchAndRefresh({ font: btn.dataset.pickFont }));
+    });
+    modalRoot.querySelectorAll('[data-pick-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPatchAndRefresh({ scale: btn.dataset.pickScale }));
+    });
+    modalRoot.querySelectorAll('[data-pick-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => applyPatchAndRefresh({ lang: btn.dataset.pickLang }));
     });
 
-    modalRoot.querySelectorAll('[data-pick-icon-pack]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextPack = btn.dataset.pickIconPack;
-        const cur = loadThemePrefs();
-        saveThemePrefs({ theme: cur.theme, accent: cur.accent, iconPack: nextPack });
-        applyThemeToDocument({ theme: cur.theme, accent: cur.accent, iconPack: nextPack });
-        render();
-        renderModal();
+    const scaleSlider = modalRoot.querySelector('#pwa-scale-slider');
+    const scaleReadout = modalRoot.querySelector('#pwa-scale-readout');
+    if (scaleSlider) {
+      scaleSlider.addEventListener('input', () => {
+        const val = scaleSlider.value;
+        if (scaleReadout) scaleReadout.textContent = `${Math.round(parseFloat(val) * 100)}%`;
+        if (previewHost) {
+          renderLivePreviewStageInto(previewHost, buildPreviewPrefs('scale', val), {
+            isPreview: true,
+            previewLabel: `${Math.round(parseFloat(val) * 100)}%`
+          });
+        }
       });
-    });
+      scaleSlider.addEventListener('change', () => applyPatchAndRefresh({ scale: scaleSlider.value }));
+    }
 
     modalRoot.querySelector('#clear-vps-btn')?.addEventListener('click', () => {
       savePortalBaseUrl('');
@@ -242,12 +382,12 @@ export function renderModalView(ctx) {
         saveTelemetryKey(keyVal);
         closeActiveModal();
         render();
-        showToast('Сервер подключён и сохранён', 'success');
+        showToast('Сервер подключен и сохранен', 'success');
       } catch (err) {
         savePortalBaseUrl(urlVal);
         saveTelemetryKey(keyVal);
         if (statusEl) {
-          statusEl.textContent = `Адрес сохранён, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
+          statusEl.textContent = `Адрес сохранен, но сервер пока недоступен: ${err?.message || 'ошибка сети'}`;
           statusEl.style.color = 'var(--amber)';
         }
         render();
@@ -261,12 +401,93 @@ export function renderModalView(ctx) {
     });
 
     const openHotkeysFromSettings = () => {
-      state.modal = { kind: 'HOTKEY_MAP', returnToSettingsSection: activeSection };
-      renderModal();
+      openNestedModal(state, { kind: 'HOTKEY_MAP', returnToSettingsSection: activeSection }, renderModal);
+    };
+    const openLegalFromSettings = () => {
+      openNestedModal(state, { kind: 'LEGAL_MODAL', legalKind: activeSection === 'privacy' ? 'privacy' : 'terms' }, renderModal);
     };
     modalRoot.querySelector('#open-hotkeys-from-settings-btn')?.addEventListener('click', openHotkeysFromSettings);
     modalRoot.querySelector('#open-hotkeys-about-btn')?.addEventListener('click', openHotkeysFromSettings);
+    modalRoot.querySelector('#open-legal-from-settings-btn')?.addEventListener('click', openLegalFromSettings);
+    modalRoot.querySelector('#open-legal-about-btn')?.addEventListener('click', openLegalFromSettings);
+    modalRoot.querySelector('#open-legal-footer-settings-btn')?.addEventListener('click', openLegalFromSettings);
 
+    installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
+    return;
+  }
+
+  if (m.kind === 'LEGAL_MODAL') {
+    const lk = ['privacy', 'terms', 'cookies'].includes(m.legalKind) ? m.legalKind : 'privacy';
+    const titles = {
+      privacy: 'Политика конфиденциальности STORM TEAM',
+      terms: 'Условия использования STORM TEAM',
+      cookies: 'Настройки файлов Cookie и локального хранилища'
+    };
+    const bodies = {
+      privacy: 'Приложение IntraService Mobile обрабатывает учетные данные сотрудника, координаты геолокации и фотоотчеты исключительно для работы с корпоративными заявками. Настройки оформления (тема, акцент, структура, шрифт, масштаб, язык, комплект иконок) сохраняются локально в браузере (localStorage и cookie) и не передаются третьим лицам.',
+      terms: 'Интерфейс, графика, дизайн-система STORM PRISM 5.0.0 и исходные модули разработаны STORM TEAM. Все права защищены. Копирование оформления без письменного разрешения правообладателя запрещено.',
+      cookies: 'Мы используем обязательные локальные ключи (localStorage и cookie сроком на 1 год с атрибутом SameSite=Lax) для сохранения выбранной темы оформления, комплекта иконок, языка и вашего согласия.'
+    };
+    const cookieConsentApi = typeof window !== 'undefined' ? window.StormCookieConsent : null;
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" id="storm-legal-modal">
+        <div class="modal-sheet modal-sheet-wide storm-legal-sheet" role="dialog" aria-modal="true" aria-labelledby="legal-modal-title">
+          <div class="modal-head-row">
+            <strong id="legal-modal-title" style="font-size:17px;display:inline-flex;align-items:center;gap:8px;">
+              ${svgIcon('factCheck', 18)} ${esc(titles[lk])}
+            </strong>
+            <button type="button" class="icon-btn-close" id="close-legal-modal" aria-label="Закрыть">${svgIcon('close', 20)}</button>
+          </div>
+          <div class="hyp-option-grid cols-3" role="tablist" aria-label="Правовые разделы">
+            <button type="button" class="hyp-option-btn ${lk === 'privacy' ? 'active' : ''}" data-legal-tab="privacy"><span>Конфиденциальность</span></button>
+            <button type="button" class="hyp-option-btn ${lk === 'terms' ? 'active' : ''}" data-legal-tab="terms"><span>Условия</span></button>
+            <button type="button" class="hyp-option-btn ${lk === 'cookies' ? 'active' : ''}" data-legal-tab="cookies"><span>Cookies</span></button>
+          </div>
+          <div class="settings-scroll-body">
+            <p style="margin:0;font-size:13px;line-height:1.55;color:var(--text-primary);">${esc(bodies[lk])}</p>
+            ${lk === 'cookies' ? `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button type="button" class="btn btn-outline-neutral btn-sm" id="legal-cookie-essential-btn">Только необходимые</button>
+                <button type="button" class="btn btn-primary btn-sm" id="legal-cookie-accept-btn">Принять все</button>
+              </div>
+            ` : ''}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="close-legal-done-btn">Закрыть</button>
+          </div>
+        </div>
+      </div>
+    `;
+    modalRoot.querySelector('#close-legal-modal').onclick =
+      modalRoot.querySelector('#close-legal-done-btn').onclick = closeActiveModal;
+    modalRoot.querySelectorAll('[data-legal-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        m.legalKind = btn.getAttribute('data-legal-tab');
+        renderModal();
+      });
+    });
+    modalRoot.querySelector('#legal-cookie-essential-btn')?.addEventListener('click', () => {
+      try { cookieConsentApi?.saveConsent?.('essential'); } catch (err) { console.debug('[modal:cookie]', err); }
+      try {
+        if (typeof window !== 'undefined' && typeof window.__stormCloseCookieBanner === 'function') {
+          window.__stormCloseCookieBanner();
+        }
+        getStormModalStack()?.remove?.('cookie-banner');
+      } catch (err) { console.debug('[modal:cookieClose]', err); }
+      showToast('Сохранен выбор: только необходимые cookie', 'success');
+      closeActiveModal();
+    });
+    modalRoot.querySelector('#legal-cookie-accept-btn')?.addEventListener('click', () => {
+      try { cookieConsentApi?.saveConsent?.('all'); } catch (err) { console.debug('[modal:cookie]', err); }
+      try {
+        if (typeof window !== 'undefined' && typeof window.__stormCloseCookieBanner === 'function') {
+          window.__stormCloseCookieBanner();
+        }
+        getStormModalStack()?.remove?.('cookie-banner');
+      } catch (err) { console.debug('[modal:cookieClose]', err); }
+      showToast('Сохранено согласие на все cookie', 'success');
+      closeActiveModal();
+    });
     installModalFocusTrap(modalRoot, { allowBackdropClose: true, closeActiveModal });
     return;
   }
@@ -496,7 +717,7 @@ export function renderModalView(ctx) {
     };
     stageInner.onpointerdown = (ev) => {
       dragStart = toNorm(ev.clientX, ev.clientY);
-      try { stageInner.setPointerCapture(ev.pointerId); } catch {}
+      try { stageInner.setPointerCapture(ev.pointerId); } catch (err) { console.debug('[modal:capture]', err); }
     };
     stageInner.onpointermove = (ev) => {
       if (!dragStart) return;
@@ -717,7 +938,7 @@ export function renderModalView(ctx) {
       </div>
     `;
     modalRoot.querySelector('#notif-prompt-later').onclick = () => {
-      try { localStorage.setItem('intra_pwa_notif_prompt_seen', '1'); } catch {}
+      try { localStorage.setItem('intra_pwa_notif_prompt_seen', '1'); } catch (err) { console.debug('[modal:ls]', err); }
       closeActiveModal();
     };
     const allowBtn = modalRoot.querySelector('#notif-prompt-allow');
@@ -780,7 +1001,7 @@ export function renderModalView(ctx) {
     };
     modalRoot.querySelector('#notif-help-inapp').onclick = () => {
       state.inAppAlertsEnabled = true;
-      try { localStorage.setItem('intra_pwa_inapp_alerts', '1'); } catch {}
+      try { localStorage.setItem('intra_pwa_inapp_alerts', '1'); } catch (err) { console.debug('[modal:ls]', err); }
       playAlertTone();
       state.modal = null;
       renderModal();

@@ -22,6 +22,7 @@ import com.lantaservice.intra.ui.theme.HyperionActionIconType
 import com.lantaservice.intra.ui.theme.HyperionIconColors
 import com.lantaservice.intra.ui.theme.HyperionIconType
 import com.lantaservice.intra.ui.theme.StormIconPack
+import com.lantaservice.intra.ui.theme.StormNavigationStructure
 import com.lantaservice.intra.ui.theme.StormThemeRegistry
 import com.lantaservice.intra.util.ReportExportHelper
 import com.lantaservice.intra.util.ShareTarget
@@ -341,22 +342,41 @@ class ManagerPortalLogicTest {
     }
 
     @Test
-    fun hyperionIcons_exposesAll16IconsAnd5IconPacks() {
+    fun hyperionIcons_exposesAll16IconsAnd10PrismIconPacks() {
         assertEquals(16, HyperionIconType.entries.size)
-        assertEquals(5, StormIconPack.entries.size)
+        assertEquals(10, StormIconPack.entries.size)
         assertEquals(
-            setOf("minimal", "studio_3d", "neo_enamel", "vector_ink", "duotone_pro"),
+            setOf(
+                "sculpted_toy_hd",
+                "ultra_gloss_3d",
+                "jewel_enamel_chrome",
+                "hyper_vector_25d",
+                "studio_cel_vivid",
+                "anodized_neon_precision",
+                "crisp_optical_glass",
+                "vivid_porcelain_3d",
+                "premium_ink_vivid",
+                "luxe_electro_3d"
+            ),
             StormIconPack.entries.map { it.id }.toSet()
         )
-        assertEquals(StormIconPack.STUDIO_3D, StormIconPack.fromId("unknown"))
+        assertEquals(StormIconPack.SCULPTED_TOY_HD, StormIconPack.fromId("unknown"))
+        assertEquals(StormIconPack.SCULPTED_TOY_HD, StormIconPack.fromId("studio_3d"))
+        assertEquals(StormIconPack.SCULPTED_TOY_HD, StormIconPack.fromId("minimal"))
+        assertEquals(StormIconPack.SCULPTED_TOY_HD, StormIconPack.fromId("sovereign_3d"))
+        assertEquals(StormIconPack.SCULPTED_TOY_HD, StormIconPack.fromId("prism_glass"))
         HyperionIconType.entries.forEach { icon ->
             val lightPair = HyperionIconColors.semanticColorsFor(icon, isDark = false)
             val darkPair = HyperionIconColors.semanticColorsFor(icon, isDark = true)
             assertNotEquals("Light semantic colors must be dual-tone for $icon", lightPair.first, lightPair.second)
             assertNotEquals("Dark semantic colors must be dual-tone for $icon", darkPair.first, darkPair.second)
         }
+        assertEquals("t03", StormThemeRegistry.DEFAULT_THEME_ID)
+        assertEquals("sculpted_toy_hd", StormThemeRegistry.DEFAULT_ICON_PACK)
         assertEquals(13, StormThemeRegistry.themes.size)
         assertEquals(13, StormThemeRegistry.accents.size)
+        assertEquals(5, StormNavigationStructure.entries.size)
+        assertEquals(listOf("s1", "s2", "s3", "s4", "s5"), StormNavigationStructure.entries.map { it.id })
     }
 
     @Test
